@@ -256,7 +256,7 @@ Users can opt out with **Reviews** in their personal settings.
 
     Review suppression runs in JE's injected web client. It covers guarded Series/Season/Episode pages, including watched episodes, and guarded movies, including played movies and movies guarded through a collection. A failed state load can suppress the panel broadly on eligible page types.
 
-    The Reviews API applies author visibility rules but does not suppress responses based on the viewer's Spoiler Guard state.
+    The server leaves the TMDB, AniList and household reviews of such a title out of its answers to that viewer as well, so other apps do not get them either. Their own review is still answered, and the average user rating stays. Two answers still hold the texts: the activity list, once the viewer has watched a guarded movie, and the administrator's list of all reviews.
 
 ### Auxiliary metadata
 
@@ -363,12 +363,12 @@ Spoiler Guard stores each account's title lists and preferences in a file. Back 
 **How to recover:**
 
 1. Check server logs and the authenticated health endpoint described below.
-2. Restore a known-good file or reconfigure your title list and preferences.
+2. Restore a known-good file, or open your settings, go to **Spoiler Guard** and choose **Start anew**. What can still be read stays on your list, and a copy of the damaged file stays on the server.
 3. Web pages whose state failed to load ask for it again by themselves, at the latest after five minutes.
 
 !!! warning "Unreadable state"
 
-    While the file cannot be read, image and metadata filtering keep the last state read since the server started. With none, they guard every series and movie in the library until the file reads, so titles you never guarded can look protected for a while. Some other reads return empty defaults. An empty health response does not prove every store is readable. There is no in-UI health banner.
+    While the file cannot be read, image and metadata filtering keep the last state read since the server started. With none, they guard every series and movie in the library until the file reads, so titles you never guarded can look protected for a while. JE leaves a damaged file where it is and refuses changes to it until it is repaired or started anew. The page says so once, and your Spoiler Guard settings show it above the switches. An empty health response does not prove every store is readable.
 
 ??? note "Storage and corruption handling"
 
@@ -380,9 +380,9 @@ Spoiler Guard stores each account's title lists and preferences in a file. Back 
 
     The user ID uses 32 hexadecimal characters without hyphens. `Series`, `Movies`, and `Collections` are keyed by item ID; `PendingTmdb` uses `tv:<id>` or `movie:<id>` keys. Entries retain IDs/names and enable/request timestamps, and `Prefs` holds personal choices. Fresh lists are empty.
 
-    Strict Spoiler Guard operations can quarantine an unreadable store as `spoilerblur.json.corrupt-<timestamp>-<suffix>` and return an error. Relevant interactive endpoints record corruption and return HTTP 503 asking you to reconfigure. A quarantine move does not immediately write a replacement defaults file. If moving fails, deletion can be attempted instead.
+    A damaged store stays at its place, and nothing is written over it. Relevant interactive endpoints record corruption and return HTTP 503 with `damaged: true`. **Start anew** first copies the file to `spoilerblur.json.corrupt-<timestamp>`; without that copy it changes nothing.
 
-    Image/metadata filtering reads without quarantine or a health event, as the warning above describes. The raw inspection GET uses a lenient read that can return empty defaults. Bulk operations can log failures without recording health events.
+    Image/metadata filtering reads without a health event, as the warning above describes. Bulk operations can log failures without recording health events.
 
 ??? note "Inspecting and acknowledging health events"
 
@@ -400,7 +400,7 @@ Use authenticated endpoints to inspect or automate your protection lists and pre
 
 !!! warning "Full-state replacement"
 
-    A raw `spoilerblur.json` POST replaces the entire document rather than merging. Omitted lists or preferences can be removed or reset. The one exception is a series or movie its owner cannot see at the moment (no library access, parental rating or tags): the GET leaves it out, and the POST keeps it. Back up the current state before using this repair or automation route.
+    A raw `spoilerblur.json` POST replaces the entire document rather than merging, except with `StartAnew: true`, which only starts a damaged file anew. Omitted lists or preferences can be removed or reset. The one exception is a series or movie its owner cannot see at the moment (no library access, parental rating or tags): the GET leaves it out, and the POST keeps it. Back up the current state before using this repair or automation route.
 
 ??? note "Endpoint reference"
 
@@ -421,7 +421,7 @@ Use authenticated endpoints to inspect or automate your protection lists and pre
     | DELETE `/spoiler-blur/collections/{collectionId}` | Current user | Removes the collection entry. No body parameter or action-specific body limit. |
     | POST `/spoiler-blur/pending/{mediaType}/{tmdbId}` | Current user; master on | Adds pending protection or immediately promotes an accessible match. Optional query `displayName`; no body parameter or action-specific body limit. |
     | DELETE `/spoiler-blur/pending/{mediaType}/{tmdbId}` | Current user | Removes pending and matching accessible direct Series/Movie state. No body parameter or action-specific body limit. |
-    | GET `/user-settings/{userId}/spoilerblur.json` | Self or Administrator role | Lenient state inspection, without series and movies the owner cannot see at the moment. No body. |
+    | GET `/user-settings/{userId}/spoilerblur.json` | Self or Administrator role | State inspection, without series and movies the owner cannot see at the moment. No body. |
     | POST `/user-settings/{userId}/spoilerblur.json` | Self or Administrator role | Full JSON replacement; 2,097,152 bytes (2 MiB), at most 1,000 entries in each dictionary, counting the entries it keeps; a dictionary that is already longer may not grow. |
     | GET `/spoiler-blur/apply-existing/preview?skipStarted=false` | Admin; master on | Saved-scope dry run. No body. |
     | POST `/spoiler-blur/apply-existing?skipStarted=false` | Admin; master on | Starts the registered scheduled task; accepted start returns 202. No body parameter or action-specific body limit. |
@@ -435,7 +435,7 @@ Use authenticated endpoints to inspect or automate your protection lists and pre
 
     Removing a movie removes the entry of every version of it. The answer's `movieIds` names the removed versions the caller may see, and is left out when that cannot be determined. If the versions cannot be read, both DELETE routes return 503 and change nothing.
 
-    The raw file POST's 1,000-entry-per-dictionary cap differs from normal pending insertion. Exceeding it returns 413. Corrupt existing data can return 503; temporary I/O or save failures can return 500.
+    The raw file POST's 1,000-entry-per-dictionary cap differs from normal pending insertion. Exceeding it returns 413. Corrupt existing data returns 503; temporary I/O or save failures can return 500.
 
 ## What gets logged
 
@@ -447,7 +447,7 @@ JE logs Spoiler Guard activity so you can investigate automatic protection or st
 
     Selected diagnostic warnings are rate-limited; ordinary informational events are not all rate-limited.
 
-    Look for first-play events (`SpoilerAutoEnable`), library-add batches (`SpoilerAutoEnableOnLibraryAdd`), apply-existing per-user/summary results (`SpoilerApplyExisting`), Seerr pending records and promotions (`SpoilerSeerrPromoter`), failed cache evictions, unexpected response shapes, and corruption/quarantine paths.
+    Look for first-play events (`SpoilerAutoEnable`), library-add batches (`SpoilerAutoEnableOnLibraryAdd`), apply-existing per-user/summary results (`SpoilerApplyExisting`), Seerr pending records and promotions (`SpoilerSeerrPromoter`), failed cache evictions, unexpected response shapes, and corruption paths.
 
     Informational events normally use INFO; corruption and unexpected-shape diagnostics use WARNING.
 

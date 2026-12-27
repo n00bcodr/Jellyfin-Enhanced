@@ -3331,12 +3331,13 @@ ${scoped} {${original}}` : rule;
       chip.classList.add("je-quality-image-chip");
       if (boxed) {
         const ratio = Math.min(image.width / image.height, QUALITY_IMAGE_MAX_ASPECT);
+        const size = image.width / image.height > QUALITY_IMAGE_MAX_ASPECT ? "contain" : "100% 100%";
         chip.classList.add("je-quality-image-box");
         const url = `url("${String(image.src).replace(/["\\\n\r]/g, (c) => encodeURIComponent(c))}")`;
         const paint = [
           ["background-color", "transparent"],
           ["background-image", url],
-          ["background-size", "contain"],
+          ["background-size", size],
           ["background-position", "center"],
           ["background-repeat", "no-repeat"],
           ["background-origin", "border-box"],
@@ -3926,8 +3927,17 @@ ${scoped} {${original}}` : rule;
     return { gridOrigin };
   }
   function snapUnits(value, scale) {
-    const units = Math.round(value * scale * 64);
-    return Math.floor(units / 64 + 0.5) * 64 - units;
+    const units = toUnits(value, scale);
+    return wholePixel(units) * 64 - units;
+  }
+  var toUnits = (value, scale) => Math.round(value * scale * 64);
+  var wholePixel = (units) => Math.floor(units / 64 + 0.5);
+  function flushSnapUnits(start, size, edge, scale) {
+    const units = snapUnits(start, scale);
+    const end = toUnits(start + size, scale);
+    const wall = toUnits(edge, scale);
+    if (Math.abs(wall - end) > 32) return units;
+    return units + Math.max(0, wholePixel(wall) - wholePixel(end + units)) * 64;
   }
 
   // client/src/features/media-tags/layout/snap.ts
@@ -4114,6 +4124,7 @@ ${scoped} {${original}}` : rule;
           continue;
         }
         s.snapCounters.cards++;
+        const flush = ctrl.layout === "corners" && host.dataset.jeEdge === "flush";
         let any = false;
         let loading = false;
         for (const slot of host.children) {
@@ -4135,7 +4146,9 @@ ${scoped} {${original}}` : rule;
             origin ?? (origin = grid.gridOrigin(slot, memo));
             const ux = rect.left - origin.x - (was ? was.x : 0);
             const uy = rect.top - origin.y - (was ? was.y : 0);
-            items.push({ node, rect, ux, uy, dx: snapped ? unitsToPx(snapUnits(ux, s.layoutScale)) : 0, dy: snapped ? unitsToPx(snapUnits(uy, s.layoutScale)) : 0, group: !!group });
+            const across = flush ? flushSnapUnits(ux, rect.width, hostRect.right - origin.x, s.layoutScale) : snapUnits(ux, s.layoutScale);
+            const down = flush ? flushSnapUnits(uy, rect.height, hostRect.bottom - origin.y, s.layoutScale) : snapUnits(uy, s.layoutScale);
+            items.push({ node, rect, ux, uy, dx: snapped ? unitsToPx(across) : 0, dy: snapped ? unitsToPx(down) : 0, group: !!group });
           }
           if (!loading && deps.imagesLoading(slot)) loading = true;
           if (!items.length) continue;
@@ -4214,7 +4227,7 @@ ${scoped} {${original}}` : rule;
     const bandWrites = /* @__PURE__ */ new WeakMap();
     const bandHeld = /* @__PURE__ */ new WeakSet();
     let bandsWatched = /* @__PURE__ */ new WeakSet();
-    const toUnits = (px) => Math.round(px * s.layoutScale * 64);
+    const toUnits2 = (px) => Math.round(px * s.layoutScale * 64);
     const unitsToPx = (units) => units / 64 / s.layoutScale;
     function onBandSizes(entries) {
       for (const entry of entries) {
@@ -4265,7 +4278,7 @@ ${scoped} {${original}}` : rule;
       }
     }
     function bandHolds(room, gap, rects) {
-      return `${toUnits(room)}:${gap}:${rects.map((rect) => `${toUnits(rect.width)}x${toUnits(rect.height)}`).join(",")}`;
+      return `${toUnits2(room)}:${gap}:${rects.map((rect) => `${toUnits2(rect.width)}x${toUnits2(rect.height)}`).join(",")}`;
     }
     function watchBand(slot) {
       if (bandsWatched.has(slot)) return;
@@ -4288,8 +4301,8 @@ ${scoped} {${original}}` : rule;
         const box = slot.getBoundingClientRect();
         const pad = (side) => parseFloat(style.getPropertyValue(`padding-${side}`)) || 0;
         gap = Math.floor((parseFloat(style.columnGap) || 0) * s.layoutScale * 64 + 1e-3);
-        start = toUnits(box.left + pad("left") - origin.x);
-        end = toUnits(box.right - pad("right") - origin.x);
+        start = toUnits2(box.left + pad("left") - origin.x);
+        end = toUnits2(box.right - pad("right") - origin.x);
         bandRooms.set(slot, { height: box.height - pad("top") - pad("bottom"), held: bandHolds(box.width - pad("left") - pad("right"), style.columnGap, items.map((item) => item.rect)) });
       } catch {
         return out;
@@ -4304,9 +4317,9 @@ ${scoped} {${original}}` : rule;
       const pixel = 64 * s.layoutScale;
       const plans = lines.map((line) => {
         const n = line.length;
-        const x = line.map((i) => toUnits(at(i).ux));
-        const w = line.map((i) => toUnits(at(i).rect.width));
-        const d = line.map((i) => toUnits(at(i).dx));
+        const x = line.map((i) => toUnits2(at(i).ux));
+        const w = line.map((i) => toUnits2(at(i).rect.width));
+        const d = line.map((i) => toUnits2(at(i).dx));
         const xs = (j) => x[j] ?? 0, ws = (j) => w[j] ?? 0, ds = (j) => d[j] ?? 0;
         const free = end - start - w.reduce((sum, width) => sum + width, 0) - gap * (n - 1);
         const plan = { values: null, free, gives: 0, head: ws(0), headNudge: ds(0) };

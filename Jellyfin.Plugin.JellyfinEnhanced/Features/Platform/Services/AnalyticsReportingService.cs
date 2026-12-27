@@ -411,8 +411,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         }
 
         /// <summary>
-        /// What a report counts on disk, read apart from it: a file that never answers is left behind when reports are
-        /// switched off. The next report waits for that reading, so that one file holds up one thread and not one for each report.
+        /// What a report counts on disk, read apart from it, and a new start for a counting period that got too old: a file
+        /// that never answers is left behind when reports are switched off. The next report waits for that reading, so
+        /// that one file holds up one thread and not one for each report.
         /// </summary>
         private async Task<(List<UsageEventEntry>? Totals, Dictionary<string, long>? Sizes)> CountOnDiskAsync(
             bool usageCounts, bool dataSizes, CancellationToken switchedOff, CancellationToken cancellationToken)
@@ -422,7 +423,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             switchedOff.ThrowIfCancellationRequested();
             cancellationToken.ThrowIfCancellationRequested();
 
-            var counting = Task.Run(() => (usageCounts ? GetTotalCounts() : null, dataSizes ? GetDataFileSizes() : null), CancellationToken.None);
+            var counting = Task.Run(() =>
+            {
+                var counted = (usageCounts ? GetTotalCounts() : null, dataSizes ? GetDataFileSizes() : null);
+                // It writes a file, which may not answer either.
+                if (!stop.IsCancellationRequested) _counters.RenewUnusablePeriod();
+                return counted;
+            }, CancellationToken.None);
             _counting = counting;
             await _counting.WaitAsync(stop.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             switchedOff.ThrowIfCancellationRequested();
@@ -714,13 +721,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 return;
             }
 
-            var snapshot = _counters.GetSnapshot();
             // Keep the full version locally without changing the backend's
             // three-component plugin_version payload format.
             var currentPluginVersion = JellyfinEnhanced.Instance?.Version?.ToString() ?? string.Empty;
             try
             {
                 var (totals, sizes) = await CountOnDiskAsync(config.AnalyticsShareUsageCounts, config.AnalyticsShareDataSizes, switchedOff, cancellationToken).ConfigureAwait(false);
+                var snapshot = _counters.GetSnapshot();
                 AnalyticsPayload payload;
                 HttpResponseMessage? answer;
                 do

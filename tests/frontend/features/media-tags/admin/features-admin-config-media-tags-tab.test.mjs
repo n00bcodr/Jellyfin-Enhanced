@@ -432,6 +432,36 @@ test('a Media Tags change made while a main-page change is being saved waits for
   await h.until(() => h.root.querySelector('#disableTagsOnSearchPage')?.checked === false, 'the tab shows it');
 });
 
+// What the page can change is known: the settings its controls save (the round trip of the page writes that list), those that take
+// more than one changed control, every other setting of the server that has a control on the page (some are off without another
+// plugin), and the fields the Media Tags sections declare. A credential never stands in the list.
+const EDITED = JSON.parse(readFileSync(new URL('../../../fixtures/config-page-edited-settings.json', import.meta.url), 'utf8'));
+const EDITED_IN_LISTS = ['DEFAULT_REGION', 'MaintenanceModeAffectedUsers', 'Shortcuts', 'SonarrUrl', 'SonarrUrlMappings', 'RadarrUrl', 'RadarrUrlMappings'];
+
+test('every setting stands in the list of recent changes with words of the page, not with the name it is stored under', async (t) => {
+  const h = boot(t, { wholeForm: true, sections: null });
+  h.page.dispatchEvent(new h.window.Event('pageshow'));
+  await h.settle();
+  h.tabButton('media-tags').click();
+  await h.until();
+  for (const id of SECTIONS) h.root.querySelector(`#jeTaTab-${id}`).click();
+  await h.settle();
+  const text = h.page.textContent, card = h.document.querySelector('#jeChangesText b'), count = h.document.querySelector('.je-changes-count');
+  const stored = {}, named = {};
+  const onPage = Object.keys(DEFAULTS).filter(name => h.document.getElementById(name[0].toLowerCase() + name.slice(1)));
+  for (const name of new Set([...EDITED, ...EDITED_IN_LISTS, ...onPage, ...h.JE.adminTags.pageFields()])) {
+    const before = count.textContent;
+    h.document.dispatchEvent(new h.window.CustomEvent('je-media-tags-store', { detail: { type: 'saved', values: { [name]: 'now' }, previous: { [name]: 'then' } } }));
+    if (count.textContent === before) continue;
+    named[name] = card.textContent;
+    const inWords = name.replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+    if (named[name] === inWords && !text.includes(inWords)) stored[name] = inWords;
+  }
+  assert.deepEqual(stored, {}, 'give each of these its words: the label of its control, LISTS in setting-labels.ts, or WORDS.editor of the Media Tags tab');
+  assert.deepEqual([named.AutoMovieRequestCustomProfileId, named.QualityTagsPosition, named.TagGroupScopes, named.TagShapeOverrides],
+    ['Quality Profile', 'Quality position', 'Where to show', 'Card shapes']);
+});
+
 test('a main-page change saves after the Media Tags tab has loaded, over Jellyfin\'s strict getUrl', async (t) => {
   const h = boot(t, { wholeForm: true });
   h.page.dispatchEvent(new h.window.Event('pageshow'));

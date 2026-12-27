@@ -4,6 +4,8 @@ import type { Prefs } from './host';
 import { answerFirst } from '../../core/answer-first';
 import { escapeHtml } from '../../core/ui/escape-html';
 import { pressOnce } from '../../core/ui/held-key';
+import { damagedNotice } from '../shared/damaged-list';
+import { holdHere, type HoldWindow } from '../shared/question';
 const { JE, internal } = spoilerHost();
 // Not let go of at a page change: the panel closes then, and may be shown again as it is. It lets go when it is dropped.
 const owner = own(JE, 'settings-tab', false);
@@ -29,6 +31,7 @@ const owner = own(JE, 'settings-tab', false);
         const token = saves.lease(), answers = answerFirst(JE);
         answers.press({
             key: 'spoiler-prefs',
+            own: true,
             state: JSON.stringify(Object.entries({ ...internal.getUserPrefs(), ...wanted, [key]: value }).sort()),
             show() {
                 const had = key in wanted, before = wanted[key];
@@ -127,7 +130,19 @@ const owner = own(JE, 'settings-tab', false);
         const current = () => token.current() && ctx.help.isConnected;
         const boxes = Array.from(ctx.help.querySelectorAll<HTMLInputElement>('input[type="checkbox"][id^="sbPref"][data-pref]'));
         if (boxes.length === 0) return;
-        const setDisabled = (disabled: boolean) => boxes.forEach(box => { box.disabled = disabled; });
+        let closeQuestion: (() => void) | undefined;
+        // In the panel, which refuses every press and the focus beside itself; and gone with it.
+        const holdQuestion: HoldWindow = (element, closed) => {
+            ctx.help.append(element);
+            return closeQuestion = holdHere(JE)(element, closed);
+        };
+        const setDisabled = (disabled: boolean) => {
+            boxes.forEach(box => { box.disabled = disabled; });
+            // Above the switches, while the list is damaged: what is wrong, and the way out.
+            const title = ctx.help.querySelector('[data-pane="spoiler-guard"] .je-pane-title'), said = ctx.help.querySelector('.je-damaged-list');
+            if (!disabled || !internal.isDamaged()) said?.remove();
+            else if (!said) title?.after(damagedNotice(JE, JE.t('spoiler_guard_damaged'), internal.startAnew, holdQuestion));
+        };
         let stopWaiting: (() => void) | null = null;
         const unwatch = () => { stopWaiting?.(); stopWaiting = null; };
         const watch = () => {
@@ -160,7 +175,7 @@ const owner = own(JE, 'settings-tab', false);
             })();
         };
         ctx.onClose?.(() => { if (token.current()) { stopWaiting = null; owner.reset(); } });
-        ctx.onHide?.(() => { if (token.current()) { syncs++; unwatch(); } });
+        ctx.onHide?.(() => { closeQuestion?.(); if (token.current()) { syncs++; unwatch(); } });
         ctx.onShowAgain?.(() => { if (token.current()) sync(); });
 
         boxes.forEach(function(box) {

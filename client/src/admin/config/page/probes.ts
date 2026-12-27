@@ -1,7 +1,7 @@
 import type { PageModules } from './modules';
 import { asObject } from '../domain/config';
 import { requestFailureWithBody } from '../domain/http';
-import { asHtml, closestTo, needControl, needHtml } from './dom';
+import { asHtml, closestTo, needControl, needHtml, release } from './dom';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
 export type ProbesDeps = Pick<PageModules, 'context' | 'arrTests' | 'connections' | 'gatedHelp'>;
@@ -50,7 +50,7 @@ export function createProbes(m: ProbesDeps) {
                 }
             }
 
-            testJellyseerrBtn.disabled = false;
+            release(testJellyseerrBtn);
             jellyseerrStatusIndicator.classList.remove('status-check');
 
             if (validated) {

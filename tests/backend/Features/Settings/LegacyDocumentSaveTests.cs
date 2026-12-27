@@ -10,7 +10,7 @@ namespace JE.Tests.Features.Settings;
 
 /// <summary>
 /// The saves that send a whole document (older clients, the shortcut editor). A stored document that cannot be read may
-/// still hold the user's data, so nothing is written over it; a first save and a readable document go through.
+/// still hold the user's data, so it is kept beside its place; a first save and a readable document go through.
 /// </summary>
 [Collection("Plugin singleton")]
 public class LegacyDocumentSaveTests
@@ -51,19 +51,27 @@ public class LegacyDocumentSaveTests
         return cases;
     }
 
+    // Left in its place, it refused every save of its owner. Whole JSON without anything that fits needs no second try.
     [Theory]
     [MemberData(nameof(Unreadable))]
-    public void ADocumentThatCannotBeReadIsNotWrittenOver(string file, string stored)
+    public void ADocumentThatCannotBeReadIsKeptAndTheNextSaveWorks(string file, string stored)
     {
         using var f = new ApiPluginFixture();
         var path = Store(f, file, stored);
-        Assert.Equal(500, Assert.IsAssignableFrom<ObjectResult>(Save(f, file)).StatusCode);
-        Assert.Equal(stored, File.ReadAllText(path));
-        // Not moved aside either: it stays where its owner, or a repair, looks for it.
-        Assert.Equal([path], Directory.GetFiles(Path.GetDirectoryName(path)!));
+        if (stored is not ("" or "[]"))
+        {
+            Assert.Equal(500, Assert.IsAssignableFrom<ObjectResult>(Save(f, file)).StatusCode);
+            Assert.False(File.Exists(path));
+        }
+
+        Assert.IsType<OkObjectResult>(Save(f, file));
+        Assert.StartsWith("{", File.ReadAllText(path), StringComparison.Ordinal);
+        // An empty file has nothing to keep.
+        Assert.Equal(stored.Length == 0 ? [] : [stored], Directory.GetFiles(Path.GetDirectoryName(path)!, file + ".corrupt-*").Select(File.ReadAllText));
     }
 
     // "No presets" or default settings would be a wrong answer: the page shows it, and an export of it would be kept as a backup.
+    // It is told once, as at every other address; the menus of the presets and profiles failed until the next save (#5698).
     [Theory]
     [InlineData("export", "settings.json")]
     [InlineData("preview", "settings.json")]
@@ -81,8 +89,12 @@ public class LegacyDocumentSaveTests
         };
         Assert.IsType<OkObjectResult>(Ask());
         var path = Store(f, file, "{\"cut\":");
-        Assert.Equal(500, Assert.IsAssignableFrom<ObjectResult>(Ask()).StatusCode);
+        // A file that is only busy stays where it is.
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) Assert.Equal(500, Assert.IsAssignableFrom<ObjectResult>(Ask()).StatusCode);
         Assert.Equal([path], Directory.GetFiles(Path.GetDirectoryName(path)!));
+        Assert.Equal(500, Assert.IsAssignableFrom<ObjectResult>(Ask()).StatusCode);
+        Assert.Equal("{\"cut\":", File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!))));
+        Assert.IsType<OkObjectResult>(Ask());
     }
 
     [Theory]
@@ -125,6 +137,6 @@ public class LegacyDocumentSaveTests
 
         Assert.True(saver.Join(Until.Hang));
         Assert.Equal(500, Assert.IsAssignableFrom<ObjectResult>(answer).StatusCode);
-        Assert.Equal("{", File.ReadAllText(PathOf(f, "settings.json")));
+        Assert.Equal("{", File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(PathOf(f, "settings.json"))!))));
     }
 }

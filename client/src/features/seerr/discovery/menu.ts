@@ -14,6 +14,7 @@
 // a screen reader it is a dialog of buttons that open, not a menu of items.
 //
 // Published as JE.discoveryMenu { openMenu, menuRow, groupedMenuRoom }.
+import { pressOnce } from '../../../core/ui/held-key';
 import type { SeerrDiscoveryHost } from '../host-discovery';
 import { choiceRow, groupedMenuRoom, isBackKey, menuRow, showValue, watchOutcome } from './menu-parts';
 import { alongRow, holdInSight, isLockedField, nextStop, takeFieldKey, unlock } from './menu-remote';
@@ -269,7 +270,7 @@ export function createDiscoveryMenu(JE: SeerrDiscoveryHost): DiscoveryMenuFacade
             container.remove();
             JE.discoveryBusy?.show?.();
             onClose?.();
-            if (anchor.isConnected) anchor.focus();
+            if (anchor.isConnected) { pressOnce(); anchor.focus(); }
         }
         /**
          * Puts the keys on a row or a field. What is held in sight over the list (an open group's row, its search field and
@@ -786,6 +787,7 @@ export function createDiscoveryMenu(JE: SeerrDiscoveryHost): DiscoveryMenuFacade
         // same-address history step is a navigation to the rest of the plugin.)
         for (const type of ['popstate', 'hashchange']) window.addEventListener(type, close);
         document.addEventListener('keydown', onKey, true);
+        pressOnce(); // The key that opened the menu must not choose from it.
         (items().find(item => item.getAttribute('aria-checked') === 'true') ?? items()[0])?.focus();
         closeOpen = close;
         openAt = anchor;

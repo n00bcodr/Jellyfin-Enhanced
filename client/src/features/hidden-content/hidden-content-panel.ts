@@ -5,9 +5,12 @@ import { posterFallback } from './poster-fallback';
 import { newestFirst, tmdbKinds, type HiddenItem } from './model';
 import { drawnCards, growList } from '../shared/grow-list';
 import { hiddenContentContext, host, registry, seerrPeers, type HiddenHost } from './host';
+import { focusKeeper } from '../shared/focus-keeper';
 import { focusWindow, holdFocus } from '../shared/modal-focus';
-import { ask, holdHere } from '../shared/question';
+import { ask, holdHere, type HoldWindow } from '../shared/question';
+import { damagedNotice, offerAnew } from '../shared/damaged-list';
 import { dateLocale } from '../shared/date-locale';
+import { pressOnce } from '../../core/ui/held-key';
 import { tmdbImage } from '../../core/tmdb-image';
 import { followTitleLink } from '../shared/open-title';
 /**
@@ -186,6 +189,8 @@ import { followTitleLink } from '../shared/open-title';
 
         const header = createManagementHeader(getHiddenCount());
         let closeQuestion: (() => void) | undefined;
+        // It goes with the panel, when somebody else signs in too.
+        const holdQuestion: HoldWindow = (element, closed) => closeQuestion = holdHere(JE)(element, closed);
         const closeOverlay = () => {
             closeQuestion?.();
             release();
@@ -209,6 +214,7 @@ import { followTitleLink } from '../shared/open-title';
             renderGrid(drawnCards(gridContainer.firstElementChild));
             if (!focused) return;
             // The card is gone: the one in its place, or the last one, has the focus now.
+            pressOnce();
             const cards = gridContainer.querySelectorAll('.je-hidden-item-card');
             cards[Math.min(place, cards.length - 1)]?.querySelector<HTMLElement>('.je-hidden-item-unhide')?.focus();
             focusWindow(JE, panel);
@@ -224,6 +230,18 @@ import { followTitleLink } from '../shared/open-title';
             const filtered = newestFirst(items.filter(i => !filter || i.name?.toLowerCase().includes(filter)));
             header.querySelector('h2')!.textContent = `${JE.t('hidden_content_manage_title')} (${items.length})`;
             stopGrid();
+            const damaged = internal.isDamaged();
+            toolbar.element.style.display = damaged ? 'none' : '';
+            if (damaged) {
+                const startAnew = async () => {
+                    const done = await internal.startAnew();
+                    // The button that had the focus goes with the notice.
+                    if (done && token.current() && overlay.isConnected) { renderGrid(); focusWindow(JE, panel); }
+                    return done;
+                };
+                gridContainer.replaceChildren(damagedNotice(JE, JE.t('hidden_content_damaged'), startAnew, holdQuestion));
+                return;
+            }
 
             if (filtered.length === 0) {
                 const emptyDiv = document.createElement('div');
@@ -251,8 +269,7 @@ import { followTitleLink } from '../shared/open-title';
         async function unhideEverything(): Promise<void> {
             if (!token.current()) return;
             const question = { text: JE.t('hidden_content_clear_confirm'), accept: JE.t('hidden_content_clear_all') };
-            // It goes with the panel, when somebody else signs in too.
-            if (!await ask(JE, question, (element, closed) => closeQuestion = holdHere(JE)(element, closed)) || !token.current()) return;
+            if (!await ask(JE, question, holdQuestion) || !token.current()) return;
             unhideAll();
             renderGrid();
         }
@@ -291,6 +308,29 @@ import { followTitleLink } from '../shared/open-title';
     }
 
     JE.session?.onUserChange('hidden-content-panel',()=>{document.querySelectorAll('.je-hidden-management-overlay').forEach(el=>el.remove());});
-    Object.assign(internal, { createItemCard, showManagementPanel });
+    /** The question over whatever the person is looking at. It goes when they leave or somebody else signs in. */
+    function offerHere(why: string): Promise<boolean> {
+        return offerAnew(JE, () => internal.startAnew(), (element, closed) => {
+            let next: HTMLElement | undefined;
+            const focus = focusKeeper(() => { focusWindow(JE, element); });
+            // On a TV Jellyfin's menu gives the focus back when it has gone, which can be now: whoever gets it has it afterwards.
+            const stay = ({ target }: FocusEvent) => {
+                if (!element.isConnected || !(target instanceof HTMLElement) || element.contains(target)) return;
+                next = target;
+                queueMicrotask(() => { focus.take(); }); // (A hidden card passes it on until one keeps it.)
+            };
+            const close = holdHere(JE)(element, () => {
+                release();
+                document.removeEventListener('focusin', stay);
+                if (next) { pressOnce(); next.focus({ preventScroll: true }); }
+                closed();
+            });
+            const release = onDispose(JE, close);
+            document.addEventListener('focusin', stay);
+            return close;
+        }, why);
+    }
+
+    Object.assign(internal, { createItemCard, showManagementPanel, offerAnew: offerHere });
 
 })(host.JellyfinEnhanced);

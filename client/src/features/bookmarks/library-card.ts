@@ -46,9 +46,9 @@ export function cardHtml(JE: BookmarkHost, api: BookmarkApiClient, key: string, 
 }
 
 /** One bookmark: its label and time, and its buttons. The form that edits it is made when somebody wants it. */
-function rowHtml({ escapeHtml }: BookmarkHost, bm: IdentifiedBookmark, orphaned: boolean): string {
-  const button = (className: string, icon: string): string =>
-    `<button class="${escapeHtml(className)}" data-bookmark-id="${escapeHtml(bm.id)}"><span class="material-icons" aria-hidden="true">${escapeHtml(icon)}</span></button>`;
+function rowHtml({ escapeHtml, t }: BookmarkHost, bm: IdentifiedBookmark, orphaned: boolean): string {
+  const button = (className: string, words: string, icon: string): string =>
+    `<button class="${escapeHtml(className)}" title="${escapeHtml(t(words))}" aria-label="${escapeHtml(t(words))}" data-bookmark-id="${escapeHtml(bm.id)}"><span class="material-icons" aria-hidden="true">${escapeHtml(icon)}</span></button>`;
   return `<div class="je-bookmark-row" data-row="${escapeHtml(bm.id)}">
     <div class="je-bookmark-main">
       <div class="je-bookmark-bar"></div>
@@ -57,8 +57,8 @@ function rowHtml({ escapeHtml }: BookmarkHost, bm: IdentifiedBookmark, orphaned:
         <div class="je-bm-time"><span>${bm.progress ? `${Number(bm.progress)}% • ` : ''}${escapeHtml(formatTimestamp(bm.timestamp))}</span></div>
       </div>
       <div class="je-bookmark-actions">
-        ${orphaned ? '' : button('btnPlayBookmark je-btn', 'play_arrow') + button('btnEditBookmark je-btn', 'edit')}
-        ${button('btnDeleteBookmark je-btn je-btn-delete', 'delete')}
+        ${orphaned ? '' : button('btnPlayBookmark je-btn', 'tv_clip_play', 'play_arrow') + button('btnEditBookmark je-btn', 'bookmark_edit_title', 'edit')}
+        ${button('btnDeleteBookmark je-btn je-btn-delete', 'reviews_delete', 'delete')}
       </div>
     </div>
   </div>`;

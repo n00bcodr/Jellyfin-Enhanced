@@ -40,19 +40,20 @@
 
   // client/generated-shared/stub/client/src/features/seerr/core/decode.ts
   var shared = /* @__PURE__ */ sharedModule("features/seerr/core/decode");
-  var export21 = /* @__PURE__ */ sharedExport(shared, "isRecord");
-  var export22 = /* @__PURE__ */ sharedExport(shared, "isString");
+  var export23 = /* @__PURE__ */ sharedExport(shared, "isRecord");
+  var export24 = /* @__PURE__ */ sharedExport(shared, "isString");
 
   // client/generated-shared/stub/client/src/features/seerr/core/display.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/seerr/core/display");
   var export0 = /* @__PURE__ */ sharedExport(shared2, "analyzeSeasonStatuses");
   var export5 = /* @__PURE__ */ sharedExport(shared2, "hasDownloads");
+  var export7 = /* @__PURE__ */ sharedExport(shared2, "showStatus");
 
   // client/generated-shared/stub/client/src/features/seerr/core/status.ts
   var shared3 = /* @__PURE__ */ sharedModule("features/seerr/core/status");
   var export02 = /* @__PURE__ */ sharedExport(shared3, "DISPLAY");
   var export52 = /* @__PURE__ */ sharedExport(shared3, "getBadgeConfig");
-  var export7 = /* @__PURE__ */ sharedExport(shared3, "getChipConfig");
+  var export72 = /* @__PURE__ */ sharedExport(shared3, "getChipConfig");
   var export11 = /* @__PURE__ */ sharedExport(shared3, "resolveDisplayStatus");
 
   // client/src/features/seerr/core/runtime.ts
@@ -108,7 +109,7 @@
     if (!Array.isArray(list)) return null;
     const providers = [];
     for (const entry of list) {
-      if (export21(entry) && export22(entry.provider_name) && isSafeTmdbImagePath(entry.logo_path)) {
+      if (export23(entry) && export24(entry.provider_name) && isSafeTmdbImagePath(entry.logo_path)) {
         providers.push({ ...entry, provider_name: entry.provider_name, logo_path: entry.logo_path });
       }
     }
@@ -138,13 +139,7 @@
         if (badge) badge.style.display = "none";
         return;
       }
-      let status;
-      if (item.mediaType === "tv" && info.seasons) {
-        const analysis = seasonAnalysis || export0(info.seasons, JE.t);
-        status = analysis ? analysis.overallStatus : info.status;
-      } else {
-        status = info.status || 1;
-      }
+      const status = export7(info, item.mediaType === "tv" ? seasonAnalysis || export0(info.seasons, JE.t) : null);
       const downloads = export5(item);
       const displayStatus = export11(status, downloads);
       const config = export52(displayStatus);
@@ -158,7 +153,7 @@
       badge.style.display = "flex";
       badge.closest(".jellyseerr-poster-image")?.setAttribute(
         "aria-label",
-        [item.title || item.name, JE.t(export7(displayStatus).labelKey)].filter(Boolean).join(", ")
+        [item.title || item.name, JE.t(export72(displayStatus).labelKey)].filter(Boolean).join(", ")
       );
       if (displayStatus === export02.PARTIAL && item.mediaType === "tv" && downloads) {
         badge.style.cursor = "pointer";
@@ -216,7 +211,7 @@
       const api = JE.core?.api;
       const pending = api ? api.plugin(`/watch-providers?items=${items}&region=${region}`, { signal: batch.controller.signal, priority: "low" }) : Promise.reject(new Error("core API unavailable"));
       pending.then((data) => {
-        const results = export21(data) && export21(data.results) ? data.results : {};
+        const results = export23(data) && export23(data.results) ? data.results : {};
         const cacheable = !JE.session || epoch === void 0 || JE.session.isCurrent(epoch);
         for (const lookup of lookups) {
           const providers = sanitizeProviders(results[lookup.key]);

@@ -165,6 +165,22 @@ test('login image: selecting a user shows their high-quality avatar and hides th
   assert.equal(h.document.getElementById('txtManualName').style.display, '');
 });
 
+test('login image: a name that begins like one on the page can be written to its end, and the picture comes with the password', async t => {
+  const h = login(t, { html: loginHtml([['tom', 'u1', '/Users/u1/Images/Primary?tag=t']]).replace('</form>', '<input id="txtManualPassword" type="password"></form>') });
+  await h.clock.advance(150);
+  const name = h.document.getElementById('txtManualName'), password = h.document.getElementById('txtManualPassword');
+  const shown = () => [name.style.display !== 'none', h.document.activeElement, !!h.image()];
+  name.focus();
+  await h.select('tom');
+  assert.deepEqual(shown(), [true, name, false], 'still writing');
+  await h.select('tommy');
+  password.focus(); await h.clock.advance(60);
+  assert.deepEqual(shown(), [true, password, false], 'nobody on the page has this name');
+  name.focus(); await h.select('tom');
+  password.focus(); await h.clock.advance(60);
+  assert.deepEqual(shown(), [false, password, true]);
+});
+
 test('login image: cards load progressively once each and a signed-in page is left alone', async t => {
   const h = login(t);
   const card = h.document.querySelector('.cardImageContainer');

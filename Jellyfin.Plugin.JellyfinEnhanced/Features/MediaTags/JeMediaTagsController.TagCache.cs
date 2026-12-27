@@ -702,6 +702,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                     ? _tagCacheService.GetContainerTagsForUser(item, user) : null;
                 var stubSummary = containerTags?.QualitySummary is { } namedSummary && spoilerPolicy?.SanitizeTitleStreams == true ? SpoilerTagDataStripper.WithoutNames(namedSummary) : containerTags?.QualitySummary;
 
+                var ofSeries = (item as MediaBrowser.Controller.Entities.TV.Season)?.SeriesId is { } parent && parent != Guid.Empty ? parent.ToString("N") : null;
+                // A season that shows (no stub) keeps its tags, but its scores are its guarded show's: as in the cache entry.
+                var hidesScores = spStripRatings && kind == BaseItemKind.Season && _spoilerTagDataStripper.IsGuarded(spoilerPolicy!.State, item.Id, kind.ToString(), ofSeries);
+
                 // First episode lookup for Series/Season
                 object? firstEpisodeData = null;
                 if (isContainer && !hidesTags)
@@ -709,7 +713,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                     // Use the same stream-bearing episode as the server cache,
                     // retaining user access filters for this request-time lookup.
                     var epRef = TagEpisodeSelector.GetFirstEpisode(_libraryManager, item, user, firstEpisodes.GetValueOrDefault(item.Id), episode => TagEpisodeSelector.HasAudioOrVideoStreams(MediaOf(episode)));
-                    var ofSeries = (item as MediaBrowser.Controller.Entities.TV.Season)?.SeriesId is { } parent && parent != Guid.Empty ? parent.ToString("N") : null;
                     if (epRef != null && spoilerPolicy != null && _spoilerTagDataStripper.IsGuarded(spoilerPolicy.State, item.Id, kind.ToString(), ofSeries))
                     {
                         // Asked for by its id it comes without tags as long as it is unwatched. What stands on the poster of a
@@ -1034,14 +1037,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                     Id = item.Id,
                     Type = kind.ToString(),
                     Genres = TagDataGenres(item),
-                    CommunityRating = item.CommunityRating,
-                    CriticRating = item.CriticRating,
-                    Ratings = _tagCacheService.GetSourceRatings(item),
+                    CommunityRating = hidesScores ? null : item.CommunityRating,
+                    CriticRating = hidesScores ? null : item.CriticRating,
+                    Ratings = hidesScores ? null : _tagCacheService.GetSourceRatings(item),
                     // Scores still on their way from MDBList: the browser re-asks soon instead of keeping this answer.
-                    RatingsPending = _tagCacheService.SourceRatingsPending(item) ? true : (bool?)null,
+                    RatingsPending = !hidesScores && _tagCacheService.SourceRatingsPending(item) ? true : (bool?)null,
                     // When these scores stop being current (Unix ms): a browser keeps this answer until then, not its own cache lifetime.
-                    RatingsRefreshAt = _tagCacheService.SourceRatingsRefreshAt(item),
-                    Awards = _tagCacheService.GetAwards(item),
+                    RatingsRefreshAt = hidesScores ? null : _tagCacheService.SourceRatingsRefreshAt(item),
+                    Awards = hidesScores ? null : _tagCacheService.GetAwards(item),
                     Logos = _tagCacheService.GetLogos(item),
                     OfficialRating = ResolveTagDataOfficialRating(item),
                     LibraryId = TagDataLibraryId(item),

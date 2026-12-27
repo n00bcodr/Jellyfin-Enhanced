@@ -1,4 +1,5 @@
 import type { MoreInfoModalElement, MoreInfoRegistry, SeerrDetailsBridge } from '../../host-details';
+import { pressOnce } from '../../../../core/ui/held-key';
 import { isTvBackKey } from '../../../../core/ui/tv-back';
 import { focusFirstAction } from './focus';
 
@@ -50,6 +51,7 @@ export function openChildDialog(JE: SeerrDetailsBridge, { modal, panel, opener, 
             onDismiss?.();
             panel.remove();
             if (overlay) overlay.style.display = display;
+            if (focus) pressOnce();
             if (focus?.isConnected) focus.focus({ preventScroll: focus === opener });
             else if (focus) focusFirstAction(modal);
         },

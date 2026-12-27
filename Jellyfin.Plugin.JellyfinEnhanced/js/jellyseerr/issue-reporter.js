@@ -322,7 +322,7 @@
 
   // client/src/core/answer-first.ts
   var FAILURE_MS = 6e3;
-  function createAnswerFirst(say, report) {
+  function createAnswerFirst(say, report, stillSaving = () => void 0) {
     const lines = /* @__PURE__ */ new Map();
     let told = 0;
     function attempt(step) {
@@ -339,6 +339,10 @@
         attempt(earlier);
       };
     }
+    function forget2() {
+      lines.clear();
+      told = 0;
+    }
     async function send(key, line) {
       while (lines.get(key) === line) {
         const [entry] = line;
@@ -346,7 +350,7 @@
           lines.delete(key);
           return;
         }
-        const { press } = entry;
+        const { press } = entry, saved = press.own ? stillSaving(forget2) : void 0;
         try {
           const answer = await press.send();
           if (lines.get(key) !== line) return;
@@ -354,20 +358,24 @@
           attempt(() => {
             press.done?.(answer);
           });
+          saved?.();
         } catch (error) {
           if (lines.get(key) !== line) return;
           line.shift();
           const next = givesState(entry) && line.find(givesState);
           if (next) {
             next.takeBack = both(next, entry);
+            saved?.();
             continue;
           }
           told = Date.now() + FAILURE_MS;
           attempt(entry.takeBack);
           attempt(() => {
             const text3 = press.failed(error);
+            if (text3 !== "") saved?.(Object(error));
             if (text3) say(text3);
           });
+          saved?.();
         }
       }
     }
@@ -400,11 +408,7 @@
       },
       unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
       busy: () => lines.size > 0 || Date.now() < told,
-      /** Another user: nothing of the one before is sent, shown or said any more. */
-      forget() {
-        lines.clear();
-        told = 0;
-      }
+      forget: forget2
     };
   }
   function answerFirst(JE6) {
@@ -416,7 +420,8 @@
       },
       (error) => {
         console.error("🪼 Jellyfin Enhanced: after a press:", error);
-      }
+      },
+      (callOff) => JE6.stillSaving?.(callOff)
     );
     JE6.session?.onUserChange?.("answer-first", forget2);
     return core.answerFirst = {
@@ -454,6 +459,7 @@
     const status = errorStatus(error);
     return status === null || status >= 500;
   }
+  var seerrHasChanged = (error) => errorBody(error).code === "seerr_changed";
 
   // client/src/core/ui/broken-pictures.ts
   function hide(event) {
@@ -524,7 +530,7 @@
                             ${buttonHtml("primary", "chat_bubble_outline", t("jellyseerr_issue_comment"), "comment")}
                         </div>` : "";
     return `
-                                    <div class="jellyseerr-issue-card" data-issue-id="${id}">
+                                    <div class="jellyseerr-issue-card" data-issue-id="${id}" data-issue-key="${escapeHtml(issueKey(issue))}">
                                         <div class="jellyseerr-issue-summary">${summary}${avatarHtml(issue.createdBy)}<span class="jellyseerr-issue-reporter">${escapeHtml(userName(issue.createdBy))}</span></div>
                                         <div class="jellyseerr-issue-message">${message}</div>
                                         ${comments2 ? `<div class="jellyseerr-issue-comments">${comments2}</div>` : ""}
@@ -532,25 +538,31 @@
                                     </div>
                                 `;
   }
+  var issueKey = (issue) => [idText(issue.id) ?? "", str(issue.seerrDatabase)].filter(Boolean).join("@");
+  var numberIn = (id) => Number(id.split("@")[0]);
+  var databaseIn = (id) => id.split("@")[1];
   var sending = /* @__PURE__ */ new Map();
   var comments = 0;
   var unsent = /* @__PURE__ */ new Map();
+  var leftOver = /* @__PURE__ */ new Map();
   var unsure = /* @__PURE__ */ new Map();
   var confirmed = /* @__PURE__ */ new Map();
   var answered = /* @__PURE__ */ new Map();
   JE.session?.onUserChange?.("issue-thread", () => {
     sending.clear();
     unsent.clear();
+    leftOver.clear();
     unsure.clear();
     confirmed.clear();
     answered.clear();
   });
   var answersTo = (id) => answered.get(id) ?? 0;
   var hasAnswered = (id) => {
-    answered.set(id, answersTo(id) + 1);
+    answered.set(numberIn(id), answersTo(numberIn(id)) + 1);
   };
   var lineOf = (id) => `seerr-issue:${id}`;
-  var cardsOf = (id) => document.querySelectorAll(`.jellyseerr-issue-card[data-issue-id="${id}"]`);
+  var cardsOf = (id) => document.querySelectorAll(`.jellyseerr-issue-card[data-issue-key="${id}"]`);
+  var keyOf = (card) => card.dataset.issueKey ?? "";
   function elementsOf(html) {
     const template = document.createElement("template");
     template.innerHTML = html;
@@ -589,7 +601,7 @@
   function showComments(card, issue) {
     let thread = card.querySelector(".jellyseerr-issue-comments");
     const own = thread ? [...thread.querySelectorAll("[data-sending]")] : [];
-    const waiting = (sending.get(Number(card.dataset.issueId)) ?? []).flatMap(({ key, text: text3 }) => {
+    const waiting = (sending.get(keyOf(card)) ?? []).flatMap(({ key, text: text3 }) => {
       const drawn = elementsOf(commentHtml(text3));
       for (const comment of drawn) comment.setAttribute("data-sending", key);
       return drawn;
@@ -651,7 +663,7 @@ ${message}
     }
   }
   function issueCard(issue, canSetStatus) {
-    const card = elementsOf(issueCardHtml(issue, canSetStatus))[0], id = Number(card.dataset.issueId);
+    const card = elementsOf(issueCardHtml(issue, canSetStatus))[0], id = keyOf(card);
     clearTaken(id, issue);
     const status = answerFirst(JE).unconfirmed(lineOf(id)), text3 = unsent.get(id);
     if (status === "open" || status === "resolved") showStatus(card, status);
@@ -659,12 +671,22 @@ ${message}
     if (text3) giveBack(card, text3);
     return card;
   }
+  var withText = (issues) => issues.filter((issue) => unsent.has(issueKey(issue)));
+  function leaveOver(title, issues) {
+    leftOver.set(title, withText(issues));
+  }
+  function takeLeftOver(title) {
+    const issues = withText(leftOver.get(title) ?? []);
+    leftOver.delete(title);
+    return issues;
+  }
   async function readAgain(id, sameAccount) {
     if (!cardsOf(id).length) return;
-    const answers2 = answersTo(id), issue = record(await JE.jellyseerrAPI?.fetchIssueById(id));
+    const number = numberIn(id), answers2 = answersTo(number), issue = record(await JE.jellyseerrAPI?.fetchIssueById(number));
     if (!sameAccount()) return;
-    if (answers2 !== answersTo(id)) return readAgain(id, sameAccount);
-    if (!issue) return;
+    if (answers2 !== answersTo(number)) return readAgain(id, sameAccount);
+    const mine = databaseIn(id), its = str(issue?.seerrDatabase);
+    if (!issue || mine && its && mine !== its) return;
     const settled = answerFirst(JE).unconfirmed(lineOf(id)) === void 0;
     for (const card of cardsOf(id)) {
       if (settled) showStatus(card, isResolved(issue.status) ? "resolved" : "open");
@@ -673,7 +695,7 @@ ${message}
     clearTaken(id, issue);
   }
   function catchUp(id, answers2, sameAccount) {
-    if (answers2 !== answersTo(id)) void readAgain(id, sameAccount);
+    if (answers2 !== answersTo(numberIn(id))) void readAgain(id, sameAccount);
   }
   function countStatus(id, count, now) {
     const isOpen = (status) => status === "open" ? 1 : 0;
@@ -682,15 +704,17 @@ ${message}
     else if (now) confirmed.set(id, now);
     count(`issue:${id}`, wanted === void 0 ? 0 : isOpen(wanted) - isOpen(has), now && isOpen(now) - isOpen(before));
   }
-  function notChanged(id, sameAccount, error) {
+  function notChanged(id, { sameAccount, renew }, error) {
     if (!sameAccount()) return null;
-    console.error(`${logPrefix} Failed to update issue ${id}:`, error);
-    const unknown = mayHaveGoneThrough(error);
-    JE.toast?.(t(unknown ? "requests_action_outcome_unknown" : "jellyseerr_issue_update_error"), FAILURE_MS2, { failed: true });
+    console.error(`${logPrefix} Failed to update issue ${numberIn(id)}:`, error);
+    const unknown = mayHaveGoneThrough(error), changed = seerrHasChanged(error);
+    JE.toast?.(t(changed ? "seerr_changed" : unknown ? "requests_action_outcome_unknown" : "jellyseerr_issue_update_error"), FAILURE_MS2, { failed: true });
+    if (changed) renew();
     if (unknown) void readAgain(id, sameAccount);
     return null;
   }
-  function sendComment(id, message, last, { sameAccount, me }) {
+  function sendComment(id, message, last, thread) {
+    const { sameAccount, me } = thread;
     const outcome = { refused: false }, api = JE.jellyseerrAPI;
     const before = [...cardsOf(id)[0]?.querySelectorAll(".jellyseerr-issue-comment-body") ?? []].filter((body) => body.textContent === message).length;
     const comment = { key: String(++comments), text: { message, createdAt: new Date(Date.now() - 1e3).toISOString(), user: { displayName: me() } } };
@@ -715,7 +739,7 @@ ${message}
           }
         };
       },
-      send: () => api ? api.replyToIssue(id, message) : Promise.reject(new Error("Seerr is not available")),
+      send: () => api ? api.replyToIssue(numberIn(id), message, databaseIn(id)) : Promise.reject(new Error("Seerr is not available")),
       done() {
         hasAnswered(id);
         over();
@@ -730,7 +754,7 @@ ${message}
         hasAnswered(id);
         outcome.refused = true;
         if (mayHaveGoneThrough(error)) unsure.set(id, [...unsure.get(id) ?? [], { message, before }]);
-        return notChanged(id, sameAccount, error);
+        return notChanged(id, thread, error);
       }
     });
     return outcome;
@@ -747,7 +771,7 @@ ${message}
     const status = wanted === "open" || wanted === "resolved" ? wanted : null;
     const message = input.value.trim();
     if (!status && !message) return;
-    const id = Number(card.dataset.issueId);
+    const id = keyOf(card);
     let comment = null;
     if (message) {
       if (!status) (typesOnScreen() ? button : input).focus();
@@ -768,7 +792,7 @@ ${message}
           for (const each of cardsOf(id)) showStatus(each, former);
         };
       },
-      send: () => comment?.refused || !sameAccount() ? Promise.reject(new Error("Not sent")) : api.setIssueStatus(id, status),
+      send: () => comment?.refused || !sameAccount() ? Promise.reject(new Error("Not sent")) : api.setIssueStatus(numberIn(id), status, databaseIn(id)),
       done() {
         hasAnswered(id);
         countStatus(id, countOpen, status);
@@ -779,24 +803,24 @@ ${message}
         countStatus(id, countOpen, confirmed.get(id));
         if (comment?.refused) return null;
         if (comment && sameAccount() && !mayHaveGoneThrough(error)) void readAgain(id, sameAccount);
-        return notChanged(id, sameAccount, error);
+        return notChanged(id, thread, error);
       }
     });
   }
-  function wireIssueThread(body, sameAccount, countOpen) {
+  function wireIssueThread(body, sameAccount, countOpen, renew) {
     hideBrokenPictures(body);
     let name = "";
     apiClient().getCurrentUser?.().then((user) => {
       name = str(record(user)?.Name) ?? "";
     }).catch(() => {
     });
-    const thread = { sameAccount, countOpen, me: () => name };
+    const thread = { sameAccount, countOpen, renew, me: () => name };
     const replyButton = (event) => event.target instanceof Element ? event.target.closest(".jellyseerr-issue-reply button") : null;
     body.addEventListener("input", (event) => {
       const target = event.target instanceof Element ? event.target : null;
       const card = target?.closest(".jellyseerr-issue-reply") ? target.closest(".jellyseerr-issue-card") : null;
       if (!card) return;
-      unsent.delete(Number(card.dataset.issueId));
+      unsent.delete(keyOf(card));
       syncReply(card);
     });
     body.addEventListener("click", (event) => {
@@ -846,11 +870,11 @@ ${message}
     }
     return last?.hasMore === true ? checked * ISSUES_PER_READ : 0;
   }
-  function fill(parent, wanted, there, keyOf, make, end) {
+  function fill(parent, wanted, there, keyOf2, make, end) {
     let next = end;
     for (const item of [...wanted].reverse()) {
-      const element = there.get(keyOf(item)) ?? parent.insertBefore(make(item), next);
-      there.set(keyOf(item), element);
+      const element = there.get(keyOf2(item)) ?? parent.insertBefore(make(item), next);
+      there.set(keyOf2(item), element);
       next = element;
     }
   }
@@ -868,17 +892,65 @@ ${message}
     section.append(title);
     return section;
   }
+  var maySetStatus = () => !!JE2.helpers?.isAdmin?.();
+  var showLeftOver = () => {
+  };
   async function loadExistingIssues(modal, tmdbId, mediaType, open, sameAccount, countOpen, seen) {
-    const body = modal.querySelector("#jellyseerr-issues-body");
-    const last = body?.querySelector("#jellyseerr-issues-loading");
-    if (!body || !last) return;
+    const body = modal.querySelector("#jellyseerr-issues-body"), loading = body?.querySelector("#jellyseerr-issues-loading");
+    if (!body || !loading) return;
+    let turn = 0;
+    const title = `${mediaType}:${tmdbId}`, shown = /* @__PURE__ */ new Map();
+    const read = (last) => {
+      const mine = ++turn;
+      return listIssues(body, last, tmdbId, mediaType, () => open() && mine === turn, sameAccount, (issue) => {
+        shown.set(issueKey(issue), issue);
+        seen(issue);
+      });
+    };
+    wireIssueThread(body, sameAccount, countOpen, () => {
+      if (!open()) {
+        leaveOver(title, [...shown.values()]);
+        return showLeftOver();
+      }
+      const held = body.contains(document.activeElement);
+      for (const card of body.querySelectorAll(".jellyseerr-issue-card")) {
+        if (card.querySelector("textarea")?.value.trim()) continue;
+        card.remove();
+        shown.delete(card.dataset.issueKey ?? "");
+      }
+      for (const part of [...body.children]) if (!part.querySelector(".jellyseerr-issue-card")) part.remove();
+      if (held && !body.contains(document.activeElement)) {
+        body.tabIndex = -1;
+        body.focus({ preventScroll: true });
+      }
+      const last = document.createElement("div");
+      last.className = "jellyseerr-issues-loading";
+      last.textContent = t2("jellyseerr_loading_issues");
+      body.append(last);
+      void read(last);
+    });
+    await read(loading);
+    if (!open()) return;
+    showLeftOver = () => {
+      if (open()) {
+        for (const issue of takeLeftOver(title)) if (!body.querySelector(`[data-issue-key="${issueKey(issue)}"]`)) {
+          shown.set(issueKey(issue), issue);
+          const section = sectionOf(String(issue.issueType));
+          section.append(issueCard(issue, maySetStatus()));
+          body.prepend(section);
+          JE2.helpers?.hydrateAvatarImages?.(section);
+        }
+      }
+    };
+    showLeftOver();
+  }
+  async function listIssues(body, last, tmdbId, mediaType, open, sameAccount, seen) {
     const say = (className, message) => {
       last.removeAttribute("id");
       last.className = className;
       last.textContent = message;
     };
-    const canSetStatus = !!JE2.helpers?.isAdmin?.();
-    wireIssueThread(body, sameAccount, countOpen);
+    const canSetStatus = maySetStatus();
     const issues = [];
     let listed = [];
     const sections = /* @__PURE__ */ new Map(), cards = /* @__PURE__ */ new Map();
@@ -900,9 +972,9 @@ ${message}
       const full = Promise.all(fresh.map(async (issue) => {
         const id = Number(issue.id), answers2 = answersTo(id);
         try {
-          return { id, answers: answers2, issue, whole: record(await JE2.jellyseerrAPI?.fetchIssueById(issue.id)) };
+          return { answers: answers2, issue, whole: record(await JE2.jellyseerrAPI?.fetchIssueById(issue.id)) };
         } catch {
-          return { id, answers: answers2, issue, whole: null };
+          return { answers: answers2, issue, whole: null };
         }
       }));
       drawn = drawn.then(async () => {
@@ -910,9 +982,9 @@ ${message}
         for (const { issue, whole } of read) issues.push(whole ?? issue);
         if (!open()) return;
         draw();
-        for (const { id, answers: answers2, whole } of read) {
+        for (const { answers: answers2, issue, whole } of read) {
           if (whole) seen(whole);
-          catchUp(id, answers2, sameAccount);
+          catchUp(issueKey(whole ?? issue), answers2, sameAccount);
         }
       });
     };
@@ -1178,7 +1250,7 @@ ${message}
   var toast = (message, duration, failed = false) => JE5.toast?.(message, duration, { failed });
   var FAILURE_MS3 = 6e3;
   var BUTTON_CONTAINERS = [".detailButtons", ".itemActionsBottom", '[class*="ActionButtons"]', ".mainDetailButtons", ".detailButtonsContainer", '[class*="primaryActions"]', ".topBarSecondaryMenus + *"];
-  var BUTTONS = ":is(.jellyseerr-report-issue-icon, .jellyseerr-report-unavailable-icon)";
+  var BUTTONS = ".jellyseerr-report-issue-icon, .jellyseerr-report-unavailable-icon";
   var UNAVAILABLE_REASONS = {
     "no-tmdb": "jellyseerr_report_unavailable_toast",
     "no-jellyseerr": "jellyseerr_not_available",
@@ -1265,6 +1337,7 @@ ${message}
     const text3 = (filled(failure?.message) ?? String(error ?? "")).toLowerCase();
     const sure = failure?.name === "SeerrRequestNotSent" || !mayHaveGoneThrough(error);
     if (!sure) toast(t5("requests_action_outcome_unknown"), FAILURE_MS3, true);
+    else if (seerrHasChanged(error)) toast(t5("seerr_changed"), FAILURE_MS3, true);
     else if (status === 403) toast(t5("jellyseerr_err_no_issue_permission"), FAILURE_MS3, true);
     else if (text3.includes("jellyseerr") || text3.includes("unavailable") || status === 503 || status === 0) toast(t5("jellyseerr_not_available", "Seerr is not available"), FAILURE_MS3, true);
     else toast(t5("jellyseerr_report_issue_error"), FAILURE_MS3, true);
@@ -1587,8 +1660,8 @@ ${message}
   }
   async function renewButtons() {
     const mine = ++generation;
-    document.querySelectorAll(`#itemDetailPage.hide ${BUTTONS}`).forEach((button) => {
-      button.remove();
+    document.querySelectorAll(BUTTONS).forEach((button) => {
+      if (button.closest("#itemDetailPage.hide")) button.remove();
     });
     if (!JE5.pluginConfig?.JellyseerrShowIssueIndicator) document.getElementById(INDICATOR_STYLE)?.remove();
     const page = visibleDetailPage();

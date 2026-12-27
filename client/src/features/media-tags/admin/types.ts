@@ -235,6 +235,8 @@ export interface AdminTagsCore {
     sections: SectionDef[];
     registerSection(def: SectionDef): void;
     pageFields(): Set<string>;
+    /** What the tab calls a field; undefined for one that is not the tab's. */
+    settingLabel(key: string): string | undefined;
     seedUser(config: Config): Config;
     pageUrl(tab?: string | null, group?: string | null): string;
     mainPageUrl(section?: string | null, tab?: string | null): string;

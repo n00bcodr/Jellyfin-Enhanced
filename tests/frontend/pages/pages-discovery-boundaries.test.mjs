@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, deferred, englishT, jsonResponse, plain } from '../helpers/harness.mjs';
+import { withoutIs } from '../helpers/old-selectors.mjs';
 
 const RUNTIME = ['core/navigation.js', 'core/session.js', 'core/lifecycle.js', 'core/dom-observer.js', 'core/ui-kit.js',
   'core/api-client.js', 'enhanced/helpers.js', 'jellyseerr/seerr-status.js', 'jellyseerr/request-manager.js',
@@ -587,8 +588,9 @@ test('a collection without a TMDB number says nothing of Seerr, also when nobody
   assert.deepEqual([h.section('collection'), retryButton(h)], [null, null]);
 });
 
-test('Jellyfin draws the page again in its first seconds: the offer to ask again is put back, as a section is', async t => {
+for (const old of [false, true]) test(`Jellyfin draws the page again in its first seconds: the offer to ask again is put back, as a section is${old ? ', in a browser before Chrome 88 too' : ''}`, async t => {
   const h = section(t, 'genre', 'genre/g1', { expectedConsoleErrors: ['Error rendering genre discovery'] });
+  if (old) withoutIs(t, h);
   await until(() => retryButton(h), 'the offer to ask again');
   const line = h.document.querySelector('.je-retry-row');
   h.document.querySelector('#list').innerHTML = '<div class="verticalSection"><div class="itemsContainer"><div class="card" data-id="host"></div></div></div>';

@@ -30,7 +30,7 @@ export type Words = Readonly<Record<string, string>>;
 /** The word tables of the page. */
 export interface WordTables {
     reason: Words; type: Words; layout: Words; preset: Words; group: Words; slot: Words; field: Words; density: Words;
-    layoutName: Words; shape: Words; shapeRecommended: Words; styleTarget: Words; colourTarget: Words; kind: Words;
+    layoutName: Words; shape: Words; shapeRecommended: Words; styleTarget: Words; colourTarget: Words; kind: Words; editor: Words;
 }
 
 /** The names the page shows for layouts, groups, positions, presets and the like, in English. */
@@ -79,6 +79,13 @@ export const WORDS: WordTables = {
     },
     styleTarget: { web: 'Web', native: 'Native posters', both: 'Both' },
     colourTarget: { web: 'Web only', native: 'Native posters only', both: 'Web + native posters' },
+    // Fields an editor of several controls writes: what stands above it.
+    editor: {
+        TagGroupScopes: 'Where to show', TagLayouts: 'Group placement', TagGroupOrder: 'Group placement', TagGroupCaps: 'Group placement',
+        TagShapeOverrides: 'Card shapes', TagLookRules: 'Default tag look rules', TagLookItemOverrides: 'Server-wide item looks',
+        TagStyleOverrides: 'Tag colours and text', TagStylePreset: 'Tag colours and text', TagHiddenValues: 'Tag colours and text', TagTextOverrides: 'Tag colours and text',
+        TagCacheExcludedLibraryIds: 'Libraries to exclude', ClearLocalStorageTimestamp: 'Clear all browser caches',
+    },
 };
 
 /**

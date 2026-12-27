@@ -1,11 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller;
 using MediaBrowser.Model.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Activity.Services;
@@ -36,6 +40,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         private readonly HostCompatibilityService _hostCompatibility;
         private readonly Configuration.UserConfigurationManager _userConfigurationManager;
 
+        // One for each start. Jellyfin makes the task for itself, apart from the registered service: what both of them know is
+        // Jellyfin's task manager.
+        private static readonly ConditionalWeakTable<ITaskManager, Start> Starts = new();
+
+        private sealed class Start
+        {
+            public Task? Work { get; set; }
+            /// <summary>When its own work began. A run by hand later does not move it.</summary>
+            public long? Began { get; set; }
+            /// <summary>Jellyfin has run the task in this start: its trigger is not on its way any more.</summary>
+            public bool TaskRan { get; set; }
+        }
+
+        /// <summary>For so long after the work of a start began, the first run of the task is the startup trigger that came late. Any other is somebody's wish.</summary>
+        internal static readonly TimeSpan TriggerMayBeLate = TimeSpan.FromMinutes(1);
+
+        internal TimeProvider Clock { get; set; } = TimeProvider.System;
+
         public string Name => "Jellyfin Enhanced Startup";
         public string Key => "JellyfinEnhancedStartup";
         public string Description => "Initializes Jellyfin Enhanced background services and performs necessary cleanups. The client script is injected at request time by the injection middleware.";
@@ -63,9 +85,51 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             _userConfigurationManager = userConfigurationManager;
         }
 
-        public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
+        /// <summary>
+        /// Does the work once Jellyfin runs, unless Jellyfin's startup trigger came first. The trigger fires three seconds after
+        /// Jellyfin made the task and is lost when Jellyfin is not done making its tasks by then, as on a slow start.
+        /// </summary>
+        internal static void Attach(IServiceProvider services, Logger logger)
         {
-            await OwnThread.Run(() =>
+            if (services.GetService<IHostApplicationLifetime>() is not { } host) return;
+            host.ApplicationStarted.Register(() => _ = Task.Run(() => WhenJellyfinRunsAsync(services, logger, host.ApplicationStopping), host.ApplicationStopping));
+        }
+
+        internal static async Task WhenJellyfinRunsAsync(IServiceProvider services, Logger logger, CancellationToken stopping)
+        {
+            await JellyfinStart.DoneAsync(services.GetService<IServerApplicationHost>(), stopping).ConfigureAwait(false);
+            try
+            {
+                await services.GetRequiredService<StartupService>().WorkOfThisStartAsync(byTask: false).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                logger.Error($"[Start] The startup work failed. Run the task \"Jellyfin Enhanced Startup\" once the cause is gone: {ex}");
+            }
+        }
+
+        /// <summary>A stop changes nothing: the work goes on to its end, and Jellyfin hears how it ended.</summary>
+        public Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken) => WorkOfThisStartAsync(byTask: true);
+
+        /// <summary>The same work for everybody who asks at a start. A run by hand later does all of it again.</summary>
+        private Task WorkOfThisStartAsync(bool byTask)
+        {
+            var start = Starts.GetOrCreateValue(_taskManager);
+            lock (start)
+            {
+                start.Began ??= Clock.GetTimestamp();
+                var lateTrigger = byTask && !start.TaskRan && Clock.GetElapsedTime(start.Began.Value) < TriggerMayBeLate;
+                start.TaskRan |= byTask;
+                if (start.Work is not { IsFaulted: false } work) return start.Work = WorkAsync();
+                if (!byTask || !work.IsCompleted) return work;
+                if (!lateTrigger) return start.Work = WorkAsync();
+                _logger.Info("Jellyfin Enhanced Startup: the work of this start is done already. The next run does all of it again.");
+                return work;
+            }
+        }
+
+        private Task WorkAsync() =>
+            OwnThread.Run(() =>
             {
                 _logger.Info("Jellyfin Enhanced Startup Task run successfully.");
                 var isStale = _hostCompatibility.IsStale;
@@ -188,13 +252,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 _tagCacheService.EndStartupLoad();
 
                 _logger.Info("Jellyfin Enhanced Startup Task completed successfully.");
-            }, cancellationToken);
 
-            // Fire-and-forget: sends now if a report is due, instead of waiting
-            // for AnalyticsReportTask's daily trigger. No-ops safely otherwise. Not on
-            // this thread: a report counts what is in the files of every person first.
-            _ = Task.Run(() => _analyticsReportingService.ReportIfDueAsync(CancellationToken.None), CancellationToken.None);
-        }
+                // Fire-and-forget: sends now if a report is due, instead of waiting
+                // for AnalyticsReportTask's daily trigger. No-ops safely otherwise. Not on
+                // this thread: a report counts what is in the files of every person first.
+                _ = Task.Run(() => _analyticsReportingService.ReportIfDueAsync(CancellationToken.None), CancellationToken.None);
+            });
 
         // Request-time script injection.
         //

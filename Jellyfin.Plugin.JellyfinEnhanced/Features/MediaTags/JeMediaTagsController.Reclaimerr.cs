@@ -76,7 +76,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             }
         }
 
-        /// <summary>The item's state as of the last read. Administrators; anyone else who can see the item only learns whether they may request.</summary>
+        /// <summary>The item's state as of the last read. Administrators; anyone else who can see the item only learns whether they may request, and the day their own Leaving soon page has.</summary>
         /// <param name="itemId">The item.</param>
         /// <param name="reclaimerr">The Reclaimerr actions.</param>
         /// <returns>The state, with <c>provider</c>, <c>admin</c> and <c>canRequest</c>.</returns>
@@ -93,7 +93,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             var canRequest = ReclaimerrActions.RequestsEnabled(config);
             if (!admin && !(canRequest && CallerCanSee(item))) return NotFound();
             var state = reclaimerr.State(item, config!);
-            return Ok(new { state.ItemId, state.Marked, state.CollectionId, state.CollectionName, state.DeleteAt, state.Supported, provider = "reclaimerr", admin, canRequest });
+            var day = admin ? state.DeleteAt : CallerDay(item, reclaimerr, config!);
+            return Ok(new { state.ItemId, state.Marked, state.CollectionId, state.CollectionName, DeleteAt = day, state.Supported, provider = "reclaimerr", admin, canRequest });
         }
 
         /// <summary>Schedule the item's removal for <c>date</c> (30 days ahead when absent); one version of a movie when several exist. Admin only.</summary>
@@ -185,7 +186,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             {
                 var (state, existing) = await reclaimerr.RequestRemovalAsync(item, caller.Id, caller.Username ?? "a user", request!.Reason, config!, token).ConfigureAwait(false);
                 // An earlier request still waiting is an answer, not an error: AlreadyRequested says whose it is ("mine" or "other").
-                return Ok(new { state.ItemId, state.Marked, state.CollectionId, state.CollectionName, state.DeleteAt, state.Supported, AlreadyRequested = existing });
+                return Ok(new { state.ItemId, state.Marked, state.CollectionId, state.CollectionName, DeleteAt = reclaimerr.DayFor(item, caller, config!), state.Supported, AlreadyRequested = existing });
             }
             catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
             {
@@ -401,5 +402,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             }
             catch { return false; }
         }
+
+        /// <summary>The day the item leaves as the signed-in user's own Leaving soon page has it, or null.</summary>
+        private long? CallerDay(BaseItem item, ReclaimerrActions reclaimerr, PluginConfiguration config) => reclaimerr.DayFor(item, CallerUser(), config);
     }
 }

@@ -1075,9 +1075,28 @@ public class PrivacySeerrRedactionTests
         Assert.Same(Dates, body);
     }
 
+    // docs/spoiler-guard: "Played state does not exempt reviews."
+    [Theory]
+    [InlineData("movie/299534", false)]
+    [InlineData("movie/299534", true)]
+    [InlineData("tv/1433", false)]
+    public void TmdbReviewsAreLeftOutOnlyWhileReviewsAreHidden(string title, bool played)
+    {
+        using var f = new Fixture(); f.GuardMovie(played: played); f.GuardSeries();
+        const string Reviews = "{\"id\":1,\"results\":[{\"content\":\"He dies\"}]}";
+        const string Appended = "{\"id\":1,\"reviews\":" + Reviews + "}";
+        Assert.Empty(f.Tmdb(Reviews, title + "/reviews")["results"]!.AsArray());
+        Assert.DoesNotContain("He dies", f.Tmdb(Appended, title).ToJsonString());
+        Assert.False(f.Redactor.TryRedactTmdb(Reviews, "movie/1/reviews", f.UserId.ToString("N"), new DefaultHttpContext(), out _));
+        f.State.Prefs = new SpoilerBlurUserPrefs { HideReviews = false }; f.Save();
+        Assert.False(f.Redactor.TryRedactTmdb(Reviews, title + "/reviews", f.UserId.ToString("N"), new DefaultHttpContext(), out var body));
+        Assert.Same(Reviews, body);
+        f.Redactor.TryRedactTmdb(Appended, title, f.UserId.ToString("N"), new DefaultHttpContext(), out body);
+        Assert.Contains("He dies", body);
+    }
+
     [Theory]
     [InlineData("movie/299534/watch/providers")]
-    [InlineData("movie/299534/reviews")]
     [InlineData("tv/1433/watch/providers")]
     [InlineData("genre/movie/list")]
     public void OtherTmdbPathsAreLeftAlone(string path)

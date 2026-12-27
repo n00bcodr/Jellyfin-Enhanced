@@ -965,7 +965,7 @@
       "orderedComponent": true,
       "existedAtBaseline": true,
       "status": "typed-output",
-      "source": "client/src/features/player/subtitles.ts",
+      "source": "client/src/features/player/subtitles-entry.ts",
       "manifest": "client/entries/player.json"
     },
     {
@@ -1893,7 +1893,7 @@
       "source": "client/src/admin/config/page-entry.ts",
       "template": "client/html/admin-config/configPage.html",
       "manifest": "client/html-entries/admin-config.json",
-      "sha256": "29aa3b64d650cb10af690194c45a0b270d56a773be3c11cbf21389c980588697"
+      "sha256": "f3de6505c13249d8e20f0c8b8f962571bc8d3c70de7e2dbf177e89bed92a1fa0"
     },
     {
       "path": "Configuration/mediaTagsPage.html",

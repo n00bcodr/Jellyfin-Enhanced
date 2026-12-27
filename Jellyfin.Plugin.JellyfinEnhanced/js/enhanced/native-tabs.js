@@ -109,7 +109,7 @@
   var OWN_ID_PREFIX = "je-native-tab-";
   var RESERVED_ID_PREFIX = "je-native-tab-reserved-";
   var DEEP_LINK_PARAM = "jeTab";
-  var MORE_INFO = ".je-more-info-modal";
+  var ON_POPSTATE = ".je-more-info-modal, .layout-tv #jellyfin-enhanced-panel, .layout-mobile #jellyfin-enhanced-panel";
   var CATEGORY_BACK = "#je-recommendations-category-page:not(.hide) #je-recommendations-category-back";
   var BACK_TAKERS = ".je-more-info-modal, .dialogContainer, #jellyfin-enhanced-panel, .je-hide-confirm-overlay, .je-catchup:not(.docked) .je-catchup-activity.open";
   var APP_BACK_POLL_MS = 500;
@@ -660,7 +660,7 @@
     function backWithinJe() {
       const router = host.Emby?.Page;
       if (typeof router?.canGoBack === "function" && router.canGoBack()) return false;
-      if (document.querySelector(MORE_INFO)) {
+      if (document.querySelector(ON_POPSTATE)) {
         history.back();
         return true;
       }

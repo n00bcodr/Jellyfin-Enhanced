@@ -1,5 +1,6 @@
 import { bookmarksHost, readItem, type BookmarkHost } from './host';
 import { keptPages } from '../../core/kept-pages';
+import { pressOnce } from '../../core/ui/held-key';
 import { outlasts } from '../shared/last-shown';
 import { drawParsed, type Drawn } from '../shared/patch-html';
 import { followTitleLink, openTitle } from '../shared/open-title';
@@ -253,6 +254,7 @@ function install(JE: BookmarkHost) {
     const isCurrent = lifetime.current();
     // The next row stands where this one was: the second click of a double click is not for it.
     if (!isOwnPress()) return;
+    pressOnce(); // Nor is a key held down, which the browser sends again only after longer than that.
     // null: already gone, so neither failure nor success. A failure was said, and the row is back.
     if (await ctx.own.bookmarks.delete(id) && isCurrent()) JE.toast(JE.t('toast_bookmark_deleted'), 2000);
   }

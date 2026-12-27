@@ -24,6 +24,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <returns>The entry or a filtered clone.</returns>
         public TagCacheEntry FilterForUser(TagCacheEntry entry, Guid itemId, JUser user, BaseItem? container = null, bool includeStatus = false)
         {
+            var id = itemId.ToString("N");
+            entry = SignsFor(user, [id]).On(id, entry);
             var everything = VisibleItems.SeesEverything(_libraryManager, user);
             var sources = everything ? CollectionsNaming(entry, itemId) : SourcesOf(entry, itemId, includeStatus);
             if (sources.Count == 0) return entry;
@@ -84,9 +86,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             var held = new Dictionary<string, TagCacheEntry>(StringComparer.Ordinal);
             var asked = new HashSet<string>(StringComparer.Ordinal);
             var everything = VisibleItems.SeesEverything(_libraryManager, user);
+            var signs = SignsFor(user, ids);
             foreach (var id in ids)
             {
                 if (!Guid.TryParseExact(id, "N", out var itemId) || !generation.Cache.TryGetValue(id, out var entry)) continue;
+                entry = signs.On(id, entry);
                 held[id] = entry;
                 asked.Add(id);
                 asked.UnionWith(everything ? CollectionsNaming(entry, itemId) : SourcesOf(entry, itemId, includeStatus: true));

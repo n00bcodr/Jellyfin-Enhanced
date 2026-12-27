@@ -7,7 +7,7 @@
   }
 
   // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
   function pressOnce() {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", letGo, true);
@@ -272,8 +272,9 @@
       injectCss("je-skeleton-css", `
             .je-skeleton-row { overflow: hidden; }
             .je-skeleton-bar { width: 12em; height: 1.4em; border-radius: 6px; margin-bottom: 0.5em; }
-            .je-skeleton-cards { display: flex; padding-top: 0.95em; }
+            .je-skeleton-cards { display: flex; }
             .je-skeleton-cards > .card { flex: 0 0 auto; }
+            .je-skeleton-cards > .card > .cardBox { margin-inline-start: 0; margin-inline-end: 1.2em; }
             .je-skeleton-card { border-radius: 8px; }
             .je-skeleton-text { height: 1.2em; width: 70%; margin: 0.4em auto 0; border-radius: 4px; }
             .je-skeleton-grid { display: grid; gap: 1em; grid-template-columns: repeat(auto-fill, minmax(min(var(--je-skeleton-min, 340px), 100%), 1fr)); }
@@ -292,13 +293,18 @@
             }
         `);
     }
-    function createSkeletonRows(titles, cards = 10) {
+    function createSkeletonRows(titles, cards = 10, tiles = false) {
       ensureSkeletonCss();
       const el = document2.createElement("div");
       el.setAttribute("role", "status");
-      const card = '<div class="card overflowPortraitCard"><div class="cardBox cardBox-bottompadded"><div class="cardScalable"><div class="cardPadder cardPadder-overflowPortrait je-skeleton-card"></div></div><div class="je-skeleton-text"></div><div class="je-skeleton-text" style="width:45%"></div></div></div>';
+      const shape = tiles ? "overflowBackdrop" : "overflowPortrait";
+      const card = `<div class="card ${shape}Card"><div class="cardBox cardBox-bottompadded"><div class="cardScalable"><div class="cardPadder cardPadder-${shape} je-skeleton-card"></div></div>` + (tiles ? "" : '<div class="je-skeleton-text"></div><div class="je-skeleton-text" style="width:45%"></div>') + "</div></div>";
+      const heading = (title) => {
+        const words = `<h2 class="sectionTitle sectionTitle-cards">${escapeHtml(title)}</h2>`;
+        return tiles ? words : `<span class="sectionTitleTextButton">${words}</span>`;
+      };
       el.innerHTML = titles.map(
-        (title) => '<div class="verticalSection je-skeleton-row">' + (title ? `<h2 class="sectionTitle sectionTitle-cards">${escapeHtml(title)}</h2>` : '<div class="je-skeleton-bar"></div>') + '<div class="je-skeleton-cards">' + card.repeat(cards) + "</div></div>"
+        (title) => '<div class="verticalSection je-skeleton-row">' + (title ? heading(title) : '<div class="je-skeleton-bar"></div>') + `<div class="je-skeleton-cards${isTvLayout() ? " itemsContainer-tv" : ""}">` + card.repeat(cards) + "</div></div>"
       ).join("");
       return el;
     }

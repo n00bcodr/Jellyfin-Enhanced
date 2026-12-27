@@ -201,9 +201,38 @@ public class ApiSeerrPeoplePrivacyTests
         foreach (var admin in new[] { false, true })
         {
             using var whole = Seerr("", admin, unlimited: !admin);
-            Assert.Equal($"[{first},{second}]", await Read(whole, $"[{first},{second}]", null));
+            var list = await Read(whole, $"[{first},{second}]", null);
+            // Only the settings page asks which Seerr the list is of (below).
+            if (admin && type == "radarr") list = System.Text.RegularExpressions.Regex.Replace(list, ",\"seerrMark\":\"[0-9A-F]{16}\"}", "}");
+            Assert.Equal($"[{first},{second}]", list);
             Assert.Equal(details, await Read(whole, details, 0));
         }
+    }
+
+    // The settings page stores it with a server chosen from the list. Settings it read earlier can be of a former Seerr.
+    [Fact]
+    public async Task AnAdministratorsListOfRadarrServersSaysWhichSeerrItCameFrom()
+    {
+        const string servers = "[{\"id\":1,\"name\":\"Films\"}]";
+        using var f = Seerr("", admin: true);
+        async Task<string> Mark() => JsonSerializer.Deserialize<JsonElement>(Assert.IsType<ContentResult>(await f.Controller.GetRadarrInstances()).Content!)[0].GetProperty("seerrMark").GetString()!;
+        f.Reply = _ =>
+        {
+            // Another Seerr is saved while this one answers: it is still this one's list.
+            f.Plugin.Plugin.UpdateConfiguration(new Jellyfin.Plugin.JellyfinEnhanced.Configuration.PluginConfiguration { JellyseerrEnabled = true, JellyseerrUrls = "http://another.invalid", JellyseerrApiKey = "another" });
+            return IntegrationTransport.Response(servers);
+        };
+        var mark = await Mark();
+        f.Key = "another";
+        f.Reply = _ => IntegrationTransport.Response(servers);
+        var another = await Mark();
+
+        var config = f.Plugin.Plugin.Configuration;
+        config.AutoMovieRequestCustomServerId = 1;
+        new AutoMovieChoice(config).Keep(config);
+        Assert.Equal(another, config.AutoMovieRequestCustomSeerr);
+        Assert.NotEqual(another, mark);
+        Assert.DoesNotContain("another", another, StringComparison.OrdinalIgnoreCase);
     }
 
     // Sonarr answers a title with its own record of a series it has already, and that says where the series is kept.

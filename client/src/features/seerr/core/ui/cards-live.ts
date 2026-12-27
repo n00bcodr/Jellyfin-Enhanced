@@ -1,6 +1,7 @@
 import { seerrCoreContext, type SeerrCoreHost } from '../../host-core';
 import type { SeerrMediaItem } from '../types';
 import { liveFeature } from '../../../shared/live-feature';
+import { measureAgain } from '../../../shared/scroller';
 
 export interface CardChange {
     /** The streaming services' icons are other ones, or not wanted any more. */
@@ -32,6 +33,10 @@ export function followCardSettings({ JE, window }: Pick<SeerrCoreHost, 'JE' | 'w
             const changed = (): void => {
                 const hiddenContent = seerrCoreContext(JE).peer('hiddenContent');
                 cards.hiddenContentChanged((card, item) => hiddenContent?.filterJellyseerrResults?.([item], surfaceOf(card)).length !== 0);
+                // In the next frame: the card whose own button was pressed goes right after this.
+                window.requestAnimationFrame(() => {
+                    for (const row of new Set(Array.from(window.document.querySelectorAll('.jellyseerr-card'), card => card.closest('.emby-scroller')))) measureAgain(row);
+                });
             };
             window.addEventListener('je-hidden-content-changed', changed);
             undo(() => { window.removeEventListener('je-hidden-content-changed', changed); });

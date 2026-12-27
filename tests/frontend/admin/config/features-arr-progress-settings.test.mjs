@@ -195,16 +195,18 @@ function reachableIntervals(h) {
     .filter(el => el && !el.disabled && !el.closest('.jea-dep-hidden') && !(el.closest('.jea-off') && el.closest('.jea-sub')));
 }
 
+/** The ring and the pickup do nothing without a Sonarr or Radarr. */
+const ONE_SONARR = { SonarrInstances: JSON.stringify([instance()]) };
+
 test('regression R4-12: the Poll Interval that paces the ring and pickup stays editable with Auto-Refresh or the Requests page off', async t => {
   for (const [name, stored] of [
     ['auto-refresh off, ring on', { DownloadsPagePollingEnabled: false, ArrSearchEnabled: true, ArrStatusArtworkProgressEnabled: true, ArrArrivalEnabled: false }],
     ['Requests page off, pickup on', { DownloadsPageEnabled: false, DownloadsPagePollingEnabled: true, ArrSearchEnabled: true, ArrStatusArtworkProgressEnabled: false, ArrArrivalEnabled: true }],
   ]) {
     await t.test(name, async st => {
-      const h = await bootPage(st, { ...stored, DownloadsPollIntervalSeconds: 300 });
-      const shown = reachableIntervals(h);
-      assert.equal(shown.length, 1, 'one Poll Interval is shown and editable');
-      const field = shown[0];
+      const h = await bootPage(st, { ...ONE_SONARR, ...stored, DownloadsPollIntervalSeconds: 300 });
+      const field = reachableIntervals(h).find(el => el.id === 'downloadsPollIntervalSeconds--mirror');
+      assert.ok(field, 'a Poll Interval is shown and editable there');
       assert.equal(field.value, '300', 'it shows the stored value');
       assert.ok(field.closest('fieldset').textContent.includes('Enable Search in the item menu'), 'on the Search & Manage card');
       const desc = h.document.querySelector(`.je-setting-description[data-desc-for="${field.id}"]`).textContent;
@@ -222,22 +224,22 @@ test('regression R4-12: the Poll Interval that paces the ring and pickup stays e
 });
 
 test('regression R4-12: the Requests card\'s Poll Interval says it also paces the ring and pickup; it hides only when nothing uses it', async t => {
-  const h = await bootPage(t, { DownloadsPagePollingEnabled: true, ArrSearchEnabled: true, ArrStatusArtworkProgressEnabled: true, ArrArrivalEnabled: true });
+  const h = await bootPage(t, { ...ONE_SONARR, DownloadsPagePollingEnabled: true, ArrSearchEnabled: true, ArrStatusArtworkProgressEnabled: true, ArrArrivalEnabled: true });
   const desc = h.document.querySelector('.je-setting-description[data-desc-for="downloadsPollIntervalSeconds"]').textContent;
   assert.doesNotMatch(desc, /only when auto-refresh/i);
   assert.match(desc, /ring/i);
   assert.match(desc, /Sonarr\/Radarr/);
   assert.ok(reachableIntervals(h).length >= 1);
-  // Nothing uses it: Auto-Refresh off, and the ring and pickup off (or Search off).
+  // Nothing uses it: the Requests page off (its answers and its count badges keep to it with Auto-Refresh off too), and the ring and pickup off (or Search off).
   for (const stored of [
-    { DownloadsPagePollingEnabled: false, ArrSearchEnabled: true, ArrStatusArtworkProgressEnabled: false, ArrArrivalEnabled: false },
-    { DownloadsPagePollingEnabled: false, ArrSearchEnabled: false, ArrStatusArtworkProgressEnabled: true, ArrArrivalEnabled: true },
+    { DownloadsPageEnabled: false, ArrSearchEnabled: true, ArrStatusArtworkProgressEnabled: false, ArrArrivalEnabled: false },
+    { DownloadsPageEnabled: false, ArrSearchEnabled: false, ArrStatusArtworkProgressEnabled: true, ArrArrivalEnabled: true },
   ]) {
-    const off = await bootPage(t, stored);
+    const off = await bootPage(t, { ...ONE_SONARR, ...stored });
     assert.deepEqual(reachableIntervals(off), [], JSON.stringify(stored));
   }
   // Turning the ring on shows it at once.
-  const live = await bootPage(t, { DownloadsPagePollingEnabled: false, ArrSearchEnabled: true, ArrStatusArtworkProgressEnabled: false, ArrArrivalEnabled: false });
+  const live = await bootPage(t, { ...ONE_SONARR, DownloadsPageEnabled: false, ArrSearchEnabled: true, ArrStatusArtworkProgressEnabled: false, ArrArrivalEnabled: false });
   const ring = live.document.getElementById('arrStatusArtworkProgressEnabled');
   ring.checked = true;
   ring.dispatchEvent(new live.window.Event('change', { bubbles: true }));

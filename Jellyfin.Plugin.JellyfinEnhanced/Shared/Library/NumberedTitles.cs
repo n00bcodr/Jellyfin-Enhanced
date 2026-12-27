@@ -87,7 +87,7 @@ internal sealed class NumberedTitles
             foreach (var number in numbers)
             {
                 // The database tells upper case from lower case, so only the same spelling is the same question.
-                if (answers?.ByNumber.TryGetValue(number, out var answer) != true || answer.Number != number
+                if (answers == null || !answers.ByNumber.TryGetValue(number, out var answer) || answer.Number != number
                     || Clock.GetElapsedTime(answer.ReadAt) >= KeepFor) unknown.Add(number);
                 else if (answer.Titles.Count > 0) found[number] = answer.Titles;
             }

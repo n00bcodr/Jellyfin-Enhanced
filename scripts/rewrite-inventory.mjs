@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Structural migration inventory. This never substitutes for behavioral parity evidence.
 import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,11 +15,20 @@ for (const arg of args) {
   if (!['--check', '--require-complete'].includes(arg)) throw new Error('Unknown argument: ' + arg);
 }
 const baseline = JSON.parse(readFileSync(join(root, 'rewrite-baseline.json'), 'utf8')).commit;
-const baselinePaths = execFileSync('git', ['ls-tree', '-r', '--name-only', baseline, '--', plugin], {
+// What the baseline commit holds, read from it and kept in the repository for a clone that lacks it (a shallow one, one of
+// the public branch). Where the commit is, --check fails when the kept copy is not what it holds.
+const keptPath = join(root, 'docs/rewrite/migration-baseline.json');
+const hasBaseline = spawnSync('git', ['cat-file', '-e', baseline + '^{commit}'], { cwd: root }).status === 0;
+const kept = !hasBaseline && existsSync(keptPath) ? JSON.parse(readFileSync(keptPath, 'utf8')) : null;
+if (!hasBaseline) {
+  if (kept?.commit !== baseline) throw new Error('The baseline commit ' + baseline + ' is not in this clone, and docs/rewrite/migration-baseline.json does not say what it holds');
+  console.log('note: the baseline commit ' + baseline + ' is not in this clone; compared with what docs/rewrite/migration-baseline.json keeps of it');
+}
+const baselinePaths = kept ? [] : execFileSync('git', ['ls-tree', '-r', '--name-only', baseline, '--', plugin], {
   cwd: root, encoding: 'utf8'
 }).trim().split('\n');
-const baselineJs = baselinePaths.filter(path => path.endsWith('.js')).map(path => path.slice(plugin.length + 1));
-const baselineManifest = JSON.parse(execFileSync('git', ['show', baseline + ':' + plugin + '/js/component-scripts.json'], {
+const baselineJs = kept?.javascript ?? baselinePaths.filter(path => path.endsWith('.js')).map(path => path.slice(plugin.length + 1));
+const baselineManifest = kept?.orderedComponents ?? JSON.parse(execFileSync('git', ['show', baseline + ':' + plugin + '/js/component-scripts.json'], {
   cwd: root, encoding: 'utf8'
 })).filter(path => typeof path === 'string' && !path.startsWith('//') && path.endsWith('.js'));
 const currentManifest = JSON.parse(readFileSync(join(root, plugin, 'js/component-scripts.json'), 'utf8'))
@@ -134,7 +143,7 @@ for (const path of typedPages.keys()) {
   if (!currentHtml.has(path)) unresolvedTypedHtml.push(path + ': generated page is missing');
 }
 // Inline behavior has no module list, so each baseline page must still carry some.
-const baselineInlineScripts = Object.fromEntries(baselinePaths.filter(path => path.endsWith('.html')).map(path => [
+const baselineInlineScripts = kept?.inlineScripts ?? Object.fromEntries(baselinePaths.filter(path => path.endsWith('.html')).map(path => [
   path.slice(plugin.length + 1),
   inlineScriptsIn(execFileSync('git', ['show', baseline + ':' + path], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })).length
 ]));
@@ -166,14 +175,14 @@ const inventory = {
   inlineScripts,
   ...(trackTypedHtml ? { typedHtmlScripts } : {})
 };
-const serialized = JSON.stringify(inventory, null, 2) + '\n';
-if (args.has('--check')) {
-  if (!existsSync(output) || readFileSync(output, 'utf8') !== serialized) {
-    console.error('Migration inventory is stale. Run node scripts/rewrite-inventory.mjs.');
+const written = [[output, inventory], [keptPath, { commit: baseline, javascript: baselineJs, orderedComponents: baselineManifest, inlineScripts: baselineInlineScripts }]];
+for (const [path, content] of written) {
+  const serialized = JSON.stringify(content, null, 2) + '\n';
+  if (existsSync(path) && readFileSync(path, 'utf8') === serialized) continue;
+  if (args.has('--check')) {
+    console.error('Migration inventory is stale (' + relative(root, path) + '). Run node scripts/rewrite-inventory.mjs.');
     process.exitCode = 1;
-  }
-} else if (!existsSync(output) || readFileSync(output, 'utf8') !== serialized) {
-  writeFileSync(output, serialized);
+  } else writeFileSync(path, serialized);
 }
 const unresolved = [...missingBaselineScripts, ...missingMappedOutputs, ...missingBaselineHtml, ...emptiedBaselineHtml, ...unresolvedTypedHtml];
 if (unresolved.length) {

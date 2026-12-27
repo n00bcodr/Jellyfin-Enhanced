@@ -182,7 +182,7 @@
         return;
       }
       const username = input.value.trim();
-      if (!username) {
+      if (!username || document.activeElement === input) {
         resetFormState();
         return;
       }
@@ -240,7 +240,7 @@
         blurOverlay.className = "progressive-blur-overlay";
         blurOverlay.style.cssText = `
                 position: absolute;
-                inset: 0;
+                top: 0; right: 0; bottom: 0; left: 0;
                 background-image: url("${lowQualityUrl}");
                 background-size: cover;
                 background-position: center;
@@ -293,6 +293,8 @@
       cleanup();
       const onInput = () => debouncedUpdate();
       input.addEventListener("input", onInput);
+      const password = form.querySelector("#txtManualPassword");
+      password?.addEventListener("focus", onInput);
       const formObserver = new MutationObserver(() => {
         if (!form.classList.contains("hide")) debouncedUpdate();
         else resetFormState();
@@ -311,6 +313,7 @@
         form,
         dispose() {
           input.removeEventListener("input", onInput);
+          password?.removeEventListener("focus", onInput);
           formObserver.disconnect();
           cardsObserver?.disconnect();
         }

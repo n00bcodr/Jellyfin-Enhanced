@@ -14,7 +14,7 @@
 //   BoxSet: Just Added (its newest member's added date); Video: Just Added
 import type { TagRuntimeBridge } from '../../host';
 import { own, type JsonRecord } from '../../pipeline/dto';
-import { addedDate, normId, readFacts, releasedInOneDrop, toInt, toMs, watchedAll, type EpisodeFacts, type LeavingFacts, type StatusData } from './status-facts';
+import { addedDate, normId, readFacts, releasedInOneDrop, toInt, toMs, type EpisodeFacts, type LeavingFacts, type StatusData } from './status-facts';
 
 interface BadgeDefinition { kind: string; style: string; label: string; compact?: string }
 export interface StatusBadge { kind: string; key: string; label: string; compact?: string; rank?: number; title?: string }
@@ -34,6 +34,8 @@ export interface StatusLiveData {
     trending(): TrendingList | null;
     /** TMDB's schedule facts of a series (normalised item id). */
     series(seriesId: string): SeriesFacts | null;
+    /** Whether the viewer has watched all of a card's item, asked only when its badge goes by that (check-watch.ts). */
+    check: { picking(el: HTMLElement | null | undefined): void; watched(el: HTMLElement | null | undefined, itemId: string | null): boolean };
 }
 
 // Placeholder for the rank inside the translated trending label, so the
@@ -373,7 +375,8 @@ export function createStatusBadges(JE: TagRuntimeBridge, live: StatusLiveData) {
      * @param itemId - The card's own item id (never its parent id).
      * @param [el] - The card, whose played check says the viewer has watched it all.
      * */
-    function pickBadge(data: StatusData, itemId: string | null | undefined, el?: Element | null): StatusBadge | null {
+    function pickBadge(data: StatusData, itemId: string | null | undefined, el?: HTMLElement | null): StatusBadge | null {
+        live.check.picking(el);
         const normalizedId = normId(itemId);
         const current = normalizedId ? JE.tagPipeline?.peekItemFacts?.(normalizedId) : null;
         // Shared caller-filtered facts are authoritative, including removed fields.
@@ -407,8 +410,8 @@ export function createStatusBadges(JE: TagRuntimeBridge, live: StatusLiveData) {
         const addedRecently = isWithin(addedDate(data), now, justAddedMs);
         // "New Episode" on a container: an episode arrived recently in a container that was itself already there
         // before the window (else it is just added), unless the viewer has watched all of it (the played check).
-        const newEpisode = isWithin(data.latest, now, justAddedMs)
-            && data.created !== null && now - data.created > justAddedMs && !watchedAll(el);
+        const newEpisode = () => isWithin(data.latest, now, justAddedMs)
+            && data.created !== null && now - data.created > justAddedMs && !live.check.watched(el, normalizedId);
         // TMDB's next/last episode, as day numbers and days from today.
         const nextDay = airDay(facts?.next?.date);
         const lastDay = airDay(facts?.last?.date);
@@ -444,7 +447,7 @@ export function createStatusBadges(JE: TagRuntimeBridge, live: StatusLiveData) {
                     && lastDay !== null && nextDay - lastDay > RETURN_GAP_DAYS) {
                     return makeBadge('returns_date', { date: formatAirDay(nextDay, daysToNext) });
                 }
-                if (showNew && newEpisode) return makeBadge('new_episode');
+                if (showNew && newEpisode()) return makeBadge('new_episode');
                 if (showSchedule && comingSoon) return makeBadge('coming_soon');
                 if (showNew && isNewRelease) return makeBadge('new_series');
                 break;
@@ -465,7 +468,7 @@ export function createStatusBadges(JE: TagRuntimeBridge, live: StatusLiveData) {
                     && lastAiredEndsSeason(facts, data.latestIndex.isLast)) {
                     return makeBadge('season_finale');
                 }
-                if (showNew && newEpisode) return makeBadge('new_episode');
+                if (showNew && newEpisode()) return makeBadge('new_episode');
                 break;
             }
             case 'Episode': {

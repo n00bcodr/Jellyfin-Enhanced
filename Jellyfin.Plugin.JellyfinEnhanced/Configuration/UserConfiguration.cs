@@ -5,6 +5,29 @@ using System.Text.Json.Serialization;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
 {
+    /// <summary>
+    /// A document of one person that is read without what does not fit: a word where a number belongs gives that field its
+    /// default, as if it were not there, and all the rest counts. An empty file is none. Without the mark one such value
+    /// refuses the whole file, and that stays so where a default would show what somebody hid (Hidden Content, Spoiler
+    /// Guard), would ask again for what they took off a list (the watchlist's memory), or would be a right or a limit.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Class)]
+    internal sealed class KeepsWhatFitsAttribute : Attribute
+    {
+        internal static bool Marks(Type document) => IsDefined(document, typeof(KeepsWhatFitsAttribute), inherit: true);
+    }
+
+    /// <summary>
+    /// A document that hides or guards. Moved aside like any other damaged file it would count as none, and everything would
+    /// show: it stays where it is and is refused on every read, until it is repaired or its owner starts it anew.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Class)]
+    internal sealed class StaysWhenDamagedAttribute : Attribute
+    {
+        internal static bool Marks(Type document) => IsDefined(document, typeof(StaysWhenDamagedAttribute), inherit: true);
+    }
+
+    [KeepsWhatFits]
     public class JellyfinEnhancedUserSettings
     {
         public bool AutoPauseEnabled { get; set; }
@@ -315,8 +338,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public bool SkipDisableConfirm { get; set; }
     }
 
+    [StaysWhenDamaged]
     public class UserSpoilerBlur
     {
+        /// <summary>
+        /// Only in what the page sends: a stored file that is damaged is to be started anew with what can still be read of
+        /// it. The lists beside it do not count then. Never stored, and no answer has it.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        [System.Runtime.Serialization.IgnoreDataMember]
+        public bool StartAnew { get; set; }
+
         // Keyed by series ID in N format (no dashes), case-insensitive — matches
         // UserHiddenContent. The setter re-wraps incoming dictionaries with
         // StringComparer.OrdinalIgnoreCase because System.Text.Json deserialization
@@ -404,6 +436,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         bool Guards(Guid id, bool series);
     }
 
+    [KeepsWhatFits]
     public class UserShortcuts
     {
         public List<Shortcut> Shortcuts { get; set; } = new List<Shortcut>();
@@ -414,6 +447,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             => Shortcuts?.RemoveAll(shortcut => shortcut is null);
     }
 
+    [KeepsWhatFits]
     public class BookmarkItem
     {
         public string ItemId { get; set; } = string.Empty;
@@ -430,11 +464,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public int? EpisodeNumber { get; set; }
     }
 
+    [KeepsWhatFits]
     public class UserBookmark
     {
         public Dictionary<string, BookmarkItem> Bookmarks { get; set; } = new Dictionary<string, BookmarkItem>();
     }
 
+    [KeepsWhatFits]
     public class ElsewhereSettings
     {
         public string Region { get; set; } = string.Empty;
@@ -452,6 +488,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
     }
 
     /// <summary>Per-user DoesTheDogDie trigger picks (topic ids), stored in ddd-triggers.json.</summary>
+    [KeepsWhatFits]
     public class DddSettings
     {
         public List<int> Triggers { get; set; } = new List<int>();
@@ -464,10 +501,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public int SeerrUserId { get; set; }
         /// <summary>Which Seerr the snapshot came from (address and key digest, see SeerrCaches.SourceOf); null for files written before this field existed.</summary>
         public string? Seerr { get; set; }
-        /// <summary>The latest change (Seerr's updatedAt, UTC) the snapshot includes.</summary>
+        /// <summary>Which database that Seerr had (see SeerrDatabases): the numbers are other requests in another one. Null when nobody said, and in files written before this field existed.</summary>
+        public string? Database { get; set; }
+        /// <summary>The latest change (Seerr's updatedAt, UTC) the snapshot includes; in a database without requests of theirs, the one from before.</summary>
         public System.DateTime? SeenUpTo { get; set; }
         /// <summary>Status by request id.</summary>
         public Dictionary<string, string> States { get; set; } = new Dictionary<string, string>();
+        /// <summary>The snapshot of the database there was before this one, for when it is back. Only that one: it has none of its own.</summary>
+        public RequestsSeen? Former { get; set; }
     }
 
     public class ProcessedWatchlistItem
@@ -549,8 +590,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public bool ExperimentalHideCollections { get; set; } = false;
     }
 
+    [StaysWhenDamaged]
     public class UserHiddenContent
     {
+        /// <inheritdoc cref="UserSpoilerBlur.StartAnew"/>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        [System.Runtime.Serialization.IgnoreDataMember]
+        public bool StartAnew { get; set; }
+
         public Dictionary<string, HiddenContentItem> Items { get; set; } = new Dictionary<string, HiddenContentItem>();
         public HiddenContentSettings Settings { get; set; } = new HiddenContentSettings();
 

@@ -8,7 +8,7 @@ for a reload is a bug.
 
 | Way | What | Cost |
 | --- | --- | --- |
-| Push | `LivePushService` sends the device's stamp over the socket Jellyfin has open anyway (`Data.JeLive`), only to devices that opened JE. The tab that gets it tells the browser's other tabs. | one message of about 100 bytes for each change |
+| Push | `LivePushService` sends the device's stamp over the socket Jellyfin has open anyway (`Data.JeLive`), only to devices that opened JE. The tab that gets it tells the browser's other tabs. Each connection that opens is told the stamp of now: what was saved since the page's first answer would be missed. | one message of about 100 bytes for each change and each connection |
 | Carried | Every JE answer has the stamp in `X-JE-Live`. An unknown one makes the page look. | none |
 | Look | `GET /JellyfinEnhanced/live`: a tab is shown, the page changes, the connection returns. At most every 10 s, 5 min with a socket. A visible page without a socket looks once a minute. | one answer without a body to speak of |
 
@@ -25,12 +25,18 @@ jellyfin-web draws what it was answered before: queries for a day, also after th
 brings again. The loader compares what decides which titles are in those answers and what they say (the user's hidden and
 guarded titles, their settings, the account): at the start of a page, before its first card, and with each answer of the
 bootstrap. When that is different, `kept-answers.ts` forgets the answers with titles that nobody looks at, asks again for those
-on the page, and draws a row of Home again if it changes. Where the bootstrap has not answered by the time Jellyfin draws them (Home: once its rows
+on the page and those being renewed, and draws a row of Home again if it changes. Asking anew gives up the request under way, and Jellyfin's
+library passes the next answer on to the row that waits only the first time: so a row without cards asks again itself with each later change
+(`open-pages.ts`). Where the bootstrap has not answered by the time Jellyfin draws them (Home: once its rows
 stand there), a browser that kept them with something hidden or guarded has Jellyfin ask again. A hidden title that is drawn all the same (from another plugin's row)
 is taken off the page before the next frame, by the loader until Hidden Content has started (`early-hiding.ts`). A details page that Back brings is drawn anew. A feature has to do
 nothing for that. The one thing it says itself: `JE.live.redrawDetails()`, when it knows that the title on the open details page
 is concerned; given a function that picks details pages, it also draws those out of sight anew once Back brings them. All of it goes by parts of jellyfin-web that can change (`host/jellyfin-pages-host.ts`): each is looked for when
 it is needed, and without it Jellyfin's own minute counts again.
+
+A setting of Jellyfin's own (how far the skip button jumps) is written into the kept answer without a word, or only beside it when the server
+was asked again before. The browser's store would not get it, and a reload would bring the old one back. With each save `storeSavedSettings`
+keeps what is sent as that answer, no newer than it was, and Jellyfin copies its answers as ever.
 
 ## After an update
 
@@ -77,7 +83,14 @@ JE.initializeBadge = liveFeature(JE, {           // features/shared/live-feature
 - A save of a whole document needs no look at the server around it. Before: `await JE.live.unchanged('hiddenContent')` is true when the
   page's copy is still the stored one, so it is not read again first. After: `JE.live.saved({ document, written, stamp })` with the
   `X-JE-Live` of the save's own answer. When only this save lies between that stamp and the page's, the page takes `written` as
-  stored and asks for nothing. `features/hidden-content/hidden-content-save.ts` does both. For the settings `features/settings/save.ts`
+  stored and asks for nothing. `features/hidden-content/hidden-content-save.ts` does both, and says in the save's own `X-JE-Live` which
+  stamp its list was made from (`JE.live.stamp()` after a true `unchanged`, else that of the answer it read): the server refuses it (409) when another tab, a device
+  or itself has saved since, and the page makes it anew. Elsewhere's choices and the triggers of the content warnings are saved in the same
+  way, as their windows can be open for long while another device saves: `saveOnStored`, `withChanges` and `choice` of `features/shared/saved-answer.ts`
+  (a choice is what it does to what is stored, so a value shown only as a default is none, and one refused earlier goes along with the next),
+  the stamp as `madeFrom` of `JE.saveUserSettings`, and on the server `SayStampBeforeRead` and `RefuseOlder` of `JeControllerBase`. The
+  shortcuts and the switches of Spoiler Guard are not: a page has them within a second of another one's save, also while its panel is open
+  (a page that no socket reaches: within a minute). For the settings `features/settings/save.ts`
   asks `JE.live.savedSettings(stamp)`: true, and it takes over what it sent as if that had been fetched. Where the server stores the
   settings otherwise than they were sent, it counts one change more, and the page fetches them.
 - After putting settings in place outside the loader (a save that met what another device saved), name them: `JE.live.changed(names)`.
@@ -164,7 +177,9 @@ feature was switched on. Nobody has to be told to run a task after a save (`ArrT
 Custom Tabs and Plugin Pages read their list once per page load. `bootstrap/loader/plugin-menus.ts` lets an open page follow
 it: a link or tab of a JE page that is switched off or placed elsewhere goes, a new one comes, and whoever looks at a tab that
 goes is taken to Home's first tab. A feature has to do nothing for that; a new page gets its row in `FEATURE_PAGES`
-(`page-rules.ts`) and its three settings in the list there. What it uses of the two plugins is in `host/plugin-menus-host.ts`.
+(`page-rules.ts`) and its three settings in the list there. The loader hides a link of Plugin Pages at once. Drawing the two
+plugins' menus anew, and with that a tab of Custom Tabs that goes, is `features/chrome/plugin-menus.ts`: the first such change
+loads its component group (`dashboard`). What it uses of the two plugins is in `features/chrome/plugin-menus-host.ts`.
 
 ## The test that nothing is forgotten
 

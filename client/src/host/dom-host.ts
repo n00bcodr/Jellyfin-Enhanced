@@ -11,7 +11,10 @@ export interface DomHost extends PaintClock {
     isBodyTarget(node: Node): boolean;
     warn(context: string, error?: unknown): void;
 }
-export interface DomBridge { core?: { dom?: Dom } }
+export interface DomBridge {
+    core?: { dom?: Dom; navigation?: { onNavigate(callback: () => void): () => void } };
+    loader?: { ensure(groups: readonly string[]): Promise<void> };
+}
 /** Narrow legacy boundary; does not replace or enumerate other core members. */
 export function domBridge(): DomBridge {
     const host: Window & { JellyfinEnhanced?: DomBridge } = window;

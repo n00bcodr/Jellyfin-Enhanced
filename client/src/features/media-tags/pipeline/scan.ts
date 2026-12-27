@@ -134,6 +134,8 @@ export function createScan(s: PipelineState, JE: TagRuntimeBridge, deps: Pipelin
     let pageAt = 0;
     /** Items with a card since the page was opened, and the one found last: a new card, or one jellyfin-web kept with the page and shows again. */
     const cardOnPage = new Map<string, HTMLElement>();
+    /** Card image → its item, and the entry its tags were drawn from last. The cards of an item on one page share it: another answer has them all drawn again. */
+    let shows = new WeakMap<HTMLElement, { readonly itemId: string; entry?: JsonRecord }>();
     let sliceScheduled = false, belowScheduled = false;
     /** While Jellyfin's first posters of a page load are not on the screen yet (holdDrawing). */
     let drawingHeld = false;
@@ -268,6 +270,8 @@ export function createScan(s: PipelineState, JE: TagRuntimeBridge, deps: Pipelin
         const before = cardOnPage.get(itemId);
         if (before && before !== el && !before.isConnected && performance.now() - pageAt >= OPENING_MS) deps.itemReadAgain(itemId);
         cardOnPage.set(itemId, el);
+        const shared = before && shows.get(before);
+        shows.set(el, shared?.itemId === itemId ? shared : { itemId });
     }
 
     /** The item of a card image that can have tags; null for any other. */
@@ -435,6 +439,12 @@ export function createScan(s: PipelineState, JE: TagRuntimeBridge, deps: Pipelin
         return [...new Set([...cards].flatMap((el) => taggedItemId(el) ?? []))];
     }
 
+    /** What the tags of an item's cards on the page were drawn from, if one has any by now. */
+    function drawnFrom(itemId: string): { readonly entry: JsonRecord } | undefined {
+        const el = cardOnPage.get(itemId), was = el && shows.get(el);
+        return was?.itemId === itemId && was.entry ? { entry: was.entry } : undefined;
+    }
+
     // ── Drawing cards ──────────────────────────────────────────────────
 
     /**
@@ -554,6 +564,8 @@ export function createScan(s: PipelineState, JE: TagRuntimeBridge, deps: Pipelin
             if (deps.entryDue(card.itemId)) void deps.askEntries([card.itemId]);
             return;
         }
+        const note = shows.get(el);
+        if (entry && note?.itemId === card.itemId) note.entry = entry;
         // Its tags from an earlier page, if they are what would be drawn.
         if (deps.putBack(el, card.itemId)) {
             markProcessed(el);
@@ -659,6 +671,7 @@ export function createScan(s: PipelineState, JE: TagRuntimeBridge, deps: Pipelin
     /** Take every card as new: the next scan looks at each of them again. */
     function resetCards(): void {
         s.processedCards = new WeakSet();
+        shows = new WeakMap();
         deps.dropKept();
         for (const cards of [unplaced, near, far, waiting, onScreen, below, soon]) cards.clear();
         forgetRechecks();
@@ -759,5 +772,5 @@ export function createScan(s: PipelineState, JE: TagRuntimeBridge, deps: Pipelin
         if (released.size > 0) scan(released);
     }
 
-    return { idleYield, scheduleScan, scanIfDue, scanPage, holdDrawing, onPageAdditions, pageLeft, entriesArrived, redraw, outdateAll, idsNearScreen, resolveRenderTarget, stillShows, releaseReusedCards, resetCards, adoptIdentityObserver };
+    return { idleYield, scheduleScan, scanIfDue, scanPage, holdDrawing, onPageAdditions, pageLeft, drawnFrom, entriesArrived, redraw, outdateAll, idsNearScreen, resolveRenderTarget, stillShows, releaseReusedCards, resetCards, adoptIdentityObserver };
 }

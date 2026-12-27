@@ -1,9 +1,8 @@
 // Request More's season check (client/src/features/seerr/details: moreinfo/seasons-entry.ts and domain/request-more.ts),
 // behind the Series details page's Request More button (item-details-entry.ts) and More Info's Request More (renderActions).
-// The check reads Jellyfin's seasons for the series and Seerr's request list (up to 500 requests, not cached
-// by the server). The request list can only raise a season's status, so when no request could leave a season
-// requestable the check answers false without downloading it. Real shipped scripts on the real core API
-// client; only the Jellyfin and Seerr answers are fixtures.
+// Which seasons are taken is in the show's own details, which hold everybody's requests for every account, as the window
+// behind the button reads it. Jellyfin's seasons are read only when they decide. Real shipped scripts on the real core
+// API client; only the Jellyfin and Seerr answers are fixtures.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate as settle } from 'node:timers/promises';
@@ -18,49 +17,53 @@ const MORE_INFO = ['data', 'seasons', 'badges', 'actions-tv', 'actions', 'init']
 const DETAILS_PAGE = `<div id="itemDetailPage" class="page libraryPage itemDetailPage"><div id="listChildrenCollapsible" class="verticalSection">
   <h2 class="sectionTitle sectionTitle-cards"><span>Seasons</span></h2></div></div>`;
 
-/** A TV request in Seerr's list: `seasons` maps season number to its request status. */
-const tvRequest = (seasons, tmdbId = TMDB) => ({
-  type: 'tv', media: { tmdbId }, seasons: Object.entries(seasons).map(([n, status]) => ({ seasonNumber: Number(n), status }))
+/** A request in the show's details: `seasons` maps season number to its request status; `own` is the request's own status and is4k. */
+const tvRequest = (seasons, own = {}) => ({
+  type: 'tv', ...own, seasons: Object.entries(seasons).map(([n, status]) => ({ seasonNumber: Number(n), status }))
 });
-// In every list: another show's request, and a movie that shares the show's TMDB id. Neither counts.
-const DECOYS = [tvRequest({ 1: 1, 2: 1, 3: 1 }, 999), { type: 'movie', media: { tmdbId: TMDB }, seasons: [{ seasonNumber: 1, status: 1 }] }];
-
+/** Seerr's MediaRequestStatus, which has other numbers than the library's MediaStatus. */
+const REQUESTED = { PENDING: 1, APPROVED: 2, DECLINED: 3, FAILED: 4, COMPLETED: 5 };
 /**
- * Seerr's TV details: specials and a season without episodes (never counted) besides `seasons`, and
- * `media` as mediaInfo.seasons (season number to status; an `undefined` status is sent as such).
+ * Seerr's TV details: specials and a season without episodes (never counted) besides `seasons`,
+ * `media` as mediaInfo.seasons (season number to status; an `undefined` status is sent as such), and `requests`,
+ * whoever made them: Seerr gives every account all of them here.
  */
-function show({ seasons = [1, 2], media = { 1: 5, 2: 5 }, jellyfinMediaId = SERIES, status = 5 } = {}) {
+function show({ seasons = [1, 2], media = { 1: 5, 2: 5 }, jellyfinMediaId = SERIES, status = 5, requests = [] } = {}) {
   return {
     id: TMDB, name: 'Show', mediaType: 'tv',
     seasons: [{ seasonNumber: 0, episodeCount: 4 }, ...seasons.map(n => ({ seasonNumber: n, episodeCount: 10 })), { seasonNumber: 9, episodeCount: 0 }],
-    mediaInfo: { status, jellyfinMediaId, seasons: Object.entries(media).map(([n, s]) => ({ seasonNumber: Number(n), status: s })) }
+    mediaInfo: { status, jellyfinMediaId, seasons: Object.entries(media).map(([n, s]) => ({ seasonNumber: Number(n), status: s })), requests }
   };
 }
 
 /**
- * The Jellyfin and Seerr answers the check reads; `calls` counts each, `cancelled` each one aborted while
- * held, `other` lists anything else asked. `hold` keeps Jellyfin's season lookups waiting, `listHold`
- * Seerr's request list (each until it resolves or the request is aborted); each answer is built from the
- * fixture as it stands when it is sent.
+ * Jellyfin and Seerr as an ordinary account meets them; `calls` counts each question (`anew`: for the show's details, past what
+ * the browser keeps and shares with the rest of the page), `cancelled` the season lookups aborted
+ * while held, `other` lists anything else asked. `tv` is what Seerr's details of the show say now, `kept` what the browser
+ * keeps of them from before. Seerr's request list gives such an account its own requests only, here one for another show.
+ * `hold` keeps Jellyfin's season lookups waiting until it resolves or the request is aborted.
  */
-function server() {
-  const s = { requests: [...DECOYS], jellyfinSeasons: [0, 1, 2], seerrFails: false, jellyfinFails: false, hold: null, listHold: null,
-    calls: { requests: 0, seasons: 0 }, cancelled: { requests: 0, seasons: 0 }, other: [] };
-  /** Waits for `hold` unless `init`'s signal aborts first, which counts against `kind` and rejects as fetch does. */
-  const held = (hold, init, kind) => new Promise((resolve, reject) => {
+function server(tv) {
+  const s = { tv, kept: null, jellyfinSeasons: [0, 1, 2], seerrFails: false, jellyfinFails: false, hold: null,
+    calls: { list: 0, seasons: 0, anew: 0 }, cancelled: 0, other: [] };
+  const held = (hold, init) => new Promise((resolve, reject) => {
     hold.promise.then(resolve);
-    init?.signal?.addEventListener('abort', () => { s.cancelled[kind]++; reject(Object.assign(new Error('aborted'), { name: 'AbortError' })); });
+    init?.signal?.addEventListener('abort', () => { s.cancelled++; reject(Object.assign(new Error('aborted'), { name: 'AbortError' })); });
   });
+  s.details = async (_id, { skipCache = false } = {}) => {
+    if (skipCache) s.calls.anew++;
+    if (s.seerrFails) throw Object.assign(new Error('Seerr is away'), { status: 502 });
+    return skipCache ? s.tv : s.kept ?? s.tv;
+  };
   s.fetch = async (url, init) => {
     const path = url.replace('http://jellyfin.test', '');
     if (path === REQUEST_LIST) {
-      s.calls.requests++;
-      if (s.listHold) await held(s.listHold, init, 'requests');
-      return s.seerrFails ? jsonResponse({ error: true, code: 'unreachable' }, s.seerrFails === true ? 502 : s.seerrFails) : jsonResponse({ results: s.requests });
+      s.calls.list++;
+      return jsonResponse({ results: [{ ...tvRequest({ 1: 1 }, { status: 1, is4k: false }), media: { tmdbId: 999 } }] });
     }
     if (path === SEASON_LOOKUP) {
       s.calls.seasons++;
-      if (s.hold) await held(s.hold, init, 'seasons');
+      if (s.hold) await held(s.hold, init);
       return s.jellyfinFails ? jsonResponse({}, s.jellyfinFails === true ? 500 : s.jellyfinFails) : jsonResponse({ Items: s.jellyfinSeasons.map(n => ({ IndexNumber: n })) });
     }
     s.other.push(path);
@@ -76,41 +79,23 @@ const getUrl = (path, params) => {
 };
 
 /**
- * Holds the season lookup's head start until `runAll`; shorter timers run, and so does the core client's own
- * deadline for one attempt (15 s), which every request has here.
- * @returns {{held: Map<number, Function>, globals: object, runAll: () => void}}
- */
-function heldTimers() {
-  const held = new Map();
-  let next = 0;
-  return {
-    held,
-    globals: {
-      setTimeout: (fn, ms, ...args) => { if (!(ms >= 1000 && ms < 15000)) return setTimeout(fn, ms, ...args); held.set(--next, fn); return next; },
-      clearTimeout: id => { if (!held.delete(id)) clearTimeout(id); }
-    },
-    runAll() { const due = [...held.values()]; held.clear(); for (const fn of due) fn(); }
-  };
-}
-
-/**
  * The real API client, Seerr status helpers and More Info modules (and, with `details`, item-details.js on a
- * Series details page for SERIES, with the rows switched off). `tv` is what Seerr's TV details return;
- * `globals` replace browser globals, and `session` is JE.session.
+ * Series details page for SERIES, with the rows switched off). `tv` is what Seerr's TV details return, and
+ * `session` is JE.session.
  */
-function setup(t, { details = false, tv = show(), config = {}, globals = {}, session } = {}) {
-  const srv = server();
+function setup(t, { details = false, tv = show(), jellyfinSeasons = [0, 1, 2], config = {}, session } = {}) {
+  const srv = Object.assign(server(tv), { jellyfinSeasons });
   const views = [];
   const h = createHarness({
     html: details ? DETAILS_PAGE : '', url: `http://jellyfin.test/web/index.html#!/details?id=${SERIES}`,
     apiClient: { getUrl }, fetch: srv.fetch,
-    globals: { requestAnimationFrame: fn => { queueMicrotask(() => fn(0)); return 1; }, ...globals },
+    globals: { requestAnimationFrame: fn => { queueMicrotask(() => fn(0)); return 1; } },
     JE: {
       ...(session ? { session } : {}),
       t: englishT, escapeHtml: value => String(value ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`),
       pluginConfig: { JellyseerrEnabled: true, JellyseerrShowSimilar: false, JellyseerrShowRecommended: false, ...config },
       helpers: { getItemCached: async id => ({ Id: id, Type: 'Series', Name: 'Show', ProviderIds: { Tmdb: String(TMDB) } }) },
-      jellyseerrAPI: { checkUserStatus: async () => ({ active: true }), fetchTvShowDetails: async () => tv },
+      jellyseerrAPI: { checkUserStatus: async () => ({ active: true }), fetchTvShowDetails: srv.details },
       core: { lifecycle: { register: () => ({ onTeardown() {}, teardownOn() {}, addListener() {} }) },
         navigation: { onNavigate() {}, onViewPage: fn => views.push(fn) } }
     }
@@ -128,80 +113,59 @@ function setup(t, { details = false, tv = show(), config = {}, globals = {}, ses
 }
 
 /**
- * What the check answered before it could skip the request list (base e16cc10b), written out: per season,
- * the show's requests' statuses and then Seerr's library statuses, each replacing an empty entry or a lower
- * one; Available (5) counts as Deleted (7) when Jellyfin's seasons lack it (or, without that list, when Seerr
- * has no Jellyfin id); never requested (empty, 0, 1) and Deleted are requestable. A failed request list
- * answers false.
+ * What the check has to answer, written out as Seerr decides on a new request: a season is taken by a normal
+ * (not 4K) request of the show that is neither declined nor completed, going by the request's own status and
+ * by the season row's where it has none. Any other goes by Seerr's library status: Available (5) counts as
+ * Deleted (7) when Jellyfin's seasons lack it (or, without that list, when Seerr has no Jellyfin id); never
+ * requested (empty, 0, 1) and Deleted are requestable.
  */
-function baseAnswer(c) {
-  const regular = c.tv.seasons.filter(s => s.seasonNumber > 0 && s.episodeCount > 0);
-  if (!regular.length || c.seerrFails) return false;
-  const merged = {};
-  const fold = ({ seasonNumber, status }) => { if (!merged[seasonNumber] || status > merged[seasonNumber]) merged[seasonNumber] = status; };
-  for (const r of c.requests) if (r.type === 'tv' && r.media?.tmdbId === TMDB) (r.seasons || []).forEach(fold);
-  (c.tv.mediaInfo.seasons || []).forEach(fold);
-  const jellyfinId = c.tv.mediaInfo.jellyfinMediaId;
+function expectedAnswer(c) {
+  const open = [REQUESTED.PENDING, REQUESTED.APPROVED, REQUESTED.FAILED];
+  const { jellyfinMediaId: jellyfinId, requests, seasons } = c.tv.mediaInfo;
+  const taken = requests.filter(r => !r.is4k).flatMap(r => r.seasons.filter(s => open.includes(r.status ?? s.status)).map(s => s.seasonNumber));
   const listed = jellyfinId && !c.jellyfinFails ? new Set(c.jellyfinSeasons) : null;
-  return regular.some(({ seasonNumber }) => {
-    let status = merged[seasonNumber] ?? 1;
+  return c.tv.seasons.filter(s => s.seasonNumber > 0 && s.episodeCount > 0).some(({ seasonNumber }) => {
+    if (taken.includes(seasonNumber)) return false;
+    let status = seasons.find(s => s.seasonNumber === seasonNumber)?.status;
     if (status === 5) status = (listed ? listed.has(seasonNumber) : !!jellyfinId) ? 5 : 7;
     return !status || status === 1 || status === 7;
   });
 }
 
-/**
- * Whether some request list leaves a season requestable even with Jellyfin having every season (by base's
- * rule): then only the list can tell, whatever Jellyfin says.
- */
-function listDecidesWhateverJellyfinHas(c) {
-  const numbers = c.tv.seasons.filter(s => s.seasonNumber > 0 && s.episodeCount > 0).map(s => s.seasonNumber);
-  const lists = [[], ...[1, 2, 3, 4, 5].map(status => [tvRequest(Object.fromEntries(numbers.map(n => [n, status])))])];
-  return lists.some(requests => baseAnswer({ ...c, requests, jellyfinSeasons: [0, ...numbers], jellyfinFails: false, seerrFails: false }));
-}
-
-/** Runs one case through the real check and compares it with base's answer. */
-async function expectBaseAnswer(h, c, label) {
-  Object.assign(h.srv, { requests: c.requests, jellyfinSeasons: c.jellyfinSeasons, seerrFails: c.seerrFails, jellyfinFails: c.jellyfinFails });
-  const before = h.srv.calls.requests;
-  const seasonsBefore = h.srv.calls.seasons;
+/** Runs one case through the real check and compares its answer. Jellyfin is asked once, and only when what it has decides. */
+async function expectAnswer(h, c, label) {
+  Object.assign(h.srv, { jellyfinSeasons: c.jellyfinSeasons, jellyfinFails: c.jellyfinFails });
+  const before = h.srv.calls.seasons;
   const answer = await h.check(c.tv);
-  assert.equal(answer, baseAnswer(c), label);
+  assert.equal(answer, expectedAnswer(c), label);
   h.answers[answer]++;
-  // Whenever the request list could change the answer, it is downloaded.
-  if (!c.seerrFails && baseAnswer(c) !== baseAnswer({ ...c, requests: [] })) assert.equal(h.srv.calls.requests, before + 1, `${label}: list read`);
-  // Jellyfin is asked at most twice (before and after the list), and only after it when the list decides
-  // whatever Jellyfin has, as base did.
-  const seasonReads = h.srv.calls.seasons - seasonsBefore;
-  assert.ok(seasonReads <= (listDecidesWhateverJellyfinHas(c) ? 1 : 2), `${label}: ${seasonReads} Jellyfin reads`);
-  h.seasonReads = (h.seasonReads || 0) + seasonReads;
-  return h.srv.calls.requests - before;
+  const [none, all] = [[], [1, 2, 3]].map(jellyfinSeasons => expectedAnswer({ tv: c.tv, jellyfinSeasons }));
+  assert.equal(h.srv.calls.seasons - before, c.tv.mediaInfo.jellyfinMediaId && none !== all ? 1 : 0, `${label}: Jellyfin asked`);
 }
 
-test('every status combination for one season answers as before: requests, library status, Jellyfin seasons and failures', async t => {
+test('every status combination for one season: requests, library status, Jellyfin seasons and failures', async t => {
   const h = setup(t);
-  h.allowConsoleError(/Error checking unrequested seasons/);
   const MEDIA = ['absent', undefined, 0, 1, 2, 3, 4, 5, 6, 7];
-  const REQUESTED = [[], [1], [2], [3], [4], [5], [2, 5], [5, 1], [undefined], [undefined, 3]];
-  let cases = 0, skipped = 0;
-  for (const media of MEDIA) for (const requested of REQUESTED) for (const jellyfinMediaId of [SERIES, null])
-    for (const inJellyfin of [true, false]) for (const jellyfinFails of [false, true]) for (const seerrFails of [false, true]) {
+  // Each request by its season's status; Seerr gives the request itself the same one, or (older) none.
+  const LISTS = [[], [1], [2], [3], [4], [5], [2, 5], [5, 1], [3, 1], [undefined], [undefined, 3]];
+  const OWN = [status => ({ status, is4k: false }), () => ({}), status => ({ status, is4k: true })];
+  let cases = 0;
+  for (const media of MEDIA) for (const requested of LISTS) for (const [shape, own] of OWN.entries()) for (const jellyfinMediaId of [SERIES, null])
+    for (const inJellyfin of [true, false]) for (const jellyfinFails of [false, true]) {
       const c = {
-        tv: show({ seasons: [1], media: media === 'absent' ? {} : { 1: media }, jellyfinMediaId }),
-        requests: [...DECOYS, ...requested.map(status => tvRequest({ 1: status }))],
-        jellyfinSeasons: inJellyfin ? [0, 1] : [0], jellyfinFails, seerrFails
+        tv: show({ seasons: [1], media: media === 'absent' ? {} : { 1: media }, jellyfinMediaId, requests: requested.map(status => tvRequest({ 1: status }, own(status))) }),
+        jellyfinSeasons: inJellyfin ? [0, 1] : [0], jellyfinFails
       };
       cases++;
-      if (!await expectBaseAnswer(h, c, JSON.stringify({ media: media ?? 'undefined', requested, jellyfinMediaId, inJellyfin, jellyfinFails, seerrFails }))) skipped++;
+      await expectAnswer(h, c, JSON.stringify({ media: media ?? 'undefined', requested, shape, jellyfinMediaId, inJellyfin, jellyfinFails }));
     }
-  assert.deepEqual(h.srv.other, []);
-  t.diagnostic(`${cases} cases (${h.answers.true} requestable), request list skipped in ${skipped}, ${h.seasonReads} Jellyfin reads`);
+  assert.deepEqual([h.srv.calls.list, h.srv.other], [0, []]);
+  t.diagnostic(`${cases} cases (${h.answers.true} requestable), ${h.srv.calls.seasons} Jellyfin reads`);
 });
 
-test('several seasons, requests and Jellyfin lists answer as before (seeded sample)', async t => {
+test('several seasons, requests and Jellyfin lists (seeded sample)', async t => {
   const h = setup(t);
-  h.allowConsoleError(/Error checking unrequested seasons/);
-  let seed = 22, skipped = 0;
+  let seed = 22;
   const rand = n => { seed = (seed * 48271) % 2147483647; return seed % n; };
   const pick = list => list[rand(list.length)];
   const STATUSES = ['absent', undefined, 1, 2, 3, 4, 5, 5, 5, 6, 7];
@@ -209,81 +173,52 @@ test('several seasons, requests and Jellyfin lists answer as before (seeded samp
     const seasons = [1, 2, 3].slice(0, 1 + rand(3));
     const media = {};
     for (const n of [...seasons, 9]) { const status = pick(STATUSES); if (status !== 'absent') media[n] = status; }
-    const requests = [...DECOYS];
+    const requests = [];
     for (let r = rand(3); r > 0; r--) {
       const covered = {};
-      for (const n of seasons) if (rand(2)) covered[n] = pick([undefined, 1, 2, 3, 4, 5]);
-      requests.push(tvRequest(covered));
+      const status = pick([undefined, 1, 2, 3, 4, 5]);
+      for (const n of seasons) if (rand(2)) covered[n] = status ?? pick([undefined, 1, 2, 3, 4, 5]);
+      requests.push(tvRequest(covered, { status, is4k: !rand(4) }));
     }
-    const c = {
-      tv: show({ seasons, media, jellyfinMediaId: rand(5) ? SERIES : null }), requests,
-      jellyfinSeasons: [0, ...seasons.filter(() => rand(4))], jellyfinFails: !rand(8), seerrFails: !rand(8)
-    };
-    if (!await expectBaseAnswer(h, c, `case ${i}: ${JSON.stringify({ seasons, media, requests: requests.slice(DECOYS.length), c: { ...c, tv: undefined, requests: undefined } })}`)) skipped++;
+    const c = { tv: show({ seasons, media, jellyfinMediaId: rand(5) ? SERIES : null, requests }), jellyfinSeasons: [0, ...seasons.filter(() => rand(4))], jellyfinFails: !rand(8) };
+    await expectAnswer(h, c, `case ${i}: ${JSON.stringify({ seasons, media, requests, jellyfinSeasons: c.jellyfinSeasons, jellyfinFails: c.jellyfinFails })}`);
   }
-  assert.deepEqual(h.srv.other, []);
-  t.diagnostic(`400 cases (${h.answers.true} requestable), request list skipped in ${skipped}, ${h.seasonReads} Jellyfin reads`);
+  assert.deepEqual([h.srv.calls.list, h.srv.other], [0, []]);
+  t.diagnostic(`400 cases (${h.answers.true} requestable), ${h.srv.calls.seasons} Jellyfin reads`);
 });
 
-test('a show the library has in full: Jellyfin\'s seasons are read and the 500-request list is not', async t => {
+test('only an available season depends on what Jellyfin has: for the others it is not asked', async t => {
   const h = setup(t);
-  h.srv.requests = [...DECOYS, tvRequest({ 1: 5, 2: 5 })];
-  assert.equal(await h.check(show()), false);
-  assert.deepEqual(h.srv.calls, { requests: 0, seasons: 1 });
-  // Seerr being down changes nothing, and logs nothing, when the list is not needed.
-  h.srv.seerrFails = true;
-  assert.equal(await h.check(show()), false);
-  assert.deepEqual(h.srv.calls, { requests: 0, seasons: 2 });
-});
-
-test('nothing a request could say makes these requestable, so the list is not read: partly available, blocked and downloading seasons Jellyfin has', async t => {
-  const h = setup(t);
-  for (const media of [{ 1: 4, 2: 5 }, { 1: 3, 2: 2 }, { 1: 6, 2: 4 }]) {
-    assert.equal(await h.check(show({ media })), false, JSON.stringify(media));
+  for (const [media, answer, asked] of [
+    [{ 1: 5, 2: 5 }, false, 1], [{ 1: 4, 2: 5 }, false, 1], [{ 1: 3, 2: 2 }, false, 0], [{ 1: 6, 2: 4 }, false, 0], [{ 1: 6, 2: 6 }, false, 0],
+    // A season nobody asked for is left whatever Jellyfin has.
+    [{ 1: 5 }, true, 0], [{ 1: 5, 2: 1 }, true, 0]
+  ]) {
+    h.srv.calls.seasons = 0;
+    assert.deepEqual([await h.check(show({ media })), h.srv.calls.seasons], [answer, asked], JSON.stringify(media));
   }
-  assert.deepEqual(h.srv.calls, { requests: 0, seasons: 3 });
-  // Blocked seasons stay unrequestable whatever Jellyfin has: neither Jellyfin nor Seerr is asked.
-  assert.equal(await h.check(show({ media: { 1: 6, 2: 6 } })), false);
-  assert.deepEqual(h.srv.calls, { requests: 0, seasons: 3 });
-  // Without Jellyfin's list (the lookup failed) any season could be missing, so the list is read. Jellyfin is
-  // asked again after it and, failing again, Seerr's Jellyfin id still vouches for available seasons, as before.
-  h.srv.jellyfinFails = true;
-  assert.equal(await h.check(show()), false);
-  assert.deepEqual(h.srv.calls, { requests: 1, seasons: 5 });
-});
-
-test('the list is still read whenever it could decide, and decides as before', async t => {
-  const h = setup(t);
-  h.allowConsoleError(/Error checking unrequested seasons/);
-  const cases = [
-    // A season Seerr has never seen requested: Request More, unless a request covers it.
-    { media: { 1: 5 }, requests: [], answer: true },
-    { media: { 1: 5 }, requests: [tvRequest({ 2: 2 })], answer: false },
-    { media: { 1: 5, 2: 1 }, requests: [], answer: true },
-    { media: { 1: 5, 2: 1 }, requests: [tvRequest({ 2: 1 })], answer: true },
-    // Seerr calls a season available that Jellyfin lacks: requestable again.
-    { media: { 1: 5, 2: 5 }, jellyfinSeasons: [0, 1], requests: [], answer: true },
-    // Downloading and not in Jellyfin yet: a completed request would make it requestable; a pending one does not.
-    { media: { 1: 5, 2: 3 }, jellyfinSeasons: [0, 1], requests: [tvRequest({ 2: 2 })], answer: false },
-    { media: { 1: 5, 2: 3 }, jellyfinSeasons: [0, 1], requests: [tvRequest({ 2: 5 })], answer: true },
-    // Seerr has no Jellyfin id for the show: available seasons count as deleted.
-    { media: { 1: 5, 2: 5 }, jellyfinMediaId: null, requests: [], answer: true },
-    // Seerr's list failing answers false, as before.
-    { media: { 1: 5 }, requests: [], seerrFails: true, answer: false }
-  ];
-  for (const { media, requests, jellyfinSeasons = [0, 1, 2], jellyfinMediaId = SERIES, seerrFails = false, answer } of cases) {
-    Object.assign(h.srv, { requests: [...DECOYS, ...requests], jellyfinSeasons, seerrFails });
-    const before = h.srv.calls.requests;
-    const label = JSON.stringify({ media, requests, jellyfinSeasons, jellyfinMediaId, seerrFails });
-    assert.equal(await h.check(show({ media, jellyfinMediaId })), answer, label);
-    assert.equal(h.srv.calls.requests, before + 1, `${label}: list read`);
+  // Downloading and not in Jellyfin yet: it stays taken, also when its request says completed.
+  h.srv.jellyfinSeasons = [0, 1];
+  for (const status of [REQUESTED.APPROVED, REQUESTED.COMPLETED]) {
+    assert.equal(await h.check(show({ media: { 1: 5, 2: 3 }, requests: [tvRequest({ 2: status }, { status, is4k: false })] })), false, `request ${status}`);
+  }
+  // Seerr calls a season available that Jellyfin lacks: requestable again, unless somebody asked for it again.
+  for (const [status, answer] of [[REQUESTED.COMPLETED, true], [REQUESTED.APPROVED, false]]) {
+    assert.equal(await h.check(show({ requests: [tvRequest({ 2: status }, { status, is4k: false })] })), answer, `request ${status}`);
   }
 });
 
-test('a check cancelled while Jellyfin\'s seasons load answers false and never asks Seerr', async t => {
+test('what Seerr says of the show cannot be read: every season is left, as in the window', async t => {
+  const h = setup(t), tv = show();
+  assert.equal(await h.check(tv), false);
+  tv.mediaInfo.seasons = 'none';
+  assert.equal(await h.check(tv), true);
+});
+
+test('a check cancelled while Jellyfin\'s seasons load answers false', async t => {
   const h = setup(t);
   h.srv.hold = deferred();
-  // Jellyfin lacks season 2, which Seerr calls available: had the lookup answered, the list would be read.
+  // Jellyfin lacks season 2, which Seerr calls available: had the lookup answered, it would be left to request.
   h.srv.jellyfinSeasons = [0, 1];
   const controller = new h.window.AbortController();
   const answer = h.check(show(), controller.signal);
@@ -293,37 +228,43 @@ test('a check cancelled while Jellyfin\'s seasons load answers false and never a
   assert.equal(await answer, false);
   h.srv.hold.resolve();
   await h.flush();
-  assert.deepEqual(h.srv.calls, { requests: 0, seasons: 1 });
-  assert.deepEqual(h.srv.cancelled, { requests: 0, seasons: 1 });
+  assert.deepEqual([h.srv.calls.seasons, h.srv.cancelled], [1, 1]);
 });
 
-test('details page, a series the library has in full: no Request More and no request list; another viewshow repeats nothing', async t => {
-  const h = setup(t, { details: true });
-  await h.flush();
-  assert.equal(h.button(), null);
-  assert.deepEqual(h.srv.calls, { requests: 0, seasons: 1 });
-  await h.viewshow();
-  assert.deepEqual(h.srv.calls, { requests: 0, seasons: 1 });
-  assert.deepEqual(h.srv.other, []);
+test('details page: the show is asked for anew, once, unless the library has every season; another viewshow repeats nothing', async t => {
+  const cases = [
+    ['in the library in full', {}, '', { list: 0, seasons: 1, anew: 0 }],
+    ['in the library, the last season in part', { media: { 1: 5, 2: 4 } }, '', { list: 0, seasons: 1, anew: 0 }],
+    ['in the library, the last season on its way', { media: { 1: 5, 2: 3 } }, '', { list: 0, seasons: 1, anew: 1 }],
+    ['on its way', { media: { 1: 3, 2: 3 } }, '', { list: 0, seasons: 0, anew: 1 }],
+    // Season 3 is left whatever Jellyfin has.
+    ['with a season nobody asked for', { seasons: [1, 2, 3], media: { 1: 5, 2: 5, 3: 1 } }, 'downloadRequest More', { list: 0, seasons: 0, anew: 1 }]
+  ];
+  for (const [what, tv, button, calls] of cases) {
+    const h = setup(t, { details: true, tv: show(tv) });
+    await h.flush();
+    assert.deepEqual([h.button()?.textContent ?? '', h.srv.calls], [button, calls], what);
+    await h.viewshow();
+    assert.deepEqual([h.document.querySelectorAll('.je-series-request-more-btn').length, h.srv.calls, h.srv.other], [button ? 1 : 0, calls, []], what);
+  }
 });
 
-test('details page, a series with a season left to request: Request More beside the seasons, from one read of the request list', async t => {
-  const h = setup(t, { details: true, tv: show({ seasons: [1, 2, 3], media: { 1: 5, 2: 5, 3: 1 } }) });
+test('details page, a series Jellyfin lost a season of: its seasons are read once, though the show is asked for anew', async t => {
+  const h = setup(t, { details: true, jellyfinSeasons: [0, 1] });
   await h.flush();
-  assert.equal(h.button()?.textContent, 'downloadRequest More');
-  // Season 3 is requestable whatever Jellyfin has, unless a request covers it: only the list can tell, and
-  // with none covering it Jellyfin's seasons cannot change the answer, so they are not read.
-  assert.deepEqual(h.srv.calls, { requests: 1, seasons: 0 });
-  await h.viewshow();
-  assert.equal(h.document.querySelectorAll('.je-series-request-more-btn').length, 1);
-  assert.deepEqual(h.srv.calls, { requests: 1, seasons: 0 });
-  // A season every request already covers: no button, as before.
-  const covered = setup(t, { details: true, tv: show({ seasons: [1, 2, 3], media: { 1: 5, 2: 5, 3: 1 } }) });
-  covered.srv.requests = [...DECOYS, tvRequest({ 3: 2 })];
-  await covered.flush();
-  assert.equal(covered.button(), null);
-  // Only available seasons are left, so Jellyfin's seasons decide: read once the list is in, as before.
-  assert.deepEqual(covered.srv.calls, { requests: 1, seasons: 1 });
+  assert.ok(h.button());
+  assert.deepEqual(h.srv.calls, { list: 0, seasons: 1, anew: 1 });
+});
+
+test('details page: the season that somebody asked for since the browser kept the show\'s details is taken, as in the window behind the button', async t => {
+  const media = { 1: 5, 2: 1 };
+  for (const [now, before, offered] of [[[REQUESTED.PENDING], [], false], [[REQUESTED.DECLINED], [REQUESTED.PENDING], true]]) {
+    const [tv, kept] = [now, before].map(states => show({ media, status: 4, requests: states.map(status => tvRequest({ 2: status }, { status, is4k: false })) }));
+    const h = setup(t, { details: true, tv });
+    h.srv.kept = kept;
+    await h.flush();
+    assert.equal(!!h.button(), offered, `request ${now}`);
+  }
 });
 
 /** Opens More Info's action area for `tv` and renders its actions; `closing` marks the modal as closing first. */
@@ -341,145 +282,100 @@ async function moreInfoActions(h, tv, { closing = false } = {}) {
   return modal.querySelector('[data-mount="je-actions"]');
 }
 
-test('More Info for a series the library has in full: the Available chip, no Request More and no request list', async t => {
+test('Request More, on the series\' page and in More Info, goes by what each request for the last season is, whoever made it: declined, 4K only, completed, or still open', async t => {
+  const cases = [
+    ['declined', { status: REQUESTED.DECLINED, is4k: false }, true],
+    ['approved, in 4K only', { status: REQUESTED.APPROVED, is4k: true }, true],
+    ['completed, and gone from the library since', { status: REQUESTED.COMPLETED, is4k: false }, true],
+    ['waiting for approval', { status: REQUESTED.PENDING, is4k: false }, false],
+    ['approved', { status: REQUESTED.APPROVED, is4k: false }, false],
+    // Seerr takes no second request for a season while a failed one is there.
+    ['failed', { status: REQUESTED.FAILED, is4k: false }, false]
+  ];
+  const seen = [];
+  for (const [what, own] of cases) {
+    const tv = show({ seasons: [1, 2, 3], media: { 1: 5, 2: 5, 3: 1 }, status: 4, requests: [tvRequest({ 3: own.status }, own)] });
+    const h = setup(t, { details: true, tv });
+    await h.flush();
+    const actions = await moreInfoActions(h, tv);
+    seen.push([what, !!h.button(), actions.textContent === 'downloadRequest More']);
+  }
+  assert.deepEqual(seen, cases.map(([what, , offered]) => [what, offered, offered]));
+});
+
+test('More Info for a series the library has in full: the Available chip and no Request More', async t => {
   const h = setup(t);
   const actions = await moreInfoActions(h, show());
   assert.equal(actions.textContent, '');
   assert.equal(h.internal.state.currentModal.querySelector('[data-mount="je-status-chip"]').textContent, 'Available');
-  assert.deepEqual(h.srv.calls, { requests: 0, seasons: 1 });
+  assert.deepEqual([h.srv.calls.list, h.srv.calls.seasons], [0, 1]);
 });
 
-test('More Info for a series Jellyfin lost a season of: Request More, from the request list', async t => {
+test('More Info for a series Jellyfin lost a season of: Request More', async t => {
   const h = setup(t);
   h.srv.jellyfinSeasons = [0, 1];
   const actions = await moreInfoActions(h, show());
   assert.equal(actions.querySelector('.jellyseerr-request-button')?.textContent, 'downloadRequest More');
-  // Jellyfin's seasons decide, so they are read again after the list.
-  assert.deepEqual(h.srv.calls, { requests: 1, seasons: 2 });
+  assert.deepEqual([h.srv.calls.list, h.srv.calls.seasons], [0, 1]);
 });
 
-test('when Jellyfin\'s seasons decide, they are read again after the request list, so a change while it loads counts', async t => {
-  const h = setup(t);
-  // Seerr calls both seasons available. Jellyfin lacks season 2 when first asked and has it again once the list is in.
-  h.srv.jellyfinSeasons = [0, 1];
-  h.srv.listHold = deferred();
-  const back = h.check(show());
-  await h.flush();
-  assert.deepEqual(h.srv.calls, { requests: 1, seasons: 1 });
-  h.srv.jellyfinSeasons = [0, 1, 2];
-  h.srv.listHold.resolve();
-  assert.equal(await back, false);
-  assert.deepEqual(h.srv.calls, { requests: 1, seasons: 2 });
-
-  // The other way round: the list is read for season 2, which a request covers, and Jellyfin loses season 1 meanwhile.
-  // Season 2 is requestable whatever Jellyfin has unless a request covers it, so the list comes first and
-  // Jellyfin is asked only once it is in, as before.
-  h.srv.listHold = deferred();
-  h.srv.requests = [...DECOYS, tvRequest({ 2: 2 })];
-  const lost = h.check(show({ media: { 1: 5, 2: 1 } }));
-  await h.flush();
-  assert.deepEqual(h.srv.calls, { requests: 2, seasons: 2 });
-  h.srv.jellyfinSeasons = [0, 2];
-  h.srv.listHold.resolve();
-  assert.equal(await lost, true);
-  assert.deepEqual(h.srv.calls, { requests: 2, seasons: 3 });
-
-  // A season no request covers decides on its own: Jellyfin is not asked at all.
-  h.srv.listHold = null;
-  h.srv.requests = [...DECOYS];
-  assert.equal(await h.check(show({ media: { 1: 5, 2: 1 } })), true);
-  assert.deepEqual(h.srv.calls, { requests: 3, seasons: 3 });
-
-  // A first lookup that fails leaves the list to be read; the lookup after it answers, and decides.
-  for (const [jellyfinSeasons, answer] of [[[0, 1, 2], false], [[0, 1], true]]) {
-    h.srv.listHold = deferred();
-    h.srv.jellyfinFails = true;
-    const failedFirst = h.check(show());
-    await h.flush();
-    Object.assign(h.srv, { jellyfinFails: false, jellyfinSeasons });
-    h.srv.listHold.resolve();
-    assert.equal(await failedFirst, answer, JSON.stringify(jellyfinSeasons));
+test('More Info for a show whose 4K copy, or that itself while it downloads again, is deleted in Seerr: Request More only when a season is left', async t => {
+  const deleted4k = { status4k: 7 }, downloading = { status: 7, downloadStatus: [{ downloadId: 'a', size: 4, sizeLeft: 3 }] };
+  const oneLeft = { seasons: [1, 2, 3], status: 4 }, taken = { media: { 1: 3, 2: 3 } };
+  for (const [what, tv, info, with4k, words] of [
+    ['4K deleted, the library in full', {}, deleted4k, false, ''],
+    ['4K deleted, the library in full, 4K requests on', {}, deleted4k, true, 'downloadRequest in 4K'],
+    ['4K deleted, a season left', oneLeft, deleted4k, false, 'downloadRequest More'],
+    ['downloading again, all of it', taken, downloading, false, ''],
+    ['downloading again, a season left', { ...oneLeft, ...taken }, downloading, false, 'downloadRequest More']
+  ]) {
+    const h = setup(t, { config: { JellyseerrEnable4KTvRequests: with4k } }), details = show(tv);
+    Object.assign(details.mediaInfo, info);
+    assert.equal((await moreInfoActions(h, details)).textContent, words, what);
   }
-  assert.deepEqual(h.srv.calls, { requests: 5, seasons: 7 });
 });
 
-test('More Info with 4K TV requests: a Jellyfin lookup that never answers no longer holds back the request list, so its failure still offers Request in 4K', async t => {
-  const timers = heldTimers();
-  const h = setup(t, { config: { JellyseerrEnable4KTvRequests: true }, globals: timers.globals });
+test('More Info with 4K TV requests: Jellyfin never answering for its seasons does not hold back Request in 4K for good', async t => {
+  const h = setup(t, { config: { JellyseerrEnable4KTvRequests: true } });
   h.expectConsoleError(/Error checking unrequested seasons/);
   h.srv.hold = deferred();
-  h.srv.seerrFails = true;
   const actions = await moreInfoActions(h, show());
   assert.equal(actions.textContent, '');
-  assert.deepEqual(h.srv.calls, { requests: 0, seasons: 1 });
-  assert.equal(timers.held.size, 1, 'the lookup\'s head start');
-  timers.runAll();
-  await h.flush();
-  assert.deepEqual(h.srv.calls, { requests: 1, seasons: 1 });
-  assert.equal(actions.textContent, 'downloadRequest in 4K');
-  h.srv.hold.resolve();
+  // The core client gives one attempt 15 seconds.
+  await advance(15_100);
   await h.flush();
   assert.equal(actions.textContent, 'downloadRequest in 4K');
-  assert.deepEqual(h.srv.calls, { requests: 1, seasons: 1 });
 });
 
-test('a Jellyfin lookup past its head start: a working request list is read and Jellyfin asked again after it', async t => {
-  const timers = heldTimers();
-  const h = setup(t, { globals: timers.globals });
-  h.srv.hold = deferred();
-  h.srv.jellyfinSeasons = [0, 1];
-  const answer = h.check(show());
-  await h.flush();
-  timers.runAll();
-  await h.flush();
-  assert.deepEqual(h.srv.calls, { requests: 1, seasons: 2 });
-  h.srv.hold.resolve();
-  // Season 2, which Seerr calls available, is missing from Jellyfin: as before.
-  assert.equal(await answer, true);
-  assert.deepEqual(h.srv.calls, { requests: 1, seasons: 2 });
-});
-
-test('More Info closed, or another account signing in, cancels its season check: no request list after Jellyfin\'s seasons, and one already loading is cancelled', async t => {
-  for (const loading of ['Jellyfin\'s seasons', 'the request list']) for (const how of ['close', 'user switch']) {
-    const label = `${how} while ${loading} load`;
+test('More Info closed, or another account signing in, cancels its season check', async t => {
+  for (const how of ['close', 'user switch']) {
     const userChange = new Map();
     const h = setup(t, { session: { onUserChange: (name, fn) => userChange.set(name, fn), getEpoch: () => 0, isCurrent: () => true,
       checkNow() {}, createLease: () => ({ throwIfStale() {} }) } });
-    let tv, pending;
-    if (loading === 'the request list') {
-      // Season 2 has never been requested: the list is read first, and would show Request More.
-      h.srv.listHold = deferred();
-      tv = show({ media: { 1: 5, 2: 1 } });
-      pending = { requests: 1, seasons: 0 };
-    } else {
-      // Jellyfin lacks season 2, which Seerr calls available: once its seasons answer, the list would be read.
-      h.srv.hold = deferred();
-      h.srv.jellyfinSeasons = [0, 1];
-      tv = show();
-      pending = { requests: 0, seasons: 1 };
-    }
-    const actions = await moreInfoActions(h, tv);
-    assert.deepEqual(h.srv.calls, pending, label);
+    // Jellyfin lacks season 2, which Seerr calls available: once its seasons answer, Request More would be shown.
+    h.srv.hold = deferred();
+    h.srv.jellyfinSeasons = [0, 1];
+    const actions = await moreInfoActions(h, show());
+    assert.deepEqual([h.srv.calls.seasons, h.srv.cancelled], [1, 0], how);
     if (how === 'close') h.JE.jellyseerrMoreInfo.close();
     else for (const reset of userChange.values()) reset();
-    assert.deepEqual(h.srv.cancelled, pending, label);
-    (h.srv.hold || h.srv.listHold).resolve();
+    assert.equal(h.srv.cancelled, 1, how);
+    h.srv.hold.resolve();
     await h.flush();
-    assert.deepEqual(h.srv.calls, pending, label);
-    assert.equal(actions.textContent, '', label);
+    assert.deepEqual([h.srv.calls.seasons, actions.textContent], [1, ''], how);
   }
 });
 
 test('More Info rendering its actions on a closing modal starts its season check cancelled: nothing is read', async t => {
   const h = setup(t);
-  // Season 2 has never been requested: on an open modal the list is read and Request More shown.
-  const actions = await moreInfoActions(h, show({ media: { 1: 5, 2: 1 } }), { closing: true });
-  assert.deepEqual(h.srv.calls, { requests: 0, seasons: 0 });
+  // Seerr calls every season available: on an open modal Jellyfin's seasons are read.
+  const actions = await moreInfoActions(h, show(), { closing: true });
+  assert.deepEqual([h.srv.calls.list, h.srv.calls.seasons], [0, 0]);
   assert.equal(actions.textContent, '');
   assert.deepEqual(h.srv.other, []);
 });
 
-test('More Info rendering its actions again cancels the earlier season check: one request list and one Request More', async t => {
+test('More Info rendering its actions again cancels the earlier season check: one Request More', async t => {
   const h = setup(t);
   h.srv.hold = deferred();
   // Jellyfin lacks season 2, which Seerr calls available: each check reads Jellyfin's seasons first.
@@ -488,22 +384,19 @@ test('More Info rendering its actions again cancels the earlier season check: on
   const actions = await moreInfoActions(h, tv);
   h.internal.renderActions(tv, 'tv');
   await h.flush();
-  assert.deepEqual(h.srv.calls, { requests: 0, seasons: 2 });
-  assert.deepEqual(h.srv.cancelled, { requests: 0, seasons: 1 });
+  assert.deepEqual([h.srv.calls.seasons, h.srv.cancelled], [2, 1]);
   h.srv.hold.resolve();
   await h.flush();
-  // The second check reads the list, then Jellyfin's seasons again because they decide.
-  assert.deepEqual(h.srv.calls, { requests: 1, seasons: 3 });
+  assert.equal(h.srv.calls.seasons, 2);
   assert.deepEqual([...actions.querySelectorAll('.jellyseerr-request-button')].map(b => b.textContent), ['downloadRequest More']);
 });
 
-test('the button on the page comes when Seerr answers for its requests again; More Info takes a list it could not read for "nothing left", as before', async t => {
+test('the button on the page comes when Seerr answers for the show again', async t => {
   const h = setup(t, { details: true, tv: show({ media: {}, status: 1 }) });
-  h.allowConsoleError(/Error checking unrequested seasons|Error rendering button/);
+  h.expectConsoleError(/Error rendering button/);
   h.srv.seerrFails = true;
   await h.viewshow();
   assert.equal(h.button(), null);
-  assert.equal(await h.check(show({ media: {}, status: 1 })), false);
   h.srv.seerrFails = false;
   await advance(5100);
   await h.flush();
@@ -514,7 +407,7 @@ test('the button on the page comes when Jellyfin answers for its seasons again; 
   const h = setup(t, { details: true });
   h.expectConsoleError(/Error rendering button/);
   // Seerr calls every season available, and season 2 is gone from the library.
-  Object.assign(h.srv, { requests: [], jellyfinSeasons: [0, 1], jellyfinFails: true });
+  Object.assign(h.srv, { jellyfinSeasons: [0, 1], jellyfinFails: true });
   await h.viewshow();
   assert.equal(h.button(), null);
   assert.equal(await h.check(show()), false);
@@ -526,7 +419,7 @@ test('the button on the page comes when Jellyfin answers for its seasons again; 
 
 test('seasons Jellyfin refuses to name are not asked for again', async t => {
   const h = setup(t, { details: true });
-  Object.assign(h.srv, { requests: [], jellyfinSeasons: [0, 1], jellyfinFails: 403 });
+  Object.assign(h.srv, { jellyfinSeasons: [0, 1], jellyfinFails: 403 });
   await h.viewshow();
   assert.equal(h.button(), null);
   const { seasons } = h.srv.calls;
@@ -547,171 +440,120 @@ async function openMoreInfo(h) {
   return h.internal.state.currentModal.querySelector('[data-mount="je-actions"]');
 }
 
-test('More Info: Request More comes when Seerr answers for its requests again, or when Jellyfin answers for its seasons again', async t => {
-  const h = setup(t, { tv: show({ media: { 1: 5, 2: 1 }, status: 4 }) });
+/** Seerr calls every season available, and Jellyfin, which lacks season 2, does not answer (or refuses, with `fails` as its status). */
+function jellyfinAway(t, options, fails = true) {
+  const h = setup(t, options);
+  Object.assign(h.srv, { jellyfinSeasons: [0, 1], jellyfinFails: fails });
+  return h;
+}
+const buttonsOf = actions => [...actions.querySelectorAll('.jellyseerr-request-button')].map(button => button.textContent);
+
+test('More Info: Request More comes when Jellyfin answers for its seasons again', async t => {
+  const h = jellyfinAway(t);
   h.expectConsoleError(/Error checking unrequested seasons/);
-  h.srv.seerrFails = true;
   const actions = await openMoreInfo(h);
-  assert.equal(actions.querySelector('.jellyseerr-request-button'), null);
-  assert.equal(h.srv.calls.requests, 1);
+  assert.deepEqual([buttonsOf(actions), h.srv.calls.seasons], [[], 1]);
   await advance(4900);
   await h.flush();
-  assert.equal(h.srv.calls.requests, 1, 'not before its time');
-  h.srv.seerrFails = false;
+  assert.equal(h.srv.calls.seasons, 1, 'not before its time');
+  h.srv.jellyfinFails = false;
   await advance(200);
   await h.flush();
-  assert.equal(actions.querySelector('.jellyseerr-request-button')?.textContent, 'downloadRequest More');
+  assert.deepEqual(buttonsOf(actions), ['downloadRequest More']);
   await advance(600_000);
   await h.flush();
-  assert.equal(h.srv.calls.requests, 2, 'nothing more is asked');
-  assert.equal(actions.querySelectorAll('.jellyseerr-request-button').length, 1);
-
-  // Jellyfin's seasons failing when they decide: Seerr calls every season available, and season 2 is gone from the library.
-  const jf = setup(t, { tv: show() });
-  jf.expectConsoleError(/Error checking unrequested seasons/);
-  Object.assign(jf.srv, { requests: [], jellyfinSeasons: [0, 1], jellyfinFails: true });
-  const jfActions = await openMoreInfo(jf);
-  assert.equal(jfActions.querySelector('.jellyseerr-request-button'), null);
-  jf.srv.jellyfinFails = false;
-  await advance(5100);
-  await jf.flush();
-  assert.equal(jfActions.querySelector('.jellyseerr-request-button')?.textContent, 'downloadRequest More');
+  assert.deepEqual([buttonsOf(actions).length, h.srv.calls.seasons], [1, 2], 'nothing more is asked');
 });
 
 test('More Info: Request More asks at most three times (5s, 30s, 2m) and does not ask again on a refusal or when nothing is left', async t => {
-  const tv = show({ media: { 1: 5, 2: 1 }, status: 4 });
-  const away = setup(t, { tv });
+  const away = jellyfinAway(t);
   away.expectConsoleError(/Error checking unrequested seasons/);
-  away.srv.seerrFails = true;
   const awayActions = await openMoreInfo(away);
-  assert.equal(away.srv.calls.requests, 1);
-  await advance(5100);
-  await away.flush();
-  assert.equal(away.srv.calls.requests, 2, 'first retry after 5s');
-  await advance(29_000);
-  await away.flush();
-  assert.equal(away.srv.calls.requests, 2, 'second retry waits 30s');
-  await advance(1100);
-  await away.flush();
-  assert.equal(away.srv.calls.requests, 3, 'second retry after 30s');
-  await advance(119_000);
-  await away.flush();
-  assert.equal(away.srv.calls.requests, 3, 'third retry waits 2m');
-  await advance(1100);
-  await away.flush();
-  assert.equal(away.srv.calls.requests, 4, 'third retry after 2m');
-  await advance(600_000);
-  await away.flush();
-  assert.equal(away.srv.calls.requests, 4, 'stops after the third retry');
-  assert.equal(awayActions.querySelector('.jellyseerr-request-button'), null);
+  assert.equal(away.srv.calls.seasons, 1);
+  for (const [wait, asked, what] of [[5100, 2, 'first retry after 5s'], [29_000, 2, 'second retry waits 30s'], [1100, 3, 'second retry after 30s'],
+    [119_000, 3, 'third retry waits 2m'], [1100, 4, 'third retry after 2m'], [600_000, 4, 'stops after the third retry']]) {
+    await advance(wait);
+    await away.flush();
+    assert.equal(away.srv.calls.seasons, asked, what);
+  }
+  assert.deepEqual(buttonsOf(awayActions), []);
 
-  // Refusal from Seerr is an answer: not asked again.
-  const refused = setup(t, { tv });
-  refused.expectConsoleError(/Error checking unrequested seasons/);
-  refused.srv.seerrFails = 403;
+  // A refusal from Jellyfin is an answer: not asked again.
+  const refused = jellyfinAway(t, {}, 403);
   const refusedActions = await openMoreInfo(refused);
-  assert.equal(refused.srv.calls.requests, 1);
-  refused.srv.seerrFails = false;
+  assert.equal(refused.srv.calls.seasons, 1);
+  refused.srv.jellyfinFails = false;
   await advance(200_000);
   await refused.flush();
-  assert.deepEqual([refused.srv.calls.requests, refusedActions.querySelector('.jellyseerr-request-button')], [1, null]);
+  assert.deepEqual([refused.srv.calls.seasons, buttonsOf(refusedActions)], [1, []]);
 
-  // Refusal from Jellyfin is an answer: not asked again.
-  const jfRefused = setup(t, { tv: show() });
-  Object.assign(jfRefused.srv, { requests: [], jellyfinSeasons: [0, 1], jellyfinFails: 403 });
-  const jfRefusedActions = await openMoreInfo(jfRefused);
-  const { seasons } = jfRefused.srv.calls;
-  assert.ok(seasons > 0);
-  jfRefused.srv.jellyfinFails = false;
-  await advance(200_000);
-  await jfRefused.flush();
-  assert.deepEqual([jfRefused.srv.calls.seasons, jfRefusedActions.querySelector('.jellyseerr-request-button')], [seasons, null]);
-
-  // Seerr comes back and says nothing is left: no button and no further retries.
-  const noneLeft = setup(t, { tv });
+  // Jellyfin comes back and has every season: no button and no further retries.
+  const noneLeft = jellyfinAway(t);
   noneLeft.expectConsoleError(/Error checking unrequested seasons/);
-  noneLeft.srv.seerrFails = true;
-  noneLeft.srv.requests = [...DECOYS, tvRequest({ 2: 2 })];
   const noneActions = await openMoreInfo(noneLeft);
-  noneLeft.srv.seerrFails = false;
+  Object.assign(noneLeft.srv, { jellyfinFails: false, jellyfinSeasons: [0, 1, 2] });
   await advance(5100);
   await noneLeft.flush();
-  assert.equal(noneLeft.srv.calls.requests, 2);
-  assert.equal(noneActions.querySelector('.jellyseerr-request-button'), null);
+  assert.deepEqual([noneLeft.srv.calls.seasons, buttonsOf(noneActions)], [2, []]);
   await advance(600_000);
   await noneLeft.flush();
-  assert.equal(noneLeft.srv.calls.requests, 2);
+  assert.equal(noneLeft.srv.calls.seasons, 2);
 });
 
 test('More Info: stops asking for Request More when the window closes, another person signs in, or actions are redrawn', async t => {
-  const tv = show({ media: { 1: 5, 2: 1 }, status: 4 });
   for (const how of ['close', 'user switch', 'silent user switch', 'redraw', 'request in flight']) {
     const userChange = new Map();
-    const h = setup(t, {
-      tv,
+    const h = jellyfinAway(t, {
       session: { onUserChange: (name, fn) => userChange.set(name, fn), getEpoch: () => 0, isCurrent: () => true,
         checkNow() {}, createLease: () => ({ throwIfStale() {} }) }
     });
     h.expectConsoleError(/Error checking unrequested seasons/);
-    h.srv.seerrFails = true;
     const actions = await openMoreInfo(h);
     // First retry runs while the window is open; the second (30s) is armed next.
     await advance(5100);
     await h.flush();
-    assert.equal(h.srv.calls.requests, 2, `${how}: first retry ran while open`);
-    h.srv.seerrFails = false;
+    assert.equal(h.srv.calls.seasons, 2, `${how}: first retry ran while open`);
+    h.srv.jellyfinFails = false;
     if (how === 'close') h.JE.jellyseerrMoreInfo.close();
     else if (how === 'user switch') for (const reset of userChange.values()) reset();
     else if (how === 'silent user switch') h.window.ApiClient.getCurrentUserId = () => 'user-b';
     else if (how === 'redraw') {
-      h.internal.renderActions(tv, 'tv');
+      h.internal.renderActions(h.srv.tv, 'tv');
       await h.flush();
     } else if (how === 'request in flight') {
       h.document.dispatchEvent(new h.window.CustomEvent('jellyseerr-media-asked', { detail: { mediaType: 'tv', tmdbId: String(TMDB), is4k: false, step: 'asked' } }));
     }
     await advance(600_000);
     await h.flush();
-    if (how === 'redraw') {
-      assert.equal(h.srv.calls.requests, 3, 'redraw checked once and cancelled the earlier timer');
-      assert.equal(actions.querySelectorAll('.jellyseerr-request-button').length, 1);
-    } else {
-      assert.equal(h.srv.calls.requests, 2, `${how}: no further request after stopping`);
-      assert.equal(actions.querySelector('.jellyseerr-request-button'), null, `${how}: no button added`);
-    }
+    // A redraw checks once, and has cancelled the earlier timer.
+    assert.deepEqual([h.srv.calls.seasons, buttonsOf(actions)], how === 'redraw' ? [3, ['downloadRequest More']] : [2, []], how);
   }
 });
 
-test('More Info with 4K TV requests: Request in 4K stays offered while Seerr is away, and becomes Request More once Seerr answers', async t => {
-  const tv = show({ media: { 1: 5, 2: 1 }, status: 4 });
-  const h = setup(t, { tv, config: { JellyseerrEnable4KTvRequests: true } });
+test('More Info with 4K TV requests: Request in 4K stays offered while Jellyfin is away, and becomes Request More once Jellyfin answers', async t => {
+  const h = jellyfinAway(t, { config: { JellyseerrEnable4KTvRequests: true } });
   h.expectConsoleError(/Error checking unrequested seasons/);
-  h.srv.seerrFails = true;
   const actions = await openMoreInfo(h);
-  assert.deepEqual([...actions.querySelectorAll('.jellyseerr-request-button')].map(b => b.textContent), ['downloadRequest in 4K']);
+  assert.deepEqual(buttonsOf(actions), ['downloadRequest in 4K']);
   // Still away at 5s: Request in 4K is not duplicated.
   await advance(5100);
   await h.flush();
-  assert.equal(h.srv.calls.requests, 2);
-  assert.deepEqual([...actions.querySelectorAll('.jellyseerr-request-button')].map(b => b.textContent), ['downloadRequest in 4K']);
+  assert.deepEqual([buttonsOf(actions), h.srv.calls.seasons], [['downloadRequest in 4K'], 2]);
   // Focus on Request in 4K moves to Request More when it replaces it.
   actions.querySelector('button').focus();
-  h.srv.seerrFails = false;
+  h.srv.jellyfinFails = false;
   await advance(30_100);
   await h.flush();
-  assert.equal(h.srv.calls.requests, 3);
-  assert.deepEqual([...actions.querySelectorAll('.jellyseerr-request-button')].map(b => b.textContent), ['downloadRequest More']);
+  assert.deepEqual([buttonsOf(actions), h.srv.calls.seasons], [['downloadRequest More'], 3]);
   assert.ok(actions.querySelector('.jellyseerr-split-arrow'));
   assert.equal(h.document.activeElement, actions.querySelector('button'));
 
-  // When Seerr answers that nothing is left, Request in 4K stays once.
-  const none = setup(t, { tv, config: { JellyseerrEnable4KTvRequests: true } });
+  // When Jellyfin has every season, Request in 4K stays once.
+  const none = jellyfinAway(t, { config: { JellyseerrEnable4KTvRequests: true } });
   none.expectConsoleError(/Error checking unrequested seasons/);
-  none.srv.seerrFails = true;
-  none.srv.requests = [...DECOYS, tvRequest({ 2: 2 })];
   const noneActions = await openMoreInfo(none);
-  none.srv.seerrFails = false;
+  Object.assign(none.srv, { jellyfinFails: false, jellyfinSeasons: [0, 1, 2] });
   await advance(5100);
   await none.flush();
-  assert.equal(none.srv.calls.requests, 2);
-  assert.deepEqual([...noneActions.querySelectorAll('.jellyseerr-request-button')].map(b => b.textContent), ['downloadRequest in 4K']);
+  assert.deepEqual([buttonsOf(noneActions), none.srv.calls.seasons], [['downloadRequest in 4K'], 2]);
 });

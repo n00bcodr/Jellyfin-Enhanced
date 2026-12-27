@@ -305,6 +305,23 @@ public class ApiDownloadsAccessTests
         Assert.True(verdict.SomeUnchecked);
     }
 
+    // The page shows no history while it shows no downloads, and holds both switches of the history then: what is stored in
+    // them opens nothing, for administrators neither.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WithDownloadsNotShownTheHistoryAnswersAsIfItWereSwitchedOff(bool admin)
+    {
+        using var f = Downloads();
+        f.Plugin.Plugin.Configuration.ShowDownloadsInRequests = false;
+        f.SetUser(f.UserId, admin: admin);
+
+        var answer = await f.Downloads().GetDownloadHistory();
+
+        Assert.False(Rows(answer, "visible").GetBoolean());
+        Assert.Empty(Titles(answer));
+    }
+
     // With the page switched off its two routes answer administrators only, as the calendar's does. arr/requests stays
     // open: the calendar reads it for its Requests filter.
     [Fact]

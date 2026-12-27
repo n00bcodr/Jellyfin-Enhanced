@@ -12,6 +12,9 @@
             .je-search-seerr .verticalSection:not(.jellyseerr-section), .je-search-seerr .noItemsMessage { display: none !important; }
             /* Library-only search: drop the Seerr row and give the native message back */
             .je-search-library .jellyseerr-section, .je-search-library .jellyseerr-no-results-message { display: none !important; }
+            /* Jellyfin gives the round button (play) of a phone's card its look after it has measured the page: fourteen things that each fade,
+               in hundreds of cards. Starting and ending those fades held its own results and Seerr's row up. The colour of a pressed button still fades. */
+            #searchPage .cardOverlayButton.cardOverlayButton-br { transition-property: color; }
             #jellyseerr-search-icon { position: absolute; right: 10px; top: 68%; transform: translateY(-50%); user-select: none; z-index: 10; transition: filter .2s, opacity .2s, transform .2s; }
             .inputContainer { position: relative !important; }
             .jellyseerr-icon { width: 30px; height: 50px; filter: drop-shadow(2px 2px 6px #000); }

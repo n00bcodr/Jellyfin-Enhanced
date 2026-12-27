@@ -1,6 +1,6 @@
 // Seerr core group (TypeScript rewrite): browser journeys through the emitted
 // production scripts and the real core API client, with routed network only.
-const { test, expect, openPage, runScriptsRouted } = require('./helpers/shared-page.cjs');
+const { test, expect, openPage, runScripts, runScriptsRouted } = require('./helpers/shared-page.cjs');
 const SCRIPTS = ['core/navigation', 'core/session', 'core/lifecycle', 'core/dom-observer', 'core/ui-kit', 'core/api-client',
   'jellyseerr/seerr-status', 'jellyseerr/request-manager', 'jellyseerr/api', 'jellyseerr/ui/ui-icons', 'jellyseerr/ui/ui-styles',
   'jellyseerr/ui/ui-popover', 'jellyseerr/ui/ui-badges', 'jellyseerr/ui/ui-cards', 'jellyseerr/ui/ui-buttons', 'jellyseerr/ui/ui-quota',
@@ -99,4 +99,33 @@ test('a card under the pointer shows its shade and overview without starting a f
   await expect(page.locator('.jellyseerr-overview')).toHaveCount(0);
   await expect(page.locator('.jellyseerr-card .cardOverlayContainer')).toHaveCSS('opacity', '0');
   expect(await page.evaluate(() => window.fades)).toBe(0);
+});
+
+// Jellyfin builds the round button (play) of a phone's card, measures the page and only then gives the button its look, with a fade for
+// each of the fourteen things that change, in every card of the list. The phone did nothing else until all had ended, and Seerr's
+// answer, which comes while the list is built, was drawn after them.
+test('the cards that Jellyfin finds get their play button without a fade, and a press on it still fades', async ({ page }) => {
+  await setup(page);
+  // Jellyfin's own rules for the button (emby-button.scss, card.scss, the theme).
+  await page.addStyleTag({ content: '.paper-icon-button-light{background:transparent;border:0;border-radius:50%;transition:.2s}.cardOverlayButton{color:#ccc;padding:.75em}'
+    + '.paper-icon-button-light:active:not(:disabled){color:#00a4dc;background-color:#00a4dc33}' });
+  await page.evaluate(() => { document.querySelector('#row').outerHTML = '<div id="searchPage"><div class="searchFields"><div class="inputContainer"><input id="searchTextInput"></div></div></div>'; });
+  await runScripts(page, ['jellyseerr/jellyseerr.js']);
+  const fades = await page.evaluate(() => {
+    window.JellyfinEnhanced.initializeJellyseerrScript();
+    document.querySelector('#searchPage').insertAdjacentHTML('beforeend', `<div class="searchResults"><div class="verticalSection">${
+      '<div class="card" data-type="Movie"><button class="cardOverlayButton cardOverlayButton-br itemAction">more</button></div>'.repeat(3)}</div></div>`);
+    const buttons = [...document.querySelectorAll('.cardOverlayButton')];
+    buttons.forEach(button => button.getBoundingClientRect());
+    buttons.forEach(button => button.classList.add('paper-icon-button-light'));
+    return document.getAnimations().map(fade => fade.transitionProperty);
+  });
+  expect(fades).toEqual([]);
+  const button = page.locator('.cardOverlayButton').first();
+  await button.evaluate(node => { window.fades = []; node.addEventListener('transitionrun', event => { window.fades.push(event.propertyName); }); });
+  await expect(button).toHaveCSS('border-top-width', '0px');
+  await button.hover();
+  await page.mouse.down();
+  await expect.poll(() => page.evaluate(() => window.fades)).toEqual(['color']);
+  await page.mouse.up();
 });

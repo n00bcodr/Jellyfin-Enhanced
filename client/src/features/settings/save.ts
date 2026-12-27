@@ -1,11 +1,14 @@
 import type { SettingsSaveReceipt } from '../../contracts/generated';
 import { readSaved } from '../shared/saved-answer';
 import { settingsDocumentContract } from '../shared/settings-contract';
-import type { SettingsBridge, SettingsClient, SettingsContext, SettingsDocument } from './host';
+import type { StillSaving } from '../../core/answer-first';
+import type { JellyfinActions, SettingsBridge, SettingsClient, SettingsContext, SettingsDocument } from './host';
 import { withInheritance } from './inheritance';
 import { createNewer, type NewerSettings } from './newer';
 /** How long a save waits for a newer document: a server that does not answer must not keep a change from being saved. */
 const HOLD_LIMIT_MS = 5000;
+/** How long a sign-out waits at most for what is being saved, how often it looks at the clock, and how long a message stands that goes with it. */
+const SIGN_OUT_LIMIT_MS = 5000, LOOK_MS = 250, READ_MS = 4000;
 /** How often one save takes over what another tab or device saved meanwhile. Each time somebody else's save went through. */
 const CONFLICT_LIMIT = 5;
 /** By hand: the generated schema is as large as everything else that Home needs of the settings, and this is all it says. */
@@ -13,7 +16,7 @@ const isReceipt = (value: unknown): value is SettingsSaveReceipt => value !== nu
     && 'Revision' in value && typeof value.Revision === 'string' && Object.keys(value).length === 1;
 /** The server's answer, when the error is one. Object() takes whatever was thrown. */
 const statusOf = (error: unknown): unknown => Object(error).status;
-export function installSave(JE: SettingsBridge, getClient: () => SettingsClient | undefined, ctx: SettingsContext): void {
+export function installSave(JE: SettingsBridge, getClient: () => SettingsClient | undefined, ctx: SettingsContext, actions?: JellyfinActions): void {
 const acknowledgedSettings = new WeakMap<SettingsDocument, { json: string | null; revision: string; identity: string; origin: SettingsBridge['userConfig'] }>();
 const _saveChain: Record<string, Promise<void>> = {};
 let epoch = 0;
@@ -23,6 +26,119 @@ const identityOf = () => {
     return `${client?.getUrl('/')}|${client?.getCurrentUserId()}|${client?.accessToken?.() || ''}|${typeof client?.serverId === 'function' ? client.serverId() : client?.serverId}|${epoch}`;
 };
 const newer = createNewer(JE);
+/** What is being saved and has no answer yet, with what calls it off. */
+const saving = new Map<Promise<void>, (() => void) | undefined>();
+/** Whose sign-out waits, and how many have begun. */
+let leaving = '', signOuts = 0;
+/** What failed while it waited, with the error. Settings that stay changed on the page go along with their next save: then nothing was lost. */
+const lost = new Map<object, object>();
+const stillSaving: StillSaving = callOff => {
+    let over: () => void = () => {};
+    const save = new Promise<void>(resolve => { over = resolve; });
+    saving.set(save, callOff);
+    watchButton();
+    return error => {
+        if (error && leaving && saving.has(save)) lost.set(save, error);
+        saving.delete(save);
+        watchButton();
+        over();
+    };
+};
+JE.stillSaving = stillSaving;
+/**
+ * Says that something was not saved. As somebody signs out, with a mark: this message, always one of two fixed sentences, may stand over the
+ * sign-in page until its time is up or somebody signs in (host/session-host.ts). A second one right after it takes its place.
+ */
+const tell = (error: unknown, stays = !!document.querySelector('.je-after-sign-out')): void => {
+    const key = statusOf(error) === 413 ? 'save_too_large' : 'toast_settings_save_failed', translated = JE.t?.(key);
+    const box = JE.toast?.(translated && translated !== key ? translated : 'Your settings could not be saved. Please try again.', stays ? READ_MS : undefined, { failed: true });
+    if (stays) box?.classList.add('je-after-sign-out');
+};
+/** What is only shown must never keep anybody signed in. */
+const attempt = (show: () => void): void => { try { show(); } catch (error) { console.error('🪼 Jellyfin Enhanced: Sign-out:', error); } };
+/**
+ * Signing out begins when the saves are through: from then on the server takes none of them, and the next person must not get them. Here and
+ * not at the client, because Jellyfin tells the server in two ways at once. Pressed again meanwhile, it is the same sign-out.
+ */
+const signOut = actions?.logout;
+if (actions && signOut) actions.logout = () => {
+    let waits = false;
+    attempt(() => { waits = wait(actions, signOut); });
+    if (!waits) signOut.call(actions);
+};
+/** Whether there is something to wait for. If so, the sign-out comes once, at the end of it. */
+function wait(actions: JellyfinActions, signOut: () => void): boolean {
+    const who = identityOf(), until = Date.now() + SIGN_OUT_LIMIT_MS;
+    if (leaving === who || !saving.size) return leaving === who;
+    let looks = 0, clock: ReturnType<typeof setTimeout>;
+    const end = (): void => {
+        clearTimeout(clock);
+        window.removeEventListener('pagehide', ending);
+        document.removeEventListener('visibilitychange', ending);
+        if (leaving !== who) return; // Ended already, or somebody else signs out by now and this is their wait.
+        leaving = '';
+        if (identityOf() !== who) {
+            attempt(watchButton);
+            attempt(() => actions.hideLoadingMsg?.());
+            return;
+        }
+        // Whoever changed it may have told nobody (its panel is closed), or in a message that goes with the person.
+        if (saving.size || lost.size) attempt(() => { tell([...lost.values()].pop(), true); });
+        // From here on nothing of it is sent any more, however long the server takes over the sign-out. The loading sign stays that long:
+        // Jellyfin's sign-in page and its list of servers take it away.
+        signOuts++;
+        for (const callOff of saving.values()) attempt(() => { callOff?.(); });
+        saving.clear();
+        attempt(watchButton);
+        signOut.call(actions);
+    };
+    /** By the time and by the count: a computer that slept, or a tab that was put to sleep, signs out as soon as it wakes. */
+    const look = (): void => {
+        clock = setTimeout(look, LOOK_MS);
+        if (identityOf() !== who || Date.now() >= until || looks++ * LOOK_MS >= SIGN_OUT_LIMIT_MS) end();
+    };
+    /**
+     * If the page ends meanwhile, the server hears of it all the same. A phone or television whose app is put away may only say that the page is
+     * out of sight; on a computer (the desktop layout and a mouse) it goes on behind another tab. (Jellyfin sends a pagehide of its own for each
+     * view it leaves.)
+     */
+    const ending = (event: Event): void => {
+        const client = getClient();
+        const over = event.type === 'pagehide' ? event.target === document : document.visibilityState === 'hidden'
+            && !(document.documentElement.classList.contains('layout-desktop') && window.matchMedia?.('(pointer: fine)').matches);
+        if (client && over && identityOf() === who) fetch(client.getUrl('/Sessions/Logout'), { method: 'POST', keepalive: true,
+            headers: { Authorization: `MediaBrowser Token="${client.accessToken?.()}"` } }).catch(() => { /* nobody is there any more */ });
+        if (Date.now() >= until) end();
+    };
+    leaving = who;
+    lost.clear();
+    look();
+    window.addEventListener('pagehide', ending);
+    document.addEventListener('visibilitychange', ending);
+    /** A moment after the last answer: by then everybody has said what they say about their own save, and what the end says comes on top. */
+    const saved = async (): Promise<void> => {
+        while (saving.size && leaving === who) {
+            await Promise.all(saving.keys());
+            await new Promise(resolve => { setTimeout(resolve); });
+        }
+        end();
+    };
+    void saved();
+    attempt(() => actions.showLoadingMsg?.());
+    return true;
+}
+/** The button on Jellyfin's own settings page keeps the function it had when the page was drawn, which can be before JE began. */
+const pressed = (event: Event): void => {
+    if (!(event.target instanceof Element && event.target.closest('#myPreferencesMenuPage .btnLogout'))) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    actions?.logout?.();
+};
+/** Only while something is being saved. */
+function watchButton(): void {
+    if (signOut && (saving.size || leaving)) document.addEventListener('click', pressed, true);
+    else if (signOut) document.removeEventListener('click', pressed, true);
+}
 const load = JE.loadSettings;
 JE.loadSettings = () => {
     const settings = load();
@@ -44,14 +160,12 @@ async function readNewer(client: SettingsClient, userId: string): Promise<NewerS
     const document = contract.parseSettingsDocument(answer, JE.userConfig?.settings?.isAdmin === true);
     return { settings: JE.toCamelCase(document.Settings), settingsRevision: document.Revision };
 }
-if (typeof document !== 'undefined') document.addEventListener('je:user-changed', () => { epoch++; });
-    const saveFailed = (error: unknown): string => {
-        const key = statusOf(error) === 413 ? 'save_too_large' : 'toast_settings_save_failed', translated = JE.t?.(key);
-        return translated && translated !== key ? translated : 'Your settings could not be saved. Please try again.';
-    };
+if (typeof document !== 'undefined') document.addEventListener('je:user-changed', () => { epoch++; saving.clear(); watchButton(); });
     const saveUserSettings: SettingsBridge['saveUserSettings'] = async (fileName, settings, options = {}) => {
         const isCurrentSettings = settings === JE.currentSettings;
-        const throwOnError = options?.throwOnError === true;
+        const throwOnError = options?.throwOnError === true, before = signOuts;
+        /** Whether a failure is told from here. Of the other documents, whoever asks for the error says it. */
+        const tells = fileName === 'settings.json' || !throwOnError;
         let failureCurrent = () => !options.isCurrent || options.isCurrent();
         /** Finish failure handling before releasing this document's save queue. */
         const handleError = async (e: unknown) => {
@@ -60,8 +174,8 @@ if (typeof document !== 'undefined') document.addEventListener('je:user-changed'
                 return;
             }
             await options.onError?.(e);
-            // Of the other documents, whoever asks for the error says it.
-            if ((fileName === 'settings.json' || !throwOnError) && failureCurrent() && (!options.notifyOnError || options.notifyOnError())) JE.toast?.(saveFailed(e), undefined, { failed: true });
+            // While their sign-out waits, the end of it says so.
+            if (tells && leaving !== identityOf() && failureCurrent() && (!options.notifyOnError || options.notifyOnError())) tell(e);
             if (throwOnError) throw e;
             console.error(`🪼 Jellyfin Enhanced: Failed to save ${fileName}:`, e);
         };
@@ -79,7 +193,7 @@ if (typeof document !== 'undefined') document.addEventListener('je:user-changed'
             const origin = JE.userConfig;
             const binding = loaded.get(settings);
             if (binding && (binding.identity !== identity || binding.origin !== origin)) return;
-            const current = () => getClient() === ApiClient && identity === identityOf() && origin === JE.userConfig && (!options.isCurrent || options.isCurrent());
+            const current = () => before === signOuts && getClient() === ApiClient && identity === identityOf() && origin === JE.userConfig && (!options.isCurrent || options.isCurrent());
             failureCurrent = current;
             /** Build a document only after earlier saves and rollbacks have finished. */
             const serialize = () => {
@@ -128,7 +242,8 @@ if (typeof document !== 'undefined') document.addEventListener('je:user-changed'
                         type: 'POST',
                         url: ApiClient.getUrl(`/JellyfinEnhanced/user-settings/${userId}/${fileName === 'settings.json' ? 'settings-document' : fileName}`),
                         data: fileName === 'settings.json' ? JSON.stringify({ Revision: revision, Settings: JSON.parse(serialized || '{}') }) : serialized || '{}',
-                        contentType: 'application/json'
+                        contentType: 'application/json',
+                        ...options.madeFrom && { headers: { 'X-JE-Live': options.madeFrom } }
                     });
                     if (fileName === 'settings.json') ({ body: response, stamp } = await readSaved(response));
                 } catch (error) {
@@ -160,11 +275,14 @@ if (typeof document !== 'undefined') document.addEventListener('je:user-changed'
                 return true;
             };
             const post = async () => {
+                if (before !== signOuts) throw new Error('Signed out before it was saved');
                 if (!current()) return;
                 options.beforeSave?.();
-                for (let refused = 0; current(); refused++) if (await send(refused === CONFLICT_LIMIT)) return;
+                for (let refused = 0; current(); refused++) if (await send(refused === CONFLICT_LIMIT)) { lost.delete(settings); return; }
             };
             const save = (_saveChain[cacheKey] || Promise.resolve()).then(post).catch(e => {
+                // (What is taken back is not in the next save.)
+                if (tells && leaving === identity) lost.set(options.onError ? {} : settings, Object(e));
                 if (current()) return handleError(e);
                 // A stale failure must not run callbacks for the incoming account,
                 // but callers opting into errors still need the actual write outcome.
@@ -199,7 +317,7 @@ if (typeof document !== 'undefined') document.addEventListener('je:user-changed'
         _saveChain[key] = (_saveChain[key] || Promise.resolve()).then(wait);
         return () => held;
     };
-    JE.saveUserSettings = async (fileName, settings, options) => {
+    const saveCounted: SettingsBridge['saveUserSettings'] = async (fileName, settings, options) => {
         if (fileName !== 'settings.json') return saveUserSettings(fileName, settings, options);
         let state = saveStates.get(settings);
         if (!state) { state = { version: 0, pending: 0 }; saveStates.set(settings, state); }
@@ -207,5 +325,10 @@ if (typeof document !== 'undefined') document.addEventListener('je:user-changed'
         state.pending++;
         try { await saveUserSettings(fileName, settings, options); }
         finally { state.pending--; }
+    };
+    JE.saveUserSettings = (fileName, settings, options) => {
+        const save = saveCounted(fileName, settings, options), saved = stillSaving(), done = () => { saved(); };
+        save.then(done, done);
+        return save;
     };
 }

@@ -424,6 +424,24 @@ test('the shortcut grid does not restore a default key that another action took 
   assert.equal(key(), 'Disabled', 'the enable button asks the same');
 });
 
+// The page of 12.0 to 12.11 could turn it off. The grid has no row for it, so nobody could turn it on again.
+test('Jump to % of video has a row in the shortcut grid while it is off for everybody, and can be turned on there', async t => {
+  const off = { Name: 'JumpToPercentage', Key: '', Label: 'Jump to % of video', Category: 'Player' };
+  const h = await shown(t, { saved: { Shortcuts: [off, { Name: 'CycleAudioTracks', Key: '5', Category: 'Player' }] } });
+  const row = name => [...h.document.querySelectorAll('#shortcut-grid .je-sc-row')].find(r => r.textContent.includes(name));
+  const press = (name, key) => row(name).querySelector('.je-sc-key').dispatchEvent(new h.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  assert.equal(row('Jump to %')?.querySelector('.je-sc-key').textContent, 'Disabled');
+  press('Jump to %', 'x');
+  assert.equal(row('Jump to %').querySelector('.je-sc-key').textContent, 'Disabled', 'it has the number keys or none');
+  row('Jump to %').querySelector('.je-sc-btn').click();
+  assert.match(h.document.getElementById('shortcut-error-comment').textContent, /already used by 'Cycle Audio Tracks'/, 'a number key has another action');
+  press('Cycle Audio Tracks', 'Backspace');
+  row('Jump to %').querySelector('.je-sc-btn').click();
+  await savedNow(h);
+  assert.equal(h.calls.patches.at(-1).Changes.Shortcuts.find(s => s.Name === off.Name).Key, '0-9');
+  assert.equal(row('Jump to %'), undefined, 'as on every other page');
+});
+
 test('Escape leaves a key of the shortcut grid as it is', async t => {
   const h = await shown(t, {});
   const chip = () => [...h.document.querySelectorAll('#shortcut-grid .je-sc-row')].find(r => /Open Search/.test(r.textContent)).querySelector('.je-sc-key');
@@ -578,6 +596,76 @@ test('ATB-R2-001: Apply all plugin settings resumed after a change of token, use
   await askThenConfirm('no change', () => {});
   assert.deepEqual(h.writes(), { puts: 0, posts: ['/JellyfinEnhanced/reset-all-users-settings'] });
 });
+
+/** "Apply to existing titles now", with an answer to its count. */
+async function applyExisting(t, answers = given => given) {
+  const count = { SeriesArmed: 1, MoviesArmed: 0, UsersAffected: 1, SeriesInScope: 1, MoviesInScope: 0, PerUser: [] };
+  const h = await loadedPage(t, { saved: { ...SEERR, TMDB_API_KEY: 'stored', SpoilerBlurEnabled: true }, ...answers({
+    getJSON: async url => (/apply-existing\/preview/.test(url) ? count : /apply-existing\/status/.test(url) ? { completedRuns: 1, lastRun: { ElapsedMs: 0 } } : []),
+    ajax: r => (/spoiler-blur\/apply-existing/.test(r.url) ? { completedRuns: 0 } : undefined),
+  }) });
+  const button = h.document.getElementById('spoilerApplyExistingBtn'), status = h.document.getElementById('spoilerApplyExistingStatus');
+  return Object.assign(h, { ask: async () => { button.click(); await settle(h.window, 60); }, left: () => [status.textContent, button.disabled] });
+}
+const APPLY_EXISTING = '/JellyfinEnhanced/spoiler-blur/apply-existing';
+
+test('"Apply to existing titles now" confirmed after a change of token, user, server or client starts nothing and says nothing', async t => {
+  const h = await applyExisting(t);
+  const identity = { ...h.identity }, client = h.window.ApiClient;
+  for (const [name, change] of [...Object.entries(SWITCHES), ['no change', () => {}]]) {
+    await h.ask();
+    assert.equal(h.confirmations.length, 1, `${name}: the question is open`);
+    change(h);
+    h.confirmations.pop()(true);
+    await settle(h.window, 60);
+    // Each change alone kept it from starting: with the first account back, it still does.
+    assert.deepEqual(h.writes(), { puts: 0, posts: name === 'no change' ? [APPLY_EXISTING] : [] }, `${name}: what is sent`);
+    if (name !== 'no change') assert.deepEqual([...h.left(), ...h.dialogs()], ['', false], `${name}: no word for the new account, and the button is usable`);
+    Object.assign(h.identity, identity);
+    h.window.ApiClient = client;
+  }
+  assert.match(h.left()[0], /^Done in /);
+});
+
+for (const [when, part, questions, answer] of [
+  ['titles were counted', /apply-existing\/preview/, 0, { SeriesArmed: 1, PerUser: [] }], ['count failed', /apply-existing\/preview/, 0, null],
+  ['run was started', /apply-existing\?/, 1, { completedRuns: 0 }], ['start failed', /apply-existing\?/, 1, null],
+]) {
+  test(`"Apply to existing titles now" tells the next account nothing when the account changed while the ${when}`, async t => {
+    let h;
+    const switching = usual => async asked => {
+      if (!part.test(asked.url ?? asked)) return usual(asked);
+      h.identity.token = 'token-b';
+      if (!answer) throw { status: 403 };
+      return answer;
+    };
+    h = await applyExisting(t, given => ({ getJSON: switching(given.getJSON), ajax: switching(given.ajax) }));
+    await h.ask();
+    const asked = h.confirmations.length;
+    h.confirmations.pop()?.(true);
+    await settle(h.window, 60);
+    assert.deepEqual([asked, ...h.left(), ...h.dialogs()], [questions, '', false]);
+  });
+}
+
+for (const [when, answer] of [['between two questions', null], ['while it is asked', { completedRuns: 0, state: 'Running', progress: 5 }], ['while it is asked, and the question fails', 'none']]) {
+  test(`"Apply to existing titles now" stops following its run once another account signed in ${when}`, async t => {
+    let h, asked = 0;
+    h = await applyExisting(t, given => ({ ...given, getJSON: async url => {
+      if (!/apply-existing\/status/.test(url)) return given.getJSON(url);
+      if (++asked === 2) h.identity.token = 'token-b';
+      if (asked === 2 && answer === 'none') throw { status: 403 };
+      return answer && asked === 2 ? answer : { completedRuns: 0, state: 'Running', progress: 5 };
+    } }));
+    await h.ask();
+    h.confirmations.pop()(true);
+    await settle(h.window, 60);
+    assert.deepEqual([asked, ...h.left()], [1, 'Applying… 5%', true], 'the run is followed');
+    if (!answer) h.identity.token = 'token-b';
+    await advance(5000);
+    assert.deepEqual([asked, ...h.left(), ...h.dialogs()], [answer ? 2 : 1, '', false], 'no question and no word for the new account');
+  });
+}
 
 test('ATB-R2-001 control: the same account confirming Apply all plugin settings still saves, resets and reports', async t => {
   const h = await loadedPage(t);
@@ -1484,18 +1572,15 @@ test('the MDBList rating scale loads as stored, unknown values as 0-100, and is 
 });
 
 test('MDBList rows under switches that are off stay hidden after pressing Test beside the TMDB key', async t => {
-  const fetchRows = ['mdblistFetchReserve'];
-  const syncRows = [
+  const allRows = [
     'mdblistCommunityRatingSource', 'mdblistCommunityRatingFallbackSource',
     'mdblistCriticRatingSource', 'mdblistCriticRatingFallbackSource',
     'mdblistRatingsOverwriteExisting',
   ];
-  const allRows = [...fetchRows, ...syncRows];
   const h = await loadedPage(t, {
     saved: {
       TMDB_API_KEY: 'stored',
       MdblistRatingsEnabled: true,
-      MdblistRatingsFetchEnabled: false,
       MdblistRatingsAutoSyncEnabled: false,
     },
   });
@@ -1519,56 +1604,45 @@ test('MDBList rows under switches that are off stay hidden after pressing Test b
     el.dispatchEvent(new h.window.Event('change', { bubbles: true }));
   };
 
-  assert.deepEqual(visible(allRows), [], 'all six rows start hidden while both switches are off');
+  assert.deepEqual(visible(allRows), [], 'the five rows start hidden while Sync is off');
   await testTmdb();
-  assert.deepEqual(visible(allRows), [], 'pressing Test beside the TMDB key keeps all six rows hidden');
-  assert.deepEqual(disabled(allRows), allRows, 'all six controls stay disabled while both switches are off');
+  assert.deepEqual(visible(allRows), [], 'pressing Test beside the TMDB key keeps them hidden');
+  assert.deepEqual(disabled(allRows), allRows, 'and disabled');
 
-  flip('mdblistRatingsFetchEnabled', true);
-  await testTmdb();
-  assert.deepEqual(visible(allRows), fetchRows, 'only Fetch Task Reserve shows while only Fetch is on');
-  assert.deepEqual(disabled(allRows), syncRows);
-
-  flip('mdblistRatingsFetchEnabled', false);
   flip('mdblistRatingsAutoSyncEnabled', true);
   await testTmdb();
-  assert.deepEqual(visible(allRows), syncRows, 'only the five sync rows show while only Sync is on');
-  assert.deepEqual(disabled(allRows), fetchRows);
-
-  // Turning the main switch off holds all six rows hidden and disabled even while both sub-switches are on.
-  flip('mdblistRatingsFetchEnabled', true);
-  assert.deepEqual(visible(allRows), allRows, 'all six rows are free once every parent is on');
+  assert.deepEqual(visible(allRows), allRows, 'they show while Sync is on');
   assert.deepEqual(disabled(allRows), []);
 
+  // Turning the main switch off holds them hidden and disabled even while Sync is on.
   flip('mdblistRatingsEnabled', false);
-  assert.deepEqual(visible(allRows), [], 'turning the main switch off hides all six rows even with both sub-switches on');
-  assert.deepEqual(disabled(allRows), allRows, 'turning the main switch off disables all six controls');
+  assert.deepEqual(visible(allRows), [], 'turning the main switch off hides the five rows even with Sync on');
+  assert.deepEqual(disabled(allRows), allRows, 'turning the main switch off disables the five controls');
   await testTmdb();
-  assert.deepEqual(visible(allRows), [], 'pressing Test with the main switch off keeps all six rows hidden');
-  assert.deepEqual(disabled(allRows), allRows, 'pressing Test with the main switch off keeps all six controls disabled');
+  assert.deepEqual(visible(allRows), [], 'pressing Test with the main switch off keeps the five rows hidden');
+  assert.deepEqual(disabled(allRows), allRows, 'pressing Test with the main switch off keeps the five controls disabled');
 
-  // Switching the main switch back on frees them again; turning one sub-switch off while main is off holds only its rows when main returns.
+  // Switching the main switch back on frees them again, but not once Sync was turned off in between.
   flip('mdblistRatingsEnabled', true);
-  assert.deepEqual(visible(allRows), allRows, 'switching the main switch back on frees all six rows');
+  assert.deepEqual(visible(allRows), allRows, 'switching the main switch back on frees the five rows');
   assert.deepEqual(disabled(allRows), []);
 
   flip('mdblistRatingsEnabled', false);
-  flip('mdblistRatingsFetchEnabled', false);
-  assert.deepEqual(visible(allRows), [], 'main off and Fetch off still holds all six rows hidden');
+  flip('mdblistRatingsAutoSyncEnabled', false);
+  assert.deepEqual(visible(allRows), [], 'main off and Sync off still holds the five rows hidden');
   assert.deepEqual(disabled(allRows), allRows);
   flip('mdblistRatingsEnabled', true);
-  assert.deepEqual(visible(allRows), syncRows, 'with Fetch turned off while main was off, only Sync rows become free');
-  assert.deepEqual(disabled(allRows), fetchRows);
-  flip('mdblistRatingsFetchEnabled', true);
-  assert.deepEqual(visible(allRows), allRows, 'turning Fetch on after main frees the Fetch row too');
+  assert.deepEqual(visible(allRows), [], 'with Sync turned off while main was off, they stay hidden when main returns');
+  assert.deepEqual(disabled(allRows), allRows);
+  flip('mdblistRatingsAutoSyncEnabled', true);
+  assert.deepEqual(visible(allRows), allRows, 'turning Sync on after main frees them');
   assert.deepEqual(disabled(allRows), []);
 
-  // Opening the page directly with the main switch off and both sub-switches on.
+  // Opening the page directly with the main switch off and Sync on.
   const off = await loadedPage(t, {
     saved: {
       TMDB_API_KEY: 'stored',
       MdblistRatingsEnabled: false,
-      MdblistRatingsFetchEnabled: true,
       MdblistRatingsAutoSyncEnabled: true,
     },
   });
@@ -1591,18 +1665,265 @@ test('MDBList rows under switches that are off stay hidden after pressing Test b
     el.dispatchEvent(new off.window.Event('change', { bubbles: true }));
   };
 
-  assert.deepEqual(offVisible(allRows), [], 'at page open with main off and both sub-switches on, all six rows are hidden');
-  assert.deepEqual(offDisabled(allRows), allRows, 'at page open with main off and both sub-switches on, all six controls are disabled');
+  assert.deepEqual(offVisible(allRows), [], 'at page open with main off and Sync on, the five rows are hidden');
+  assert.deepEqual(offDisabled(allRows), allRows, 'at page open with main off and Sync on, the five controls are disabled');
   await offTestTmdb();
-  assert.deepEqual(offVisible(allRows), [], 'after pressing Test on that page, all six rows stay hidden');
-  assert.deepEqual(offDisabled(allRows), allRows, 'after pressing Test on that page, all six controls stay disabled');
+  assert.deepEqual(offVisible(allRows), [], 'after pressing Test on that page, the five rows stay hidden');
+  assert.deepEqual(offDisabled(allRows), allRows, 'after pressing Test on that page, the five controls stay disabled');
   offFlip('mdblistRatingsEnabled', true);
-  assert.deepEqual(offVisible(allRows), allRows, 'turning main on frees all six rows when both sub-switches were already on');
+  assert.deepEqual(offVisible(allRows), allRows, 'turning main on frees the five rows when Sync was already on');
   assert.deepEqual(offDisabled(allRows), []);
   offFlip('mdblistRatingsEnabled', false);
-  assert.deepEqual(offVisible(allRows), [], 'turning main off again hides all six rows');
-  assert.deepEqual(offDisabled(allRows), allRows, 'turning main off again disables all six controls');
+  assert.deepEqual(offVisible(allRows), [], 'turning main off again hides the five rows');
+  assert.deepEqual(offDisabled(allRows), allRows, 'turning main off again disables the five controls');
   await offTestTmdb();
-  assert.deepEqual(offVisible(allRows), [], 'after pressing Test again, all six rows stay hidden');
-  assert.deepEqual(offDisabled(allRows), allRows, 'after pressing Test again, all six controls stay disabled');
+  assert.deepEqual(offVisible(allRows), [], 'after pressing Test again, the five rows stay hidden');
+  assert.deepEqual(offDisabled(allRows), allRows, 'after pressing Test again, the five controls stay disabled');
+});
+
+// #5638: [switch, its name, a switch under it, the name of that one, the settings under both].
+const TWO_SWITCHES = [
+  ['mdblistRatingsEnabled', 'Enable MDBList Ratings', 'mdblistRatingsAutoSyncEnabled', 'Sync Ratings from MDBList to Jellyfin',
+    ['mdblistCommunityRatingSource', 'mdblistCommunityRatingFallbackSource', 'mdblistCriticRatingSource', 'mdblistCriticRatingFallbackSource', 'mdblistRatingsOverwriteExisting']],
+  ['downloadsPageEnabled', 'Enable Requests Page', 'downloadsTabBadgeEnabled', 'Show Pending Count on the Requests Tab', ['downloadsTabBadgeAccent']],
+  ['downloadsPageEnabled', 'Enable Requests Page', 'downloadsStatusBadgeEnabled', 'Show Request Updates on the Requests Tab', ['downloadsStatusBadgeAccent']],
+  ['downloadsPageEnabled', 'Enable Requests Page', 'downloadsShowHistory', 'Show Download History Section', ['downloadsHistoryAdminOnly']],
+  // The history is a part of the downloads on that page.
+  ['downloadsPageEnabled', 'Enable Requests Page', 'showDownloadsInRequests', 'Show Downloads in Requests Page', ['downloadsShowHistory']],
+  ['showDownloadsInRequests', 'Show Downloads in Requests Page', 'downloadsShowHistory', 'Show Download History Section', ['downloadsHistoryAdminOnly']],
+  ['spoilerBlurEnabled', 'Enable Spoiler Guard', 'spoilerStripCast', 'Hide cast on unwatched episodes', ['spoilerStripCastMode']],
+  ['spoilerBlurEnabled', 'Enable Spoiler Guard', 'spoilerAdvancedMode', 'Enable advanced per-category reveals',
+    ['spoilerNextEpisodeStripTitle', 'spoilerNextEpisodeStripOverview', 'spoilerNextEpisodeStripRatings', 'spoilerNextEpisodeStripImage',
+      'spoilerCurrentSeasonStripTitle', 'spoilerCurrentSeasonStripOverview', 'spoilerCurrentSeasonStripRatings']],
+];
+
+test('a setting two switches down is held while either switch is off, and names the one that is', async t => {
+  const h = await loadedPage(t, { saved: { ...SEERR, TMDB_API_KEY: 'stored', MdblistApiKey: 'k', SonarrInstances: JSON.stringify([{ Name: 'TV', Url: 'http://sonarr.test', ApiKey: 'k', Enabled: true }]) } });
+  const byId = id => h.document.getElementById(id);
+  const set = (id, on) => { byId(id).checked = on; byId(id).dispatchEvent(new h.window.Event('change', { bubbles: true })); };
+  /** Whether each of `ids` can be used, and what its row asks for. */
+  const state = ids => ids.map(id => {
+    const row = byId(id).closest('.checkboxContainer, .inputContainer, .selectContainer') ?? byId(id).closest('label');
+    return [id, !byId(id).disabled, ...[...row.querySelectorAll('.dep-hint-text')].map(hint => hint.textContent)];
+  });
+  const held = (ids, name) => ids.map(id => [id, false, `Enable "${name}" to configure`]);
+  const wrong = [];
+  const check = (when, ids, expected) => { if (JSON.stringify(state(ids)) !== JSON.stringify(expected)) wrong.push(`${when}: ${JSON.stringify(state(ids))}`); };
+  for (const [main, mainName, sub, subName, ids] of TWO_SWITCHES) {
+    set(main, false);
+    set(sub, true);
+    check(`${main} off, ${sub} on`, ids, held(ids, mainName));
+    set(main, true);
+    check(`${main} on, ${sub} on`, ids, ids.map(id => [id, true]));
+    set(sub, false);
+    check(`${main} on, ${sub} off`, ids, held(ids, subName));
+  }
+  assert.deepEqual(wrong, []);
+});
+
+const copied = ids => ids.flatMap(id => [id, `${id}--mirror`]);
+const MDBLIST_SCALES = copied(['mdblistRatingsScale', 'mdblistRatingsShowPercentSymbol', 'mdblistRatingsSourcesAdmin']);
+const MDBLIST_OWN = copied(['mdblistRatingsShowOnItemDetails', 'mdblistRatingsFetchEnabled', 'mdblistRatingsAutoSyncEnabled', 'mdblistCommunityRatingSource', 'mdblistRatingsOverwriteExisting']);
+const ELSEWHERE_OWN = ['ElsewhereSeasonProviders', 'ElsewhereCustomBrandingText', 'ElsewhereCustomBrandingImageUrl', 'elsewhereIconInput'];
+// "Remove from Continue Watching" hides titles without Hidden Content: a user's first one stores all of these for that user (#5704).
+const HIDDEN_BY_REMOVE = ['hiddenContentDefaultEnabled', 'hiddenContentDefaultExperimentalHideCollections',
+  ...['HideButtons', 'HideConfirmation', 'ButtonJellyseerr', 'ButtonDetails', 'ButtonLibrary', 'ButtonCast'].map(name => `hiddenContentDefaultShow${name}`),
+  ...['Library', 'Search', 'ContinueWatching', 'NextUp', 'Upcoming', 'Recommendations', 'Discovery', 'Calendar', 'Requests'].map(name => `hiddenContentDefaultFilter${name}`)];
+const HIDDEN_OWN = ['hiddenContentUseNativeTab', 'hiddenContentAdmin'];
+// #5638: [switches that are off, switches that are on, what still acts then, what does nothing then].
+const ACTS_WHILE_OFF = [
+  // TMDB reviews are shown without Elsewhere, and Seerr's pages and the release dates follow the Seerr region.
+  [['elsewhereEnabled', 'showElsewhereOnJellyseerr'], ['showReviews'], ['showReviews', 'reviewsExpandedByDefault', 'ElsewhereUseSeerrRegion'], ['DEFAULT_PROVIDERS', 'IGNORE_PROVIDERS', ...ELSEWHERE_OWN]],
+  // The streaming icons on Seerr posters use the same two lists of services.
+  [['elsewhereEnabled'], ['showElsewhereOnJellyseerr'], ['DEFAULT_PROVIDERS', 'IGNORE_PROVIDERS'], ELSEWHERE_OWN],
+  // Rating tags on posters and award tags read MDBList without the ratings row, down to the reserve.
+  [['mdblistRatingsEnabled', 'mdblistRatingsScaleOnPosters'], ['mdblistRatingsFetchEnabled', 'mdblistRatingsAutoSyncEnabled'],
+    copied(['mdblistApiKey', 'mdblistFetchReserve', 'mdblistRatingsScaleOnPosters']), [...MDBLIST_SCALES, ...MDBLIST_OWN]],
+  [['mdblistRatingsEnabled'], ['mdblistRatingsScaleOnPosters'], [...copied(['mdblistFetchReserve']), ...MDBLIST_SCALES], MDBLIST_OWN],
+  [['mdblistRatingsFetchEnabled'], ['mdblistRatingsEnabled'], copied(['mdblistFetchReserve']), []],
+  // #5704: the row on item details and the poster tags read the scales, nothing else does.
+  [['mdblistRatingsShowOnItemDetails', 'mdblistRatingsScaleOnPosters'], ['mdblistRatingsEnabled'], copied(['mdblistRatingsScaleOnPosters', 'mdblistRatingsAutoSyncEnabled']), MDBLIST_SCALES],
+  [['mdblistRatingsShowOnItemDetails'], ['mdblistRatingsEnabled', 'mdblistRatingsScaleOnPosters'], MDBLIST_SCALES, []],
+  // Tags synced earlier stay, and stay links.
+  [['arrTagsSyncEnabled'], ['arrTagsShowAsLinks'], ['arrTagsShowAsLinks', 'arrTagsPrefix', 'arrTagsLinksFilter', 'arrTagsLinksHideFilter'], ['arrTagsClearOldTags', 'arrTagsSyncFilter']],
+  [['arrTagsSyncEnabled', 'arrTagsShowAsLinks'], [], ['arrTagsShowAsLinks'], ['arrTagsPrefix', 'arrTagsLinksFilter', 'arrTagsLinksHideFilter', 'arrTagsClearOldTags', 'arrTagsSyncFilter']],
+  // Whose requests people see, and how long the answers of Sonarr and Radarr are kept.
+  [['showDownloadsInRequests', 'downloadsPagePollingEnabled'], ['downloadsPageEnabled'], ['downloadsFilterByUserRequests', 'downloadsPollIntervalSeconds'], []],
+  [['downloadsPageEnabled'], ['showDownloadsInRequests', 'downloadsPagePollingEnabled'], [], ['downloadsFilterByUserRequests', 'downloadsPollIntervalSeconds']],
+  // Everyone can turn these two on for themselves, and then starts with the choices below them.
+  [['randomButtonEnabled'], [], ['randomUnwatchedOnly', 'randomIncludeMovies', 'randomIncludeShows', 'randomScopeCurrentContainer'], []],
+  [['showWatchProgress'], [], ['watchProgressDefaultMode', 'watchProgressTimeFormat'], []],
+  // The daily window reminds too, and shows this banner when it has no text of its own.
+  [['maintenanceModeEnabled'], ['maintenanceScheduleEnabled'], ['maintenanceModeMessage', 'maintenanceModeRemindOnPlayback'], ['maintenanceModeNotificationMessage', 'maintenanceModeDurationMinutes', 'mmAction_accounts']],
+  [['maintenanceModeEnabled', 'maintenanceScheduleEnabled'], [], [], ['maintenanceModeMessage', 'maintenanceModeRemindOnPlayback', 'maintenanceModeNotificationMessage']],
+  // The activity feed leaves out deleted accounts by these two.
+  [['showUserReviews'], ['activityFeedEnabled'], ['hideReviewsFromHiddenUsers', 'hideReviewsFromDisabledUsers'], ['mirrorReviewRatingsToJellyfin', 'showUserRatingDash', 'showUserRatingOnPosters']],
+  [['showUserReviews', 'activityFeedEnabled'], [], [], ['hideReviewsFromHiddenUsers', 'hideReviewsFromDisabledUsers', 'mirrorReviewRatingsToJellyfin']],
+  // #5693
+  [['hiddenContentEnabled'], ['removeContinueWatchingEnabled'], HIDDEN_BY_REMOVE, HIDDEN_OWN],
+  [['removeContinueWatchingEnabled'], ['hiddenContentEnabled'], [...HIDDEN_BY_REMOVE, ...HIDDEN_OWN], []],
+];
+
+test('a setting that acts while a switch above it is off can be reached and changed then, and one that does nothing cannot', async t => {
+  const h = await loadedPage(t, { saved: { ...SEERR, TMDB_API_KEY: 'stored', MdblistApiKey: 'k', SonarrInstances: JSON.stringify([{ Name: 'TV', Url: 'http://sonarr.test', ApiKey: 'k', Enabled: true }]) } });
+  const byId = id => h.document.getElementById(id);
+  const set = (id, on) => { byId(id).checked = on; byId(id).dispatchEvent(new h.window.Event('change', { bubbles: true })); };
+  /** On screen in its card with its description, and not greyed out. */
+  const usable = id => [byId(id), h.document.querySelector(`[data-desc-for="${id}"]`)]
+    .every(el => !el?.disabled && !el?.closest('.jea-dep-hidden') && !(el?.closest('.jea-off') && el.closest('.jea-sub')));
+  const wrong = [];
+  for (const [off, on, free, held] of ACTS_WHILE_OFF) {
+    on.forEach(id => set(id, true));
+    off.forEach(id => set(id, false));
+    await settle(h.window);
+    const when = `${off.join(' and ')} off${on.length ? `, ${on.join(' and ')} on` : ''}`;
+    for (const id of free) if (!usable(id)) wrong.push(`${when}: ${id} acts and cannot be changed`);
+    for (const id of held) if (usable(id)) wrong.push(`${when}: ${id} does nothing and can be changed`);
+  }
+  assert.deepEqual(wrong, []);
+});
+
+// #5693: the settings search shows a card that is folded up too: [switches that are off, their names, what they hold].
+const HELD_IN_SEARCH = [
+  [['spoilerBlurEnabled'], 'Enable Spoiler Guard', ['spoilerStripReviews', 'spoilerBlurMode', 'spoilerApplyExistingSkipStarted']],
+  [['hiddenContentEnabled'], 'Enable Hidden Content', HIDDEN_OWN],
+  [['hiddenContentEnabled', 'removeContinueWatchingEnabled'], 'Enable Hidden Content" / "Remove from Continue Watching', HIDDEN_BY_REMOVE],
+  [['activeStreamsEnabled'], 'Active Streams Header Widget', ['activeStreamsAllUsers']],
+  [['analyticsEnabled'], 'Share Anonymous Usage Statistics', ['analyticsReportIntervalDays']],
+  // #5704
+  [['downloadsPageEnabled', 'arrStatusArtworkProgressEnabled', 'arrArrivalEnabled'],
+    'Enable Requests Page" / "Show download progress on artwork" / "Pick up Sonarr/Radarr imports right away and refresh open pages', ['downloadsPollIntervalSeconds', 'downloadsPollIntervalSeconds--mirror']],
+  [['arrArrivalEnabled'], 'Pick up Sonarr/Radarr imports right away and refresh open pages', ['arrBridgeStableSeconds', 'arrBridgeMetadataWaitMinutes']],
+  [['mdblistRatingsShowOnItemDetails', 'mdblistRatingsScaleOnPosters'], 'Show Ratings Row on Item Details" / "Use These Scales on Poster Tags', copied(['mdblistRatingsScale', 'mdblistRatingsShowPercentSymbol'])],
+  [['jellyseerrEnabled'], 'Enable Seerr integration', ['jellyseerrUrls', 'JellyseerrApiKey', 'testJellyseerrBtn', 'jellyseerrUrlMappings', 'validateSeerrMappingsBtn']],
+  [['spoilerBlurEnabled'], 'Enable Spoiler Guard', ['spoilerApplyExistingBtn']],
+  [['LeavingSoonMaintainerrEnabled'], 'Use Maintainerr', ['LeavingSoonMaintainerrUrl', 'LeavingSoonMaintainerrApiKey']],
+  [['ReclaimerrEnabled'], 'Use Reclaimerr', ['ReclaimerrUrl', 'ReclaimerrApiKey', 'ReclaimerrUserRequests']],
+  [['bookmarksEnabled'], 'Enable Bookmarks', ['bookmarksAutoCreateCustomTab']],
+  [['hiddenContentEnabled'], 'Enable Hidden Content', ['hiddenContentAutoCreateCustomTab']],
+  [['downloadsPageEnabled'], 'Enable Requests Page', ['downloadsAutoCreateCustomTab']],
+  [['calendarPageEnabled'], 'Enable Calendar Page', ['calendarAutoCreateCustomTab']],
+  [['maintenanceModeEnabled'], 'Enable Maintenance Mode', ['maintenanceModeDurationMinutes', 'maintenanceModeNotificationMessage', 'mmAction_accounts', 'mmAction_remote']],
+  [['maintenanceModeEnabled', 'maintenanceScheduleEnabled'], 'Enable Maintenance Mode" / "Enable daily maintenance window', ['maintenanceModeMessage', 'maintenanceModeRemindOnPlayback']],
+  [['maintenanceScheduleEnabled'], 'Enable daily maintenance window', ['maintenanceScheduleStart', 'maintenanceScheduleEnd', 'maintenanceScheduleMessage',
+    'maintenanceScheduleNotificationMessage', 'mmSchedAction_accounts', 'mmSchedAction_remote']],
+];
+
+test('the settings search shows what a switch holds as held, and names the switch', async t => {
+  const h = await loadedPage(t, { saved: { ...SEERR, TMDB_API_KEY: 'stored', ArrSearchEnabled: true, SonarrInstances: JSON.stringify([{ Name: 'TV', Url: 'http://sonarr.test', ApiKey: 'k', Enabled: true }]) } });
+  const byId = id => h.document.getElementById(id);
+  const set = (id, on) => { byId(id).checked = on; byId(id).dispatchEvent(new h.window.Event('change', { bubbles: true })); };
+  const wrong = [];
+  const check = (when, ids, disabled, asked) => {
+    for (const id of ids) {
+      const says = byId(id).closest('.jea-row, .checkboxContainer, .jea-actions')?.querySelector('.dep-hint-text')?.textContent;
+      if (byId(id).disabled !== disabled || (says !== asked && !id.endsWith('--mirror'))) wrong.push(`${when}: ${id} ${byId(id).disabled ? 'is held' : 'can be changed'} and says ${says}`);
+    }
+  };
+  for (const [off, name, ids] of HELD_IN_SEARCH) {
+    off.forEach(id => set(id, true));
+    check(`${off} on`, ids, false);
+    off.forEach(id => set(id, false));
+    check(`${off} off`, ids, true, `Enable "${name}" to configure`);
+  }
+  assert.deepEqual(wrong, []);
+});
+
+// The list of libraries is drawn when the server has answered, and the button gives itself back when its work is done.
+test('the libraries of Spoiler Guard and "Apply to existing titles now" stay held while Spoiler Guard is off', async t => {
+  const answers = [];
+  const h = await loadedPage(t, { saved: { SpoilerBlurEnabled: true, SpoilerAutoEnableLibraryIds: 'l1' },
+    getJSON: async url => (/apply-existing\/preview/.test(url) ? { SeriesArmed: 0, MoviesArmed: 0 }
+      : /VirtualFolders/.test(url) ? new Promise(resolve => answers.push(() => resolve([{ ItemId: 'l1', Name: 'Films', CollectionType: 'movies' }]))) : []) }, started);
+  const byId = id => h.document.getElementById(id), button = byId('spoilerApplyExistingBtn');
+  const guard = on => { byId('spoilerBlurEnabled').checked = on; byId('spoilerBlurEnabled').dispatchEvent(new h.window.Event('change', { bubbles: true })); };
+  const library = () => { const box = h.document.querySelector('.spoilerAutoEnableLibrary'); return [box.checked, box.disabled, box.closest('.checkboxContainer').querySelector('.dep-hint-text')?.textContent]; };
+  button.click();
+  guard(false);
+  answers.forEach(answer => answer());
+  await settle(h.window, 60);
+  const HELD = [true, true, 'Enable "Enable Spoiler Guard" to configure'];
+  assert.deepEqual(library(), HELD, 'drawn while Spoiler Guard is off');
+  assert.equal(button.disabled, true, 'the count that was on its way leaves the button held');
+  guard(true);
+  assert.deepEqual([library(), button.disabled], [[true, false, undefined], false]);
+  guard(false);
+  assert.deepEqual(library(), HELD);
+  // Counting again is not cut short by another switch.
+  guard(true);
+  button.click();
+  byId('showFileSizes').dispatchEvent(new h.window.Event('change', { bubbles: true }));
+  byId('downloadsPageEnabled').dispatchEvent(new h.window.Event('change', { bubbles: true }));
+  assert.equal(button.disabled, true, 'a button at work stays off when the rules are gone over');
+});
+
+// #5704: without its key a switch that is on does nothing: [what the page asks for, what is stored, what hangs on the switch].
+const ON_WITHOUT_KEY = [
+  ['Add a TMDB API Key or enable Seerr to use', { ElsewhereEnabled: true, DEFAULT_PROVIDERS: 'Stored', ElsewhereCustomBrandingText: 'Stored' },
+    ['DEFAULT_PROVIDERS', 'IGNORE_PROVIDERS', ...ELSEWHERE_OWN]],
+  ['Add a TMDB API Key to enable', { ShowReviews: true, ReviewsExpandedByDefault: true }, ['reviewsExpandedByDefault']],
+  ['Add a TMDB API Key to enable', { ...SEERR, AutoMovieRequestEnabled: true, AutoMovieRequestQualityMode: 'original' },
+    ['autoMovieRequestTriggerOnStart', 'autoMovieRequestTriggerOnMinutesWatched', 'autoMovieRequestMinutesWatched', 'autoMovieRequestCheckReleaseDate',
+      'autoMovieRequestQualityMode', 'autoMovieRequestFallbackOn4k', 'autoMovieRequestSkipIf4k', 'autoMovieRequestServer', 'autoMovieRequestProfile', 'autoMovieRequestRootFolder']],
+];
+
+test('what hangs on a switch that is on without its key is held and asks for the key, until there is one', async t => {
+  const wrong = [];
+  for (const [asksFor, stored, ids] of ON_WITHOUT_KEY) {
+    const h = await loadedPage(t, { saved: { ...stored, TMDB_API_KEY: '' } });
+    const byId = id => h.document.getElementById(id);
+    const asks = id => [...byId(id).closest('.jea-row, .checkboxContainer, .je-branding-card').querySelectorAll('.dep-hint-text')].some(hint => hint.textContent === asksFor);
+    const values = () => ids.map(id => (byId(id).type === 'checkbox' ? byId(id).checked : byId(id).value));
+    // A fold whose every setting is held is not left standing empty.
+    const foldShown = () => !byId('ElsewhereCustomBrandingText').closest('[data-jea-showif]').classList.contains('jea-dep-hidden');
+    const before = values();
+    for (const id of ids) if (!byId(id).disabled || !asks(id)) wrong.push(`${id} ${byId(id).disabled ? 'does not say what is missing' : 'can be changed without a key'}`);
+    if (foldShown()) wrong.push('the fold of the branding is shown without a key');
+    byId('TMDB_API_KEY').value = 'typed';
+    byId('TMDB_API_KEY').dispatchEvent(new h.window.Event('input', { bubbles: true }));
+    await advance(200);
+    for (const id of ids) if (byId(id).disabled || asks(id)) wrong.push(`${id} is still held with a key`);
+    if (foldShown() !== !!stored.ElsewhereEnabled) wrong.push(`the fold of the branding is ${foldShown() ? 'shown' : 'hidden'} with a key`);
+    assert.deepEqual(values(), before, 'nothing that is stored is lost');
+  }
+  assert.deepEqual(wrong, []);
+});
+
+/** The *arr tab: what it says at its top, its locked cards, and which of `ids` can be used. */
+function arrTab(h) {
+  const banner = h.document.querySelector('#arr > .je-dep-banner');
+  const card = id => h.document.getElementById(id).closest('fieldset');
+  return {
+    says: banner && !banner.classList.contains('je-hidden') ? banner.querySelector('.je-dep-banner-text').textContent : null,
+    locked: ['arrLinksEnabled', 'arrSearchEnabled', 'arrTagsSyncEnabled'].filter(id => card(id).classList.contains('jea-locked')),
+    held: ['arrLinksEnabled', 'showArrLinksAsText', 'arrLinksShowStatusSingle', 'arrSearchEnabled', 'arrSearchManageEnabled',
+      'arrTagsSyncEnabled', 'arrTagsPrefix', 'arrTagsClearOldTags', 'arrTagsShowAsLinks', 'arrTagsSyncFilter', 'arrTagsLinksFilter', 'arrTagsLinksHideFilter']
+      .filter(id => h.document.getElementById(id).disabled || h.document.getElementById(id).closest('.jea-dep-hidden')),
+  };
+}
+const NO_ARR = 'Enable a *arr service to configureAdd a URL and API key to a Sonarr or Radarr instance to use these features.';
+const ARR_ON = { ArrLinksEnabled: true, ArrSearchEnabled: true, ArrTagsSyncEnabled: true, ArrTagsShowAsLinks: true };
+const ARR_SEARCH = ['arrSearchEnabled', 'arrSearchManageEnabled'];
+
+test('without Sonarr and Radarr the *arr tab says so and leaves open what still acts: the synced tags, and links to Bazarr', async t => {
+  const h = await loadedPage(t, { saved: { ...ARR_ON, DownloadsPageEnabled: false } });
+  // A sync without a service takes the tags of earlier ones away, and tags that stay are shown as links.
+  assert.deepEqual(arrTab(h), { says: NO_ARR, locked: ['arrLinksEnabled', 'arrSearchEnabled'],
+    held: ['arrLinksEnabled', 'showArrLinksAsText', 'arrLinksShowStatusSingle', ...ARR_SEARCH, 'arrTagsSyncFilter'] });
+  const hint = id => h.document.getElementById(id).closest('.jea-row').querySelector('.dep-hint-text')?.textContent;
+  assert.match(hint('arrTagsSyncFilter'), /Sonarr or Radarr instance/);
+  // Without the Requests page only the ring and the pickup go by it, and they wait for Sonarr or Radarr (#5704).
+  assert.equal(h.document.getElementById('downloadsPollIntervalSeconds').disabled, true);
+  assert.match(hint('downloadsPollIntervalSeconds'), /Sonarr or Radarr instance/);
+  const bazarr = h.document.getElementById('bazarrUrl');
+  bazarr.value = 'http://bazarr.test';
+  bazarr.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  await advance(200);
+  assert.deepEqual(arrTab(h), { says: NO_ARR, locked: ['arrSearchEnabled'], held: ['arrLinksShowStatusSingle', ...ARR_SEARCH, 'arrTagsSyncFilter'] });
+  assert.match(hint('arrLinksShowStatusSingle'), /Sonarr or Radarr instance/);
+});
+
+test('with a Sonarr or Radarr nothing of the *arr tab is held for want of one', async t => {
+  const h = await loadedPage(t, { saved: { ...ARR_ON, SonarrInstances: JSON.stringify([{ Name: 'TV', Url: 'http://sonarr.test', ApiKey: 'k', Enabled: true }]) } });
+  assert.deepEqual(arrTab(h), { says: null, locked: [], held: [] });
 });

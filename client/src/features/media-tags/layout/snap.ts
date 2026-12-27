@@ -1,5 +1,5 @@
 import type { CardController, LayoutHost } from './layout-runtime-types';
-import { createGridReader, snapUnits } from './snap-grid';
+import { createGridReader, flushSnapUnits, snapUnits } from './snap-grid';
 import type { LayoutFns, LayoutState } from './state';
 
 // ── Whole pixels (upstream abcaa16d) ───────────────────────────────────
@@ -271,6 +271,7 @@ export function createSnap(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
             if (!(hostRect.width > 0 && hostRect.height > 0)) { noteSnapSize(host, 0, 0); continue; }
             if (scaled(host, hostRect)) { snapLater(ctrl); continue; }
             s.snapCounters.cards++;
+            const flush = ctrl.layout === 'corners' && host.dataset.jeEdge === 'flush';
             let any = false;
             let loading = false;
             for (const slot of host.children) {
@@ -296,7 +297,9 @@ export function createSnap(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
                     // Where it would be without the nudge it has.
                     const ux = rect.left - origin.x - (was ? was.x : 0);
                     const uy = rect.top - origin.y - (was ? was.y : 0);
-                    items.push({ node, rect, ux, uy, dx: snapped ? unitsToPx(snapUnits(ux, s.layoutScale)) : 0, dy: snapped ? unitsToPx(snapUnits(uy, s.layoutScale)) : 0, group: !!group });
+                    const across = flush ? flushSnapUnits(ux, rect.width, hostRect.right - origin.x, s.layoutScale) : snapUnits(ux, s.layoutScale);
+                    const down = flush ? flushSnapUnits(uy, rect.height, hostRect.bottom - origin.y, s.layoutScale) : snapUnits(uy, s.layoutScale);
+                    items.push({ node, rect, ux, uy, dx: snapped ? unitsToPx(across) : 0, dy: snapped ? unitsToPx(down) : 0, group: !!group });
                 }
                 // An image still loading gives its container another size when it arrives: measured again then.
                 if (!loading && deps.imagesLoading(slot)) loading = true;

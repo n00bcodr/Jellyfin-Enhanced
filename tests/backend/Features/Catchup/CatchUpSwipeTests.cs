@@ -25,6 +25,7 @@ public class CatchUpSwipeTests
         {
             Plugin.Plugin.Configuration.CatchUpEnabled = Plugin.Plugin.Configuration.CatchUpLogEnabled = true;
             _users.Setup(u => u.GetUserById(Alice.Id)).Returns(Alice);
+            _users.Setup(u => u.GetUserById(Guid.Empty)).Throws(new ArgumentException("Guid can't be empty"));
             Log = new CatchUpLogService(Plugin.Core.Paths.Object, Plugin.Core.Logger);
         }
 
@@ -36,10 +37,10 @@ public class CatchUpSwipeTests
 
         public void AddLine(object line) => File.AppendAllText(Path.Combine(Plugin.Core.ConfigRoot, "catchup-log.jsonl"), JsonSerializer.Serialize(line) + "\n");
 
-        private JeCatchupController Controller(bool admin)
+        public JeCatchupController Controller(bool admin, Guid? caller = null)
         {
             var controller = (JeCatchupController)ApiAssetTests.Controller(typeof(JeCatchupController), Plugin.Core, Log, _users.Object, Mock.Of<ILibraryManager>());
-            controller.HttpContext.User = PrivacyPolicyTests.Principal(Alice.Id, admin);
+            controller.HttpContext.User = PrivacyPolicyTests.Principal(caller ?? Alice.Id, admin);
             return controller;
         }
 
@@ -61,6 +62,15 @@ public class CatchUpSwipeTests
         using (new InCulture(language)) lab.Swipe("watched", Guid.NewGuid());
         var at = DateTimeOffset.Parse(Assert.Single(lab.Log.ReadAll()).Ts, CultureInfo.InvariantCulture);
         Assert.InRange(at, before, DateTimeOffset.UtcNow);
+    }
+
+    // An API key has the empty id: nobody swiped.
+    [Fact]
+    public void ASwipeSentWithAnApiKeyIsRefusedAndNotWritten()
+    {
+        using var lab = new Lab();
+        Assert.IsType<UnauthorizedResult>(lab.Controller(true, Guid.Empty).PostEvent(new() { Type = "swipe", Action = "watched", ItemId = Guid.NewGuid(), Ok = true }));
+        Assert.Empty(lab.Log.ReadAll());
     }
 
     [Fact]

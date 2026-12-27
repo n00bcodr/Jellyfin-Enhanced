@@ -10,8 +10,11 @@ using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Globalization;
 using Moq;
+using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr;
 
 namespace JE.Tests.Features.Seerr;
 
@@ -321,14 +324,25 @@ public class TaskAutoRequestTests
     // Other 4K states still request.
     [InlineData("custom", 1, 1, false, false, Custom4kBody)]
     [InlineData("custom", 1, 4, false, false, Custom4kBody)]
-    // A non-4K request ignores status4k.
+    // A non-4K request ignores status4k by default.
     [InlineData("custom", 0, 2, false, false, "{\"mediaType\":\"movie\",\"mediaId\":124,\"serverId\":0,\"profileId\":7,\"rootFolder\":\"/movies\"}")]
     [InlineData("custom", 0, 5, false, false, "{\"mediaType\":\"movie\",\"mediaId\":124,\"serverId\":0,\"profileId\":7,\"rootFolder\":\"/movies\"}")]
     [InlineData("default", -1, 2, false, false, DefaultBody)]
     [InlineData("default", -1, 5, false, false, DefaultBody)]
     // The 4K fallback turns an original 4K request into a default one, so status4k doesn't block it.
     [InlineData("original", -1, 2, true, false, DefaultBody)]
-    public async Task FourKRequestHonoursCollectionStatus4k(string mode, int serverId, int status4k, bool fallback, bool blocked, string expectedBody)
+    // "Skip movies already in 4K": the same three states block a request in every mode.
+    [InlineData("default", -1, 2, false, true, DefaultBody, true)]
+    [InlineData("default", -1, 3, false, true, DefaultBody, true)]
+    [InlineData("default", -1, 5, false, true, DefaultBody, true)]
+    [InlineData("custom", 0, 5, false, true, "{\"mediaType\":\"movie\",\"mediaId\":124,\"serverId\":0,\"profileId\":7,\"rootFolder\":\"/movies\"}", true)]
+    [InlineData("custom", 1, 5, false, true, Custom4kBody, true)]
+    [InlineData("original", -1, 5, true, true, DefaultBody, true)]
+    // Any other state is no copy in 4K, and neither is none at all: Seerr has not said that there is one.
+    [InlineData("default", -1, 1, false, false, DefaultBody, true)]
+    [InlineData("default", -1, 4, false, false, DefaultBody, true)]
+    [InlineData("default", -1, null, false, false, DefaultBody, true)]
+    public async Task FourKRequestHonoursCollectionStatus4k(string mode, int serverId, int? status4k, bool fallback, bool blocked, string expectedBody, bool skipIf4k = false)
     {
         using var f = new ApiPluginFixture();
         var config = f.Plugin.Configuration;
@@ -343,11 +357,12 @@ public class TaskAutoRequestTests
         config.AutoMovieRequestCustomServerId = serverId;
         config.AutoMovieRequestCustomProfileId = 7;
         config.AutoMovieRequestCustomRootFolder = "/movies";
+        if (skipIf4k) Save(f, "skip what is there in 4K");
         var user = new User("viewer", "default", "default") { Id = Guid.NewGuid() };
         var users = new Mock<IUserManager>();
         users.Setup(u => u.GetUserById(user.Id)).Returns(user);
         var movie = new Movie { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = "123" } };
-        int? nextStatus4k = status4k;
+        var nextStatus4k = status4k;
         var bodies = new List<string>();
         using var transport = new IntegrationTransport(async (request, ct) =>
         {
@@ -370,7 +385,7 @@ public class TaskAutoRequestTests
         if (blocked)
         {
             Assert.Empty(bodies);
-            // A blocked 4K request leaves no per-user cache entry, so once the 4K request is gone the
+            // A blocked request leaves no per-user cache entry, so once the 4K copy or request is gone the
             // next play requests again within the hour.
             nextStatus4k = null;
             await service.CheckMovieForCollectionRequestAsync(movie, user.Id);
@@ -449,6 +464,138 @@ public class TaskAutoRequestTests
         Assert.DoesNotContain("seerr.test", log, StringComparison.Ordinal);
         Assert.DoesNotContain("url-secret", log, StringComparison.Ordinal);
         Assert.DoesNotContain("seerr-key-", log, StringComparison.Ordinal);
+    }
+
+    private const string Former = "http://seerr.test";
+    private const string FormerKey = "test-seerr";
+    private const string Another = "http://another.test";
+    private const string AnotherKey = "another-seerr";
+    private const string ChosenBody = "{\"mediaType\":\"movie\",\"mediaId\":124,\"serverId\":1,\"profileId\":7,\"rootFolder\":\"/uhd\",\"is4k\":true}";
+
+    /// <summary>
+    /// Saves settings as the settings page does. "choose": a server, a quality and a folder. "choose in X" says like the page
+    /// which Seerr it read them from. "older" is a choice stored by a release that did not note the Seerr. Every Seerr makes
+    /// its own API key.
+    /// </summary>
+    private static void Save(ApiPluginFixture f, string step)
+    {
+        var chosen = new Dictionary<string, object>
+        {
+            ["AutoMovieRequestQualityMode"] = "custom", ["AutoMovieRequestCustomServerId"] = 1, ["AutoMovieRequestCustomProfileId"] = 7, ["AutoMovieRequestCustomRootFolder"] = "/uhd",
+        };
+        static Dictionary<string, object> Seerr(string address, string key) => new() { ["JellyseerrUrls"] = address, ["JellyseerrApiKey"] = key };
+        static string NotedFor(string address, string key)
+        {
+            var config = new PluginConfiguration { JellyseerrUrls = address, JellyseerrApiKey = key, AutoMovieRequestCustomServerId = 1 };
+            new AutoMovieChoice(config).Keep(config);
+            return config.AutoMovieRequestCustomSeerr;
+        }
+
+        Dictionary<string, object> changes;
+        switch (step)
+        {
+            case "older":
+                var config = f.Plugin.Configuration;
+                (config.AutoMovieRequestQualityMode, config.AutoMovieRequestCustomServerId, config.AutoMovieRequestCustomProfileId, config.AutoMovieRequestCustomRootFolder) = ("custom", 1, 7, "/uhd");
+                return;
+            case "all of it":
+                // Jellyfin's own route, by which other tools and backups store the settings: whole, and without what they do not know.
+                var whole = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(JsonSerializer.Serialize(f.Plugin.Configuration))!;
+                whole.Remove("AutoMovieRequestCustomSeerr");
+                foreach (var (name, value) in Seerr(Another, AnotherKey)) whole[name] = JsonSerializer.SerializeToElement(value);
+                f.Plugin.UpdateConfiguration(JsonSerializer.Deserialize<PluginConfiguration>(JsonSerializer.Serialize(whole))!);
+                return;
+            case "choose": changes = chosen; break;
+            case "choose in another": changes = new(chosen) { ["AutoMovieRequestCustomSeerr"] = NotedFor(Another, AnotherKey) }; break;
+            case "choose in former": changes = new(chosen) { ["AutoMovieRequestCustomProfileId"] = 8, ["AutoMovieRequestCustomSeerr"] = NotedFor(Former, FormerKey) }; break;
+            case "clear": changes = new() { ["AutoMovieRequestCustomServerId"] = -1, ["AutoMovieRequestCustomProfileId"] = 0, ["AutoMovieRequestCustomRootFolder"] = "" }; break;
+            case "another": changes = Seerr(Another, AnotherKey); break;
+            case "another key": changes = new() { ["JellyseerrApiKey"] = AnotherKey }; break;
+            case "another address": changes = new() { ["JellyseerrUrls"] = Another }; break;
+            case "former": changes = Seerr(Former, FormerKey); break;
+            case "skip what is there in 4K": changes = new() { ["AutoMovieRequestSkipIf4k"] = true }; break;
+            case "both at once": changes = new(chosen.Concat(Seerr(Another, AnotherKey))); break;
+            default: throw new ArgumentOutOfRangeException(nameof(step), step, null);
+        }
+
+        var saved = PluginConfigurationPatch.ApplyPageSettings(f.Plugin, changes.ToDictionary(change => change.Key, change => JsonSerializer.SerializeToElement(change.Value)), null);
+        Assert.Null(saved.Error);
+    }
+
+    // Plays the first film of a collection; returns the address and the body of each request for the second.
+    private static async Task<List<(string Seerr, string Body)>> PlayFirstFilm(ApiPluginFixture f, int times, Action? whileTheServersAreRead = null)
+    {
+        var config = f.Plugin.Configuration;
+        (config.AutoMovieRequestEnabled, config.JellyseerrEnabled, config.AutoMovieRequestCheckReleaseDate, config.TMDB_API_KEY) = (true, true, false, "test-tmdb");
+        var user = new User("viewer", "default", "default") { Id = Guid.NewGuid() };
+        var users = new Mock<IUserManager>();
+        users.Setup(u => u.GetUserById(user.Id)).Returns(user);
+        var sent = new List<(string, string)>();
+        using var transport = new IntegrationTransport(async (request, ct) =>
+        {
+            switch (request.RequestUri!.AbsolutePath)
+            {
+                case "/3/movie/123": return IntegrationTransport.Response("{\"belongs_to_collection\":{\"id\":9,\"name\":\"Saga\"}}");
+                case "/api/v1/collection/9": return IntegrationTransport.Response(JsonSerializer.Serialize(new { parts = new[] { new { id = 123, title = "First", releaseDate = "2000-01-01", mediaInfo = new { status = 5 } }, new { id = 124, title = "Second", releaseDate = "2001-01-01", mediaInfo = new { status = 1 } } } }));
+                case "/api/v1/service/radarr":
+                    whileTheServersAreRead?.Invoke();
+                    return IntegrationTransport.Response(RadarrServers);
+                case "/api/v1/user": return IntegrationTransport.Response(JsonSerializer.Serialize(new { results = new[] { new { id = 22, jellyfinUserId = user.Id.ToString("N") } } }));
+                case "/api/v1/request":
+                    sent.Add((request.RequestUri.GetLeftPart(UriPartial.Authority), await request.Content!.ReadAsStringAsync(ct)));
+                    return IntegrationTransport.Response("{\"id\":1}", 201);
+                default: throw new InvalidOperationException("Unexpected URL " + request.RequestUri);
+            }
+        });
+        var service = new AutoMovieRequestService(transport, f.Core.Logger, users.Object, Parental(transport, users.Object, f.Core.Logger));
+        for (var i = 0; i < times; i++)
+        {
+            service.ClearRequestCache();
+            await service.CheckMovieForCollectionRequestAsync(new Movie { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = "123" } }, user.Id);
+        }
+
+        return sent;
+    }
+
+    [Theory]
+    // Another Seerr, or the same one with a new key, also with the settings of a release that did not note which one they were of.
+    [InlineData("choose, another", DefaultBody)]
+    [InlineData("choose, another key", DefaultBody)]
+    [InlineData("older, another", DefaultBody)]
+    [InlineData("choose, all of it", DefaultBody)]
+    // The settings page was open in a second tab and still had the lists of the former one.
+    [InlineData("another, choose in former", DefaultBody)]
+    // Cleared in the former one, and undone in the new one.
+    [InlineData("choose, clear, another, choose", DefaultBody)]
+    // Chosen again in the new one, although the numbers are the same there.
+    [InlineData("choose, another, choose in another", ChosenBody)]
+    [InlineData("both at once", ChosenBody)]
+    // The same Seerr: nothing changed, it has moved to another address, or it is the one set again.
+    [InlineData("older", ChosenBody)]
+    [InlineData("choose, another address", ChosenBody)]
+    [InlineData("choose, another, former", ChosenBody)]
+    public async Task WhatWasChosenForAutomaticFilmsIsOnlySentToTheSeerrItWasChosenIn(string steps, string expectedBody)
+    {
+        using var f = new ApiPluginFixture();
+        (f.Plugin.Configuration.JellyseerrUrls, f.Plugin.Configuration.JellyseerrApiKey) = (Former, FormerKey);
+        foreach (var step in steps.Split(", ")) Save(f, step);
+
+        var sent = await PlayFirstFilm(f, times: 2);
+
+        Assert.Equal($"{expectedBody} {expectedBody}", string.Join(' ', sent.Select(request => request.Body)));
+        var log = string.Concat(Directory.GetFiles(f.Core.Root, "JellyfinEnhanced_*.log").Select(File.ReadAllText));
+        Assert.Equal(expectedBody == DefaultBody ? 2 : 1, log.Split("chosen with another API key of Seerr").Length);
+    }
+
+    [Fact]
+    public async Task AnotherSeerrSavedWhileAFilmIsRequestedDoesNotGetTheNumbersOfTheFormer()
+    {
+        using var f = new ApiPluginFixture();
+        (f.Plugin.Configuration.JellyseerrUrls, f.Plugin.Configuration.JellyseerrApiKey) = (Former, FormerKey);
+        Save(f, "choose");
+
+        var (seerr, body) = Assert.Single(await PlayFirstFilm(f, times: 1, whileTheServersAreRead: () => Save(f, "another")));
+        Assert.Equal($"{Former} {ChosenBody}", $"{seerr} {body}");
     }
 
     [Theory]

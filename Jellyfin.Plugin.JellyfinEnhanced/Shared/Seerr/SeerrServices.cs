@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
 {
@@ -129,7 +130,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
             return null;
         }
 
-        /// <summary>Why a request whose folder has no path is not sent.</summary>
+        /// <summary>
+        /// Which Seerr the settings are of. A server, a quality profile, a folder and a tag are only numbers and names, and every
+        /// Seerr has the same ones. A page keeps this with a choice and sends it along, so that no other Seerr gets that choice.
+        /// It tells nothing about the address or the API key.
+        /// </summary>
+        /// <param name="config">The settings.</param>
+        internal static string SeerrOf(PluginConfiguration config)
+            => Convert.ToHexString(HMACSHA256.HashData(
+                Encoding.UTF8.GetBytes(config.JellyseerrApiKey ?? string.Empty),
+                Encoding.UTF8.GetBytes(string.Join('\n', SeerrAddresses.Parse(config.JellyseerrUrls, SeerrAddressSeparators.LinesAndCommas)))), 0, 8);
+
+        /// <summary>Why a request whose folder has no path is not sent, or one with a choice made in another Seerr (no folders).</summary>
         /// <param name="folders">What <see cref="FoldersAsync"/> gave.</param>
         /// <param name="undone">What did not happen.</param>
         internal static (int Status, SeerrProxyErrorResponse Body) NoFolder(IReadOnlyList<(string Number, string Path)>? folders, string undone) => folders == null

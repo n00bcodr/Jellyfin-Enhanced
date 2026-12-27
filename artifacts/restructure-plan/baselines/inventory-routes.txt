@@ -38,6 +38,8 @@ GET /JellyfinEnhanced/arr/progress/rev
 GET /JellyfinEnhanced/arr/queue
 GET /JellyfinEnhanced/arr/requests
 GET /JellyfinEnhanced/arr/requests/pending-count
+GET /JellyfinEnhanced/arr/requests/status-changes
+POST /JellyfinEnhanced/arr/requests/status-changes/seen
 DELETE /JellyfinEnhanced/arr/requests/{requestId}
 POST /JellyfinEnhanced/arr/requests/{requestId}/approve
 POST /JellyfinEnhanced/arr/requests/{requestId}/decline
@@ -74,6 +76,7 @@ GET /JellyfinEnhanced/file-size/{userId}/{itemId}
 GET /JellyfinEnhanced/fonts/{name}
 GET /JellyfinEnhanced/genre/{genreId}
 GET /JellyfinEnhanced/host-compat
+GET /JellyfinEnhanced/item-page/{itemId}
 GET /JellyfinEnhanced/item-stats/{userId}/{itemId}
 GET /JellyfinEnhanced/items/by-providers
 GET /JellyfinEnhanced/jellyfin-urls
@@ -138,6 +141,7 @@ GET /JellyfinEnhanced/jellyseerr/{type}/{serverId}
 GET /JellyfinEnhanced/js/{**path}
 GET /JellyfinEnhanced/leaving-soon/items
 GET /JellyfinEnhanced/leaving-soon/list
+GET /JellyfinEnhanced/live
 GET /JellyfinEnhanced/locales
 GET /JellyfinEnhanced/locales/{lang}.json
 GET /JellyfinEnhanced/logo/{size}/{file}

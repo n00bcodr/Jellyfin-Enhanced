@@ -21,11 +21,11 @@ define({
         ]
     },
     'elsewhere': {
-        title: 'Elsewhere (Streaming Providers)', icon: 'live_tv',
+        title: 'Elsewhere (Streaming Providers)', icon: 'live_tv', keepOpen: true,
         items: [
             { id: 'elsewhereEnabled', prop: 'ElsewhereEnabled', type: 'toggle', main: true, label: 'Enable Elsewhere',
               desc: 'Adds an "Elsewhere" panel to item detail pages showing where the title is available on streaming services in the user\'s region (powered by TMDB watch-provider data).' },
-            { type: 'custom', html: '<div class="jea-note je-region-source-note" style="display:none;align-items:flex-start;gap:12px;"><i class="material-icons je-info-icon" aria-hidden="true">info</i><span><strong>Seerr is enabled and no TMDB key is set:</strong> streaming providers come from Seerr. Per-season providers still need a TMDB key.</span></div>' },
+            { type: 'custom', showIf: 'elsewhereEnabled', html: '<div class="jea-note je-region-source-note" style="display:none;align-items:flex-start;gap:12px;"><i class="material-icons je-info-icon" aria-hidden="true">info</i><span><strong>Seerr is enabled and no TMDB key is set:</strong> streaming providers come from Seerr. Per-season providers still need a TMDB key.</span></div>' },
             { id: 'DEFAULT_PROVIDERS', prop: 'DEFAULT_PROVIDERS', type: 'text', label: 'Default Providers', placeholder: 'e.g., Netflix,Hulu',
               desc: 'A list of default streaming providers to show. Leave blank to show all. <a class="sectionTitle" href="https://cdn.jsdelivr.net/gh/n00bcodr/Jellyfin-Elsewhere/resources/providers.txt" target="_blank" rel="noopener noreferrer">Full List</a>' },
             { id: 'IGNORE_PROVIDERS', prop: 'IGNORE_PROVIDERS', type: 'text', label: 'Ignore Providers', placeholder: 'e.g., .*with Ads, Hulu',
@@ -34,7 +34,7 @@ define({
               desc: 'Use each user\'s Seerr "Streaming Region" (their own Seerr setting, else Seerr\'s global one, else US as Seerr does) for streaming providers and release dates, ahead of the user\'s own Elsewhere country and the Default Region. Needs the Seerr integration. If Seerr cannot be read, the user\'s Elsewhere country or the Default Region is used.' },
             { id: 'ElsewhereSeasonProviders', prop: 'ElsewhereSeasonProviders', type: 'toggle', default: true, label: 'Per-season providers',
               desc: 'On Series and Season pages, look up streaming providers per season from TMDB. Requires a TMDB API key (not available when Elsewhere runs on Seerr data). A season is labelled only when seasons differ; seasons TMDB has no data for fall back to the series providers. Only applies when the series uses the default (aired) season order. Users can turn this off for themselves in the Elsewhere search settings.' },
-            { type: 'group', title: 'Custom Branding', items: [
+            { type: 'group', title: 'Custom Branding', showIf: 'elsewhereEnabled', items: [
                 { id: 'ElsewhereCustomBrandingText', prop: 'ElsewhereCustomBrandingText', type: 'text', label: 'Custom Branding Message', placeholder: 'e.g., Only available on My Server',
                   desc: 'Custom message to display when content is not available on any streaming providers. Leave blank to disable custom branding.' },
                 { id: 'ElsewhereCustomBrandingImageUrl', prop: 'ElsewhereCustomBrandingImageUrl', type: 'text', label: 'Custom Branding Icon URL', placeholder: 'e.g., https://example.com/logo.png',
@@ -50,7 +50,7 @@ define({
                     + '<img id="elsewhereIconPreview" class="je-branding-preview" style="display:none;" />'
                     + '<div id="elsewhereIconDimensions" class="je-branding-dimensions" style="display:none;"></div>'
                     + '<div id="elsewhereIconStatus" class="je-branding-status"></div>'
-                    + '<button type="button" class="je-branding-delete" id="elsewhereIconDelete" style="display:none;"><i class="material-icons" aria-hidden="true">delete</i></button>'
+                    + '<button type="button" class="je-branding-delete" id="elsewhereIconDelete" aria-label="Remove the Elsewhere icon image" style="display:none;"><i class="material-icons" aria-hidden="true">delete</i></button>'
                     + '</div></div></div>' }
             ] }
         ]
@@ -90,7 +90,7 @@ define({
         ]
     },
     'reviews-user': {
-        title: 'User Reviews', icon: 'rate_review',
+        title: 'User Reviews', icon: 'rate_review', keepOpen: true,
         items: [
             { type: 'note', html: 'Completely independent of Elsewhere being enabled and TMDB Reviews being enabled.' },
             { id: 'showUserReviews', prop: 'ShowUserReviews', type: 'toggle', main: true, label: 'Enable User Written Reviews',
@@ -101,7 +101,7 @@ define({
               desc: 'When enabled, reviews written by Jellyfin users marked as "Disable this user" are hidden from non-admin viewers. Admins always see all reviews.' },
             { id: 'mirrorReviewRatingsToJellyfin', prop: 'MirrorReviewRatingsToJellyfin', type: 'toggle', label: 'Also save review star ratings as the user\'s Jellyfin rating',
               desc: 'When a user rates a movie or series in a review, also write that rating (scaled to Jellyfin\'s 0-10) to their Jellyfin user rating for the item, so scrobblers and rating sync tools that read Jellyfin user data pick it up. Overwrites any rating the user set elsewhere. Deleting a review, or removing its stars, clears the Jellyfin rating only if it still matches the review; a rating changed elsewhere since is left alone. Season/episode reviews are not mirrored.' },
-            { type: 'group', title: 'Poster cards', items: [
+            { type: 'group', title: 'Poster cards', showIf: 'showUserReviews', items: [
                 { id: 'showUserRatingOnPosters', prop: 'ShowUserRatingOnPosters', type: 'toggle', label: 'Show average user rating on poster cards',
                   desc: 'When Rating Tags are enabled, overlay a <span class="je-msym-rounded" aria-hidden="true" style="font-size:14px;vertical-align:middle;color:#e91e8c;">person_heart</span> chip on poster cards showing the average rating from all user reviews.' },
                 { id: 'showUserRatingDash', prop: 'ShowUserRatingDash', type: 'toggle', default: true, label: 'Show a dash on posters for unrated items',

@@ -2,6 +2,7 @@
 import type { BootstrapResponse } from '../../contracts/generated';
 import type { createLiveFeatures, LiveChange, LiveDocument } from '../../core/live';
 import type { KeptAnswers } from './kept-answers';
+import { isRecord } from './keys';
 import type { JsonRecord, LoaderNamespace, UserConfigView } from '../../host/bootstrap-pages-host';
 
 const DOCUMENTS = ['shortcuts', 'bookmark', 'elsewhere', 'hiddenContent'] as const satisfies readonly LiveDocument[];
@@ -32,9 +33,9 @@ const text = (value: unknown): string => JSON.stringify(value) ?? 'undefined';
 /** A list of thousands of hidden titles is looked through, not written out twice to be compared. */
 function isSame(left: unknown, right: unknown): boolean {
     if (Object.is(left, right)) return true;
-    if (!left || !right || typeof left !== 'object' || typeof right !== 'object' || Array.isArray(left) !== Array.isArray(right)) return false;
-    const a = left as JsonRecord, b = right as JsonRecord, keys = Object.keys(a);
-    return keys.length === Object.keys(b).length && keys.every(key => key in b && isSame(a[key], b[key]));
+    if (!isRecord(left) || !isRecord(right) || Array.isArray(left) !== Array.isArray(right)) return false;
+    const keys = Object.keys(left);
+    return keys.length === Object.keys(right).length && keys.every(key => key in right && isSame(left[key], right[key]));
 }
 function changedKeys(before: JsonRecord, now: JsonRecord): Set<string> {
     const changed = new Set<string>();

@@ -15,11 +15,12 @@ const settled = () => new Promise(resolve => { setImmediate(resolve); });
 
 /** A server that answers when told to, and a screen that shows one state for each thing. */
 function page() {
-  const sent = [], said = [], reported = [], screen = {}, answers = [];
-  const presses = createAnswerFirst(text => { said.push(text); }, error => { reported.push(error.message); });
+  const sent = [], said = [], reported = [], screen = {}, answers = [], saving = [];
+  const presses = createAnswerFirst(text => { said.push(text); }, error => { reported.push(error.message); },
+    callOff => { const save = { callOff, end: 'open' }; saving.push(save); return error => { if (save.end === 'open') save.end = error ? 'lost' : 'over'; }; });
   const send = what => { sent.push(what); return new Promise((resolve, reject) => { answers.push({ ok: resolve, no: () => { reject(new Error(`${what}?`)); } }); }); };
   return {
-    presses, sent, said, reported, screen,
+    presses, sent, said, reported, screen, saving,
     /** The server answers the oldest request it has not answered. */
     async server(how) { answers.shift()[how](); await settled(); },
     /** Sets a thing that has one state at a time. */
@@ -169,6 +170,30 @@ test('what a feature does with the outcome keeps nothing behind it from being se
   assert.deepEqual(f.sent, ['stars=1', 'stars=2', 'stars=3']);
   await f.server('ok');
   assert.equal(f.presses.busy(), false);
+});
+
+test("signing out hears of the user's own changes: until when each is on its way, and whether it is lost", async () => {
+  const f = page(), own = { own: true }, ends = () => f.saving.map(save => save.end);
+  f.set('request', 'made');
+  await f.server('no');
+  assert.deepEqual(ends(), [], 'a request is none of them');
+  f.set('guard', true, own); f.set('guard', false, own);
+  assert.deepEqual(ends(), ['open']);
+  await f.server('no');
+  assert.deepEqual(ends(), ['over', 'open'], 'the person wants something else by now');
+  await f.server('no');
+  assert.deepEqual(ends(), ['over', 'lost']);
+  f.add('bookmarks', 'one', { ...own, failed: () => null }); f.add('bookmarks', 'two', { ...own, failed: () => '' });
+  await f.server('no'); await f.server('no');
+  assert.deepEqual(ends().slice(2), ['lost', 'over'], 'said another way, it is lost all the same; an empty sentence says that it is not');
+  f.add('bookmarks', 'three', { ...own, done() { throw new Error('not drawn'); } }); f.add('bookmarks', 'four', own);
+  await f.server('ok');
+  assert.deepEqual(ends().slice(4), ['over', 'open']);
+  const before = f.sent.length;
+  f.add('bookmarks', 'five', own);
+  f.saving.at(-1).callOff();
+  await f.server('ok');
+  assert.equal(f.sent.length, before, 'called off: what is left in the line is not sent');
 });
 
 test('one that cannot be shown is not sent, and leaves what is on its way alone', async () => {

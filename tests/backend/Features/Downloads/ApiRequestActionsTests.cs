@@ -28,7 +28,7 @@ public class ApiRequestActionsTests
         f.Plugin.Plugin.Configuration.JellyseerrUrls = "http://first.invalid\nhttp://second.invalid";
         f.Reply = request =>
         {
-            asked.Add($"{request.Method} {request.RequestUri!.Host.Split('.')[0]} {request.RequestUri.AbsolutePath["/api/v1/request/".Length..]}");
+            asked.Add($"{request.Method} {request.RequestUri!.Host.Split('.')[0]} {request.RequestUri.AbsolutePath["/api/v1/request".Length..].TrimStart('/')}");
             return request.RequestUri.Host == "first.invalid" ? first(request) : Healthy(request);
         };
         return f;
@@ -56,6 +56,130 @@ public class ApiRequestActionsTests
             "remove" => downloads.RemoveRequest(5),
             _ => downloads.ActOnRequest(5)
         };
+    }
+
+    // Accounts are counted from one again in another database, so who may approve is read again before it is done.
+    [Fact]
+    public async Task NobodyApprovesWithTheRightsOfTheFormerDatabasesAccount()
+    {
+        var clock = new VirtualClock(DateTimeOffset.UnixEpoch);
+        SeerrDatabases.Clock = clock;
+        try
+        {
+            using var f = TwoAddresses(Healthy);
+            Assert.IsNotType<ForbidResult>(await Run(f, "approve"));
+            var before = asked.Count;
+            f.Permissions = JellyseerrPermission.REQUEST;
+            f.Transport.SeerrDatabase = () => IntegrationTransport.Database("2026-02-02T08:00:00.000Z");
+            clock.Advance(SeerrDatabases.GoodForWrite);
+            var refused = await Run(f, "approve");
+            Assert.Equal(403, refused is ForbidResult ? 403 : Assert.IsAssignableFrom<ObjectResult>(refused).StatusCode);
+            Assert.DoesNotContain(asked.Skip(before), call => !call.StartsWith("GET", StringComparison.Ordinal));
+        }
+        finally { SeerrDatabases.Clock = TimeProvider.System; }
+    }
+
+    // Each database numbers its requests from one, so request 5 of the page is another one in the new database: the page read its list
+    // before, and sends the mark that came with it. An app that sends none is stopped by what its own press finds.
+    [Theory]
+    [InlineData("approve", true)]
+    [InlineData("approve", false)]
+    [InlineData("approve with options", true)]
+    [InlineData("approve with options", false)]
+    [InlineData("decline", true)]
+    [InlineData("decline", false)]
+    [InlineData("remove", true)]
+    [InlineData("remove", false)]
+    public async Task ARequestOfTheFormerDatabaseIsNotDecidedInTheNewOne(string action, bool marked)
+    {
+        var clock = new VirtualClock(DateTimeOffset.UnixEpoch);
+        SeerrDatabases.Clock = clock;
+        try
+        {
+            using var f = TwoAddresses(Listed);
+            var mark = await MarkOfTheList(f);
+            f.Transport.SeerrDatabase = () => IntegrationTransport.Database("2026-02-02T08:00:00.000Z");
+            clock.Advance(SeerrDatabases.GoodForWrite);
+            if (marked) f.Controller.Request.Headers["X-JE-Seerr"] = mark;
+            asked.Clear();
+            var answer = await Run(f, action);
+            Assert.DoesNotContain(asked, call => !call.StartsWith("GET", StringComparison.Ordinal));
+            var refused = Assert.IsType<ObjectResult>(answer);
+            var body = JsonSerializer.SerializeToElement(refused.Value);
+            Assert.Equal((409, "seerr_changed", "not_sent"), (refused.StatusCode, body.GetProperty("code").GetString(), body.GetProperty("requestOutcome").GetString()));
+
+            // With the list of the present one it is done.
+            f.Controller.Request.Headers["X-JE-Seerr"] = await MarkOfTheList(f);
+            Assert.Equal(200, Status(await Run(f, action)));
+        }
+        finally { SeerrDatabases.Clock = TimeProvider.System; }
+    }
+
+    // The options were saved in the former one, and the request with this number in the new one is not approved with them.
+    [Fact]
+    public async Task TheApprovalAfterASavedEditIsNotSentToAnotherDatabase()
+    {
+        var clock = new VirtualClock(DateTimeOffset.UnixEpoch);
+        SeerrDatabases.Clock = clock;
+        try
+        {
+            using var f = TwoAddresses(Listed);
+            f.Controller.Request.Headers["X-JE-Seerr"] = await MarkOfTheList(f);
+            asked.Clear();
+            f.ReplyAsync = async (request, _) =>
+            {
+                if (request.Method != HttpMethod.Put) return f.Reply(request);
+                // Somebody else's page finds it meanwhile.
+                f.Transport.SeerrDatabase = () => IntegrationTransport.Database("2026-02-02T08:00:00.000Z");
+                clock.Advance(SeerrDatabases.GoodFor);
+                await f.KnowsDatabase();
+                return f.Reply(request);
+            };
+            var answer = await Run(f, "approve with options");
+            Assert.Equal(["GET first 5", "PUT first 5"], asked);
+            var refused = JsonSerializer.SerializeToElement(Assert.IsType<ObjectResult>(answer).Value);
+            Assert.Equal(("seerr_changed", "not_sent"), (refused.GetProperty("code").GetString(), refused.GetProperty("requestOutcome").GetString()));
+            Assert.StartsWith("The options were saved, but the request was not approved: ", refused.GetProperty("message").GetString(), StringComparison.Ordinal);
+        }
+        finally { SeerrDatabases.Clock = TimeProvider.System; }
+    }
+
+    // Seerr is slow, away or gives half an answer: that is not another one, and the person can press again.
+    [Theory]
+    [InlineData("approve", "{\"message\":\"SQLITE_BUSY\"}", 500)]
+    [InlineData("approve with options", "{\"results\":[]}", 200)]
+    [InlineData("decline", "<html>Login</html>", 200)]
+    [InlineData("remove", "{\"results\":[{\"id\":1}]}", 200)]
+    public async Task ASeerrThatDoesNotSayWhichDatabaseItHasIsNotCalledAnotherOne(string action, string answer, int status)
+    {
+        var clock = new VirtualClock(DateTimeOffset.UnixEpoch);
+        SeerrDatabases.Clock = clock;
+        try
+        {
+            using var f = TwoAddresses(Listed);
+            f.Controller.Request.Headers["X-JE-Seerr"] = await MarkOfTheList(f);
+            var says = f.Transport.SeerrDatabase;
+            f.Transport.SeerrDatabase = () => IntegrationTransport.Response(answer, status);
+            clock.Advance(SeerrDatabases.GoodForWrite);
+            asked.Clear();
+            var refused = Assert.IsType<ObjectResult>(await Run(f, action));
+            var body = JsonSerializer.SerializeToElement(refused.Value);
+            Assert.Equal((502, "Unreachable", "not_sent"), (refused.StatusCode, body.GetProperty("code").GetString(), body.GetProperty("requestOutcome").GetString()));
+            Assert.Empty(asked);
+            f.Transport.SeerrDatabase = says;
+            Assert.Equal(200, Status(await Run(f, action)));
+        }
+        finally { SeerrDatabases.Clock = TimeProvider.System; }
+    }
+
+    private static HttpResponseMessage Listed(HttpRequestMessage request) => request.RequestUri!.AbsolutePath == "/api/v1/request"
+        ? IntegrationTransport.Response("{\"pageInfo\":{\"pages\":1,\"results\":1},\"results\":[" + Request5.Replace("38", "27", StringComparison.Ordinal) + "]}") : Healthy(request);
+
+    private static async Task<string?> MarkOfTheList(SeerrFixture f)
+    {
+        var list = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(await f.Downloads().GetRequests()).Value);
+        Assert.Equal(1, list.GetProperty("requests").GetArrayLength());
+        return list.TryGetProperty("seerrDatabase", out var mark) ? mark.GetString() : null;
     }
 
     [Theory]

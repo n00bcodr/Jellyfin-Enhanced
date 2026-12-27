@@ -1200,6 +1200,12 @@
 .je-whats-new-list { display: flex; flex-direction: column; }
 .je-whats-new-banner .je-whats-new-list[hidden], .je-whats-new-banner .je-whats-new-summary[hidden] { display: none; }
 .je-whats-new-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px; padding: 9px 0; border-top: 1px solid var(--je-border); }
+.je-whats-new-date { color: var(--je-text-muted); font-size: .85em; }
+.je-whats-new-release { border-top: 1px solid var(--je-border); }
+.je-whats-new-release > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 9px 0; cursor: pointer; list-style: none; }
+.je-whats-new-release > summary::-webkit-details-marker { display: none; }
+.je-whats-new-release > summary::before { content: 'expand_more'; font-family: 'Material Icons'; font-size: 18px; line-height: 1; color: var(--je-text-muted); transform: rotate(-90deg); transition: transform .15s ease; }
+.je-whats-new-release[open] > summary::before { transform: none; }
 .je-whats-new-tab { padding-top: 4px; color: var(--je-text-muted); font-size: .9em; }
 .je-whats-new-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .je-whats-new-chip {
@@ -2410,6 +2416,14 @@ div#shokoMappingsValidationResult {
 #JellyfinEnhancedForm .jea-row.jea-inline > .inputLabel { flex: 1 1 45%; min-width: 0; }
 #JellyfinEnhancedForm .jea-row.jea-inline > select { flex: 0 1 52%; width: auto; min-width: 200px; max-width: 52%; }
 #JellyfinEnhancedForm .jea-row.jea-inline > input[type="number"] { flex: 0 0 110px; }
+/* A field keeps its width, and a "New in" badge is a third in the row: on a phone the name was left with a letter a line.
+   What has no room beside the name goes below it, the badge above it. */
+@media (max-width: 600px) {
+    #JellyfinEnhancedForm .jea-row.jea-inline { flex-wrap: wrap; gap: 6px 16px; }
+    #JellyfinEnhancedForm .jea-row.jea-inline > .inputLabel { flex-basis: 7em; }
+    #JellyfinEnhancedForm .jea-row.jea-inline > select { flex: 1 1 200px; max-width: 100%; }
+    #JellyfinEnhancedForm .jea-row.jea-inline > .je-new-badge { order: -1; }
+}
 #JellyfinEnhancedPage .jea-btn { white-space: nowrap; flex: none; }
 #JellyfinEnhancedForm .jea-note { margin: 4px 0 12px; }
 #JellyfinEnhancedForm .jea-note + .je-main-feature, #JellyfinEnhancedForm .jea-note + .jea-row { margin-top: 4px; }

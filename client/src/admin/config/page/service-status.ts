@@ -141,7 +141,7 @@ export function createServiceStatus(m: ServiceStatusDeps) {
 
         /** Read the state (or read Maintainerr again first), then repaint the card and the Overview's Service Status. */
         function loadMaintainerr(refresh: boolean): Promise<void> {
-            if (maintainerrBusy) return Promise.resolve();
+            if (maintainerrBusy || m.context.lifecycle.disposed) return Promise.resolve();
             maintainerrBusy = true;
             var pending = asHtml(document.getElementById('maintainerrStatusLine'));
             var reclaimerr = !!asInput(document.getElementById('ReclaimerrEnabled'))?.checked || (maintainerrLast !== null && maintainerrLast.Provider === 'reclaimerr');
@@ -172,7 +172,9 @@ export function createServiceStatus(m: ServiceStatusDeps) {
             else void loadMaintainerr(false);
         }
 
+        /** An answer can come once the page was left: the cards found then are those of a newer copy, which asks for itself. */
         function renderServiceStatusDashboard() : void {
+            if (m.context.lifecycle.disposed) return;
             const root = asHtml(document.getElementById('je-service-dashboard'));
             if (!root) return;
 

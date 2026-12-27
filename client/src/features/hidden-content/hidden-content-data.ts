@@ -3,6 +3,7 @@ import { installOnce, enqueueWrite, withTimeout } from './host';
 import type { HiddenDataSurface, HiddenTitle } from './host';
 import { decodeDocument, isGlobalHide, settingsFor, tmdbKey, tmdbKinds, normalizeId, widestScope, sameValue, earliestHiddenAt, aliasMetadata, withChanges, withPlainNames, mergeHomeScope as mergeCwScope, type HiddenDocument, type HiddenItem, type Settings } from './model';
 import { host, registry, type HiddenHost } from './host';
+import { refusalBody, saysDamaged } from '../shared/damaged-list';
 /**
  * @file Hidden Content — data store, lookup sets, and the public data API.
  * Split from hidden-content.js (code motion; bodies verbatim). Owns the
@@ -38,6 +39,10 @@ import { host, registry, type HiddenHost } from './host';
     /** The same with its names as they are stored (withPlainNames); null while the server's own spelling of an entry is not known. */
     let asStored: HiddenDocument | null = null;
     let loadValid = true;
+    /** The stored list is damaged. What this session knows of it, or the server can still read of it, hides; nothing is saved. */
+    let damaged = false;
+    /** What JE.userConfig has of the damaged list. While that is there, no other list has come. */
+    let refused: unknown = null;
     let dataOwner:ReturnType<typeof lease>|null=null;
     let editSequence=0;
     let policyRevision=0;
@@ -107,9 +112,9 @@ import { host, registry, type HiddenHost } from './host';
         if (loadValid && dataOwner?.current()) return false;
         console.warn('🪼 Jellyfin Enhanced: Hidden Content list did not load; change not made so the stored list is kept');
         try {
-            JE.toast?.(JE.t('hidden_content_not_loaded_retry'), 5000, { failed: true });
+            JE.toast?.(JE.t(damaged ? 'hidden_content_damaged' : 'hidden_content_not_loaded_retry'), 5000, { failed: true });
         } catch { /* toast helper unavailable; the warning above stands */ }
-        asking ??= refresh().finally(() => { asking = null; });
+        void refresh();
         return true;
     }
 
@@ -248,7 +253,56 @@ import { host, registry, type HiddenHost } from './host';
     // Re-fetch from server and replace local cache. Don't call immediately after a server-direct write from THIS tab — use markScopedHidden().
     // It takes its turn among the saves: a read that overlapped one could be older than what that save stored.
     // False when nothing was applied: the read failed, or the list changed meanwhile.
-    function refresh(): Promise<boolean> { return enqueueWrite(JE, readAgain).catch(() => false); }
+    function refresh(): Promise<boolean> {
+        const read = () => enqueueWrite(JE, readAgain).catch(() => false);
+        if (loadValid) return read();
+        // Whoever misses the list waits for the same answer.
+        const mine = asking ??= read().finally(() => { if (asking === mine) asking = null; });
+        return mine;
+    }
+    /** Asks for a list that did not come with the start-up answers: what is hidden must not wait until somebody opens the page. */
+    function askIfMissing(): void { if (!loadValid && JE.pluginConfig?.HiddenContentEnabled !== false) void refresh(); }
+
+    /**
+     * Whether the server refused because the stored list is damaged. The person is told once: what they hid may show. What is
+     * known here goes on hiding, and without that what the server can still read of the list.
+     */
+    async function noteDamage(refusal: unknown, asked: { current(): boolean }): Promise<boolean> {
+        const body = await refusalBody(refusal);
+        if (!saysDamaged(body)) return false;
+        if (damaged || !asked.current()) return true;
+        damaged = true;
+        if (!loadValid && body.readable) {
+            hiddenData = withPlainNames(decodeDocument(body.readable));
+            (JE.userConfig ||= {}).hiddenContent = hiddenData;
+            rebuildSets();
+        }
+        refused = JE.userConfig?.hiddenContent;
+        loadValid = false;
+        try { JE.toast?.(JE.t('hidden_content_damaged'), 8000, { failed: true }); } catch { /* the page says it as well */ }
+        emitChange();
+        refreshNativeCardVisibility();
+        return true;
+    }
+
+    /**
+     * The way out of a damaged list: the server goes on with what it can still read of it. False when that did not work. With
+     * Hidden Content off nobody reads the list here.
+     */
+    async function startAnew(): Promise<boolean> {
+        try {
+            await enqueueWrite(JE, api => withTimeout(api.ajax({
+                type: 'POST',
+                url: api.getUrl(`/JellyfinEnhanced/user-settings/${api.getCurrentUserId()}/hidden-content.json`),
+                data: JSON.stringify({ StartAnew: true }),
+                contentType: 'application/json'
+            })));
+        } catch (e) {
+            console.warn('🪼 Jellyfin Enhanced: Could not start the hidden-content list anew', e);
+            return false;
+        }
+        return JE.pluginConfig?.HiddenContentEnabled === false || refresh();
+    }
     /** `document` is the list as the server has it now: it becomes this session's, under the changes not saved yet. */
     function takeStored(document: unknown, owner = lease(JE)): void {
         asStored = null; // (Also when it cannot be read.)
@@ -257,7 +311,7 @@ import { host, registry, type HiddenHost } from './host';
         const changed = !loadValid || !sameValue(hiddenData, next);
         // The same list stays the same object: what was drawn from it is still right.
         if (!changed && hiddenData) { storedCopy = read; asStored = text; dataOwner = owner; return; }
-        loadValid = true;
+        loadValid = true; damaged = false;
         JE.userConfig = JE.userConfig || {};
         JE.userConfig.hiddenContent = next;
         noteItemChanges(hiddenData?.items??{},next.items);
@@ -285,6 +339,7 @@ import { host, registry, type HiddenHost } from './host';
             return true;
         } catch (e) {
             console.warn('🪼 Jellyfin Enhanced: Failed to refresh hidden-content', e);
+            await noteDamage(e, requestToken);
             return false;
         }
     }
@@ -605,6 +660,9 @@ import { host, registry, type HiddenHost } from './host';
      */
     function resetFromUserConfig() {
         policyRevision++; intentReset++; itemIntents.clear();
+        // Read again, as when the administrator switches Hidden Content off and on, it is no better than before.
+        if (damaged && (JE.userConfig?.hiddenContent ?? refused) === refused) return;
+        damaged = false;
         try {
             const text = JE.userConfig?.hiddenContent == null ? { items: {}, settings: {} } : decodeDocument(JE.userConfig.hiddenContent), next = withPlainNames(text);
             // A list that failed to load (null) is unknown, not empty: nothing shows as hidden and edits are refused.
@@ -641,7 +699,7 @@ import { host, registry, type HiddenHost } from './host';
     JE.session?.onUserChange('hidden-content-data', () => {
         policyRevision++; intentReset++; itemIntents.clear();
         hiddenData = { items: {}, settings: {} }; storedCopy = hiddenData; asStored = null;
-        loadValid = false; dataOwner=null; itemEdits.clear();
+        loadValid = false; damaged = false; asking = null; dataOwner=null; itemEdits.clear();
         clearSets();
     });
     document.addEventListener('je:user-data-loaded', () => {
@@ -650,6 +708,7 @@ import { host, registry, type HiddenHost } from './host';
         // Re-apply the incoming user's policy to whatever is on screen (the
         // filter reset stripped the previous user's hide marks and verdicts).
         refreshNativeCardVisibility();
+        askIfMissing();
     });
 
     Object.assign(internal, {
@@ -657,6 +716,10 @@ import { host, registry, type HiddenHost } from './host';
         refuseEditIfNotLoaded,
         captureItemIntent,
         isLoadOk:()=>loadValid,
+        isDamaged:()=>damaged,
+        noteDamage,
+        startAnew,
+        askIfMissing,
         hiddenIdSet,
         hiddenIdsByScope,
         normalizeId,

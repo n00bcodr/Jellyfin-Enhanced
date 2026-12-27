@@ -5,6 +5,7 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PublicApi;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Hosting;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -26,27 +27,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
     /// pages of one film and one series may look up the languages in the film's and the first episode's file and keep them, as
     /// they do for whoever opens them first.
     /// </summary>
-    internal sealed class FirstPageWarmUp(IServiceProvider services, Logger logger, CancellationToken stopping)
+    internal sealed class FirstPageWarmUp(IServiceProvider services, Logger logger, CancellationToken stopping, WebFontSheet? fonts = null)
     {
-        private static readonly TimeSpan LookAgain = TimeSpan.FromMilliseconds(50);
         private const string Shell = "<!DOCTYPE html><html><head></head><body></body></html>";
 
         /// <summary>Warms up once Jellyfin runs.</summary>
-        public static void Attach(IServiceProvider services, Logger logger)
+        public static void Attach(IServiceProvider services, Logger logger, WebFontSheet fonts)
         {
             if (services.GetService<IHostApplicationLifetime>() is not { } host) return;
-            host.ApplicationStarted.Register(() => _ = Task.Run(() => new FirstPageWarmUp(services, logger, host.ApplicationStopping).RunAsync(), host.ApplicationStopping));
+            host.ApplicationStarted.Register(() => _ = Task.Run(() => new FirstPageWarmUp(services, logger, host.ApplicationStopping, fonts).RunAsync(), host.ApplicationStopping));
         }
 
         /// <summary>Never fails: a part that does is compiled by the first page instead, as all of it was.</summary>
         internal async Task RunAsync()
         {
-            // The web server runs before Jellyfin is done with its own start, which has the processor to itself: on a
-            // small server this work would make everybody wait longer for Jellyfin.
-            if (services.GetService<IServerApplicationHost>() is { } jellyfin)
-                while (!jellyfin.CoreStartupHasCompleted) await Task.Delay(LookAgain, stopping).ConfigureAwait(false);
+            await JellyfinStart.DoneAsync(services.GetService<IServerApplicationHost>(), stopping).ConfigureAwait(false);
 
             var clock = Stopwatch.StartNew();
+            // The page names it, and finding it is reading all of it.
+            _ = fonts?.Name;
             await Try(PageAsync).ConfigureAwait(false);
             var somebody = SomebodyWithSettings();
             await AskAsync("script", somebody).ConfigureAwait(false);
@@ -93,7 +92,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 (context.Request.Method, context.Request.Path, context.Request.QueryString) = ("GET", "/JellyfinEnhanced/" + route, new QueryString(query));
                 var data = new RouteData();
                 foreach (var (name, value) in values) data.Values[name] = value;
-                await services.GetRequiredService<IActionInvokerFactory>().CreateInvoker(new ActionContext(context, data, action))!.InvokeAsync().ConfigureAwait(false);
+                // A request to JE for whoever asks which one runs, as a visitor's is: some code runs only for those (RememberedUsers).
+                var requests = services.GetRequiredService<IHttpContextAccessor>();
+                requests.HttpContext = context;
+                try { await services.GetRequiredService<IActionInvokerFactory>().CreateInvoker(new ActionContext(context, data, action))!.InvokeAsync().ConfigureAwait(false); }
+                finally { requests.HttpContext = null; }
             }).ConfigureAwait(false);
         }
 

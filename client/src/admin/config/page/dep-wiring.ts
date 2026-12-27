@@ -53,6 +53,7 @@ export function createDepWiring(m: DepWiringDeps) {
         ['#jellyseerrUrls', '#JellyseerrApiKey'].forEach(function(sel) {
             needHtml(document.querySelector(sel)).addEventListener('input', debouncedUpdateDeps);
         });
+        document.querySelector('#bazarrUrl')?.addEventListener('input', debouncedUpdateDeps);
 
         _wireInvalidate('#TMDB_API_KEY',         'tmdb');
 

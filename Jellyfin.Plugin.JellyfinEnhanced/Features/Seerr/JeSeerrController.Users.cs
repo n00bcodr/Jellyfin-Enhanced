@@ -5,15 +5,19 @@ using Microsoft.AspNetCore.Authorization;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr;
 using static Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr.SeerrCaches;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
 {
     public partial class JeSeerrController
     {
+        // A browser waits 15 seconds for all of it, and then has nothing.
+        private static readonly TimeSpan UserListTime = TimeSpan.FromSeconds(10);
+
         [HttpGet("jellyseerr/user")]
         [Authorize, Authorize(Policy = Policies.RequiresElevation)]
-        public Task<IActionResult> GetJellyseerrUsers([FromQuery] int take = 1000)
+        public async Task<IActionResult> GetJellyseerrUsers([FromQuery] int take = 1000)
         {
             // Admin-only: this proxies Seerr's full user list, which includes
             // every Seerr user's email, username, plexUsername, permissions,
@@ -21,9 +25,44 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             // could harvest the entire Seerr roster.
             if (!IsAdminUser())
             {
-                return Task.FromResult<IActionResult>(Forbid());
+                return Forbid();
             }
-            return ProxyJellyseerrRequest($"/api/v1/user?take={take}", HttpMethod.Get);
+            if (take <= SeerrUserPages.PageSize) return await ProxyJellyseerrRequest($"/api/v1/user?take={take}", HttpMethod.Get);
+
+            // More than a page of them is read page by page, as by every other reader of this list. When a later page fails, or the
+            // time for all of them is over, the answer has those read so far; its pageInfo says how many there are.
+            using var time = new CancellationTokenSource(UserListTime, SeerrUserListDownloads.Clock);
+            using var until = CancellationTokenSource.CreateLinkedTokenSource(time.Token, HttpContext.RequestAborted);
+            IActionResult? first = null;
+            var (pages, users, total) = (0, new List<JsonElement>(), (int?)null);
+            await SeerrUserPages.ReadAsync(string.Empty, async path =>
+            {
+                var end = new SeerrUserPages.Page(0, null, Found: true);
+                IActionResult answer;
+                try
+                {
+                    answer = await ProxyJellyseerrRequest(path, HttpMethod.Get, until: first == null ? default : until.Token);
+                }
+                catch (OperationCanceledException) when (until.IsCancellationRequested)
+                {
+                    return end;
+                }
+
+                first ??= answer;
+                if (answer is not ContentResult { Content: { } json }) return end;
+                using var page = JsonDocument.Parse(json);
+                if (page.RootElement.ValueKind != JsonValueKind.Object || !page.RootElement.TryGetProperty("results", out var results)
+                    || results.ValueKind != JsonValueKind.Array) return end;
+                pages++;
+                users.AddRange(results.EnumerateArray().Select(user => user.Clone()));
+                var now = SeerrUserPages.Total(page.RootElement.TryGetProperty("pageInfo", out var info) ? info : null);
+                total = now < total ? total : now; // With fewer than before somebody was deleted, and who moved up was on no page: not the whole list.
+                return new SeerrUserPages.Page(results.GetArrayLength(), now, Found: users.Count >= take);
+            });
+            if (time.IsCancellationRequested && users.Count < total) _logger.Warning($"Seerr is slow: {users.Count} of its {total} users were read in {UserListTime.TotalSeconds:0} seconds, and the list is shown without the others.");
+            if (pages < 2) return first!;
+            var listed = users.Take(take).ToList();
+            return Content(JsonSerializer.Serialize(new { pageInfo = new { pages = 1, pageSize = listed.Count, page = 1, results = total ?? listed.Count }, results = listed }), "application/json");
         }
 
         [HttpPost("jellyseerr/request/tv/{tmdbId}/seasons")]
@@ -361,12 +400,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 return Forbid();
             }
 
-            var (seerrUser, _) = await _seerrUserLookup.FindJellyseerrUser(callerId, config);
+            var (seerrUser, _) = await _seerrUserLookup.FindJellyseerrUser(callerId, config, use: Shared.Seerr.SeerrAccountUse.Kept);
             var aborted = HttpContext.RequestAborted;
             try
             {
                 var httpClient = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
-                var (region, source) = await Shared.Seerr.SeerrStreamingRegion.ReadAsync(config, httpClient, seerrUser?.Id, last: false, _logger, aborted).ConfigureAwait(false);
+                var (region, source) = await Shared.Seerr.SeerrStreamingRegion.ReadAsync(config, httpClient, seerrUser, () => _seerrUserLookup.FindJellyseerrUser(callerId, config), last: false, _logger, aborted).ConfigureAwait(false);
                 return Ok(new { region, source });
             }
             catch (OperationCanceledException) when (aborted.IsCancellationRequested)

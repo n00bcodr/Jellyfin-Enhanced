@@ -113,6 +113,12 @@ halfway through that, what it stored is in the list and can be undone.
 - A list that fills in after the page loaded is not a change. A module that fills one late calls
   `autosave.listArrived`; until the administrator touches the form, any other late difference becomes the new
   starting point.
+- The Radarr server, profile and folder for automatic film requests mean something else in every Seerr. The list of servers
+  says which Seerr it is of (`seerrMark`), and that is saved with every choice, changed or not (`AutoMovieRequestCustomSeerr`,
+  `withMadeIn` in `domain/setting-policy.ts`): never a mark from the settings, which can be older than the list. When the
+  stored one is another, `page/auto-movie.ts` picks nothing, says so, and what is stored stays until something is picked.
+  The profile and folder belong to the server: neither is left behind when an earlier change of it is undone (`withWhatBelongs`).
+  An entry of the list has all three for that: when one was picked elsewhere since, the administrator is asked before it is overwritten.
 - A setting that names users is a checklist: `page/user-checklist.ts` (blocked users, trusted users). While its list
   has not loaded, a save keeps what is stored.
 - `POST admin/settings` accepts the fields in `Shared/Settings/ConfigurationPageFields.cs`: every setting the
@@ -159,9 +165,34 @@ copies (`--mirror` ids), which hold no property of their own.
 ## Showing a field only when it applies
 
 `showIf` names one control (`'arrSearchEnabled'`), one value (`{ id, equals }`), or several toggles of which one has to be
-on (`{ anyOf: [...] }`). A controller that is itself hidden counts as off. A field two features use can sit in both
-sections: the second is a manual field with the original's id plus `--mirror`, which `engine/mirrors.ts` keeps in step
-and the original saves (the Poll Interval under Requests Page and Search & Manage).
+on (`{ anyOf: [...] }`). A controller that is itself hidden or held counts as off. A field two features use can sit in
+both sections: the second is a manual field with the original's id plus `--mirror`, which `engine/mirrors.ts` keeps in
+step, held or not, and the original saves (the Poll Interval under Requests Page and Search & Manage).
+
+A setting is held only while no page shows any effect of it. The server goes by the same rule: what reads a setting
+reads the switch that holds it too, and answers a program as it does when the feature is off. Holding changes no stored
+value. `PARENT_DEPS` (`page/dependencies.ts`) lists the settings that do nothing without the switch above them; `anyOf`
+names every switch a setting acts under. A switch that is on without its key (`INDIVIDUAL_DEPS`) counts as off, and its
+settings then ask for the key. A child can be a class (`'.name'`) when its list is drawn after the server has answered;
+the code that draws it calls `holdDrawn`. A card folds while its main switch is off. When some of its settings act then
+too, its section takes `keepOpen: true`, and each remaining setting that does nothing is hidden by its own rule or
+`showIf`. The settings search shows the settings of a folded card too, so they need a rule as well: only a rule disables
+a setting.
+
+A value that is copied into a user's own file acts from then on. The first "Remove from Continue Watching" of a user
+copies the defaults of Hidden Content (and turns Hidden Content and its filters of Continue Watching and Next Up on for
+that user), so these can be reached while either switch is on. In some places the server still reads a held value:
+
+- `arr/history` answers administrators while the Requests page is off, and goes by the two download switches then.
+- `arr/requests` answers while the Requests page is off, because the calendar asks it for the caller's own requests. A
+  program that asks for everyone's gets them by "Filter Downloads by User Requests" and the caller's rights at Seerr.
+- `arr/calendar` answers administrators while the Calendar page is off, and goes by its held switch for library access then.
+- Applying the plugin settings to every user writes the defaults of Hidden Content into the lists that exist, held or not.
+- The removal route asks for neither switch. A user who turned the removal on for themselves copies the defaults of
+  Hidden Content with both switches off too; nothing on their pages goes by those copies until one is on.
+
+`SECTION_DEPS` locks the cards of the Seerr and *arr tabs until their service is set up. `opens` names a card that already
+acts before that, and `INDIVIDUAL_DEPS` then holds the settings in it that wait for the service.
 
 ## Tests
 

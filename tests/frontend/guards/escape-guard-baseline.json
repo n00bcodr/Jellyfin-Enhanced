@@ -23,30 +23,12 @@
     "X1 renderRow": 1,
     "X1 renderSection": 2
   },
-  "client/src/features/bookmarks/bookmarks.ts": {
-    "X1 install.showBookmarkModal": 3
-  },
-  "client/src/features/bookmarks/library-items.ts": {
-    "X1 install.formatTimestamp": 1,
-    "X1 install.playItemAtTime": 1
-  },
-  "client/src/features/bookmarks/library-modals.ts": {
-    "X1 install.formatTimestamp": 1,
-    "X1 install.showDuplicatesSyncModal": 4,
-    "X1 install.showOffsetAdjustmentModal": 1
-  },
-  "client/src/features/bookmarks/library-render.ts": {
-    "X1 install.renderBookmarksLibrary": 1
-  },
   "client/src/features/calendar/calendar-page-render-views.ts": {
     "X1 renderAgendaView": 1,
     "X1 renderDayView": 6,
     "X1 renderMonthView": 2,
     "X1 renderPage": 2,
     "X1 renderWeekView": 2
-  },
-  "client/src/features/catchup/catchup-deck.ts": {
-    "X1 toast": 1
   },
   "client/src/features/chrome/theme-selector.ts": {
     "X1 createThemeSelector.notify": 1
@@ -205,10 +187,6 @@
   "client/src/features/seerr/details/issues/report-markup.ts": {
     "X1 reportFormHtml": 8
   },
-  "client/src/features/seerr/details/moreinfo/actions-entry.ts": {
-    "X1 requestButtonView.failed": 1,
-    "X1 requestButtonView.idle": 1
-  },
   "client/src/features/seerr/details/moreinfo/badges-entry.ts": {
     "X1 buildMediaFacts": 2
   },
@@ -232,14 +210,8 @@
   "client/src/features/settings-panel/ui-panel.ts": {
     "X1 installUiPanel.showEnhancedPanel": 1
   },
-  "client/src/features/settings-panel/ui-styles.ts": {
-    "X1 installUiStyles.injectGlobalStyles": 4
-  },
   "client/src/features/shared/icons.ts": {
     "X1 createIcons.wrapEmoji": 1
-  },
-  "client/src/features/shared/wire.ts": {
-    "X1 errorMessage": 2
   },
   "client/src/features/spoiler-guard/settings-tab.ts": {
     "X1 buildSettingsHtml": 3,

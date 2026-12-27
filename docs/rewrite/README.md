@@ -1,6 +1,6 @@
 # Jellyfin Enhanced 12 rewrite
 
-Status: implementation in progress. This branch is not a finished rewrite or a release.
+Status: the rewrite is finished. Every script of the plugin and of its settings pages is made from TypeScript, which `node scripts/rewrite-inventory.mjs --check --require-complete` checks. What comes now are features and repairs. This page keeps the scope and the decisions it was made with.
 
 ## Accepted scope
 
@@ -33,11 +33,13 @@ Each feature should define narrow interfaces at its adapter boundary, not a perm
 
 ## Completion requirements
 
-All production JavaScript and embedded admin logic must be accounted for in a feature-parity inventory. The pinned baseline contains 182 ordered modules and 209 production JavaScript files (27 outside the ordered manifest), plus inline HTML runtime scripts. Run `node scripts/rewrite-inventory.mjs` to refresh [the structural inventory](migration-inventory.json), or add `--check` to detect drift. The optional `--require-complete` rejects remaining legacy/inline scripts; passing it alone is not behavioral parity. A completed rewrite requires typed replacements or a documented, intentional exclusion approved by the user; generated assets and third-party assets are not hand-written runtime modules. No claim of completion while functional modules remain unconverted. Establish the release validation set and record every unresolved gap honestly.
+All production JavaScript and embedded admin logic must be accounted for in a feature-parity inventory. The pinned baseline contains 182 ordered modules and 209 production JavaScript files (27 outside the ordered manifest), plus inline HTML runtime scripts. Run `node scripts/rewrite-inventory.mjs` to refresh [the structural inventory](migration-inventory.json), or add `--check` to detect drift. The optional `--require-complete` rejects remaining legacy/inline scripts; passing it alone is not behavioral parity. A completed rewrite requires typed replacements or a documented, intentional exclusion approved by the user; generated assets and third-party assets are not hand-written runtime modules. No claim of completion while functional modules remain unconverted; none remains. Record every unresolved gap honestly.
+
+What the baseline commit holds is also in [migration-baseline.json](migration-baseline.json), so that the check gives the same answer in a clone without that commit. Where the commit is, the check fails when the two differ.
 
 The [bug ledger](bug-ledger.json) tracks distinct confirmed findings, fix evidence and independent verification separately. Review artifacts retain full reproductions and hashes on the development host. Counts exclude repeated reports and test failures for the same defect; the ongoing audit also reconciles implementation and integration discoveries.
 
-A press shows its result before the server has answered, and takes it back with a sentence when it did not happen. Every feature that writes does it with `client/src/core/answer-first.ts`, which keeps the order, sends only the last of several quick presses and forgets everything when another user signs in; its header shows how.
+A press shows its result before the server has answered, and takes it back with a sentence when it did not happen. Every feature that writes does it with `client/src/core/answer-first.ts`, which keeps the order, sends only the last of several quick presses and forgets everything when another user signs in; its header shows how. Signing out waits for what is saved with the user's own choices: such a press says `own`, and a save that is no press says it with `JE.stillSaving` (hidden-content-save.ts).
 
 An open page always is what a fresh one would be: [how a feature goes live](live.md) says how a setting's change reaches it, and a test fails for a setting that nothing accounts for.
 

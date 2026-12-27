@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, deferred, plain } from '../helpers/harness.mjs';
+import { queryClientIn } from '../helpers/jellyfin-pages.mjs';
 
 function setup(t, options = {}, modules = ['navigation', 'session', 'lifecycle']) {
     const h = createHarness(options);
@@ -168,6 +169,94 @@ test('active client replacement during reset does not receive the superseded cre
     window.ApiClient.setAuthenticationInfo('b-token', 'b');
     assert.deepEqual(state.installs, []); assert.equal(JE.session.getUserId(), 'c');
     assert.equal(JE.session.getServerId(), 'two');
+});
+
+/**
+ * jellyfin-web's own settings of two people (scripts/settings/userSettings.js): `save` writes a changed one straight into the
+ * object it was handed last and sends all of them. The browser's store is a copy, made anew whenever Jellyfin is told of a change.
+ */
+function savedSettings(t) {
+    const sent = [], keyOf = (user, id = 'usersettings', client = 'emby') => ['User', user, 'DisplayPreferences', id, client];
+    const newClient = () => ({ getCurrentUserId: () => 'a', serverId: () => 'one', updateDisplayPreferences(...given) { sent.push([this, structuredClone(given)]); return 'on its way'; } });
+    const { window } = setup(t, { apiClient: newClient() });
+    const answer = theme => ({ CustomPrefs: { skipForwardLength: '30000', appTheme: theme } }), server = { theme: 'dark' };
+    const web = queryClientIn(window.document, () => answer(server.theme)), store = { copies: 0 };
+    const keep = (...key) => web.add(keyOf(...key), { data: answer('dark'), at: 1000 });
+    const kept = { a: keep('a'), b: keep('b') };
+    const copy = () => { store.copies++; for (const user of ['a', 'b']) store[user] = structuredClone(kept[user].state); };
+    copy();
+    web.client.getQueryCache().subscribe(({ type }) => { if (['added', 'removed', 'updated'].includes(type)) copy(); });
+    return { window, web, keep, kept, store, server, sent, newClient, save(settings, user = 'a', id = 'usersettings', client = 'emby') {
+        settings.CustomPrefs.skipForwardLength = '10000';
+        return window.ApiClient.updateDisplayPreferences(id, settings, user, client);
+    } };
+}
+
+// What Jellyfin's settings hold is what the server answered: that is the kept object only while nobody had to ask the server again.
+for (const [when, handed] of [
+    ['', ({ kept }) => kept.a.state.data],
+    [' when the server was asked again before', ({ kept }) => kept.a.fetch()],
+    [' when the server had another setting changed meanwhile', ({ kept, server }) => { server.theme = 'light'; return kept.a.fetch(); }]
+]) test(`a setting saved in Jellyfin is in the browser's store at once${when}: a reload does not bring the old one back`, async t => {
+    const h = savedSettings(t), { window, kept, store, server, sent, save } = h;
+    const settings = await handed(h), { dataUpdatedAt } = kept.a.state, others = structuredClone(store.b);
+    assert.equal(save(settings), 'on its way');
+    const saved = { CustomPrefs: { skipForwardLength: '10000', appTheme: server.theme } };
+    assert.deepEqual(kept.a.state.data, saved, 'the settings page shows it, opened again');
+    assert.deepEqual(store.a.data, saved);
+    assert.equal(store.a.dataUpdatedAt, dataUpdatedAt, 'the answer is as old as before: Jellyfin asks again when it would have');
+    assert.deepEqual(store.b, others);
+    assert.deepEqual(sent, [[window.ApiClient, ['usersettings', saved, 'a', 'emby']]]);
+});
+
+test('settings that are saved with another client of Jellyfin, for another server, are in the browser\'s store too', t => {
+    const { window, kept, store, newClient, save } = savedSettings(t);
+    window.ApiClient = newClient();
+    window.history.pushState({}, '', '#/another-server');
+    save(kept.a.state.data);
+    assert.equal(store.a.data.CustomPrefs.skipForwardLength, '10000');
+});
+
+test('saved settings are kept only as those they were saved as: of this user, with this name, of this app', t => {
+    const { web, keep, kept, save } = savedSettings(t);
+    const queries = { a: kept.a, b: kept.b, name: keep('a', 'livetv'), app: keep('a', 'usersettings', 'other') };
+    const changed = () => Object.keys(queries).filter(name => queries[name].state.data.CustomPrefs.skipForwardLength === '10000');
+    const settings = () => ({ CustomPrefs: {} });
+    save(settings(), 'c');
+    save(settings(), 'a', 'something');
+    assert.deepEqual(changed(), []);
+    assert.equal(web.client.getQueryCache().getAll().length, 4, 'what Jellyfin does not keep is not kept by a save');
+    save(settings(), 'b');
+    assert.deepEqual(changed(), ['b'], 'somebody else\'s, whose settings an administrator changes');
+    save(settings(), 'a', 'livetv');
+    assert.deepEqual(changed(), ['b', 'name']);
+    save(settings(), 'a', 'usersettings', 'other');
+    assert.deepEqual(changed(), ['b', 'name', 'app']);
+});
+
+// Until the server has answered for a user who has just signed in, or when it fails to, jellyfin-web's settings still hold those of the user before.
+for (const [what, state] of [
+    ['is being asked for', { fetchStatus: 'fetching' }], ['could not be asked for', { status: 'error' }], ['was taken away, as the user may not read it', { data: null }]
+]) test(`saved settings do not take the place of an answer that ${what}`, t => {
+    const { kept, store, sent, save } = savedSettings(t);
+    save(kept.a.state.data);
+    assert.equal(store.a.data.CustomPrefs.skipForwardLength, '10000');
+    kept.b.setState(state);
+    const before = structuredClone(store.b);
+    save(kept.a.state.data, 'b');
+    assert.deepEqual(store.b, before);
+    assert.equal(sent.length, 2);
+});
+
+test('settings are saved as ever where Jellyfin keeps its answers in another way', t => {
+    const { web, kept, store, sent, save } = savedSettings(t);
+    save(kept.a.state.data);
+    assert.equal(store.copies, 2);
+    kept.a.setState = undefined;
+    assert.equal(save(kept.a.state.data), 'on its way');
+    web.root.remove();
+    assert.equal(save(kept.a.state.data), 'on its way');
+    assert.equal(sent.length, 3);
 });
 
 for (const transition of ['user', 'server', 'navigation', 'client']) {

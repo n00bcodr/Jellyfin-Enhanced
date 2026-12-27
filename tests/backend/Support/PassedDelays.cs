@@ -23,7 +23,7 @@ internal sealed class PassedDelays : IDisposable
         _looking.Start();
     }
 
-    /// <summary>The waits that were passed, in the order they were found.</summary>
+    /// <summary>The waits that were found, in that order. Each is counted before it is over: who has waited for it finds it here.</summary>
     public int[] Lengths { get { lock (_lengths) return [.. _lengths]; } }
 
     public void Dispose()
@@ -36,18 +36,19 @@ internal sealed class PassedDelays : IDisposable
     {
         foreach (var queue in Queues)
         {
-            List<(object Timer, uint Due)>? found = null;
+            List<object>? found = null;
+            // A timer runs out, or is given up, only under this lock: what is in the queue now is still being waited for.
             lock ((Lock)SharedLock.GetValue(queue)!)
                 foreach (var first in First)
                     for (var timer = first.GetValue(queue); timer != null; timer = Next.GetValue(timer))
-                        if (Due.GetValue(timer) is uint due && _milliseconds.Contains(due) && State.GetValue(timer)?.GetType() == Delay && !_seen.Contains(timer))
-                            (found ??= []).Add((timer, due));
-            foreach (var (timer, due) in found ?? [])
-            {
-                _seen.Add(timer);
-                // False when the wait was cancelled in the meantime.
-                if (((ITimer)timer).Change(TimeSpan.Zero, Timeout.InfiniteTimeSpan)) lock (_lengths) _lengths.Add((int)due);
-            }
+                        if (Due.GetValue(timer) is uint due && _milliseconds.Contains(due) && State.GetValue(timer)?.GetType() == Delay && _seen.Add(timer))
+                        {
+                            (found ??= []).Add(timer);
+                            lock (_lengths) _lengths.Add((int)due);
+                        }
+
+            // Does nothing when the wait was cancelled in the meantime.
+            foreach (var timer in found ?? []) ((ITimer)timer).Change(TimeSpan.Zero, Timeout.InfiniteTimeSpan);
         }
     }
 

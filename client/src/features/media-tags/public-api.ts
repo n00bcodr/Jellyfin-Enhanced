@@ -6,9 +6,8 @@ import type { PanelContext } from '../settings-panel/public-api';
 import type { TagGroupEditorApi, TagGroupEditorData } from './settings/ui-panel-tag-editor';
 import type { TagLooksPanel } from './settings/ui-panel-tag-looks';
 import type { TagPortableTools, WireTagPortable } from './settings/ui-panel-tag-portable';
-import type {
-    PreviewInteraction, PreviewInteractionOptions, TagPreview, TagPreviewData, TagPreviewOptions,
-} from './settings/ui-panel-tag-preview';
+import type { PreviewInteraction, PreviewInteractionOptions } from './settings/tag-preview-interaction';
+import type { TagPreview, TagPreviewData, TagPreviewOptions } from './settings/ui-panel-tag-preview';
 
 /**
  * media-tags' `JE.mediaTagsSettingsUi` facade (step C4), published by core/tag-layout.js together with

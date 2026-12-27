@@ -726,6 +726,25 @@ public class ApiDownloadsTests
         Assert.False(edit.TryGetProperty("seasons", out _));
     }
 
+    // The page may not have heard yet that another Seerr was saved: request 5, server 1 and person 38 are others there (#5413).
+    [Theory]
+    [InlineData("address")]
+    [InlineData("key")]
+    public async Task OptionsChosenInTheFormerSeerrApproveNothingInAnother(string saved)
+    {
+        using var f = new SeerrFixture { Permissions = JellyseerrPermission.MANAGE_REQUESTS, Reply = PendingRequest() };
+        var options = JsonSerializer.Serialize(new { serverId = 1, profileId = 3, rootFolder = "/movies", tags = new[] { 2 }, seerr = await f.Seerr() });
+        Assert.Equal(200, Status(await Act(f, "approve", options)));
+        Assert.False(Sent(f, "PUT").TryGetProperty("seerr", out _), "Seerr is sent nothing it does not know");
+        f.SaveAnother(saved);
+        var late = await Act(f, "approve", options);
+
+        Assert.Equal(["PUT", "POST"], f.Calls.Where(c => c.Method != "GET").Select(c => c.Method));
+        Assert.Equal(409, Status(late));
+        var said = JsonSerializer.SerializeToElement(Assert.IsType<ObjectResult>(late).Value, Jellyfin.Extensions.Json.JsonDefaults.Options);
+        Assert.Equal(["folder_unknown", "not_sent"], new[] { "code", "requestOutcome" }.Select(key => said.GetProperty(key).GetString()));
+    }
+
     [Fact]
     public async Task ASeriesEditKeepsItsSeasonsAndLeavesOutFieldsThatHaveNoValue()
     {
@@ -738,6 +757,26 @@ public class ApiDownloadsTests
         // Seerr's validator refuses a null server, folder or language profile: a field neither side has stays out.
         foreach (var field in new[] { "serverId", "rootFolder", "languageProfileId" }) Assert.False(edit.TryGetProperty(field, out _), field);
         Assert.Empty(edit.GetProperty("tags").EnumerateArray());
+        Assert.Single(f.Calls, c => c.Method == "POST" && c.Path == "/api/v1/request/5/approve");
+    }
+
+    // Sonarr 3 has language profiles, and Seerr gives it the request's own whichever server it goes to (MediaRequestSubscriber).
+    // With 0 it takes the default one of that server. A field left out stays as it is, and Seerr's validator refuses a null (#5500).
+    [Theory]
+    [InlineData("{\"serverId\":1,\"profileId\":4}", 0)]
+    [InlineData("{\"serverId\":0,\"profileId\":4}", 2)]
+    [InlineData("{\"profileId\":4}", 2)]
+    [InlineData("{\"serverId\":1,\"profileId\":4,\"languageProfileId\":3}", 3)]
+    public async Task ASeriesApprovedForAnotherServerLeavesTheLanguageProfileOfItsFormerOneBehind(string options, int expected)
+    {
+        using var f = new SeerrFixture
+        {
+            Permissions = JellyseerrPermission.MANAGE_REQUESTS,
+            Reply = request => request.Method != HttpMethod.Get ? PendingRequest("tv")(request) : IntegrationTransport.Response(
+                """{"id":5,"type":"tv","status":1,"is4k":false,"serverId":0,"profileId":3,"rootFolder":"/tv","languageProfileId":2,"tags":[],"requestedBy":{"id":38},"seasons":[{"seasonNumber":1}]}""")
+        };
+        Assert.Equal(200, Status(await Act(f, "approve", options)));
+        Assert.Equal(expected, Sent(f, "PUT").GetProperty("languageProfileId").GetInt32());
         Assert.Single(f.Calls, c => c.Method == "POST" && c.Path == "/api/v1/request/5/approve");
     }
 

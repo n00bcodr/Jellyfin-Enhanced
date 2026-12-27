@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as nextTurn} from 'node:timers/promises';
 import {createHarness,deferred} from '../helpers/harness.mjs';
+import {advance} from '../helpers/runtime/clock.mjs';
 function setup(t){
   const observers=[];const h=createHarness({html:'<section id="feed"><div class="itemsContainer"></div></section>',globals:{IntersectionObserver:class{constructor(fn){this.fn=fn;this.disconnected=false;observers.push(this);}observe(){}disconnect(){this.disconnected=true;}}}});
   t.after(()=>h.close());h.load('jellyseerr/seamless-scroll.js');const state={};
@@ -43,4 +44,15 @@ test('a scroll inside the throttle window after a fill still fills when the wind
   top-=4000;h.window.dispatchEvent(new h.window.Event('scroll'));await settled(3,'first scroll');
   top-=4000;h.window.dispatchEvent(new h.window.Event('scroll'));
   await settled(4,'the scroll inside the throttle window');assert.equal(loads,4);
+});
+test('a sideways row that Jellyfin moves is measured again for each further page and after a refresh, so that its arrows reach the last card',async t=>{
+  // Jellyfin (elements/emby-scroller, lib/scroller) measures a row as it enters the page, not when cards come.
+  const h=setup(t);h.section.innerHTML='<div class="emby-scroller"><div class="itemsContainer"></div></div>';
+  const [row,strip]=[h.section.firstElementChild,h.section.querySelector('.itemsContainer')];let knows=0;
+  Object.defineProperty(row,'clientWidth',{value:900});row.getScrollEventName=()=>'scrollanimate';row.scroller={reload(){knows=strip.childElementCount;}};
+  const start=()=>h.P.setupInfiniteScroll(h.state,'#feed',async()=>({pages:0}),()=>false,()=>false,{horizontal:true});
+  const cards=count=>Array.from({length:count},()=>Object.assign(h.document.createElement('div'),{className:'card'}));
+  strip.append(...cards(20));start();await advance(50);
+  for(const more of [20,40]){strip.append(...cards(20));await advance(50);assert.equal(knows,more+20);}
+  h.P.cleanupInfiniteScroll(h.state);strip.replaceChildren(...cards(3));start();await advance(50);assert.equal(knows,3);
 });

@@ -1,37 +1,47 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/bootstrap/loader/keys.ts
+  var isRecord = (value) => typeof value === "object" && value !== null;
+  var isDocument = (value) => isRecord(value) && !Array.isArray(value);
+  function convertKeys(value, convert) {
+    if (!isDocument(value)) return value;
+    return Object.fromEntries(Object.keys(value).map((key) => [convert(key), convertKeys(value[key], convert)]));
+  }
+  var toCamelCase = (value) => convertKeys(value, (key) => key.charAt(0).toLowerCase() + key.slice(1));
+  var toPascalCase = (value) => convertKeys(value, (key) => key.charAt(0).toUpperCase() + key.slice(1));
+  var plainId = (id) => String(id ?? "").replace(/-/g, "").toLowerCase();
+
   // client/src/host/component-groups-host.ts
-  var bundleWindow = () => window;
-  var broughtIntoOldPage = () => bundleWindow().__JE_OTHER_BUILD ?? "";
+  var broughtIntoOldPage = () => window.__JE_OTHER_BUILD ?? "";
   var isCacheKey = (text2) => /^[\w.-]{1,64}$/.test(text2);
   var standsInForOldScript = (text2) => text2.includes("__JE_OTHER_BUILD");
   function resetBundleGlobals() {
-    bundleWindow().__JE_BUNDLE_MODULES = void 0;
+    window.__JE_BUNDLE_MODULES = void 0;
   }
   function takeBundle() {
-    const host2 = bundleWindow();
-    const bundle = { modules: host2.__JE_BUNDLE_MODULES, total: host2.__JE_BUNDLE_TOTAL };
-    delete host2.__JE_BUNDLE_MODULES;
+    const host = window;
+    const bundle = { modules: host.__JE_BUNDLE_MODULES, total: host.__JE_BUNDLE_TOTAL };
+    delete host.__JE_BUNDLE_MODULES;
     return bundle;
   }
   function takeGroupBundles(ids) {
-    const defined = bundleWindow().__JE_BUNDLES ?? {};
+    const defined = window.__JE_BUNDLES ?? {};
     const taken = /* @__PURE__ */ Object.create(null);
     for (const id of ids) {
       const bundle = defined[id];
-      taken[id] = typeof bundle === "object" && bundle !== null && "modules" in bundle && "total" in bundle ? { modules: bundle.modules, total: bundle.total } : void 0;
+      taken[id] = isRecord(bundle) && "modules" in bundle && "total" in bundle ? { modules: bundle.modules, total: bundle.total } : void 0;
       delete defined[id];
     }
     return taken;
   }
   function countBundleModule() {
-    const host2 = bundleWindow();
-    host2.__JE_BUNDLE_PROGRESS = Math.max(0, host2.__JE_BUNDLE_PROGRESS || 0) + 1;
+    const host = window;
+    host.__JE_BUNDLE_PROGRESS = Math.max(0, host.__JE_BUNDLE_PROGRESS || 0) + 1;
   }
   function aliasNamespace(namespace) {
-    const host2 = bundleWindow();
-    if (!host2.JE) host2.JE = namespace;
+    const host = window;
+    if (!host.JE) host.JE = namespace;
   }
 
   // client/src/bootstrap/loader/polyfills.ts
@@ -56,13 +66,12 @@
     return true;
   }
   var settingsWait = () => !!window.jeKeptChanges;
-  var loaderWindow = () => window;
   function installNamespace(namespace) {
-    loaderWindow().JellyfinEnhanced = namespace;
+    window.JellyfinEnhanced = namespace;
     return namespace;
   }
-  var liveNamespace = () => loaderWindow().JellyfinEnhanced;
-  var optionalClient = () => loaderWindow().ApiClient;
+  var liveNamespace = () => window.JellyfinEnhanced;
+  var optionalClient = () => window.ApiClient;
   function client() {
     const api = optionalClient();
     if (!api) throw new Error("Jellyfin ApiClient is not available");
@@ -70,20 +79,19 @@
   }
   var read = (path, api = client(), dataType = "json") => api.ajax({ type: "GET", url: api.getUrl(path), dataType });
   function readBootstrapValidator() {
-    const contract = loaderWindow().__JE_BOOTSTRAP_CONTRACT__;
+    const contract = window.__JE_BOOTSTRAP_CONTRACT__;
     const { parseBootstrap, parseSettingsDocument, parseBookmarkDocument } = contract ?? {};
     if (typeof parseBootstrap !== "function" || typeof parseSettingsDocument !== "function" || typeof parseBookmarkDocument !== "function") return null;
     return { parseBootstrap, parseSettingsDocument, parseBookmarkDocument };
   }
 
   // client/src/core/jellyfin-modules.ts
-  var isObject = (value) => value !== null && typeof value === "object";
   function createModuleFinder(name) {
     let modules;
     return (word, is) => {
       try {
-        const host2 = window;
-        if (!modules) host2.webpackChunk?.push([[name], {}, (given) => {
+        const host = window;
+        if (!modules) host.webpackChunk?.push([[name], {}, (given) => {
           modules = given;
         }]);
         for (const [id, module] of Object.entries(modules?.m ?? {})) {
@@ -98,9 +106,8 @@
   }
 
   // client/src/host/language-host.ts
-  var host = () => window;
-  var isTranslations = (value) => isObject(value) && typeof value["updateCurrentCulture"] === "function";
-  var isQueries = (value) => isObject(value) && typeof value["isFetching"] === "function" && typeof value["clear"] === "function";
+  var isTranslations = (value) => isRecord(value) && typeof value["updateCurrentCulture"] === "function";
+  var isQueries = (value) => isRecord(value) && typeof value["isFetching"] === "function" && typeof value["clear"] === "function";
   var hostModule = createModuleFinder("je-language");
   var ASK_AGAIN_MS = 100;
   var ASK_AT_MOST = 600;
@@ -132,27 +139,15 @@
     }
   }
   function onHostLanguage(changed) {
-    host().Events?.on(document, "LANGUAGE_CHANGE", () => {
+    window.Events?.on(document, "LANGUAGE_CHANGE", () => {
       if (!switching) changed();
     });
   }
 
-  // client/src/bootstrap/loader/keys.ts
-  var isRecord = (value) => typeof value === "object" && value !== null;
-  var isDocument = (value) => isRecord(value) && !Array.isArray(value);
-  function convertKeys(value, convert) {
-    if (!isDocument(value)) return value;
-    return Object.fromEntries(Object.keys(value).map((key) => [convert(key), convertKeys(value[key], convert)]));
-  }
-  var toCamelCase = (value) => convertKeys(value, (key) => key.charAt(0).toLowerCase() + key.slice(1));
-  var toPascalCase = (value) => convertKeys(value, (key) => key.charAt(0).toUpperCase() + key.slice(1));
-  var plainId = (id) => String(id ?? "").replace(/-/g, "").toLowerCase();
-
   // client/src/bootstrap/loader/identity.ts
   function sameUser(left, right) {
-    const normalize = (id) => String(id || "").replace(/-/g, "").toLowerCase();
-    const expected = normalize(left);
-    return !!expected && expected === normalize(right);
+    const expected = plainId(left);
+    return !!expected && expected === plainId(right);
   }
   function currentUserId(client2) {
     const id = client2.getCurrentUserId?.();
@@ -179,7 +174,6 @@
       ])
     };
   }
-  var requireObject = (value) => isRecord(value) ? value : null;
 
   // client/src/bootstrap/loader/script-tag.ts
   var scriptTag = () => document.querySelector('script[plugin="Jellyfin Enhanced"]');
@@ -644,16 +638,16 @@
   }
 
   // client/src/core/bookmark-document.ts
-  var isObject2 = (value) => !!value && typeof value === "object" && !Array.isArray(value);
+  var isObject = (value) => !!value && typeof value === "object" && !Array.isArray(value);
   var BOOKMARK_FIELDS = ["itemId", "tmdbId", "tvdbId", "mediaType", "name", "timestamp", "label", "createdAt", "updatedAt", "syncedFrom", "seasonNumber", "episodeNumber", "progress"];
   function decodeBookmarkDocument(text2) {
     const document2 = JSON.parse(text2);
-    const fields = isObject2(document2) ? document2 : {};
+    const fields = isObject(document2) ? document2 : {};
     const records = Object.entries(fields).find(([key]) => key.toLowerCase() === "bookmarks")?.[1] ?? {};
-    if (!isObject2(records)) throw new Error("Invalid bookmarks");
+    if (!isObject(records)) throw new Error("Invalid bookmarks");
     return {
       ...fields,
-      bookmarks: Object.fromEntries(Object.entries(records).map(([id, record]) => [id, isObject2(record) ? Object.fromEntries(Object.entries(record).map(([key, value]) => [
+      bookmarks: Object.fromEntries(Object.entries(records).map(([id, record]) => [id, isObject(record) ? Object.fromEntries(Object.entries(record).map(([key, value]) => [
         BOOKMARK_FIELDS.find((f) => f.toLowerCase() === key.toLowerCase() && (key.slice(1) === f.slice(1) || !(f in record || f.charAt(0).toUpperCase() + f.slice(1) in record))) ?? key,
         value
       ])) : record]))
@@ -677,7 +671,7 @@
       if (value === null && (name === "hiddenContent" || name === "shortcuts")) userConfig[name] = null;
       if (!isRecord(value)) continue;
       const converted = CAMEL_CASED.has(name) ? toCamelCase(value) : value;
-      if (name === "settings") userConfig.settings = requireObject(converted) ?? {};
+      if (name === "settings") userConfig.settings = isRecord(converted) ? converted : {};
       else userConfig[name] = converted;
     }
     return userConfig;
@@ -745,13 +739,12 @@
     }
     function applyPrivateConfig(privateConfig) {
       stripPrivateConfig();
-      const value = requireObject(privateConfig) ?? {};
+      const value = isRecord(privateConfig) ? privateConfig : {};
       privateConfigKeys = Object.keys(value);
       Object.assign(JE.pluginConfig, value);
     }
     function applyUserPublicConfig(publicConfig2) {
-      const value = requireObject(publicConfig2);
-      for (const key of USER_SCOPED_PUBLIC_KEYS) JE.pluginConfig[key] = value ? value[key] ?? null : null;
+      for (const key of USER_SCOPED_PUBLIC_KEYS) JE.pluginConfig[key] = isRecord(publicConfig2) ? publicConfig2[key] ?? null : null;
     }
     function resetUserScopedGlobals() {
       JE.userConfig = emptyUserConfig();
@@ -771,18 +764,18 @@
         console.warn("🪼 Jellyfin Enhanced: Could not reload the per-user public configuration.", error);
       }
     }
-    function applyDeliveryPluginFlags(hasCustomTabs, hasPluginPages) {
-      JE.hasCustomTabs = hasCustomTabs;
-      pluginPagesInstalled = hasPluginPages;
-      if (!hasCustomTabs) for (const flag of CUSTOM_TAB_FLAGS) JE.pluginConfig[flag] = false;
-      if (!hasPluginPages) for (const flag of PLUGIN_PAGE_FLAGS) JE.pluginConfig[flag] = false;
+    function applyDeliveryPluginFlags({ HasCustomTabs, HasPluginPages }) {
+      JE.hasCustomTabs = HasCustomTabs;
+      pluginPagesInstalled = HasPluginPages;
+      if (!HasCustomTabs) for (const flag of CUSTOM_TAB_FLAGS) JE.pluginConfig[flag] = false;
+      if (!HasPluginPages) for (const flag of PLUGIN_PAGE_FLAGS) JE.pluginConfig[flag] = false;
     }
     async function loadDeliveryPluginFlags() {
       try {
         const installed = await read("/Plugins");
         if (!Array.isArray(installed)) throw new Error("Unexpected /Plugins response");
         const running = (name) => installed.some((plugin) => isRecord(plugin) && plugin.Name === name && !NOT_RUNNING.includes(String(plugin.Status)));
-        applyDeliveryPluginFlags(running("Custom Tabs"), running("Plugin Pages"));
+        applyDeliveryPluginFlags({ HasCustomTabs: running("Custom Tabs"), HasPluginPages: running("Plugin Pages") });
       } catch (error) {
         console.warn("🪼 Jellyfin Enhanced: Could not verify installed plugins:", error);
       }
@@ -808,7 +801,7 @@
       Object.assign(JE.pluginConfig, bootstrap.PublicConfig);
       applyPrivateConfig(bootstrap.PrivateConfig);
       applyActiveStreamsAnswer(bootstrap);
-      applyDeliveryPluginFlags(bootstrap.HasCustomTabs === true, bootstrap.HasPluginPages === true);
+      applyDeliveryPluginFlags(bootstrap);
     }
     async function reloadUserScopedData(userId, callerIsCurrent) {
       const api = client();
@@ -835,7 +828,7 @@
   }
 
   // client/src/host/jellyfin-pages-host.ts
-  var isClient = (value) => !!value && typeof value === "object" && ["getQueryCache", "getQueryData", "setQueryData", "removeQueries", "refetchQueries"].every((name) => typeof value[name] === "function");
+  var isClient = (value) => isRecord(value) && ["getQueryCache", "getQueryData", "setQueryData", "removeQueries", "refetchQueries"].every((name) => typeof value[name] === "function");
   function queryClient() {
     const root = document.getElementById("reactRoot");
     const key = root && Object.keys(root).find((name) => name.startsWith("__reactContainer$"));
@@ -881,7 +874,7 @@
     row.fetchData = () => Promise.resolve(answer);
     row.paused = false;
     try {
-      void row.refreshItems();
+      return row.refreshItems();
     } finally {
       row.fetchData = fetchData;
       if (paused !== void 0) row.paused = paused;
@@ -1004,6 +997,8 @@
   var POSTERS_LIMIT_MS = 1e3;
   var PICTURES_LIMIT_MS = 1e3;
   var ROWS_LIMIT_MS = 200;
+  var PRESS_MS = 300;
+  var PRESSES = ["pointerdown", "click", "pointercancel"];
   var isPosterRoute = (path) => /^(list|movies|tv|mixed|boxsets|homevideos|music|musicvideos|books|playlists|livetv)$/.test(path);
   function firstContent() {
     const route = currentRoute();
@@ -1011,6 +1006,7 @@
     if (isHomeRoute(route) && Number(new URLSearchParams(route.query).get("tab")) > 1) return null;
     return isHomeRoute(route) || isPosterRoute(route.path) ? ".card" : null;
   }
+  var routePath = (route = currentRoute()) => (route.path || "home") + (isDetailsRoute(route) ? new URLSearchParams(route.query).get("id") : "");
   var canWatch = () => typeof MessageChannel === "function";
   var showsPosters = () => canWatch() && isHomeRoute(currentRoute()) && firstContent() !== null;
   function afterThisFrame(run) {
@@ -1024,18 +1020,35 @@
   }
   var pagesHost = () => document.querySelector("main") ?? document.querySelector(".mainAnimatedPages")?.parentElement ?? null;
   function watchFirstView() {
-    const content = firstContent(), home = showsPosters();
+    let content = firstContent(), home = showsPosters(), path = routePath();
     const pages = home ? pagesHost() : document.querySelector("main");
     if (!content || !pages || !canWatch()) return null;
-    let shown = false, frame = 0;
+    let complete = false, shown = false, ended = false, frame = 0;
+    let pressed2 = null;
     let allowed = () => false;
     let rows = null, rowsOver = false;
-    let postersOn = null;
+    let page = null, before = null, picturesTimed = false;
     let show = () => {
     };
-    const whenShown = new Promise((resolve) => {
+    const next = () => new Promise((resolve) => {
       show = resolve;
     });
+    let whenShown = next();
+    const watch = () => {
+      observer.observe(pages, { childList: true, subtree: true });
+    };
+    const hold = () => {
+      if (!shown) return;
+      shown = false;
+      whenShown = next();
+      watch();
+    };
+    const settle = () => {
+      if (!complete || pressed2) return;
+      shown = true;
+      observer.disconnect();
+      show();
+    };
     let drawn = () => {
     };
     const posters = new Promise((resolve) => {
@@ -1047,25 +1060,54 @@
       due = resolve;
     });
     const headStart = setTimeout(drawn, home ? POSTERS_LIMIT_MS : 0);
+    const goneOn = () => {
+      if (routePath() === path) return false;
+      hold();
+      if (pressed2) clearTimeout(pressed2);
+      pressed2 = null;
+      complete = false;
+      [path, content, home, before, page, picturesTimed] = [routePath(), firstContent(), showsPosters(), page, null, false];
+      if (!home) {
+        due();
+        drawn();
+      }
+      clearTimeout(limit);
+      cancelAnimationFrame(frame);
+      frame = 0;
+      limit = setTimeout(finish, FIRST_VIEW_LIMIT_MS);
+      if (content) look();
+      else finish();
+      return true;
+    };
     const finish = () => {
-      if (shown) return;
-      shown = true;
-      observer.disconnect();
+      if (goneOn() || complete) return;
+      complete = true;
       clearTimeout(limit);
       clearTimeout(headStart);
       if (rows) clearTimeout(rows);
       due();
       drawn();
-      show();
+      settle();
+    };
+    const press = ({ type }) => {
+      hold();
+      if (pressed2) clearTimeout(pressed2);
+      pressed2 = setTimeout(() => {
+        pressed2 = null;
+        if (!goneOn()) settle();
+      }, type === "pointercancel" ? 0 : PRESS_MS);
     };
     const pictures = createFirstPictures(pages, () => {
       look();
     });
     const inFrame = () => {
       frame = 0;
-      if (shown) return;
+      if (goneOn() || complete) return;
+      const on = path;
       if (!home) {
-        afterThisFrame(finish);
+        afterThisFrame(() => {
+          if (on === path) finish();
+        });
         return;
       }
       afterThisFrame(drawn);
@@ -1076,33 +1118,50 @@
       const rest = !rowsOver && awaitsRows(pages);
       if (!allowed()) return;
       pictures.take();
-      if (postersOn === null) {
-        postersOn = currentRoute().path;
+      if (!picturesTimed) {
+        picturesTimed = true;
         clearTimeout(limit);
         limit = setTimeout(finish, PICTURES_LIMIT_MS);
       }
       afterThisFrame(() => {
-        if (!frame && !rest && !pictures.loading()) finish();
+        if (on === path && !frame && !rest && !pictures.loading()) finish();
       });
     };
     const look = () => {
-      if (shown) return;
+      if (goneOn() || complete) return;
       if (home) {
         watchRows(pages, look);
         if (pages.querySelector(".itemsContainer")) due();
       }
-      if (frame) return;
-      if (postersOn !== null && currentRoute().path !== postersOn) finish();
-      else if (pages.querySelector(content)) frame = requestAnimationFrame(inFrame);
+      const first = !frame && content && [...pages.querySelectorAll(content)].find((element) => !before?.contains(element));
+      if (!first) return;
+      page = first.closest(".page") ?? first;
+      frame = requestAnimationFrame(inFrame);
     };
     const observer = new MutationObserver(look);
     let limit = setTimeout(finish, FIRST_VIEW_LIMIT_MS);
-    observer.observe(pages, { childList: true, subtree: true });
+    watch();
+    for (const type of PRESSES) document.addEventListener(type, press, true);
     look();
-    return { shown: () => shown, whenShown, posters, rowsDue, allowPictures(value) {
-      allowed = value;
-      look();
-    } };
+    return {
+      shown() {
+        if (!ended) goneOn();
+        return shown;
+      },
+      get whenShown() {
+        return whenShown;
+      },
+      over() {
+        ended = true;
+        for (const type of PRESSES) document.removeEventListener(type, press, true);
+      },
+      posters,
+      rowsDue,
+      allowPictures(value) {
+        allowed = value;
+        look();
+      }
+    };
   }
 
   // client/src/bootstrap/loader/early-hiding.ts
@@ -1113,7 +1172,8 @@
     if (!pages || !hidden.size || !PublicConfig.HiddenContentEnabled || !Settings?.Enabled) return;
     const looked = /* @__PURE__ */ new WeakSet();
     const hides = (card) => {
-      const row = card.closest("[data-page]") || !card.closest('[data-monitor*="playback"]') ? "Library" : card.dataset.positionticks ? "ContinueWatching" : "NextUp";
+      const section = card.closest("[data-page]"), both2 = card.closest(section ? ".ContinueWatchingNextUp" : '[data-monitor*="playback"]');
+      const row = section?.matches(".ContinueWatching") || both2 && card.dataset.positionticks ? "ContinueWatching" : both2 || section?.matches(".NextUp") ? "NextUp" : "Library";
       const has = (scope, element = card) => !!element && hidden.has(`${scope} ${plainId(element.dataset.id)}`);
       return Settings[`Filter${row}`] && (has("global") || has("global", card.querySelector('[data-type="Series"][data-id]')) || row !== "Library" && (has("homesections") || has(row.toLowerCase())));
     };
@@ -1128,21 +1188,17 @@
         looked.add(card);
         if (hides(card)) card.classList.add("je-hidden");
       }
+      const lost = document.activeElement?.closest(".card.je-hidden");
+      if (lost) [lost.parentElement, pages].some((place) => {
+        const cards = [...place.querySelectorAll(".card")], before = cards.splice(0, cards.indexOf(lost)).reverse();
+        return [...cards, ...before].some((card) => !card.matches(".je-hidden") && (card.focus(), card === document.activeElement));
+      });
     };
     const observer = new MutationObserver(look);
     const id = "je-home-hidden-style";
     if (!document.getElementById(id)) document.head.appendChild(Object.assign(document.createElement("style"), { id, textContent: ".je-hidden{display:none!important}" }));
     observer.observe(pages, { childList: true, subtree: true });
     look();
-  }
-
-  // client/src/core/arr-instances.ts
-  function hasEnabledArrInstance(list) {
-    return Array.isArray(list) && list.some((entry) => {
-      if (typeof entry !== "object" || entry === null) return false;
-      const { Enabled, Url } = entry;
-      return Enabled !== false && typeof Url === "string" && Url.trim() !== "";
-    });
   }
 
   // client/src/bootstrap/loader/features.ts
@@ -1215,20 +1271,36 @@
     const settings = JE.currentSettings || {};
     return FEATURE_INITIALIZERS.some(([group, , condition]) => group === id && (!condition || !!condition(config, settings)));
   }
+  function startFeature(JE, path) {
+    const { owner, value } = readExport(JE, path);
+    try {
+      if (typeof value === "function") Reflect.apply(value, owner, []);
+    } catch (error) {
+      console.error(`🪼 Jellyfin Enhanced: '${path}' threw while starting.`, error);
+    }
+  }
   function reinitializeUserTags(JE) {
     for (const [group, path, condition] of FEATURE_INITIALIZERS) {
-      const { owner, value } = readExport(JE, path);
-      if (group === "tags" && path.endsWith("Tags") && typeof value === "function" && condition?.(JE.pluginConfig || {}, JE.currentSettings || {})) Reflect.apply(value, owner, []);
+      if (group === "tags" && path.endsWith("Tags") && condition?.(JE.pluginConfig || {}, JE.currentSettings || {})) startFeature(JE, path);
     }
   }
   function featureStarts(JE, ids, known, ran = /* @__PURE__ */ new Set(), onlyNew = false) {
     return FEATURE_INITIALIZERS.filter(([group]) => ids.includes(known(group) ? group : "core")).map(([, path, condition]) => () => {
       if (onlyNew && ran.has(path)) return;
       if (condition && !condition(JE.pluginConfig || {}, JE.currentSettings || {})) return;
-      const { owner, value } = readExport(JE, path);
+      const { value } = readExport(JE, path);
       if (typeof value !== "function" || lazyGroupOf(value)) return;
       ran.add(path);
-      Reflect.apply(value, owner, []);
+      startFeature(JE, path);
+    });
+  }
+
+  // client/src/core/arr-instances.ts
+  function hasEnabledArrInstance(list) {
+    return Array.isArray(list) && list.some((entry) => {
+      if (typeof entry !== "object" || entry === null) return false;
+      const { Enabled, Url } = entry;
+      return Enabled !== false && typeof Url === "string" && Url.trim() !== "";
     });
   }
 
@@ -1261,8 +1333,7 @@
       const isActive = JE.helpers?.isActiveTabContainer;
       if (typeof isActive !== "function") return false;
       const selector = markerSelector(page);
-      const markers = placeholders?.pages.includes(page) ? Array.from(placeholders.elements).filter((element) => element.matches(selector)) : Array.from(document.querySelectorAll(selector));
-      return markers.some((element) => isActive(element));
+      return [...placeholders?.pages.includes(page) ? placeholders.elements : document.querySelectorAll(selector)].some((element) => element.matches(selector) && isActive(element));
     }
     const lookedAt = (page, route, placeholders) => isAddressOf(page, route) || isHomeRoute(route) && page.group === "recommendations" && /(^|[?&#])jeCategory=/.test(safeDecode(route.query)) || !route.path.startsWith("userpluginsettings") && hasActivePlaceholder(page, placeholders);
     function pageNeeded(page, route, placeholders) {
@@ -1434,8 +1505,8 @@
         needed: () => config().DownloadsPageEnabled === true && (config().DownloadsTabBadgeEnabled === true || config().DownloadsStatusBadgeEnabled === true) && (config().DownloadsUseNativeTab === true || config().DownloadsUseCustomTabs === true)
       },
       // No flag: plugin revision lists always start, and the configuration page's "Test custom links"
-      // uses the plugin-icons module either way.
-      "dashboard": { needed: isDashboardRoute },
+      // uses the plugin-icons module either way. The menus of other plugins are drawn anew by it on any page (plugin-menus.ts).
+      "dashboard": { needed: isDashboardRoute, exports: ["redrawPluginMenus"] },
       "theme-selector": { needed: () => !!config().ThemeSelectorEnabled },
       "active-streams": { needed: () => !!config().ActiveStreamsEnabled }
     };
@@ -1500,7 +1571,7 @@
       }
       if (attempt < MANIFEST_ATTEMPTS) console.warn("🪼 Jellyfin Enhanced: Could not load the component-script manifest; retrying.", lastError);
     }
-    const status = typeof lastError === "object" && lastError !== null && "status" in lastError ? lastError.status : void 0;
+    const status = isRecord(lastError) ? lastError.status : void 0;
     const reason = lastError instanceof Error ? lastError.message : typeof status === "number" ? `HTTP ${status}` : String(lastError);
     throw new Error(`Could not load the component-script manifest: ${reason}`);
   }
@@ -1611,6 +1682,7 @@
     const prefetches = /* @__PURE__ */ new Map();
     const runs = /* @__PURE__ */ Object.create(null);
     const prepared = /* @__PURE__ */ new Map();
+    let takePrefetched = null;
     let wholeAnswered = false;
     const urgent = /* @__PURE__ */ new Set();
     const retryAfter = /* @__PURE__ */ Object.create(null);
@@ -1672,14 +1744,21 @@
     function prepare(api, bootstrap, rules, had = true) {
       const current = resolveComponentGroups(filterComponentManifest(bootstrap.ComponentScripts) ?? [], bootstrap.ComponentGroups);
       if (!current || isDevMode()) return null;
+      takePrefetched?.();
       const planned = withRequired(current, rules.needed(current.order), rules.companions);
       const ids = wholeAnswered ? [] : planned.filter((id) => !prepared.has(id));
-      if (!had && ids.length) {
-        document.head.append(Object.assign(document.createElement("link"), { rel: "prefetch", as: "script", href: bundleUrl(api, current, ids) }));
+      if (!ids.length) return planned;
+      const ask = () => {
+        takePrefetched = null;
+        const request = fetchBundle(api, current, ids, "low");
+        for (const id of ids) prepared.set(id, request);
+      };
+      if (had) {
+        ask();
         return planned;
       }
-      const request = ids.length ? fetchBundle(api, current, ids, "low") : Promise.resolve(null);
-      for (const id of ids) prepared.set(id, request);
+      takePrefetched = ask;
+      document.head.append(Object.assign(document.createElement("link"), { rel: "prefetch", as: "script", href: bundleUrl(api, current, ids), onload: () => takePrefetched?.() }));
       return planned;
     }
     async function requestBundle(current, ids, priority) {
@@ -2127,7 +2206,7 @@
   var UNKNOWN_BUILD = "none";
   var RELOADED_FOR = "je-live-build";
   var FETCH_MS = 2e3;
-  var PRESS_MS = 1e3;
+  var PRESS_MS2 = 1e3;
   var HIDDEN_FOR_MS = 3e4;
   function createPageUpdate(around) {
     let build2 = "";
@@ -2204,7 +2283,7 @@
         if (gone) return;
         if (waited ? inUse(false) : pressed()) {
           waited = true;
-          after(PRESS_MS, again);
+          after(PRESS_MS2, again);
           return;
         }
         gone = true;
@@ -2226,7 +2305,7 @@
       if (listening2.signal.aborted || window.scrollY >= window.innerHeight / 2) return;
       const later = pressed();
       page.needed();
-      if (later) after(PRESS_MS, ask);
+      if (later) after(PRESS_MS2, ask);
     };
     ask();
   }
@@ -2302,56 +2381,13 @@
     };
   }
 
-  // client/src/host/plugin-menus-host.ts
-  var pluginPages = () => typeof PluginPages === "undefined" ? void 0 : PluginPages;
-  var customTabs = () => window.customTabsPlugin;
-
   // client/src/bootstrap/loader/plugin-menus.ts
   var linkOf = (page) => `[data-plugin-pages][href$="/JellyfinEnhanced/${page.pluginPage}" i]`;
   function showHomeTab() {
     document.querySelector('.emby-tabs-slider .emby-tab-button[data-index="0"]')?.click();
     if (/^#!?\/home(\.html)?\?/.test(window.location.hash)) window.location.replace(window.location.href.replace(/#.*/, "#/home"));
   }
-  function openTab(plugin) {
-    if (plugin.isModernLayout()) return plugin.getModernTabIndex() ?? -1;
-    return parseInt(document.querySelector('[id^="customTab_"].is-active')?.id.slice("customTab_".length) ?? "-1", 10);
-  }
-  function drawClassic(plugin, list, changed) {
-    const slider = isHomeRoute(currentRoute()) ? document.querySelector(".emby-tabs-slider") : null;
-    for (const element of document.querySelectorAll('[id^="customTabButton_"], [id^="customTab_"]')) if (parseInt(element.id.replace(/\D+/, ""), 10) >= list.length) element.remove();
-    let previous = document.getElementById("favoritesTab");
-    list.forEach((tab, index) => {
-      let button = document.getElementById(`customTabButton_${index}`);
-      if (!button && slider) {
-        button = Object.assign(document.createElement("button"), { type: "button", id: `customTabButton_${index}`, className: "emby-tab-button emby-button" });
-        button.setAttribute("data-index", String(index + 2));
-        button.append(Object.assign(document.createElement("div"), { className: "emby-button-foreground" }));
-        slider.append(button);
-      }
-      const label = button?.querySelector(".emby-button-foreground");
-      if (label && label.textContent !== tab.Title) label.textContent = tab.Title;
-      let panel = document.getElementById(`customTab_${index}`);
-      if (!panel && previous) {
-        panel = Object.assign(document.createElement("div"), { id: `customTab_${index}`, className: "tabContent pageTabContent" });
-        panel.setAttribute("data-index", String(index + 2));
-        previous.after(panel);
-      } else if (panel && changed(index)) plugin.renderedTabs.delete(panel);
-      previous = panel ?? previous;
-    });
-    plugin.tabConfigs = Object.fromEntries(list.map((tab, index) => [`customTab_${index}`, tab]));
-    plugin.renderTabContent();
-  }
-  function drawModern(plugin, list, changed) {
-    for (const element of document.querySelectorAll('[id^="customTab"]')) {
-      const index = /_(\d+)$/.exec(element.id)?.[1];
-      if (index && changed(Number(index))) (element.closest("li") ?? element).remove();
-    }
-    plugin.configs = list;
-    plugin.configPromise = Promise.resolve(list);
-    if (!list.length) plugin.removeInjectedTabs();
-    plugin.init();
-  }
-  function followPluginMenus(JE, pluginPagesInstalled) {
+  function followPluginMenus(JE, pluginPagesInstalled, outdated) {
     let style;
     const delivery = (page) => JE.pluginConfig[`${page.delivery}UsePluginPages`];
     const told = (page) => delivery(page) !== void 0;
@@ -2359,31 +2395,6 @@
       if (!pluginPagesInstalled()) return;
       style ?? (style = document.head.appendChild(document.createElement("style")));
       style.textContent = `${FEATURE_PAGES.filter((page) => !JE.pluginConfig[page.flag] || delivery(page) === false).map(linkOf).join()} { display: none !important; }`;
-    }
-    async function drawLinks() {
-      if (!pluginPagesInstalled() || !document.querySelector(".pluginMenuOptions")) return;
-      const list = await read("PluginPages/User");
-      const items = isRecord(list) && Array.isArray(list.Items) ? list.Items.filter(isRecord) : null;
-      if (!items) return;
-      const listed2 = new Set(items.map((item) => String(item.Url))), drawn = [...document.querySelectorAll("a[data-plugin-pages]")];
-      if (drawn.length === listed2.size && drawn.every((link) => listed2.has(link.getAttribute("href")?.split("pageUrl=")[1] ?? ""))) return;
-      if (listed2.size) pluginPages()?.populateSidebar();
-      else for (const element of document.querySelectorAll("[data-plugin-pages]")) element.remove();
-    }
-    async function drawTabs() {
-      const plugin = customTabs();
-      if (!plugin || !JE.hasCustomTabs) return;
-      const before = plugin.configs ?? Object.values(plugin.tabConfigs);
-      if (!before.length && !FEATURE_PAGES.some((page) => JE.pluginConfig[`${page.delivery}UseCustomTabs`])) return;
-      const list = await read("CustomTabs/Config");
-      if (!Array.isArray(list)) return;
-      const tabs = list;
-      const changed = (index) => JSON.stringify(before[index]) !== JSON.stringify(tabs[index]);
-      if (before.length === tabs.length && !tabs.some((_tab, index) => changed(index))) return;
-      const open = openTab(plugin), modern = plugin.isModernLayout();
-      if (open >= 0 && changed(open)) showHomeTab();
-      if (modern) drawModern(plugin, tabs, changed);
-      else drawClassic(plugin, tabs, changed);
     }
     hideLinks();
     JE.live?.feature({
@@ -2409,12 +2420,10 @@
       ],
       apply({ config, answers: answers2, user }) {
         hideLinks();
-        if (user) return;
-        const work = [drawTabs()];
-        if (config.size || answers2 && FEATURE_PAGES.some((page) => JE.pluginConfig[page.flag] && !told(page))) work.push(drawLinks());
-        for (const each of work) each.catch((error) => {
-          console.warn("🪼 Jellyfin Enhanced: Could not read again which pages another plugin shows.", error);
-        });
+        if (user || outdated()) return;
+        const links = !!pluginPagesInstalled() && (config.size > 0 || !!answers2 && FEATURE_PAGES.some((page) => JE.pluginConfig[page.flag] && !told(page)));
+        const tabs = JE.hasCustomTabs ? { placed: FEATURE_PAGES.some((page) => JE.pluginConfig[`${page.delivery}UseCustomTabs`]), leave: showHomeTab } : null;
+        if (links || tabs) JE.redrawPluginMenus?.(tabs, links);
       }
     });
   }
@@ -2429,7 +2438,8 @@
     let retryTimer = 0;
     let retryDueAt = 0;
     let firstView = null;
-    let starting = null;
+    let starting = null, allStarted = () => {
+    };
     const loader = createGroupLoader({
       companions: (id) => rules.companions(id),
       afterCore: registerPageTabs,
@@ -2462,14 +2472,13 @@
     async function startLoadedFeatures(view) {
       const starts = takeFeatureStarts(loader.ready());
       if (!view) {
+        allStarted();
         for (const start2 of starts) start2();
         return;
       }
       firstView = view;
-      starting = runBesideView(starts, view).finally(() => {
-        starting = null;
-      });
-      await starting;
+      await runBesideView(starts, view).finally(allStarted);
+      document.body.getBoundingClientRect();
     }
     function registerPageTabs() {
       const config = JE.pluginConfig || {};
@@ -2623,7 +2632,15 @@
        * added since they were `planned` and downloaded follows once they have started (watchTriggers): Hidden Content and
        * Spoiler Guard never wait for a second download.
        */
-      loadBootGroups: (planned, view) => loader.ensure(neededGroups().filter((id) => !planned || planned.includes(id)), { pace: "boot", boot: true, view }),
+      loadBootGroups(planned, view) {
+        if (view) starting ?? (starting = new Promise((resolve) => {
+          allStarted = () => {
+            starting = null;
+            resolve();
+          };
+        }));
+        return loader.ensure(neededGroups().filter((id) => !planned || planned.includes(id)), { pace: "boot", boot: true, view });
+      },
       startLoadedFeatures,
       installLazyExports,
       watchTriggers,
@@ -2659,7 +2676,7 @@
     try {
       api.subscribe(["KeepAlive"], (received) => {
         const data = received?.Data;
-        if (data && typeof data === "object" && "JeLive" in data) message(data.JeLive);
+        if (isRecord(data) && "JeLive" in data) message(data.JeLive);
       });
       api._sdk?.webSocket?.onStatusChange?.((status) => {
         if (status === OPEN) connected();
@@ -2674,7 +2691,7 @@
       const channel = new BroadcastChannel("je-live");
       channel.onmessage = (event) => {
         const data = event.data;
-        if (data && typeof data === "object" && "session" in data && "stamp" in data && typeof data.session === "string" && typeof data.stamp === "string")
+        if (isRecord(data) && typeof data.session === "string" && typeof data.stamp === "string")
           receive({ session: data.session, stamp: data.stamp });
       };
       return { send(message) {
@@ -2746,37 +2763,43 @@
   }
 
   // client/src/bootstrap/loader/open-pages.ts
-  var SETTLED_MS = 4e3;
-  var TYPING_MS = 1e3;
-  var LEFT_MS = 2e3;
   var PICTURES = ".cardImageContainer, .listItemImage";
   var plain = (text2) => String(text2 ?? "").replace(/\s+/g, " ").trim().toLowerCase();
   function shows(card, item) {
-    if (!isRecord(item) || card.dataset.id !== item.Id) return false;
     const text2 = plain(card.textContent), all = JSON.stringify(item);
-    if (text2 && !text2.includes(plain(item.Name))) return false;
-    return [...card.querySelectorAll(PICTURES)].every((picture) => [...`${picture.dataset.src ?? ""} ${picture.getAttribute("style") ?? ""}`.matchAll(/[?&]tag=([^&"')\s]+)/g)].every(([, tag = ""]) => all.includes(JSON.stringify(decodeURIComponent(tag)))));
+    return card.dataset.id === item?.Id && (!text2 || text2.includes(plain(item?.Name))) && [...card.querySelectorAll(PICTURES)].every((picture) => [...`${picture.dataset.src ?? ""} ${picture.getAttribute("style") ?? ""}`.matchAll(/[?&]tag=([^&"')\s]+)/g)].every(([, tag = ""]) => all.includes(JSON.stringify(decodeURIComponent(tag)))));
   }
   function isCurrent(row, items) {
-    const cards = [...row.querySelectorAll(".card[data-id], .listItem[data-id]")];
-    const shown = cards.filter((card) => getComputedStyle(card).display !== "none");
-    const hidden = new Set(cards.filter((card) => !shown.includes(card)).map((card) => card.dataset.id));
-    const wanted = items.filter((item) => !(isRecord(item) && hidden.has(String(item.Id))));
+    const shown = [], hidden = /* @__PURE__ */ new Set();
+    for (const card of row.querySelectorAll(".card[data-id], .listItem[data-id]")) {
+      if (getComputedStyle(card).display === "none") hidden.add(card.dataset.id);
+      else shown.push(card);
+    }
+    const wanted = items.filter((item) => !hidden.has(item?.Id));
     return (hidden.size ? shown.length <= wanted.length : shown.length === wanted.length) && shown.every((card, index) => shows(card, wanted[index]));
   }
   async function refreshRow(row) {
-    if (!row.childElementCount && row.paused !== false) return;
+    if (!row.childElementCount && row.paused !== false) {
+      row.needsRefresh = true;
+      return;
+    }
     const answer = await row.fetchData();
-    const items = Array.isArray(answer) ? answer : isRecord(answer) ? answer.Items : null;
-    if (Array.isArray(items) && row.isConnected && !isCurrent(row, items)) drawRow(row, answer);
+    const items = answer?.Items ?? answer;
+    const top = scrollY;
+    if (Array.isArray(items) && row.isConnected && !isCurrent(row, items)) await drawRow(row, answer);
+    else row.afterRefresh?.(answer);
+    if (row.afterRefresh) scrollTo(0, top);
   }
   var isTyping = (view) => {
     const active = document.activeElement;
-    return active instanceof HTMLElement && view.contains(active) && (active.isContentEditable || active.matches('textarea, input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"])'));
+    return active instanceof HTMLElement && view.contains(active) && (active.isContentEditable || active.matches('textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"])'));
   };
   function createOpenPages(JE) {
+    const SETTLED_MS = 4e3;
+    const TYPING_MS = 1e3;
+    const LEFT_MS = 2e3;
     const old = /* @__PURE__ */ new WeakSet();
-    let rowsLater = false;
+    let rowsLater;
     function drawAgain(view, cover) {
       const lifetime = new AbortController(), putBack = keepPlace(view, lifetime.signal);
       const drawn = /* @__PURE__ */ new Set(), covered = /* @__PURE__ */ new Set();
@@ -2827,20 +2850,21 @@
         old.add(view);
         view.addEventListener("viewshow", (event) => {
           old.delete(view);
-          const detail = event instanceof CustomEvent ? event.detail : null;
-          if (isRecord(detail) && detail.isRestored) drawAgain(view, true);
+          if (event.detail?.isRestored) drawAgain(view, true);
         }, { once: true });
       }
     }
-    function askRows() {
-      rowsLater = false;
-      for (const row of itemRows()) refreshRow(row).catch(() => void 0);
+    function askRows(onlyEmpty) {
+      rowsLater = onlyEmpty;
+      for (const row of itemRows()) if (!onlyEmpty || !row.childElementCount) refreshRow(row).catch(() => void 0);
     }
     return {
-      /** `onceLeft`: what the rows hold too much is hidden on the page, so they can wait until somebody goes elsewhere. */
-      askAgain(onceLeft = false) {
-        if (onceLeft) rowsLater = true;
-        else askRows();
+      /**
+       * `onceLeft`: what the rows hold too much is hidden on the page, so they can wait until somebody goes elsewhere. Not one without cards: it may
+       * wait for a request that was given up for a new one, and Jellyfin's library tells it of that only once (`drop`).
+       */
+      askAgain(onceLeft) {
+        askRows(onceLeft);
         markOld();
       },
       left() {
@@ -2853,7 +2877,6 @@
   }
 
   // client/src/bootstrap/loader/kept-answers.ts
-  var STORE_MS = 1e4;
   var NOT_TITLES = /* @__PURE__ */ new Set(["CollectionFolder", "UserView", "Genre", "MusicGenre", "Studio", "Person", "Year"]);
   function holdsTitles(value, depth = 0) {
     if (Array.isArray(value)) return value.length ? depth < 6 && value.some((each) => holdsTitles(each, depth + 1)) : depth === 0;
@@ -2872,7 +2895,6 @@
     return [high, low];
   }
   var written = (high, low) => `${(high >>> 0).toString(36)}.${(low >>> 0).toString(36)}`;
-  var digest = (text2) => written(...mixed(text2));
   var fieldOf = (from, name) => from[name] ?? from[name.charAt(0).toLowerCase() + name.slice(1)];
   function hiddenOf(list, switches) {
     const items = isRecord(list) ? Object.entries(fieldOf(list, "Items") ?? {}) : [];
@@ -2888,26 +2910,27 @@
   function rulesOf({ Live, PublicConfig, Prefetched, UserSettings }) {
     const counts = Live.Answers.split("."), guard = Prefetched?.SpoilerBlurSeries;
     const guards = guard && [guard.Series, guard.Movies, guard.Collections].some((list) => Object.keys(list ?? {}).length > 0);
-    const guarded = guards ? digest(JSON.stringify([guard, counts.slice(0, 2), Object.entries(PublicConfig).filter(([name]) => name.startsWith("Spoiler")).sort()])) : "";
-    const switches = `${PublicConfig.HiddenContentEnabled} ${PublicConfig.RemoveContinueWatchingEnabled} `;
+    const guarded = guards ? written(...mixed(JSON.stringify([guard, counts.slice(0, 2), Object.entries(PublicConfig).filter(([name]) => name.startsWith("Spoiler")).sort()]))) : "";
+    const switches = `${PublicConfig.HiddenContentEnabled} ${PublicConfig.RemoveContinueWatchingEnabled || UserSettings.Settings?.RemoveContinueWatchingEnabled} `;
     return { start: counts[0], account: counts[counts.length - 1], guarded, hidden: hiddenOf(UserSettings.HiddenContent, switches), switches };
   }
   var titlesOf = ({ guarded, hidden }) => guarded || hidden ? `${guarded}-${hidden}` : "";
   var textOf = (rules) => [rules.start, rules.account, titlesOf(rules)].join("|");
   var onlyRestarted = (before, { account }) => typeof before === "string" && before.endsWith(`|${account ?? ""}|`);
   function createKeptAnswers(JE) {
+    const STORE_MS = 1e4;
     const pages = createOpenPages(JE);
     let from = null;
     let user = "";
     const onPage = /* @__PURE__ */ new Set();
     let stopWatching = null;
     const isKept = (query) => holdsTitles(query.state.data);
-    const forget = (client2, renewed = true) => {
-      client2.removeQueries({ predicate: (query) => !query.isActive() && (renewed || query.state.fetchStatus === "idle") && isKept(query) });
+    const forget = (client2) => {
+      client2.removeQueries({ predicate: (query) => !query.isActive() && query.state.fetchStatus === "idle" && isKept(query) });
     };
     function drop(client2) {
       forget(client2);
-      void client2.refetchQueries({ predicate: (query) => query.isActive() && isKept(query) });
+      void client2.refetchQueries({ predicate: isKept });
       forgetOnPage();
     }
     function forgetOnPage() {
@@ -2917,6 +2940,7 @@
     }
     function askOnceLeft(client2, noteRules) {
       forget(client2);
+      void client2.refetchQueries({ predicate: (query) => !query.isActive() && isKept(query) });
       for (const query of client2.getQueryCache().getAll()) if (query.isActive() && isKept(query)) onPage.add(query);
       const look = () => {
         for (const query of [...onPage]) {
@@ -2959,7 +2983,7 @@
       awaited(userId) {
         if (user !== userId) attempt(() => {
           const client2 = queryClient(), rules = client2?.getQueryData(place(userId));
-          if (client2 && typeof rules === "string" && !rules.endsWith("|")) forget(client2, false);
+          if (client2 && typeof rules === "string" && !rules.endsWith("|")) forget(client2);
         });
       },
       /** This page starts, or another user is there, with this answer. */
@@ -2976,9 +3000,13 @@
           if (before === now || !titlesOf(from) && (before === void 0 || onlyRestarted(before, from))) return;
           drop(client2);
           if (before !== void 0) return;
+          let due = false;
           const stop = client2.getQueryCache().subscribe(({ type, query }) => {
             const at = query?.state?.dataUpdatedAt;
-            if (type === "added" && query && at && at < performance.timeOrigin && isKept(query)) after(0, () => {
+            if (due || type !== "added" || !query || !at || at >= performance.timeOrigin || !isKept(query)) return;
+            due = true;
+            after(0, () => {
+              due = false;
               attempt(() => {
                 drop(client2);
               });
@@ -3039,9 +3067,9 @@
   var text = (value) => JSON.stringify(value) ?? "undefined";
   function isSame(left, right) {
     if (Object.is(left, right)) return true;
-    if (!left || !right || typeof left !== "object" || typeof right !== "object" || Array.isArray(left) !== Array.isArray(right)) return false;
-    const a = left, b = right, keys = Object.keys(a);
-    return keys.length === Object.keys(b).length && keys.every((key) => key in b && isSame(a[key], b[key]));
+    if (!isRecord(left) || !isRecord(right) || Array.isArray(left) !== Array.isArray(right)) return false;
+    const keys = Object.keys(left);
+    return keys.length === Object.keys(right).length && keys.every((key) => key in right && isSame(left[key], right[key]));
   }
   function changedKeys(before, now) {
     const changed = /* @__PURE__ */ new Set();
@@ -3365,6 +3393,9 @@
     const page = createPageUpdate(browserPage((leaving) => saving > 0 || pageInUse(leaving), () => {
       listening2.abort();
     }));
+    const otherBuild = (build2) => {
+      if (!isDevMode()) page.otherBuild(build2);
+    };
     const session = () => {
       const api = optionalClient();
       const user = api ? currentUserId(api) : null;
@@ -3389,7 +3420,7 @@
       const again = await stamp();
       if (again === null) {
         useOtherAddresses();
-        if (!isDevMode()) page.otherBuild(UNKNOWN_BUILD);
+        otherBuild(UNKNOWN_BUILD);
       }
       return again;
     }
@@ -3405,9 +3436,7 @@
         channel?.send(message);
       }
     }, {
-      otherBuild: (build2) => {
-        if (!isDevMode()) page.otherBuild(build2);
-      },
+      otherBuild,
       async refresh() {
         for (; ; ) {
           if (saving) await new Promise((resolve) => {
@@ -3421,6 +3450,8 @@
           if (saves !== before) continue;
           contracts.clearPrefetched();
           keptFor(JE.live, answer.Live.Kept);
+          const build2 = readStamp(answer.Live.Stamp)?.build;
+          if (build2 && build2 !== String(getScriptVersion())) otherBuild(build2);
           await update.take(answer);
           askAgain();
           return answer.Live.Stamp;
@@ -3450,6 +3481,7 @@
         watch.learn(said);
         return watch.shows(said);
       },
+      stamp: watch.shown,
       saved({ document: document2, written: written2, stamp, onlyHides }) {
         if (!watch.own(stamp)) return;
         contracts.clearPrefetched();
@@ -3475,8 +3507,9 @@
         answeredFor = session();
         kept.started(answer);
       },
-      /** As soon as Jellyfin's client is there: what its socket says from now on counts. */
+      /** As soon as Jellyfin's client is there: what its socket and the other tabs say from now on counts. (Again with each try to start.) */
       listen() {
+        channel ?? (channel = liveChannel(watch.relayed));
         onSocket((message) => {
           watch.learn(message);
         }, watch.reconnected);
@@ -3487,7 +3520,6 @@
         started = true;
         const answer = answeredFor === session() ? first : null;
         update.remember(answer);
-        channel = liveChannel(watch.relayed);
         onHostLanguage(() => {
           void JE.live?.changed(/* @__PURE__ */ new Set(["displayLanguage"]));
         });
@@ -3510,6 +3542,8 @@
         watch.start(answer?.Live.Stamp ?? null, String(getScriptVersion()));
       },
       leaving: update.leaving,
+      /** Whether the server is known to run another build than this page: a script asked for now would have the page load itself again at once. */
+      outdated: page.due,
       async arrived(answer) {
         watch.switched(answer?.Live.Stamp ?? null);
         await update.arrived(answer);
@@ -3742,7 +3776,7 @@
       await groups.loadNeeded();
       if (!session.isCurrent(epoch)) return;
       if (!groups.startedWith("tags", JE.currentSettings)) reinitializeUserTags(JE);
-      if (!groups.startedWith("player", JE.currentSettings)) JE.initializePauseScreen?.();
+      if (!groups.startedWith("player", JE.currentSettings)) startFeature(JE, "initializePauseScreen");
       await live.arrived(answer);
       if (!session.isCurrent(epoch)) return;
       followSignInPage(JE, JE.pluginConfig);
@@ -3809,7 +3843,7 @@
     const planned = { ...JE, pluginConfig: { ...bootstrap.PublicConfig }, userConfig: buildUserConfigFromBootstrap(bootstrap.UserSettings, api) };
     const config = createConfigLoader(planned, contracts, identity);
     config.applyPrivateConfig(bootstrap.PrivateConfig);
-    config.applyDeliveryPluginFlags(bootstrap.HasCustomTabs === true, bootstrap.HasPluginPages === true);
+    config.applyDeliveryPluginFlags(bootstrap);
     return groups.prepare(api, bootstrap, createGroupRules(planned, config.pluginPagesInstalled), had || protectsTitles(bootstrap.PublicConfig, bootstrap.UserSettings.HiddenContent, bootstrap));
   }
   var postersComeFirst = (answer) => showsPosters() && !answer.PublicConfig.EnableCustomSplashScreen && !protectsTitles(answer.PublicConfig, answer.UserSettings.HiddenContent, answer);
@@ -3937,7 +3971,7 @@
         const bootIdentity = identity.key(api);
         const unchanged = () => bootIdentity === identity.key(client());
         let planned = null;
-        const early = showsPosters() ? null : words(JE);
+        const wording = words(JE);
         const drawing = () => {
           if (userId && unchanged()) live.awaited(userId);
         };
@@ -3958,7 +3992,7 @@
           console.warn("🪼 Jellyfin Enhanced: Bootstrap request failed, falling back to individual requests.", error);
           return null;
         });
-        const translations2 = await (early ?? words(JE));
+        const translations2 = await wording;
         if (!unchanged()) {
           retry();
           return;
@@ -3985,7 +4019,7 @@
         JE.translations = translations2;
         if (bootstrap) config.applyPrivateConfig(bootstrap.PrivateConfig);
         else await config.loadPrivateConfig();
-        if (bootstrap) config.applyDeliveryPluginFlags(bootstrap.HasCustomTabs === true, bootstrap.HasPluginPages === true);
+        if (bootstrap) config.applyDeliveryPluginFlags(bootstrap);
         else await config.loadDeliveryPluginFlags();
         await applyTranslationCacheClear(JE);
         const metadataIcons = () => {
@@ -3998,7 +4032,7 @@
         };
         signInPage();
         JE.live?.feature({ name: "sign-in-page", config: ["EnableLoginImage", "MaintenanceMode*"], apply: signInPage });
-        followPluginMenus(JE, config.pluginPagesInstalled);
+        followPluginMenus(JE, config.pluginPagesInstalled, live.outdated);
         if (!unchanged()) {
           retry();
           return;
@@ -4034,11 +4068,12 @@
           await loadWords(JE);
         }
         groups.installLazyExports();
-        JE.themer?.init?.();
+        startFeature(JE, "themer.init");
         window.addEventListener("beforeunload", () => {
           JE._cacheManager.forceSave();
         });
         await groups.startLoadedFeatures(view);
+        firstView?.over();
         await groups.watchTriggers();
         console.log("🪼 Jellyfin Enhanced: All components initialized successfully.");
         JE.initialized = true;
@@ -4048,6 +4083,8 @@
       } catch (error) {
         console.error("🪼 Jellyfin Enhanced: CRITICAL INITIALIZATION FAILURE:", error);
         JE.hideSplashScreen?.();
+      } finally {
+        firstView?.over();
       }
     }
     return initialize;
@@ -4055,8 +4092,8 @@
 
   // client/src/host/tab-bar-host.ts
   function elementUpgrades() {
-    const host2 = window;
-    return host2.CustomElements;
+    const host = window;
+    return host.CustomElements;
   }
 
   // client/src/bootstrap/loader/early.ts
@@ -4074,8 +4111,8 @@
     const elements = elementUpgrades();
     const upgrade = elements?.upgradeSubtree;
     if (!elements || !upgrade) return;
-    elements.upgradeSubtree = (root) => {
-      upgrade.call(elements, root);
+    elements.upgradeSubtree = (root, attached) => {
+      upgrade.call(elements, root, attached);
       const bar = root.querySelector('[is="emby-tabs"]');
       const select = bar?.selectedIndex;
       if (!bar || !select) return;
@@ -4128,6 +4165,42 @@
     watchSignInPage(JE, live.signal);
   }
 
+  // client/src/bootstrap/loader/ask-ahead.ts
+  var KEEP_MS2 = 1e4;
+  var FIRST_QUESTION = "/System/Info/Public";
+  function askAhead(base, userId, token, onlyAddress) {
+    const { fetch: ask, setTimeout: wait } = window, since = Date.now();
+    const headers = { Accept: "application/json", Authorization: `MediaBrowser Token="${encodeURIComponent(token)}"` };
+    const answers2 = new Map([FIRST_QUESTION, "/System/Info", `/Users/${userId}`].map((path) => [base + path, ask(base + path, { headers })]));
+    answers2.forEach((answer) => {
+      answer.catch(() => {
+      });
+    });
+    const user = answers2.get(`${base}/Users/${userId}`).then((answer) => answer.clone());
+    const give = (input, init) => {
+      const url = String(input), answer = answers2.get(url), asks = () => ask.call(window, input, init);
+      const open = url.endsWith(FIRST_QUESTION);
+      if (!answer || Date.now() - since > KEEP_MS2 || (init?.method ?? "GET") !== "GET" || !(open || [new Headers(init?.headers).get("Authorization"), localStorage.getItem("jellyfin_credentials")].every((has) => has?.includes(token)))) return asks();
+      if (!open) answers2.delete(url);
+      return answer.then((good) => good.ok && good.headers.get("Content-Type")?.includes("json") ? good.clone() : asks(), asks);
+    };
+    const start2 = ((run, ms, ...rest) => {
+      if (ms === 100 && String(run).includes(FIRST_QUESTION)) {
+        ms = 0;
+        if (window.setTimeout === start2) window.setTimeout = wait;
+      }
+      return wait(run, ms, ...rest);
+    });
+    window.fetch = give;
+    if (onlyAddress) window.setTimeout = start2;
+    wait(() => {
+      answers2.clear();
+      if (window.fetch === give) window.fetch = ask;
+      if (window.setTimeout === start2) window.setTimeout = wait;
+    }, KEEP_MS2);
+    return user;
+  }
+
   // client/src/bootstrap/loader/stored-session.ts
   function storedSessionClient() {
     try {
@@ -4144,13 +4217,18 @@
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return dataType === "json" ? response.json() : response.text();
       };
+      const user = askAhead(base, userId, token, server?.manualAddressOnly === true);
       return {
         ajax,
         getUrl,
         serverId,
         getCurrentUserId: () => userId,
         accessToken: () => token,
-        getCurrentUser: () => ajax({ type: "GET", url: getUrl(`/Users/${userId}`), dataType: "json" })
+        getCurrentUser: async () => {
+          const answer = await user;
+          if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+          return answer.clone().json();
+        }
       };
     } catch {
       return null;
@@ -4171,13 +4249,8 @@
     if (!cameLate()) loadSplashScreenEarly(dependencies.JE);
     loadLoginImageEarly(dependencies, early);
     if (stored && early) {
-      const words2 = () => {
-        prefetchTranslations(dependencies.JE, stored);
-      }, posters = showsPosters();
-      if (!posters) words2();
+      prefetchTranslations(dependencies.JE, stored);
       early.then((bootstrap) => {
-        if (postersComeFirst(bootstrap)) return;
-        if (posters) words2();
         prepareComponents(dependencies, stored, bootstrap, scriptWasCached());
       }).catch(() => {
       });

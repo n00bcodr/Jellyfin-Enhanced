@@ -69,52 +69,12 @@ internal static class LibraryReads
     }
 
     /// <summary>
-    /// A user's watch state of titles, by title id, to change and save. Saving writes the whole state, and a title looked up
-    /// by its id is an object Jellyfin keeps: the state in it can be from before the user watched the film, and saving that
-    /// one would take "watched" back. This is the state as it is stored now.
+    /// A user's watch state of titles, by title id, to change with <see cref="SavedMarks"/>. A title looked up by its id is an
+    /// object Jellyfin keeps, and the state in it can be from before the user watched the film. This is the state as it is stored
+    /// now. It is the very object Jellyfin keeps: a change in it would show for done before it is saved.
     /// </summary>
     internal static Dictionary<Guid, UserItemData> StatesToSave(this IUserDataManager userData, ILibraryManager library, User user, params IEnumerable<Guid> titles)
         => userData.WatchStates(user, library.ReadInPages(titles));
-
-    /// <summary>
-    /// Puts a title on a user's watchlist, or takes it off (null). The state is the very object Jellyfin keeps, and a save can
-    /// wait a minute for the database and then fail: a copy is saved, or whoever looks meanwhile would take for done, and note
-    /// as done, what never reached the database. What Jellyfin itself saves for this title and user in that time, such as the end
-    /// of a playback, is an object of its own, and the later of the two writes the other away: then this is saved again on top of it.
-    /// </summary>
-    internal static void SaveLikes(this IUserDataManager userData, User user, BaseItem title, UserItemData state, bool? likes, Logger? logger = null)
-    {
-        UserItemData? own = null, other = null;
-        void Note(object? sender, UserDataSaveEventArgs saved)
-        {
-            if (saved.UserId == user.Id && saved.Item?.Id == title.Id && !ReferenceEquals(saved.UserData, own)) Volatile.Write(ref other, saved.UserData);
-        }
-
-        userData.UserDataSaved += Note;
-        try
-        {
-            var from = state;
-            for (var left = 3; left > 0 && from != null; left--)
-            {
-                own = new UserItemData
-                {
-                    Key = from.Key, Rating = from.Rating, PlaybackPositionTicks = from.PlaybackPositionTicks, PlayCount = from.PlayCount,
-                    IsFavorite = from.IsFavorite, LastPlayedDate = from.LastPlayedDate, Played = from.Played,
-                    AudioStreamIndex = from.AudioStreamIndex, SubtitleStreamIndex = from.SubtitleStreamIndex, Likes = likes,
-                };
-                userData.SaveUserData(user, title, own, UserDataSaveReason.UpdateUserRating, default);
-                from = Interlocked.Exchange(ref other, null);
-            }
-
-            if (from != null) logger?.Warning($"[Watchlist] '{title.Name}' was saved for {user.Username} by something else each time its place on the watchlist was: one of the two may be out of date.");
-        }
-        finally
-        {
-            userData.UserDataSaved -= Note;
-        }
-
-        state.Likes = likes; // for whoever holds the same object from an earlier look, such as another sync
-    }
 
     /// <summary>
     /// The ids of the titles a collection or playlist holds. The links it was read with have them; reading the members

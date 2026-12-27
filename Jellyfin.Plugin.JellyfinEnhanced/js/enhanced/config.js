@@ -16,7 +16,7 @@
     const JE = host.JellyfinEnhanced;
     if (!JE) throw new Error("Settings require Jellyfin Enhanced");
     const ctx2 = featureContext("settings", JE, {});
-    return { JE, ctx: ctx2, apiClient: () => host.ApiClient };
+    return { JE, ctx: ctx2, apiClient: () => host.ApiClient, actions: host.Dashboard };
   }
 
   // client/src/features/settings/state.ts
@@ -445,10 +445,13 @@
 
   // client/src/features/settings/save.ts
   var HOLD_LIMIT_MS = 5e3;
+  var SIGN_OUT_LIMIT_MS = 5e3;
+  var LOOK_MS = 250;
+  var READ_MS = 4e3;
   var CONFLICT_LIMIT = 5;
   var isReceipt = (value) => value !== null && typeof value === "object" && "Revision" in value && typeof value.Revision === "string" && Object.keys(value).length === 1;
   var statusOf = (error) => Object(error).status;
-  function installSave(JE, getClient, ctx2) {
+  function installSave(JE, getClient, ctx2, actions2) {
     const acknowledgedSettings = /* @__PURE__ */ new WeakMap();
     const _saveChain = {};
     let epoch = 0;
@@ -458,6 +461,114 @@
       return `${client?.getUrl("/")}|${client?.getCurrentUserId()}|${client?.accessToken?.() || ""}|${typeof client?.serverId === "function" ? client.serverId() : client?.serverId}|${epoch}`;
     };
     const newer = createNewer(JE);
+    const saving = /* @__PURE__ */ new Map();
+    let leaving = "", signOuts = 0;
+    const lost = /* @__PURE__ */ new Map();
+    const stillSaving = (callOff) => {
+      let over = () => {
+      };
+      const save = new Promise((resolve) => {
+        over = resolve;
+      });
+      saving.set(save, callOff);
+      watchButton();
+      return (error) => {
+        if (error && leaving && saving.has(save)) lost.set(save, error);
+        saving.delete(save);
+        watchButton();
+        over();
+      };
+    };
+    JE.stillSaving = stillSaving;
+    const tell = (error, stays = !!document.querySelector(".je-after-sign-out")) => {
+      const key = statusOf(error) === 413 ? "save_too_large" : "toast_settings_save_failed", translated = JE.t?.(key);
+      const box = JE.toast?.(translated && translated !== key ? translated : "Your settings could not be saved. Please try again.", stays ? READ_MS : void 0, { failed: true });
+      if (stays) box?.classList.add("je-after-sign-out");
+    };
+    const attempt = (show) => {
+      try {
+        show();
+      } catch (error) {
+        console.error("🪼 Jellyfin Enhanced: Sign-out:", error);
+      }
+    };
+    const signOut = actions2?.logout;
+    if (actions2 && signOut) actions2.logout = () => {
+      let waits = false;
+      attempt(() => {
+        waits = wait(actions2, signOut);
+      });
+      if (!waits) signOut.call(actions2);
+    };
+    function wait(actions3, signOut2) {
+      const who = identityOf(), until = Date.now() + SIGN_OUT_LIMIT_MS;
+      if (leaving === who || !saving.size) return leaving === who;
+      let looks = 0, clock;
+      const end = () => {
+        clearTimeout(clock);
+        window.removeEventListener("pagehide", ending);
+        document.removeEventListener("visibilitychange", ending);
+        if (leaving !== who) return;
+        leaving = "";
+        if (identityOf() !== who) {
+          attempt(watchButton);
+          attempt(() => actions3.hideLoadingMsg?.());
+          return;
+        }
+        if (saving.size || lost.size) attempt(() => {
+          tell([...lost.values()].pop(), true);
+        });
+        signOuts++;
+        for (const callOff of saving.values()) attempt(() => {
+          callOff?.();
+        });
+        saving.clear();
+        attempt(watchButton);
+        signOut2.call(actions3);
+      };
+      const look = () => {
+        clock = setTimeout(look, LOOK_MS);
+        if (identityOf() !== who || Date.now() >= until || looks++ * LOOK_MS >= SIGN_OUT_LIMIT_MS) end();
+      };
+      const ending = (event) => {
+        const client = getClient();
+        const over = event.type === "pagehide" ? event.target === document : document.visibilityState === "hidden" && !(document.documentElement.classList.contains("layout-desktop") && window.matchMedia?.("(pointer: fine)").matches);
+        if (client && over && identityOf() === who) fetch(client.getUrl("/Sessions/Logout"), {
+          method: "POST",
+          keepalive: true,
+          headers: { Authorization: `MediaBrowser Token="${client.accessToken?.()}"` }
+        }).catch(() => {
+        });
+        if (Date.now() >= until) end();
+      };
+      leaving = who;
+      lost.clear();
+      look();
+      window.addEventListener("pagehide", ending);
+      document.addEventListener("visibilitychange", ending);
+      const saved = async () => {
+        while (saving.size && leaving === who) {
+          await Promise.all(saving.keys());
+          await new Promise((resolve) => {
+            setTimeout(resolve);
+          });
+        }
+        end();
+      };
+      void saved();
+      attempt(() => actions3.showLoadingMsg?.());
+      return true;
+    }
+    const pressed = (event) => {
+      if (!(event.target instanceof Element && event.target.closest("#myPreferencesMenuPage .btnLogout"))) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      actions2?.logout?.();
+    };
+    function watchButton() {
+      if (signOut && (saving.size || leaving)) document.addEventListener("click", pressed, true);
+      else if (signOut) document.removeEventListener("click", pressed, true);
+    }
     const load = JE.loadSettings;
     JE.loadSettings = () => {
       const settings = load();
@@ -480,14 +591,13 @@
     }
     if (typeof document !== "undefined") document.addEventListener("je:user-changed", () => {
       epoch++;
+      saving.clear();
+      watchButton();
     });
-    const saveFailed = (error) => {
-      const key = statusOf(error) === 413 ? "save_too_large" : "toast_settings_save_failed", translated = JE.t?.(key);
-      return translated && translated !== key ? translated : "Your settings could not be saved. Please try again.";
-    };
     const saveUserSettings = async (fileName, settings, options = {}) => {
       const isCurrentSettings = settings === JE.currentSettings;
-      const throwOnError = options?.throwOnError === true;
+      const throwOnError = options?.throwOnError === true, before = signOuts;
+      const tells = fileName === "settings.json" || !throwOnError;
       let failureCurrent = () => !options.isCurrent || options.isCurrent();
       const handleError = async (e) => {
         if (!failureCurrent()) {
@@ -495,7 +605,7 @@
           return;
         }
         await options.onError?.(e);
-        if ((fileName === "settings.json" || !throwOnError) && failureCurrent() && (!options.notifyOnError || options.notifyOnError())) JE.toast?.(saveFailed(e), void 0, { failed: true });
+        if (tells && leaving !== identityOf() && failureCurrent() && (!options.notifyOnError || options.notifyOnError())) tell(e);
         if (throwOnError) throw e;
         console.error(`🪼 Jellyfin Enhanced: Failed to save ${fileName}:`, e);
       };
@@ -512,7 +622,7 @@
         const origin = JE.userConfig;
         const binding = loaded.get(settings);
         if (binding && (binding.identity !== identity || binding.origin !== origin)) return;
-        const current = () => getClient() === ApiClient && identity === identityOf() && origin === JE.userConfig && (!options.isCurrent || options.isCurrent());
+        const current = () => before === signOuts && getClient() === ApiClient && identity === identityOf() && origin === JE.userConfig && (!options.isCurrent || options.isCurrent());
         failureCurrent = current;
         const serialize = () => {
           let source = settings;
@@ -548,7 +658,8 @@
               type: "POST",
               url: ApiClient.getUrl(`/JellyfinEnhanced/user-settings/${userId}/${fileName === "settings.json" ? "settings-document" : fileName}`),
               data: fileName === "settings.json" ? JSON.stringify({ Revision: revision, Settings: JSON.parse(serialized || "{}") }) : serialized || "{}",
-              contentType: "application/json"
+              contentType: "application/json",
+              ...options.madeFrom && { headers: { "X-JE-Live": options.madeFrom } }
             });
             if (fileName === "settings.json") ({ body: response, stamp } = await readSaved(response));
           } catch (error) {
@@ -576,11 +687,16 @@
           return true;
         };
         const post = async () => {
+          if (before !== signOuts) throw new Error("Signed out before it was saved");
           if (!current()) return;
           options.beforeSave?.();
-          for (let refused = 0; current(); refused++) if (await send(refused === CONFLICT_LIMIT)) return;
+          for (let refused = 0; current(); refused++) if (await send(refused === CONFLICT_LIMIT)) {
+            lost.delete(settings);
+            return;
+          }
         };
         const save = (_saveChain[cacheKey] || Promise.resolve()).then(post).catch((e) => {
+          if (tells && leaving === identity) lost.set(options.onError ? {} : settings, Object(e));
           if (current()) return handleError(e);
           if (throwOnError) throw e;
         });
@@ -602,7 +718,7 @@
     JE.holdSettingsSaves = (until) => {
       const key = `${identityOf()}:settings.json`;
       let held = true;
-      const wait = () => new Promise((resolve) => {
+      const wait2 = () => new Promise((resolve) => {
         const release = () => {
           held = false;
           clearTimeout(timer);
@@ -611,10 +727,10 @@
         const timer = setTimeout(release, HOLD_LIMIT_MS);
         until.then(release, release);
       });
-      _saveChain[key] = (_saveChain[key] || Promise.resolve()).then(wait);
+      _saveChain[key] = (_saveChain[key] || Promise.resolve()).then(wait2);
       return () => held;
     };
-    JE.saveUserSettings = async (fileName, settings, options) => {
+    const saveCounted = async (fileName, settings, options) => {
       if (fileName !== "settings.json") return saveUserSettings(fileName, settings, options);
       let state = saveStates.get(settings);
       if (!state) {
@@ -629,14 +745,21 @@
         state.pending--;
       }
     };
+    JE.saveUserSettings = (fileName, settings, options) => {
+      const save = saveCounted(fileName, settings, options), saved = stillSaving(), done = () => {
+        saved();
+      };
+      save.then(done, done);
+      return save;
+    };
   }
 
   // client/src/features/settings/entry.ts
-  var { JE: je, ctx, apiClient } = settingsHost();
+  var { JE: je, ctx, apiClient, actions } = settingsHost();
   installState(je);
   installInheritance(je);
   je.loadSettings = () => loadSettings(je);
-  installSave(je, apiClient, ctx);
+  installSave(je, apiClient, ctx, actions);
 })();
 })();
 //# sourceMappingURL=config.js.map

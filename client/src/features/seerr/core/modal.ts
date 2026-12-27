@@ -1,8 +1,8 @@
 import type { SeerrCoreHost } from '../host-core';
 import type { ModalInstance, ModalOptions, SeerrModalFacade } from './contract';
 import { decodeAdvancedData, isRecord } from './decode';
-import type { AdvancedPreset, AdvancedRequestData, AdvancedServer, RootFolder } from './types';
-import { UNREAD_SERVER, YOURSELF, autoApproveNotice, buildTagPicker, buildUserPicker, byAccount, readAdvancedOptions, requester, samePerson, userLabel } from './advanced-options';
+import type { AdvancedPreset, AdvancedRequestData, AdvancedServer, RequestableUser, RootFolder } from './types';
+import { UNREAD_SERVER, YOURSELF, autoApproveNotice, buildTagPicker, buildUserPicker, byAccount, chosenServer, readAdvancedOptions, requester, samePerson, userLabel, whichServer } from './advanced-options';
 import { isAnimeMedia, serverDefaults } from './anime-defaults';
 import { firstInstall } from './runtime';
 import { pressOnce } from '../../../core/ui/held-key';
@@ -64,17 +64,34 @@ export function installModal(host: SeerrCoreHost): void {
     });
 
     /** What the server options of a dialog were filled in from. */
-    const filled = new WeakMap<HTMLElement, { kind: 'movie' | 'tv'; is4k: boolean | undefined; isAnime: boolean; data: AdvancedRequestData; stop: AbortController }>();
+    const filled = new WeakMap<HTMLElement, { kind: 'movie' | 'tv'; is4k: boolean | undefined; isAnime: boolean; data: AdvancedRequestData; stop: AbortController; yourself?: () => void }>();
     /** How often another Seerr was saved, and how often it had been as each dialog was asked for: its first lists can be from the Seerr before. */
     let saves = 0;
     const askedFor = new WeakMap<HTMLElement, number>();
     /** The last lookup of each dialog: only its answer counts. */
     const lookups = new WeakMap<HTMLElement, object>();
-    const sayYourself = (name: string) => { JE.toast?.(JE.t('jellyseerr_request_as_yourself', { name: escapeHtml(name) }), 8000, { failed: true }); };
+    /** The request is not for `name` any more: this account may not request for others in the Seerr of now, unless the `key` of another reason is given. */
+    const sayYourself = (name: string, key = 'jellyseerr_request_as_not_allowed') => { JE.toast?.(JE.t(key, { name: escapeHtml(name) }), 8000, { failed: true }); };
+    const NOT_FOUND = 'jellyseerr_request_as_yourself';
+    /**
+     * What this account may not choose in the Seerr of now leaves a request window: the server would take no notice of it, or
+     * not take the request. The window opened by what it might in the Seerr before. (The setting changes no window that is open.)
+     */
+    function dropForbidden(modalElement: HTMLElement, kind: 'movie' | 'tv'): void {
+        const api = JE.jellyseerrAPI, options = modalElement.querySelector('.jellyseerr-advanced-options');
+        const gone = JE.pluginConfig?.JellyseerrShowAdvanced && api?.shouldShowAdvanced() === false ? options
+            : api?.canSetRequestUser?.() === false ? modalElement.querySelector(`#${kind}-user`)?.closest('.jellyseerr-form-row') : null;
+        if (!gone) return;
+        const { requestedFor } = requester(modalElement, kind), focused = gone.contains(document.activeElement);
+        gone.remove();
+        if (focused) modalElement.querySelector<HTMLElement>(gone === options ? '.jellyseerr-modal-button-secondary' : `#${kind}-server`)?.focus(); // (Cancel: a press meant for them must not send the request.)
+        if (requestedFor) sayYourself(requestedFor.name);
+    }
     /**
      * Another Seerr has other servers and other people. When they are the same as before nothing is touched. A choice stays
-     * while its server does, and "Request as" with somebody who is known there too; else it is yourself. A request sent
-     * meanwhile is for the same person all the same: the server looks them up as it sends it (RequestedFor).
+     * while its server does, and "Request as" with somebody who is known there too; else it is yourself, as it is where this
+     * account may not use that list. A request sent meanwhile is for the same person all the same: the server looks them up
+     * as it sends it (RequestedFor), and the choice of a server goes to no other Seerr (UserStatus.seerr).
      */
     async function refill(modalElement: HTMLElement, kind: 'movie' | 'tv'): Promise<void> {
         const lookup = {};
@@ -82,21 +99,19 @@ export function installModal(host: SeerrCoreHost): void {
         const answer = await JE.jellyseerrAPI?.fetchAdvancedRequestData(kind).catch(() => null);
         const from = filled.get(modalElement);
         if (lookups.get(modalElement) !== lookup || !from || !openDialogs.has(modalElement)) return;
-        const person = requester(modalElement, kind);
+        dropForbidden(modalElement, kind);
+        const { requestedFor } = requester(modalElement, kind);
         if (!answer) {
-            const select = modalElement.querySelector<HTMLSelectElement>(`#${kind}-user`);
-            if (!person.requestedFor || !select) return;
-            select.selectedIndex = Array.from(select.options).findIndex(option => option.dataset[YOURSELF]);
-            buildUserPicker(document, JE, host.apiClient(), select, from.data.users);
-            sayYourself(person.requestedFor.name);
+            if (!requestedFor) return;
+            from.yourself?.();
+            sayYourself(requestedFor.name, NOT_FOUND);
             return;
         }
         // Your own number there is not read again yet.
         const data = { ...answer, currentUserId: answer.currentUserId ?? byAccount(host.apiClient()?.getCurrentUserId?.(), answer.users)?.id ?? null };
         if (JSON.stringify(data) === JSON.stringify(from.data)) return;
         const chosen = readAdvancedOptions(modalElement, kind);
-        const whichIn = ({ servers }: AdvancedRequestData) => { const server = servers.find(({ id }) => id === chosen?.serverId); return server?.key ?? server?.name; };
-        const kept = chosen && whichIn(data) !== undefined && whichIn(data) === whichIn(from.data) ? chosen : person;
+        const kept = chosen ? { ...chosen, server: chosenServer(modalElement, kind) } : requester(modalElement, kind);
         populateAdvancedOptions(modalElement, data, kind, from.is4k, kept, { isAnime: from.isAnime });
     }
     // An open dialog keeps what was typed and chosen in it. Only Seerr going off closes it.
@@ -129,7 +144,7 @@ export function installModal(host: SeerrCoreHost): void {
             document.removeEventListener('keydown', onPickerKey, true);
             picker.remove();
             picker = null;
-            if (restoreFocus) owner?.focus();
+            if (restoreFocus) { pressOnce(); owner?.focus(); }
             owner = null;
         };
         function onPickerKey(event: KeyboardEvent): void {
@@ -163,6 +178,7 @@ export function installModal(host: SeerrCoreHost): void {
             select.insertAdjacentElement('afterend', list);
             document.addEventListener('keydown', onPickerKey, true);
             const selected = list.querySelector('[aria-selected="true"]') || list.firstElementChild;
+            pressOnce(); // The key that opened the list must not choose from it.
             if (selected instanceof HTMLElement) selected.focus();
         };
         const intercept = (event: Event) => {
@@ -405,11 +421,14 @@ export function installModal(host: SeerrCoreHost): void {
      * With `is4k` given, only the servers of that mode are listed and only a default server of that mode is
      * preselected (Seerr flags one regular and one 4K default). `preset` (an existing request's values) is chosen
      * instead of the server defaults, for the server first shown; choosing another server shows that server's defaults.
-     * With `isAnime` those defaults are Sonarr's anime ones (anime-defaults.ts).
+     * With `isAnime` those defaults are Sonarr's anime ones (anime-defaults.ts). Without a `value` (Seerr's options could not be
+     * read) the request goes to Seerr's own defaults, and still to who it is for: the people are looked for by themselves.
      */
-    function populateAdvancedOptions(modalElement: HTMLElement, value: unknown, idPrefix: string, is4k?: boolean, preset?: AdvancedPreset | null,
+    function populateAdvancedOptions(modalElement: HTMLElement, value: unknown, idPrefix: string, is4k?: boolean, former?: AdvancedPreset | null,
         { isAnime = false }: { isAnime?: boolean } = {}): void {
-        const data = decodeAdvancedData(value);
+        const data: AdvancedRequestData = value === null ? { ...decodeAdvancedData(value), moreUsers: true } : decodeAdvancedData(value);
+        const there = !former || !('server' in former) || (!!former.server && former.server === whichServer(data, former.serverId));
+        const preset: AdvancedPreset | null | undefined = there ? former : { userId: former.userId, requestedFor: former.requestedFor };
         // The prefix becomes part of element ids (createAdvancedOptionsHTML): only a plain token.
         if (!/^[A-Za-z0-9_-]+$/.test(idPrefix)) return;
         filled.get(modalElement)?.stop.abort();
@@ -417,7 +436,12 @@ export function installModal(host: SeerrCoreHost): void {
         if (idPrefix === 'movie' || idPrefix === 'tv') {
             const first = !filled.has(modalElement);
             filled.set(modalElement, { kind: idPrefix, is4k, isAnime, data, stop });
+            dropForbidden(modalElement, idPrefix);
             if (first && askedFor.get(modalElement) !== saves) void refill(modalElement, idPrefix);
+            if (!modalElement.querySelector('.jellyseerr-advanced-options')) {
+                if (preset?.requestedFor && openDialogs.has(modalElement)) sayYourself(preset.requestedFor.name);
+                return;
+            }
         }
         let attempts = 0;
         const maxAttempts = 50; // emby-select upgrades asynchronously; give it 5 s
@@ -438,7 +462,7 @@ export function installModal(host: SeerrCoreHost): void {
                 return;
             }
             window.clearInterval(interval);
-            serverSelect.innerHTML = `<option value="">${JE.t('jellyseerr_server_placeholder')}</option>`;
+            serverSelect.innerHTML = `<option value=""${value === null ? ` data-${UNREAD_SERVER}="true"` : ''}>${JE.t('jellyseerr_server_placeholder')}</option>`;
             qualitySelect.innerHTML = `<option value="">${JE.t('jellyseerr_quality_placeholder')}</option>`;
             folderSelect.innerHTML = `<option value="">${JE.t('jellyseerr_folder_placeholder')}</option>`;
             // Seerr only honours a server whose 4K mode matches the request (any other one falls back to the
@@ -450,6 +474,8 @@ export function installModal(host: SeerrCoreHost): void {
             for (const server of sorted) {
                 const option = document.createElement('option');
                 option.value = String(server.id);
+                option.dataset.which = whichServer(data, server.id) ?? '';
+                option.dataset.seerr = data.seerr ?? '';
                 option.textContent = server.name || `${JE.t('common_server')} ${server.id}`;
                 const chosen = preset?.serverId !== undefined ? server.id === preset.serverId
                     : !!server.isDefault && (is4k === undefined || !!server.is4k === !!is4k);
@@ -462,28 +488,57 @@ export function installModal(host: SeerrCoreHost): void {
             }
             const userSelect = find('user');
             if (userSelect) {
-                userSelect.textContent = '';
-                const meant = preset?.requestedFor;
-                const known = meant ? samePerson(meant, preset?.userId, data.users)?.id : preset?.userId;
-                // The number the page has for you can be from a former Seerr.
-                const you = byAccount(host.apiClient()?.getCurrentUserId?.(), data.users)
-                    ?? data.users.find(user => user.id === data.currentUserId && !user.jellyfinUserId);
-                const wanted = known ?? you?.id;
-                for (const user of data.users) {
-                    const option = document.createElement('option');
-                    option.value = String(user.id);
-                    option.textContent = userLabel(user);
-                    if (user.id === wanted) option.selected = true;
-                    // Only where a request is made: the Approve dialog names the person of a request that is there already.
-                    if (filled.has(modalElement)) option.dataset.account = user.jellyfinUserId ?? '';
-                    if (user === you && filled.has(modalElement)) option.dataset[YOURSELF] = 'true';
-                    userSelect.appendChild(option);
-                }
-                // A select falls back to its first option: never let that pass for a choice of someone else.
-                if (!data.users.some(user => user.id === wanted)) userSelect.selectedIndex = -1;
-                buildUserPicker(document, JE, host.apiClient(), userSelect, data.users);
-                if (meant && known === undefined && openDialogs.has(modalElement)) sayYourself(meant.name);
-            }
+                const from = filled.get(modalElement);
+                let meant: Pick<AdvancedPreset, 'userId' | 'requestedFor'> | null | undefined = preset;
+                /** The people of the options, in their order. `awaited` is one of them: who is meant, while nobody can tell yet that they are not there. */
+                let people: RequestableUser[] = [], awaited: RequestableUser | undefined, showPeople: ReturnType<typeof buildUserPicker> | undefined, said = '';
+                /** Adds those of `users` who are not in the list yet; when that is the `whole` list, who is meant and not in it is given up. */
+                const list = (users: readonly RequestableUser[], whole: boolean, text = said) => {
+                    const before = people[userSelect.selectedIndex], former = awaited, { userId, requestedFor } = meant ?? {};
+                    const there = people.filter(user => user !== former), ids = new Set(there.map(user => user.id));
+                    const all = [...there, ...users.filter(user => !ids.has(user.id))];
+                    const known = from && requestedFor ? samePerson(requestedFor, userId, all) : all.find(user => user.id === userId);
+                    // The number the page has for you can be from a former Seerr.
+                    const you = byAccount(host.apiClient()?.getCurrentUserId?.(), all) ?? all.find(user => user.id === data.currentUserId && !user.jellyfinUserId);
+                    // Without a Jellyfin account they are who has their number and name: where somebody has only one of them, they are not there.
+                    const gone = from && requestedFor && !requestedFor.jellyfinUserId && all.some(user => user.id === userId || (!user.jellyfinUserId && userLabel(user) === requestedFor.name));
+                    // By what is known of them they can be requested for: the server looks them up as it sends the request (RequestedFor).
+                    awaited = known || whole || gone || !requestedFor || userId === undefined ? undefined
+                        : former ?? { id: userId, displayName: requestedFor.name, jellyfinUserId: requestedFor.jellyfinUserId };
+                    // At the head of the list, and there they stay when they are found: no row changes under the hand.
+                    const first = awaited ?? (former && known), next = first ? [first, ...all.filter(user => user !== first)] : all;
+                    if (!showPeople || (former && !first)) {
+                        userSelect.textContent = '';
+                        people = [];
+                        showPeople = buildUserPicker(document, JE, host.apiClient(), userSelect);
+                    }
+                    next.forEach((user, at) => {
+                        if (user === people[at]) return;
+                        // (Thousands of them: a look for one that is not there yet counts them all again.)
+                        const option = (people[at] && userSelect.options[at]) || userSelect.appendChild(document.createElement('option'));
+                        option.value = String(user.id);
+                        option.textContent = userLabel(user);
+                        // Only where a request is made: the Approve dialog names the person of a request that is there already.
+                        if (from) option.dataset.account = user.jellyfinUserId ?? '';
+                        if (from) option.dataset.seerr = (user === awaited ? requestedFor?.seerr : data.seerr) ?? '';
+                        if (user === you && from) option.dataset[YOURSELF] = 'true';
+                    });
+                    people = next;
+                    // A choice made by hand stays. A select falls back to its first option: never let that pass for a choice of someone else.
+                    // (A request that is there already is not yours: without who it is for nobody is chosen, and it stays with them.)
+                    const chosen = before && before !== former ? before : first ?? known ?? (from || userId === undefined ? you : undefined);
+                    userSelect.selectedIndex = chosen ? people.indexOf(chosen) : -1;
+                    showPeople(people, said = text);
+                    if (!requestedFor || known || awaited || before !== former || !openDialogs.has(modalElement)) return;
+                    if (from) { meant = null; sayYourself(requestedFor.name, NOT_FOUND); }
+                    else JE.toast?.(JE.t('jellyseerr_err_request_as_unknown'), 8000, { failed: true });
+                };
+                if (from) from.yourself = () => { meant = null; userSelect.selectedIndex = -1; list([], false); };
+                list(data.users, !data.moreUsers, data.moreUsers ? JE.t('discovery_filter_loading') : '');
+                if (data.moreUsers) void JE.jellyseerrAPI?.fetchRequestableUsers?.().then(({ users, whole }) => {
+                    if (!stop.signal.aborted && userSelect.isConnected && openDialogs.has(modalElement)) list(users, whole, whole ? '' : JE.t('jellyseerr_request_as_incomplete'));
+                }, () => undefined); // (Somebody else is signed in.)
+            } else if (preset?.requestedFor && filled.has(modalElement) && openDialogs.has(modalElement)) sayYourself(preset.requestedFor.name);
             const tagsGroup = modalElement.querySelector(`#${idPrefix}-tags-group`);
             const tagsBox = modalElement.querySelector(`#${idPrefix}-tags`);
             const renderTags = (server: AdvancedServer | undefined, selected: readonly number[]) => {
@@ -532,6 +587,7 @@ export function installModal(host: SeerrCoreHost): void {
 
     const modal: SeerrModalFacade = {
         create, createAdvancedOptionsHTML, populateAdvancedOptions, readAdvancedOptions, isAnimeMedia,
+        sayOwnRequest: name => { sayYourself(name, JE.pluginConfig?.JellyseerrShowAdvanced ? 'jellyseerr_request_as_not_allowed' : 'jellyseerr_request_as_off'); },
         autoApproveNoticeHTML: (mediaType, is4k) => autoApproveNotice(JE, escapeHtml, mediaType, is4k),
         ensureLoaded: () => Promise.resolve()
     };

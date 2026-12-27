@@ -31,12 +31,14 @@ public class TagCacheJournalTests
         public readonly List<Movie> Films = [];
         public int ItemsRead;
         public List<MediaStream> Tracks = [];
+        /// <summary>What a build waits for before it learns which films there are.</summary>
+        public Task Library = Task.CompletedTask;
 
         public Server(int films)
         {
             _fixture.Plugin.Configuration.TagCacheServerMode = true;
             for (var i = 0; i < films; i++) Films.Add(Film(i));
-            _library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => !q.IncludeItemTypes.Contains(BaseItemKind.Movie) ? []
+            _library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => !Library.Wait(Until.Hang) || !q.IncludeItemTypes.Contains(BaseItemKind.Movie) ? []
                 : Films.Where(film => q.MinDateLastSaved is not { } since || film.DateLastSaved >= since).Select(film => film.Id).ToArray());
             _library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) =>
             {
@@ -84,8 +86,25 @@ public class TagCacheJournalTests
             return cache;
         }
 
+        /// <summary>Does something in the middle of the next save: when the cache asks for its folder for the n-th time from now.</summary>
+        public void DuringASave(int n, Action act)
+        {
+            var root = _fixture.Core.Root;
+            _fixture.Core.Paths.SetupGet(p => p.PluginsPath).Returns(() =>
+            {
+                if (--n == 0) act();
+                return root;
+            });
+        }
+
         /// <summary>Jellyfin saved or removed these films: they are applied, then saved to disk.</summary>
         public static void Save(TagCacheService cache, params Movie[] films)
+        {
+            Apply(cache, films);
+            cache.SaveToDisk();
+        }
+
+        public static void Apply(TagCacheService cache, params Movie[] films)
         {
             foreach (var film in films)
             {
@@ -94,7 +113,6 @@ public class TagCacheJournalTests
             }
 
             typeof(TagCacheService).GetMethod("FlushPending", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(cache, null);
-            cache.SaveToDisk();
         }
 
         /// <summary>What the next start holds.</summary>
@@ -479,6 +497,48 @@ public class TagCacheJournalTests
         await again.AfterSaveWork.WaitAsync(Until.Hang);
         Assert.True(again.TryGetEntry(server.Films[3].Id, out film));
         Assert.Equal(3, film.StreamData!.Streams?.Count);
+    }
+
+    /// <summary>
+    /// Somebody opens the damaged film while the whole index is being written, and the server is stopped hard before the index was
+    /// built again. Whenever that is, the next start has the damage to find, or knows that it has to build: a file that says that
+    /// the film has no tracks would be believed for good.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public async Task DamageThatShowsWhileTheIndexIsWrittenIsNotSavedAsAFilmWithoutTracks(int moment)
+    {
+        using var server = new Server(films: 20) { Tracks = SomeTracks() };
+        server.Built().Dispose();
+        BreakTracks(server, server.Films[3], "\"Codec\":\"eac3\"", "\"Codec\":eac");
+        var left = server.Snapshot + ".left";
+        using (var next = server.Start())
+        {
+            foreach (var film in server.Films.Skip(10)) film.CommunityRating = 3;
+            Server.Apply(next, server.Films.Skip(10).ToArray()); // too many to go beside the snapshot
+            var stopped = new TaskCompletionSource();
+            server.Library = stopped.Task;
+            var opened = false;
+            server.DuringASave(moment, () => opened = next.TryGetEntry(server.Films[3].Id, out var film) && film.StreamData!.Streams == null);
+            next.SaveToDisk();
+            Assert.True(opened);
+            File.Copy(server.Snapshot, left);
+            stopped.SetResult();
+            await next.AfterSaveWork.WaitAsync(Until.Hang);
+        }
+
+        File.Move(left, server.Snapshot, overwrite: true);
+        File.Delete(server.Changes);
+        using var again = server.Start();
+        if (again.NeedsFullBuild) return;
+        Assert.True(again.TryGetEntry(server.Films[3].Id, out var found));
+        _ = found.StreamData;
+        await again.AfterSaveWork.WaitAsync(Until.Hang);
+        Assert.True(again.TryGetEntry(server.Films[3].Id, out found));
+        Assert.Equal(3, found.StreamData!.Streams?.Count);
     }
 
     // The next start finds other rules than the index was made under, and gives two films their tag without reading any tracks.

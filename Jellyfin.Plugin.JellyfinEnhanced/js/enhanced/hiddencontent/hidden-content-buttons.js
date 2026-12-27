@@ -97,6 +97,7 @@
   var shared = /* @__PURE__ */ sharedModule("features/hidden-content/model");
   var export3 = /* @__PURE__ */ sharedExport(shared, "decodeLibraryItem");
   var export14 = /* @__PURE__ */ sharedExport(shared, "normalizeId");
+  var export20 = /* @__PURE__ */ sharedExport(shared, "tmdbKinds");
 
   // client/src/core/ui/escape-html.ts
   function escapeHtml(value) {
@@ -105,7 +106,7 @@
 
   // client/src/core/answer-first.ts
   var FAILURE_MS = 6e3;
-  function createAnswerFirst(say, report) {
+  function createAnswerFirst(say, report, stillSaving = () => void 0) {
     const lines = /* @__PURE__ */ new Map();
     let told = 0;
     function attempt(step) {
@@ -122,6 +123,10 @@
         attempt(earlier);
       };
     }
+    function forget() {
+      lines.clear();
+      told = 0;
+    }
     async function send(key, line) {
       while (lines.get(key) === line) {
         const [entry] = line;
@@ -129,7 +134,7 @@
           lines.delete(key);
           return;
         }
-        const { press } = entry;
+        const { press } = entry, saved = press.own ? stillSaving(forget) : void 0;
         try {
           const answer = await press.send();
           if (lines.get(key) !== line) return;
@@ -137,20 +142,24 @@
           attempt(() => {
             press.done?.(answer);
           });
+          saved?.();
         } catch (error) {
           if (lines.get(key) !== line) return;
           line.shift();
           const next = givesState(entry) && line.find(givesState);
           if (next) {
             next.takeBack = both(next, entry);
+            saved?.();
             continue;
           }
           told = Date.now() + FAILURE_MS;
           attempt(entry.takeBack);
           attempt(() => {
             const text = press.failed(error);
+            if (text !== "") saved?.(Object(error));
             if (text) say(text);
           });
+          saved?.();
         }
       }
     }
@@ -183,11 +192,7 @@
       },
       unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
       busy: () => lines.size > 0 || Date.now() < told,
-      /** Another user: nothing of the one before is sent, shown or said any more. */
-      forget() {
-        lines.clear();
-        told = 0;
-      }
+      forget
     };
   }
   function answerFirst(JE) {
@@ -199,7 +204,8 @@
       },
       (error) => {
         console.error("🪼 Jellyfin Enhanced: after a press:", error);
-      }
+      },
+      (callOff) => JE.stillSaving?.(callOff)
     );
     JE.session?.onUserChange?.("answer-first", forget);
     return core.answerFirst = {
@@ -217,6 +223,46 @@
   // client/src/features/shared/unseen-tap.ts
   function isUnseenTap(event, button) {
     return event.detail > 0 && window.matchMedia?.("(hover: none)").matches === true && Number(getComputedStyle(button).opacity) < 0.5;
+  }
+
+  // client/src/features/shared/scroller.ts
+  function stepPastHidden(event) {
+    const button = event.target instanceof Element ? event.target.closest(".emby-scrollbuttons-button") : null;
+    const row = button?.parentElement?.nextElementSibling;
+    const widths = Array.from(row?.querySelectorAll(".scrollSlider > *") ?? [], (card) => card.offsetWidth);
+    if (!button || !row?.scrollToPosition || !widths.includes(0)) return;
+    event.stopImmediatePropagation();
+    button.parentElement?.dispatchEvent(new MouseEvent("click", event));
+    const width = widths.find(Boolean), direction = document.documentElement.dir === "rtl" ? -1 : 1;
+    if (!width) return;
+    const at = (row.getScrollPosition?.() ?? 0) * direction, seen = row.offsetWidth;
+    const to = button.getAttribute("data-direction") === "left" ? at - Math.floor(seen / width) * width : at + seen;
+    row.scrollToPosition(Math.floor(to / width) * width * direction);
+  }
+  function measureAgain(inside) {
+    const row = inside?.closest(".emby-scroller");
+    if (row?.getScrollEventName?.() !== "scrollanimate" || document.documentElement.classList.contains("layout-tv")) return;
+    if (row.clientWidth > 0) row.scroller?.reload();
+  }
+  function keepMeasured(inside) {
+    const row = inside.closest(".emby-scroller");
+    if (!row || row.jeKept || typeof ResizeObserver !== "function") return;
+    row.jeKept = true;
+    const sizes = new ResizeObserver(() => {
+      const cards = row.querySelector(".scrollSlider");
+      if (cards && row.getScrollSize?.() !== Math.max(cards.offsetWidth, cards.scrollWidth)) measureAgain(row);
+      if (row.isConnected) return;
+      sizes.disconnect();
+      changes.disconnect();
+      row.jeKept = false;
+    });
+    const look = () => {
+      sizes.unobserve(row);
+      sizes.observe(row);
+    };
+    const changes = new MutationObserver(look);
+    changes.observe(row, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+    look();
   }
 
   // client/src/features/hidden-content/hide-card.ts
@@ -265,6 +311,8 @@
   function hideCard(card) {
     card.classList.add("je-hidden");
     if (!card.classList.contains("card")) return;
+    document.addEventListener("click", stepPastHidden, true);
+    keepMeasured(card);
     passFocusOn(card);
     if (!hasHas()) followRows(card);
     if (document.getElementById(ROWS_STYLE_ID)) return;
@@ -276,6 +324,7 @@
     if (hidden.every((card) => card.closest(LEFT_PAGE))) document.getElementById(ROWS_STYLE_ID)?.remove();
     else putStyle(ROWS_STYLE_ID, (hasHas() ? ROWS.map((row) => `${row}:has(.card.je-hidden):not(:has(.card:not(.je-hidden)))`).join() : `.${EMPTY_ROW}`) + "{display:none!important}");
     if (hidden.length) return;
+    document.removeEventListener("click", stepPastHidden, true);
     unwatch?.();
     unwatch = void 0;
   }
@@ -337,17 +386,8 @@
         btn.onmouseleave = null;
         btn.onclick = (e) => {
           if (openedInstead(e)) return;
-          const cardName = card.querySelector(".cardText")?.textContent || "";
           const surface = getCardSurface(card);
-          if (surface === "nextup" || surface === "continuewatching") {
-            handleScopedCardHide(card, itemId, cardName, surface);
-          } else {
-            const itemData = { itemId, name: cardName };
-            if (isPerson) itemData.type = "Person";
-            confirmAndHide(itemData, () => {
-              hideCard(card);
-            });
-          }
+          handleCardHide(card, itemId, isPerson, surface === "nextup" || surface === "continuewatching" ? surface : null);
         };
       }
       let hiddenAs;
@@ -364,12 +404,13 @@
       syncs.set(btn, sync);
       cardBox.appendChild(btn);
     }
-    function readItem(itemId) {
+    async function readItem(itemId) {
       const api = lease(JE).api, userId = api.getCurrentUserId();
-      return withTimeout(JE.helpers?.getItemCached ? JE.helpers.getItemCached(itemId, { userId }) : api.getItem(userId, itemId)).then(export3);
+      return export3(await withTimeout(JE.helpers?.getItemCached ? JE.helpers.getItemCached(itemId, { userId }) : api.getItem(userId, itemId)));
     }
-    function handleScopedCardHide(card, itemId, cardName, surface) {
-      const cardType = card.dataset.type || "", ofShow = cardType === "Episode" || cardType === "Season";
+    function handleCardHide(card, itemId, isPerson, surface) {
+      const cardName = card.querySelector(".cardText")?.textContent || "", cardType = card.dataset.type || (isPerson ? "Person" : "");
+      const ofShow = surface !== null && (cardType === "Episode" || cardType === "Season");
       const reading = readItem(itemId);
       void reading.catch(() => void 0);
       const item = () => reading.catch(() => readItem(itemId));
@@ -381,7 +422,8 @@
         seriesName: read.SeriesName || "",
         seasonNumber: read.ParentIndexNumber ?? null,
         episodeNumber: read.IndexNumber ?? null,
-        tmdbId: read.ProviderIds?.Tmdb || ""
+        // (A number that could be a film's or a show's would hide both in Discover: a collection has one of its own.)
+        tmdbId: export20(read.Type).length > 1 ? "" : read.ProviderIds?.Tmdb || ""
       }), (err) => {
         console.warn("🪼 Jellyfin Enhanced: Failed to fetch item data for a hide", err);
         const names = ofShow ? { seriesName: cardName, name: card.querySelectorAll(".cardText")[1]?.textContent || "" } : { name: cardName };
@@ -398,8 +440,9 @@
         const token = lease(JE);
         answerFirst(JE).press({
           // The filter keeps the card away meanwhile, also when the row is drawn anew.
-          key: hidingKey(surface, itemId),
+          key: hidingKey(surface ?? "library", itemId),
           state: choice,
+          own: true,
           show() {
             hideCard(card);
             return () => {
@@ -415,17 +458,19 @@
         });
       };
       confirmAndHide({ itemId, name: cardName }, void 0, {
-        surface,
-        showEpisodeChoice: ofShow,
         onChooseEverywhere() {
           hide("everywhere", title);
         },
-        // Bound to the row the user clicked.
-        onChooseScoped() {
-          hide("row", async () => ({ ...await title(), hideScope: surface }));
-        },
-        onChooseShow() {
-          hide("show", show);
+        ...surface !== null && {
+          surface,
+          showEpisodeChoice: ofShow,
+          // Bound to the row the user clicked.
+          onChooseScoped() {
+            hide("row", async () => ({ ...await title(), hideScope: surface }));
+          },
+          onChooseShow() {
+            hide("show", show);
+          }
         }
       });
     }

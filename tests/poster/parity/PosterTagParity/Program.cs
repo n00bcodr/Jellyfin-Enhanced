@@ -43,7 +43,9 @@ var serverJson = new JsonSerializerOptions
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
 };
-var lenient = new Newtonsoft.Json.JsonSerializerSettings { NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore };
+// The server's own reader of a user's settings.json: a value that does not fit costs only itself, a file it cannot read is the defaults.
+var parseStored = typeof(UserConfigurationManager).GetMethod("ParseStored", BindingFlags.Static | BindingFlags.NonPublic, [typeof(string)])!
+    .MakeGenericMethod(typeof(JellyfinEnhancedUserSettings)).CreateDelegate<Func<string, JellyfinEnhancedUserSettings?>>();
 
 JsonNode ReadNode(params string[] path) => JsonNode.Parse(File.ReadAllText(Path.Combine(new[] { dataDir }.Concat(path).ToArray())))!;
 T Read<T>(params string[] path) => JsonSerializer.Deserialize<T>(File.ReadAllText(Path.Combine(new[] { dataDir }.Concat(path).ToArray())), serverJson)!;
@@ -110,15 +112,7 @@ void Prepare()
         }
         else if (profile["settingsRaw"] is JsonObject raw)
         {
-            // UserConfigurationManager.GetUserConfiguration<JellyfinEnhancedUserSettings>.
-            try
-            {
-                userConfig = Newtonsoft.Json.JsonConvert.DeserializeObject<JellyfinEnhancedUserSettings>(raw.ToJsonString(), lenient) ?? new JellyfinEnhancedUserSettings();
-            }
-            catch (Exception)
-            {
-                userConfig = new JellyfinEnhancedUserSettings();
-            }
+            userConfig = ReadSettingsText(raw.ToJsonString());
         }
         else
         {
@@ -126,7 +120,7 @@ void Prepare()
             var defaults = ControllerDefaults(config);
             TagLayoutRules.ApplyDefaults(defaults, config);
             var saved = Newtonsoft.Json.JsonConvert.SerializeObject(JToken.FromObject(defaults), Newtonsoft.Json.Formatting.Indented);
-            userConfig = Newtonsoft.Json.JsonConvert.DeserializeObject<JellyfinEnhancedUserSettings>(saved, lenient) ?? new JellyfinEnhancedUserSettings();
+            userConfig = ReadSettingsText(saved);
         }
 
         var node = JsonSerializer.SerializeToNode(userConfig)!.AsObject();
@@ -142,13 +136,13 @@ void Prepare()
     Console.WriteLine($"prepared {profiles.Count} profiles, {entries.Count} synthetic entries");
 }
 
-// UserConfigurationManager.GetUserConfiguration<JellyfinEnhancedUserSettings> on an existing file, copied verbatim.
+// UserConfigurationManager.GetUserConfiguration<JellyfinEnhancedUserSettings> on an existing file.
 JellyfinEnhancedUserSettings ReadSettingsText(string json)
 {
     if (string.IsNullOrWhiteSpace(json)) return new JellyfinEnhancedUserSettings();
     try
     {
-        return Newtonsoft.Json.JsonConvert.DeserializeObject<JellyfinEnhancedUserSettings>(json, lenient) ?? new JellyfinEnhancedUserSettings();
+        return parseStored(json) ?? new JellyfinEnhancedUserSettings();
     }
     catch (Exception)
     {

@@ -151,7 +151,7 @@
 
   // client/src/core/answer-first.ts
   var FAILURE_MS = 6e3;
-  function createAnswerFirst(say, report) {
+  function createAnswerFirst(say, report, stillSaving = () => void 0) {
     const lines = /* @__PURE__ */ new Map();
     let told = 0;
     function attempt(step) {
@@ -168,6 +168,10 @@
         attempt(earlier);
       };
     }
+    function forget() {
+      lines.clear();
+      told = 0;
+    }
     async function send(key, line) {
       while (lines.get(key) === line) {
         const [entry] = line;
@@ -175,7 +179,7 @@
           lines.delete(key);
           return;
         }
-        const { press } = entry;
+        const { press } = entry, saved = press.own ? stillSaving(forget) : void 0;
         try {
           const answer = await press.send();
           if (lines.get(key) !== line) return;
@@ -183,20 +187,24 @@
           attempt(() => {
             press.done?.(answer);
           });
+          saved?.();
         } catch (error) {
           if (lines.get(key) !== line) return;
           line.shift();
           const next = givesState(entry) && line.find(givesState);
           if (next) {
             next.takeBack = both(next, entry);
+            saved?.();
             continue;
           }
           told = Date.now() + FAILURE_MS;
           attempt(entry.takeBack);
           attempt(() => {
             const text = press.failed(error);
+            if (text !== "") saved?.(Object(error));
             if (text) say(text);
           });
+          saved?.();
         }
       }
     }
@@ -229,11 +237,7 @@
       },
       unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
       busy: () => lines.size > 0 || Date.now() < told,
-      /** Another user: nothing of the one before is sent, shown or said any more. */
-      forget() {
-        lines.clear();
-        told = 0;
-      }
+      forget
     };
   }
   function answerFirst(JE) {
@@ -245,7 +249,8 @@
       },
       (error) => {
         console.error("🪼 Jellyfin Enhanced: after a press:", error);
-      }
+      },
+      (callOff) => JE.stillSaving?.(callOff)
     );
     JE.session?.onUserChange?.("answer-first", forget);
     return core.answerFirst = {

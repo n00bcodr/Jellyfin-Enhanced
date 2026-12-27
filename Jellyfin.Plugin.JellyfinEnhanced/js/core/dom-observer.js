@@ -301,10 +301,20 @@
     };
   }
 
+  // client/src/host/old-engine.ts
+  var isOldEngine = () => !!window.CSS?.supports && !CSS.supports("selector(:is(a))");
+
   // client/src/core/dom/entry.ts
   var bridge = domBridge();
   var core = bridge.core ?? (bridge.core = {});
   core.dom ?? (core.dom = createDom(browserDomHost()));
+  if (isOldEngine()) {
+    const ask = () => {
+      void bridge.loader?.ensure(["subtitles"]);
+    };
+    core.navigation?.onNavigate(ask);
+    ask();
+  }
 })();
 })();
 //# sourceMappingURL=dom-observer.js.map

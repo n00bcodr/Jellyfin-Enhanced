@@ -5,6 +5,7 @@ import { runtime } from './runtime';
 import { uncheckedTitlesText } from '../shared/unchecked-titles';
 import { claimContainer } from './active-container';
 import { pageHeaderHtml, pressRefresh, refreshButtonHtml } from '../shared/page-chrome';
+import { openItem } from '../shared/open-title';
 import { drawParsed, type Drawn } from '../shared/patch-html';
 import { withDecisions } from './decisions';
 import { emptyHtml, isUnread, loadErrorHtml, notUpdatedNote, placeholdersHtml } from './section-html';
@@ -74,13 +75,13 @@ export function install(deps: Dependencies) {
   /** A list's page buttons. Drawn under an empty page too: the next one can have cards. */
   function pagerHtml(list: List, page: number, totalPages: number): string {
     if (totalPages <= 1) return "";
-    const button = (action: string, icon: string, disabled: boolean) =>
-      `<button is="emby-button" type="button" class="emby-button" data-action="${list}-${action}" ${disabled ? "disabled" : ""}><span class="material-icons" aria-hidden="true">${icon}</span></button>`;
+    const button = (action: string, name: string, icon: string, disabled: boolean) =>
+      `<button is="emby-button" type="button" class="emby-button" data-action="${list}-${action}" aria-label="${JE.escapeHtml(name)}" ${disabled ? "disabled" : ""}><span class="material-icons" aria-hidden="true">${icon}</span></button>`;
     return `
           <div class="je-pagination">
-            ${button("prev", "chevron_left", page <= 1)}
+            ${button("prev", JE.t?.("header_previous_page") || "Previous page", "chevron_left", page <= 1)}
             <span>${Number(page)} / ${Number(totalPages)}</span>
-            ${button("next", "chevron_right", page >= totalPages)}
+            ${button("next", JE.t?.("header_next_page") || "Next page", "chevron_right", page >= totalPages)}
           </div>
         `;
   }
@@ -404,7 +405,7 @@ export function install(deps: Dependencies) {
       if (card) {
         const mediaId = card.getAttribute('data-media-id');
         if (mediaId && host.Emby?.Page?.showItem) {
-          host.Emby.Page.showItem(mediaId);
+          openItem(mediaId);
         }
       }
     });

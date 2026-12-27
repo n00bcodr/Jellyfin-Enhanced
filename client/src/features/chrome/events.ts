@@ -1,6 +1,7 @@
 import type { Live } from '../../core/live';
 import { captureIdentity, hostClient, isSameIdentity, type ChromeCore, type ChromeSession, type EventsContext, type IdentitySnapshot, type BodyMutationCallback, type Unsubscribe } from './host';
 import { isQuestionMark, latinCombo } from '../shared/latin-combo';
+import { openSettings } from '../shared/open-settings';
 import { addsControls, playerVideo } from '../shared/osd-playback';
 import { finishTypedWords } from './typed-word';
 import { createSearchKey, type SearchKeyBridge } from './search-key';
@@ -103,7 +104,7 @@ export function createEvents(ctx: EventsContext) {
         if (isQuestionMark(event.key) && (event.key === '?' || JE.pluginConfig?.DisableAllShortcuts || !Object.values(canonicalShortcuts(JE.state.activeShortcuts)).includes(JE.keyCombo(event)))) {
             event.preventDefault();
             event.stopPropagation();
-            JE.showEnhancedPanel?.();
+            openSettings(JE);
         }
     }
 

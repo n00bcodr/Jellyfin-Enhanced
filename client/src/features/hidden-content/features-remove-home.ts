@@ -1,9 +1,11 @@
 import { installOnce, enqueueWrite, withTimeout } from './host';
 import { lease } from './host';
 import { readSaved } from '../shared/saved-answer';
-import { isHomeSurface, errorMessage, REMOVED_FROM, removalKey, type HomeSurface, type SurfaceConfig } from './home-model';
+import { isHomeSurface, errorMessage, REMOVED_FROM, removalKey, type HomeSurface, type SurfaceConfig, type Told } from './home-model';
+import { refusalBody, saysDamaged } from '../shared/damaged-list';
 import { decodeItem, normalizeId, record } from './model';
 import { answerFirst } from '../../core/answer-first';
+import { pressOnce } from '../../core/ui/held-key';
 import { fitMenu, noteMenu } from '../shared/item-menu';
 import { hiddenContentContext, homeRemovalFacade, host, registry, type HiddenHost } from './host';
 import { hideCard, putStyle } from './hide-card';
@@ -354,9 +356,9 @@ import { hideCard, putStyle } from './hide-card';
                 each.removeAttribute('data-je-hidden-direct');
                 each.removeAttribute(REMOVED_FROM);
             }
-            // The row may have been drawn anew meanwhile, and something else may hide the title. (With the list switched off
-            // a look at the cards shows them all, also the others taken off.)
-            if (JE.hiddenContent?.getSettings?.().enabled !== false) featureCtx.own.hiddenContent?.refreshNativeCardVisibility?.();
+            // The row may have been drawn anew meanwhile, and something else may hide the title. (With the list or all of
+            // Hidden Content switched off a look at the cards shows them all, also the others taken off.)
+            if (JE.hiddenContent && JE.hiddenContent.getSettings?.().enabled !== false) featureCtx.own.hiddenContent?.refreshNativeCardVisibility?.();
         };
     }
 
@@ -404,9 +406,29 @@ import { hideCard, putStyle } from './hide-card';
         const outcome=await (JE.live?.wrote(write) ?? write);
         if('error' in outcome)throw outcome.error;
         const { changed }=outcome;
-        // A user's first removal turns filtering on when it was off by default: only the stored list says so.
-        if(token.current() && JE.hiddenContent?.getSettings?.().enabled===false) void JE.hiddenContent.refresh();
+        // A user's first removal turns filtering on when it, or that of the row, was off by default: only the stored list says so.
+        if(token.current() && featureCtx.own.hiddenContent?.shouldFilterSurface?.(surface)===false) void JE.hiddenContent?.refresh();
         return changed;
+    }
+
+    /** The question of somebody whose removal was refused, while it is open. */
+    let offer: Promise<boolean | undefined> | null = null;
+    /**
+     * Whether a removal was refused because the stored list is damaged and the person has it started anew now. They are asked
+     * where they stand, once for all that are refused together. The code for it is loaded then: with Hidden Content off
+     * it is not on the page.
+     */
+    async function startedAnew(error: unknown, told: Told): Promise<boolean> {
+        if (!saysDamaged(await refusalBody(error))) return false;
+        const token = lease(JE);
+        const ask = async (): Promise<boolean | undefined> => {
+            await JE.loader?.ensure(['hidden-content']);
+            return token.current() ? featureCtx.own.hiddenContent?.offerAnew?.(JE.t('removed_list_damaged')) : undefined;
+        };
+        const anew = await (told.anew ??= offer ??= ask().catch(() => undefined).finally(() => { offer = null; }));
+        // The question has said why.
+        if (anew === false) told.failure = true;
+        return !!anew && token.current();
     }
 
     /** The removals under way: whoever asks for one again waits for it. */
@@ -420,7 +442,7 @@ import { hideCard, putStyle } from './hide-card';
      * @param {Element} [card] The specific card element the action was triggered from.
      * @returns {Promise<boolean>} Whether the server has it.
      */
-    function removeFromHomeSurface(itemId: string, surface: string, card?: HTMLElement | null, told = { failure: false }): Promise<boolean> {
+    function removeFromHomeSurface(itemId: string, surface: string, card?: HTMLElement | null, told: Told = { failure: false }): Promise<boolean> {
         const config = isHomeSurface(surface) ? REMOVE_SURFACES[surface] : undefined;
         if (!lease(JE).api.getCurrentUserId() || !itemId || !config) {
             showNotification(JE.t('remove_continue_watching_error'), "error");
@@ -432,15 +454,21 @@ import { hideCard, putStyle } from './hide-card';
             answerFirst(JE).press({
                 key,
                 state: true,
+                own: true,
                 show: () => hideRemovedCard(itemId, surface, card),
                 send() {
-                    const sent = sendRemoval(itemId, surface, config.path);
+                    const send = () => sendRemoval(itemId, surface, config.path);
+                    const sent = send().catch(async (error: unknown) => {
+                        if (!await startedAnew(error, told)) throw error;
+                        return send();
+                    });
                     sent.then(() => { resolve(true); }, () => { resolve(false); });
                     return sent;
                 },
                 done(changed) { if (changed) featureCtx.own.hiddenContent?.refreshNativeCardVisibility?.(); },
                 failed(error) {
-                    if (error === NOT_SENT || told.failure) return null;
+                    if (error === NOT_SENT) return '';
+                    if (told.failure) return null;
                     told.failure = true;
                     return JE.t('remove_continue_watching_error_api', { error: errorMessage(error, JE.t('unknown_error')) });
                 }
@@ -457,31 +485,6 @@ import { hideCard, putStyle } from './hide-card';
         const all = [...document.querySelectorAll<HTMLElement>(selector)].reverse();
         return all.find(each => each.offsetParent !== null) ?? all[0] ?? null;
     };
-
-    // Closes any open action sheet via dialog.close() / Escape; never synthetic mouse events (they reopen the sheet).
-    function closeOpenActionSheet() {
-        try {
-            const dialogs = document.querySelectorAll<HTMLDialogElement>('dialog[open]');
-            let dispatched = false;
-            for (const dlg of dialogs) {
-                if (typeof dlg.close === 'function') {
-                    try { dlg.close(); dispatched = true; } catch (e) { /* not a real dialog */ }
-                }
-            }
-            if (dispatched) return true;
-
-            // Escape-keydown fallback targets the sheet directly — dispatching on `document` is
-            // intercepted by JE's global shortcuts.
-            newestShown('.actionSheet, .actionsheet, .dialogContainer .dialog, .dialog.opened')?.dispatchEvent(new KeyboardEvent('keydown', {
-                key: 'Escape', code: 'Escape', keyCode: 27, which: 27,
-                bubbles: true, cancelable: true
-            }));
-            return true;
-        } catch (err) {
-            console.warn('🪼 Jellyfin Enhanced: action sheet close failed', err);
-            return false;
-        }
-    }
 
     /**
      * Creates the surface-specific "Remove from …" button for the per-item action sheet,
@@ -507,6 +510,7 @@ import { hideCard, putStyle } from './hide-card';
         const buttonToken=lease(JE,true);
         button.addEventListener('click', async () => {
             if(!buttonToken.current())return;
+            pressOnce(); // On a TV the card beside the one that goes has the focus next.
             const success = await removeFromHomeSurface(itemId, surface, card);
             if (success && buttonToken.current()) {
                 showNotification(JE.t(config.successKey), "success");
@@ -582,7 +586,6 @@ import { hideCard, putStyle } from './hide-card';
     JE.homeRemoval = homeRemovalFacade(JE);
     internal.fitRemoveItemToMenu = fitRemoveItemToMenu;
     internal.removeFromHomeSurface = removeFromHomeSurface;
-    internal.closeOpenActionSheet = closeOpenActionSheet;
     internal.getActiveActionSheetScroller = getActiveActionSheetScroller;
 
 })(host.JellyfinEnhanced);

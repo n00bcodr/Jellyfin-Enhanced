@@ -8,13 +8,17 @@ import { createAutocompleteInput } from './elsewhere-autocomplete';
 import { readUserElsewhere } from './elsewhere-domain';
 import type { UserElsewhere } from './elsewhere-domain';
 import { createMaterialIcon, element } from './elsewhere-elements';
-import { field, text } from './wire';
+import { field } from './wire';
+import { choice, sameList, withChanges } from '../shared/saved-answer';
+import type { Choice } from '../shared/saved-answer';
+
+export type ElsewhereChoice = Choice<object, ElsewhereSettings>;
 
 export interface ElsewhereFormOptions {
     /** The settings as they are stored, as far as is known. */
     document: object;
-    /** Choices that are not stored: on their way, or refused the last time. */
-    unsaved: Partial<ElsewhereSettings>;
+    /** Chosen here before and not stored: on its way, or refused the last time. */
+    earlier: ElsewhereChoice | null;
     adminRegion: string;
     /** Seerr's streaming region where that is the one in effect: the country is locked and says where it comes from. */
     seerrRegion: string | null;
@@ -23,8 +27,7 @@ export interface ElsewhereFormOptions {
     regionName(code: string): string;
     /** Whether the server can tell seasons apart. */
     seasons: boolean;
-    /** `changes`: what is to be stored differently. */
-    save(changes: Partial<ElsewhereSettings>): void;
+    save(chosen: ElsewhereChoice): void;
     cancel(): void;
 }
 
@@ -37,12 +40,20 @@ export function isElsewhereDocument(value: unknown): value is object {
         && (season == null || typeof season === 'boolean');
 }
 
-const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((entry, index) => entry === b[index]);
+/** The stored settings with what the person changed: `now` was made from what was `shown`, also where that was only a default. */
+function withChanged(stored: object, shown: UserElsewhere, now: UserElsewhere): ElsewhereSettings {
+    const { region, regions, services, seasonProviders } = readUserElsewhere(stored, '');
+    return {
+        ...stored,
+        Region: now.region === shown.region ? region : now.region,
+        Regions: withChanges(regions, shown.regions, now.regions),
+        Services: withChanges(services, shown.services, now.services),
+        SeasonProviders: now.seasonProviders === shown.seasonProviders ? seasonProviders : now.seasonProviders
+    };
+}
 
 export function createElsewhereForm(JE: { helpers: Partial<DebounceHelper>; t: Translate }, options: ElsewhereFormOptions): { content: HTMLElement; stored(document: object): void } {
     const { adminRegion, seerrRegion, regionName } = options;
-    let { document: source } = options;
-    let known = readUserElsewhere(source, adminRegion);
 
     const content = element('div', `
                 background: #181818;
@@ -137,45 +148,48 @@ export function createElsewhereForm(JE: { helpers: Partial<DebounceHelper>; t: T
     };
     const tags = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('.selected-tag')].map(tag => (tag.dataset.value ?? '').trim());
     const chosen = (): UserElsewhere => ({
-        region: regionSelect.value,
+        region: seerrRegion ?? regionSelect.value,
         regions: tags(regionsContainer).map(tag => /\(([A-Z]{2})\)$/.exec(tag)?.[1]).filter((code): code is string => !!code),
         services: tags(servicesContainer),
-        seasonProviders: seasonCheckbox?.checked ?? known.seasonProviders
+        seasonProviders: seasonCheckbox?.checked ?? shown.seasonProviders
     });
 
-    const start = readUserElsewhere({ ...source, ...options.unsaved }, adminRegion);
-    /** Chosen before and still on its way, or refused: what is chosen here is said whatever the server has by now. */
-    const isUnsaved = (key: keyof ElsewhereSettings): boolean => key in options.unsaved;
-    put.region(seerrRegion ?? start.region);
-    put.regions(start.regions);
-    put.services(start.services);
-    put.seasonProviders(start.seasonProviders);
+    /** What was chosen here so far and is not stored. */
+    let made = options.earlier;
+    /** What the fields say with nothing changed in them. */
+    const unchanged = (document: object): UserElsewhere => {
+        const { region, ...rest } = readUserElsewhere(made?.on(document) ?? document, adminRegion);
+        return { region: seerrRegion ?? region, ...rest };
+    };
+    /** What the person changed in this form, on top of that. */
+    const changed = (): ElsewhereChoice => {
+        const from = shown, now = chosen();
+        return choice(made, stored => withChanged(stored, from, now));
+    };
+    let shown = unchanged(options.document);
+    put.region(shown.region);
+    put.regions(shown.regions);
+    put.services(shown.services);
+    put.seasonProviders(shown.seasonProviders);
 
     // Reset the region dropdown to the admin-configured default
     resetRegionBtn.onmouseenter = () => { resetRegionBtn.style.color = '#fff'; };
     resetRegionBtn.onmouseleave = () => { resetRegionBtn.style.color = '#999'; };
     resetRegionBtn.onclick = () => { regionSelect.value = adminRegion; };
     cancel.onclick = () => { options.cancel(); };
-    save.onclick = () => {
-        const now = chosen(), changes: Partial<ElsewhereSettings> = {};
-        // The user's own pick stays saved while Seerr's region is shown.
-        if (!seerrRegion && (isUnsaved('Region') || now.region !== (text(field(source, 'Region')) ?? ''))) changes.Region = now.region;
-        if (isUnsaved('Regions') || !same(now.regions, known.regions)) changes.Regions = now.regions;
-        if (isUnsaved('Services') || !same(now.services, known.services)) changes.Services = now.services;
-        if (isUnsaved('SeasonProviders') || now.seasonProviders !== known.seasonProviders) changes.SeasonProviders = now.seasonProviders;
-        options.save(changes);
-    };
+    // The user's own pick stays saved while Seerr's region is shown.
+    save.onclick = () => { options.save(changed()); };
 
     return {
         content,
-        stored(next) {
-            const now = chosen(), before = known;
-            source = next;
-            known = readUserElsewhere(next, adminRegion);
-            if (!seerrRegion && !isUnsaved('Region') && now.region === before.region && known.region !== before.region) put.region(known.region);
-            if (!isUnsaved('Regions') && same(now.regions, before.regions) && !same(known.regions, before.regions)) put.regions(known.regions);
-            if (!isUnsaved('Services') && same(now.services, before.services) && !same(known.services, before.services)) put.services(known.services);
-            if (!isUnsaved('SeasonProviders') && now.seasonProviders === before.seasonProviders) put.seasonProviders(known.seasonProviders);
+        stored(document) {
+            const now = chosen();
+            made = changed();
+            shown = unchanged(document);
+            put.region(shown.region);
+            if (!sameList(shown.regions, now.regions)) put.regions(shown.regions);
+            if (!sameList(shown.services, now.services)) put.services(shown.services);
+            put.seasonProviders(shown.seasonProviders);
         }
     };
 }

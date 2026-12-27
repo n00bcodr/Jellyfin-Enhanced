@@ -42,6 +42,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads.Services
         private readonly HttpClient _client;
         private readonly PluginConfiguration _config;
         private readonly string _apiKey;
+        private readonly SeerrNumberSource _numbers;
         private readonly Logger _logger;
         private IReadOnlyList<string> _addresses;
         private bool _writing;
@@ -52,7 +53,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads.Services
         /// <param name="logger">The plugin's log.</param>
         /// <param name="callerGone">Cancelled when the browser has gone away.</param>
         /// <param name="clock">What <see cref="StartWithin"/> runs on, from now; null is the system's.</param>
-        internal SeerrRequestActions(IHttpClientFactory httpClientFactory, PluginConfiguration config, Logger logger, CancellationToken callerGone, TimeProvider? clock = null)
+        /// <param name="database">The mark of the database the request's number is from (<see cref="SeerrNumberSource"/>).</param>
+        internal SeerrRequestActions(IHttpClientFactory httpClientFactory, PluginConfiguration config, Logger logger, CancellationToken callerGone, TimeProvider? clock = null, string? database = null)
         {
             _callerGone = callerGone;
             _timeUp = new CancellationTokenSource(StartWithin, clock ?? TimeProvider.System);
@@ -61,11 +63,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads.Services
             _client.Timeout = AnswerWithin;
             _config = config;
             _apiKey = config.JellyseerrApiKey;
+            _numbers = new SeerrNumberSource(httpClientFactory, config, database);
             _logger = logger;
             _addresses = SeerrAddresses.Parse(config.JellyseerrUrls, SeerrAddressSeparators.LinesAndCommas)
                 .Where(address => Uri.TryCreate(address, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
                 .ToList();
         }
+
+        /// <summary>Whether this is the Seerr a page made a choice in (<see cref="SeerrServices.SeerrOf"/>).</summary>
+        /// <param name="seerr">Which one it was.</param>
+        internal bool Is(string seerr) => seerr == SeerrServices.SeerrOf(_config);
 
         /// <summary>Whether any configured address can be asked at all.</summary>
         internal bool HasAddress => _addresses.Count > 0;
@@ -77,14 +84,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads.Services
             _timeUp.Dispose();
         }
 
-        /// <summary>The caller's Seerr account, within the action's time. Failed as in <see cref="SeerrUserLookup.FindJellyseerrUser"/>, and when time ran out.</summary>
+        /// <summary>Whether the request's number is from another database than the one that answers: nothing is done with it.</summary>
+        internal bool IsOfFormerSeerr => _numbers.IsFormer;
+
+        /// <summary>
+        /// The caller's Seerr account, within the action's time. Failed as in <see cref="SeerrUserLookup.FindJellyseerrUser"/>, when time ran out,
+        /// and when Seerr did not say that it still has the database the request's number is from.
+        /// </summary>
         /// <param name="lookup">The user lookup.</param>
         /// <param name="jellyfinUserId">The caller.</param>
         internal async Task<(JellyseerrUser? User, bool Failed)> FindAccountAsync(SeerrUserLookup lookup, string jellyfinUserId)
         {
             try
             {
-                return await lookup.FindJellyseerrUser(jellyfinUserId, _config).WaitAsync(_mayStart.Token).ConfigureAwait(false);
+                if (!await _numbers.IsConfirmedAsync().WaitAsync(_mayStart.Token).ConfigureAwait(false)) return (null, true);
+                return await lookup.FindJellyseerrUser(jellyfinUserId, _config, use: SeerrAccountUse.Changed).WaitAsync(_mayStart.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (_mayStart.IsCancellationRequested)
             {
@@ -181,6 +195,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads.Services
             Failure? failure = null;
             foreach (var address in _addresses)
             {
+                if (IsOfFormerSeerr) return new Failure(new SeerrError { Code = SeerrErrorCode.DatabaseChanged, Message = "another database answers" }, SeerrRequestOutcome.NotSent);
                 if (!_writing && _mayStart.IsCancellationRequested) return failure ?? new Failure(OutOfTime(), SeerrRequestOutcome.NotSent);
                 var uri = uriAt(address);
                 try

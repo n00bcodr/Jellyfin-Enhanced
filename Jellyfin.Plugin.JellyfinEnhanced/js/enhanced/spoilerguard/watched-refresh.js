@@ -98,6 +98,27 @@
     };
   }
 
+  // client/src/features/shared/user-data.ts
+  function onUserData(name, client, heard2) {
+    const user = () => client.getCurrentUserId?.() ?? "";
+    let tabs = null;
+    try {
+      tabs = new BroadcastChannel(`je-user-data-${name}`);
+    } catch {
+    }
+    if (tabs) tabs.onmessage = ({ data }) => {
+      if (data?.user === user()) heard2(data.message);
+    };
+    const stop = client.subscribe?.(["UserDataChanged"], (message) => {
+      heard2(message);
+      tabs?.postMessage({ user: user(), message });
+    });
+    return () => {
+      tabs?.close();
+      if (typeof stop === "function") stop();
+    };
+  }
+
   // client/src/features/spoiler-guard/watched-refresh.ts
   var { JE: JE2, internal: internal2, ApiClient, host: host2 } = export0();
   var owner2 = export02(JE2, "watched", false);
@@ -170,7 +191,7 @@
     silence();
     listening = { client, stop: null };
     try {
-      listening.stop = client?.subscribe?.(["UserDataChanged"], heard);
+      listening.stop = client && onUserData("guard", client, heard);
     } catch (error) {
       console.warn("🪼 Jellyfin Enhanced [SpoilerGuard]: no messages about watched titles; one marked elsewhere shows once its page is opened again:", error);
     }

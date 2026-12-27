@@ -125,7 +125,7 @@
   // client/src/admin/config/engine/drawn.ts
   function drawnSections() {
     return {
-      sections: Array.from(document.querySelectorAll(".jea-section"), (section) => ({ section, main: section.querySelector(".je-main-feature input") })),
+      sections: Array.from(document.querySelectorAll(".jea-section"), (section) => ({ section, main: section.querySelector(":scope:not([data-jea-keep-open]) .je-main-feature input") })),
       positions: Array.from(document.querySelectorAll(".jea-pos"), (group) => ({ group, cells: Array.from(group.querySelectorAll(".jea-pos-cell")) })),
       conditional: Array.from(document.querySelectorAll("[data-jea-showif]")),
       descriptions: settingDescriptions()
@@ -531,8 +531,9 @@
     const top = mainIndex < 0 ? [] : items.slice(0, mainIndex + 1);
     const rest = mainIndex < 0 ? items : items.slice(mainIndex + 1);
     const body = top.map((item) => itemHtml(item, state)).join("") + (rest.length ? `<div class="jea-sub">${rest.map((item) => itemHtml(item, state)).join("")}</div>` : "");
+    const unfolded = (source ?? input).keepOpen ? " data-jea-keep-open" : "";
     const banner = fieldsOf(section, sections).some((field) => isPerUser(field, state.perUserProps)) ? '<div class="jea-apply" hidden><div class="jea-apply-text"></div><span class="jea-apply-actions"><button type="button" class="jea-btn jea-btn-primary jea-apply-sel" title="Copies only the settings listed here into the personal settings of every user">Apply the above</button><button type="button" class="jea-btn jea-apply-btn" title="Copies every plugin setting that users also hold personally into every user, replacing their own values">Apply all plugin settings</button></span></div>' : "";
-    return `<fieldset class="jea-section${section.class ? " " + section.class : ""}"${section.id ? ` id="${section.id}"` : ""}${attributes(section.attrs)}><legend class="sectionTitle">${icon}${escapeHtml(section.title ?? "")}</legend><div class="configSection">${body}</div>${banner}</fieldset>`;
+    return `<fieldset class="jea-section${section.class ? " " + section.class : ""}"${section.id ? ` id="${section.id}"` : ""}${attributes(section.attrs)}${unfolded}><legend class="sectionTitle">${icon}${escapeHtml(section.title ?? "")}</legend><div class="configSection">${body}</div>${banner}</fieldset>`;
   }
 
   // client/src/admin/config/engine/shell.ts
@@ -791,7 +792,8 @@
     return element.type === "checkbox" ? isChecked(element) : !!element.value;
   }
   function conditionMet(controlId, equals) {
-    return conditionHolds(controlId, equals) && !controlOf(controlId)?.closest(".jea-dep-hidden");
+    const controller = controlOf(controlId);
+    return conditionHolds(controlId, equals) && !controller?.disabled && !controller?.closest(".jea-dep-hidden");
   }
   function syncCollapse(drawn) {
     drawn.sections.forEach(({ section, main }) => section.classList.toggle("jea-off", !!main && !main.checked));
@@ -1065,6 +1067,10 @@
           base[field.id] = read(field);
         });
         refresh();
+      },
+      followHeld() {
+        syncMirrors();
+        syncShowIf();
       },
       setPerUser(properties) {
         properties.forEach((property) => perUserProps.add(property));

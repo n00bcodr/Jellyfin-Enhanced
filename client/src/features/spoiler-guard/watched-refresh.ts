@@ -3,6 +3,7 @@ import { own } from './ownership';
 import { MADE_FOR_GUARD } from './ids-logic';
 import { decodeWatched } from './wire';
 import { askCurrent, followChanges } from './late-answers';
+import { onUserData } from '../shared/user-data';
 const { JE, internal, ApiClient, host } = spoilerHost();
 // Not tied to the page: whoever leaves the player, or a page right after a press, comes Back to the page it is about and shall
 // find its texts and its picture clear there. A change of user ends it.
@@ -83,7 +84,7 @@ function listen() {
     if (listening?.client === client) return;
     silence();
     listening = { client, stop: null };
-    try { listening.stop = client?.subscribe?.(['UserDataChanged'], heard); }
+    try { listening.stop = client && onUserData('guard', client, heard); }
     catch (error) {
         console.warn('🪼 Jellyfin Enhanced [SpoilerGuard]: no messages about watched titles; one marked elsewhere shows once its page is opened again:', error);
     }

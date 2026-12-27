@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createHarness, jsRoot } from '../../helpers/harness.mjs';
+import { createTranslation } from '../../../../client/src/core/dom/old-styles.ts';
+import { CSS_80, pathsInNot, unknownParts, weightOf } from '../../helpers/chromium-80.mjs';
 import { isIndexed, rules, selectors, watchesEverything } from '../../helpers/css-rules.mjs';
 
 // A rule whose last part names no class, id, attribute or element (`> *`, `:nth-child(2)`, `:is(.a, .b)`) is tried on every element
@@ -38,6 +40,48 @@ test('the browser can look up every rule of the tags by a class, id, attribute o
   for (const mark of ['.rating-star-icon', '.je-userreview-icon', '.status-tag-rank', '.genre-text']) assert.ok(sheets.get('Tag Styles, glass').includes(mark), `Tag Styles colour ${mark}`);
   const everywhere = [...sheets].flatMap(([id, css]) => rules(css).filter(([at]) => !at.some(c => c.startsWith('@keyframes'))).flatMap(([, list]) => selectors(list)).filter(one => !isIndexed(one)).map(one => `${id}: ${one}`));
   assert.deepEqual([...new Set(everywhere)], []);
+});
+
+// The browser of older TVs gets these sheets in older words (client/src/core/dom/old-styles.ts). old-engine-styles.test.mjs
+// reads the texts in the source; these have selectors that code puts together.
+const oldWords = () => createTranslation({ supports: CSS_80.supports, rtl: () => false });
+/** What Chromium 80 can not say, and has the rule without. */
+const LEFT_OUT = {
+  '[data-je-tag-styles-scope] *': "the preview of the server's tag styles takes the colours of the person's own preset where the server names none",
+  '[data-je-slot="hover"] *': "a genre's name in the row that comes with the pointer has the background of its own that it has beside a chip",
+  '.cardScalable > .je-tag-host[data-je-indicator-gap] > [data-je-slot="tr"]': "with Flush, the first tag at the top right has no upper edge, also where it stands below Jellyfin's marks",
+  '.cardIndicators ~ .je-tag-host[data-je-indicator-gap] > [data-je-slot="tr"]': 'the same beside marks that stand before the tags',
+};
+
+test('Chromium 80 knows every rule of the tags once it is translated, and each weighs what it did', t => {
+  const translate = oldWords(), lost = [], paths = new Set();
+  for (const [id, css] of tagStylesheets(t)) for (const [at, list] of rules(css)) for (const one of selectors(list)) {
+    if (!one || one.includes(':has(') || at.some(c => c.startsWith('@keyframes'))) continue;
+    pathsInNot(one).forEach(path => paths.add(path));
+    const now = translate(`${one}{top:0}`).flatMap(rule => selectors(rule.split('{')[0]));
+    if (!now.length || now.some(text => unknownParts(text).length)) lost.push(`${id}: ${one}`);
+    // (Two elements weigh two classes at the least. It says only that a pointer finds them.)
+    else if (!one.startsWith(':where(.language-overlay-container) > ') && now.some(text => weightOf(text) !== weightOf(one))) lost.push(`${id}: ${one} (${weightOf(one)}) -> ${now} (${now.map(weightOf)})`);
+  }
+  assert.deepEqual(lost, []);
+  assert.deepEqual([...paths].sort(), Object.keys(LEFT_OUT).sort());
+});
+
+test('in Chromium 80 the tags of every place have their space, also where a group is no box of its own', t => {
+  const sheet = oldWords()(tagStylesheets(t).get('je-tag-layout')).flatMap(rule => rules(rule)), space = {};
+  for (const [at, list, body] of sheet) for (const one of at.length ? [] : selectors(list)) {
+    const [, slot = '', groups] = /data-je-slot="(\w+)"\](?:\)|\s)*?( ?> ?\[data-je-group\]:not\(:last-child\) ?> ?\*|(?: ?> ?\[data-je-group\])? ?> ?:not\(:last-child\))$/.exec(one) ?? [];
+    const caption = /^\.je-tag-caption ?> ?\[data-je-group\]:not\(:last-child\) ?> ?\*$/.test(one);
+    if (!slot && !caption) continue;
+    for (const [, side, size] of body.matchAll(/--je-gap-(\w+):([^;]*)/g)) (space[`${caption ? 'caption' : slot} ${groups?.includes('group') || caption ? 'chips' : 'groups'}`] ??= {})[side] = size !== '0px';
+  }
+  const only = side => Object.fromEntries(Object.entries({ right: false, bottom: false, top: false }).map(([name]) => [name, name === side]));
+  const seen = key => ({ right: false, bottom: false, top: false, ...space[key] });
+  for (const place of ['tl groups', 'tr groups', 'poster groups', 'ml chips', 'mr chips']) assert.deepEqual(seen(place), only('bottom'), place);
+  for (const place of ['bl groups', 'br groups']) assert.deepEqual(seen(place), only('top'), place);
+  // (Below each other. Every kind of tag says so of its own box, by a name that the layouts do not use.)
+  assert.deepEqual(seen('corner chips'), only('bottom'), 'Minimal');
+  for (const place of ['tc chips', 'bc chips', 'c chips', 'bottom chips', 'hover chips', 'caption chips']) assert.deepEqual(seen(place), only('right'), place);
 });
 
 test('what counts as looked up', () => {

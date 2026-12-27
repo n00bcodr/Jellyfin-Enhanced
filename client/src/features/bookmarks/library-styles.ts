@@ -21,6 +21,7 @@ function install(JE: BookmarkHost) {
 
   // Inject custom styles
   const style = document.createElement('style');
+  style.id = 'je-bookmarks-library-styles';
   style.textContent = libraryCss;
   document.head.appendChild(style);
   lifetime.keep(() => style.remove());

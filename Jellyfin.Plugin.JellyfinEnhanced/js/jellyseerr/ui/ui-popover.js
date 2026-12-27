@@ -44,14 +44,15 @@
     formatNextReset: () => formatNextReset,
     formatQuotaLine: () => formatQuotaLine,
     hasDownloads: () => hasDownloads,
-    progressPercent: () => progressPercent
+    progressPercent: () => progressPercent,
+    showStatus: () => showStatus
   });
 
   // client/generated-shared/stub/client/src/features/seerr/core/decode.ts
   var shared = /* @__PURE__ */ sharedModule("features/seerr/core/decode");
-  var export20 = /* @__PURE__ */ sharedExport(shared, "isNumber");
-  var export21 = /* @__PURE__ */ sharedExport(shared, "isRecord");
-  var export22 = /* @__PURE__ */ sharedExport(shared, "isString");
+  var export22 = /* @__PURE__ */ sharedExport(shared, "isNumber");
+  var export23 = /* @__PURE__ */ sharedExport(shared, "isRecord");
+  var export24 = /* @__PURE__ */ sharedExport(shared, "isString");
 
   // client/generated-shared/stub/client/src/features/seerr/core/status.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/seerr/core/status");
@@ -61,9 +62,9 @@
 
   // client/src/features/seerr/core/display.ts
   function formatEtaText(downloadStatus, now, t, locale) {
-    if (!export21(downloadStatus)) return null;
+    if (!export23(downloadStatus)) return null;
     const rawEta = downloadStatus.estimatedCompletionTime;
-    if (!rawEta || !(export22(rawEta) || export20(rawEta))) return null;
+    if (!rawEta || !(export24(rawEta) || export22(rawEta))) return null;
     const minutes = Math.round((new Date(rawEta).getTime() - now) / 6e4);
     if (Number.isNaN(minutes)) return null;
     if (minutes <= 0) return t("jellyseerr_eta_soon");
@@ -71,14 +72,14 @@
     return t("jellyseerr_eta", { time: new Intl.RelativeTimeFormat(locale).format(Math.round(amount), unit) });
   }
   function progressPercent(size, sizeLeft) {
-    if (!export20(size) || !export20(sizeLeft) || size <= 0) return null;
+    if (!export22(size) || !export22(sizeLeft) || size <= 0) return null;
     return Math.max(0, Math.min(100, Math.round(100 * (1 - sizeLeft / size))));
   }
   var capitalize = (value) => value.replace(/^./, (c) => c.toUpperCase());
   function analyzeSeasonStatuses(seasons, t) {
     if (!Array.isArray(seasons) || seasons.length === 0) return { overallStatus: export1.UNKNOWN, statusSummary: null, total: 0 };
-    const entries = seasons.filter(export21);
-    const regular = entries.filter((s) => export20(s.seasonNumber) && s.seasonNumber > 0);
+    const entries = seasons.filter(export23);
+    const regular = entries.filter((s) => export22(s.seasonNumber) && s.seasonNumber > 0);
     const total = regular.length;
     if (total === 0) return { overallStatus: export1.UNKNOWN, statusSummary: null, total: 0 };
     const count = (status) => regular.filter((s) => s.status === status).length;
@@ -94,7 +95,7 @@
     let statusSummary = null;
     if (notRequested === 0) {
       overallStatus = availableCount === total ? export1.AVAILABLE : export1.DELETED;
-      if (overallStatus === export1.DELETED) statusSummary = t("jellyseerr_seasons_accounted_for", { count: accountedForCount, total });
+      if (overallStatus === export1.DELETED && accountedForCount > 0) statusSummary = t("jellyseerr_seasons_accounted_for", { count: accountedForCount, total });
     } else if (accountedForCount > 0) {
       overallStatus = availableCount > 0 ? export1.PARTIALLY_AVAILABLE : export1.PROCESSING;
       statusSummary = availableCount > 0 ? t("jellyseerr_seasons_available_count", { count: availableCount, total }) : t("jellyseerr_seasons_requested_count", { count: requestedCount, total });
@@ -110,11 +111,15 @@
     }
     return { overallStatus, statusSummary, total, availableCount };
   }
+  function showStatus(info, analysis) {
+    const bySeasons = analysis?.overallStatus ?? export1.UNKNOWN;
+    return bySeasons === export1.UNKNOWN || bySeasons === export1.DELETED ? info?.status || export1.UNKNOWN : bySeasons;
+  }
   function hasDownloads(item) {
     return (item.mediaInfo?.downloadStatus?.length ?? 0) > 0 || (item.mediaInfo?.downloadStatus4k?.length ?? 0) > 0;
   }
   function formatNextReset(resetAt, now, t) {
-    if (!resetAt || !(export22(resetAt) || export20(resetAt))) return "";
+    if (!resetAt || !(export24(resetAt) || export22(resetAt))) return "";
     const ts = new Date(resetAt).getTime();
     if (!Number.isFinite(ts)) return "";
     const deltaMs = ts - now;

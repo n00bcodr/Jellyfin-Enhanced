@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Jellyfin.Data;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Live;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Settings;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity;
@@ -63,8 +64,38 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http
 
             // UserConfigurationManager expects folder names in N format (without dashes).
             authorizedUserId = effectiveUserId.Value.ToString("N");
+            _callersOwn = effectiveUserId == UserHelper.GetCurrentUserId(User) ? authorizedUserId : null;
             return null;
         }
+
+        /// <summary>
+        /// The caller's ID, once <see cref="AuthorizeUserConfigAccess"/> let them at their own data; null for an administrator at somebody
+        /// else's. It allows nothing: a page's stamp speaks of the caller's own data only.
+        /// </summary>
+        private string? _callersOwn;
+
+        /// <summary>
+        /// Before a document is read that the page saves whole (docs/rewrite/live.md): the answer says how current it is as of now. What
+        /// somebody saves after that is then news to the page, whose next save is refused (<see cref="RefuseOlder"/>).
+        /// </summary>
+        /// <param name="userId">Whose document it is, as authorized.</param>
+        protected void SayStampBeforeRead(string userId)
+        {
+            if (userId == _callersOwn) Response.Headers[LiveState.Header] = LiveState.Current.For(userId);
+        }
+
+        /// <summary>
+        /// Under the file's lock, before such a document is saved: the page says which stamp it was made from.
+        /// </summary>
+        /// <param name="userId">Whose document it is, as authorized.</param>
+        /// <returns>
+        /// The 409 answer when it would take back what another tab or device saved since, else null. A page from before an update
+        /// and an app say nothing, and save as they always did.
+        /// </returns>
+        protected ObjectResult? RefuseOlder(string userId)
+            => userId == _callersOwn && Request.Headers[LiveState.Header].ToString() is { Length: > 0 } madeFrom && !LiveState.Current.IsStillAsOf(userId, madeFrom)
+                ? Conflict(new { success = false, message = "This changed in another tab or on the server. Read it again, then save." })
+                : null;
 
         protected IActionResult? AuthorizeUserAccess(Guid requestedUserId, out JUser user)
         {

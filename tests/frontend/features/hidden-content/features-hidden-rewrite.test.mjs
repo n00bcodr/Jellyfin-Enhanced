@@ -400,6 +400,7 @@ test('several removed at once are all gone in the press, and one sentence tells 
  h.JE.toast=(text,_ms,{unseen}={})=>unseen||said.push(text);let closed=0;h.document.querySelector('.btnCloseSelectionPanel').addEventListener('click',()=>closed++);
  h.JE.core.ui.rememberFocus=()=>()=>{};
  h.JE.addMultiSelectRemoveButton();h.document.querySelector('[data-id="je-multiselect-remove"]').click();
+ h.document.querySelector('.actionSheet').dispatchEvent(new h.window.CustomEvent('close'));await tick(); // Jellyfin's menu has closed.
  [...h.document.querySelectorAll('.je-remove-confirm-overlay button')].at(-1).click();await Promise.resolve();
  assert.deepEqual([hiddenCards(h),closed],[['a','b','c'],1]);
  for(let i=0;i<3;i++){await tick();await tick();const answer=answers[i];if(answer.url.endsWith('/a'))answer.resolve({success:true});else answer.reject(new Error('no'));}
@@ -422,6 +423,36 @@ test('a title that cannot be read is hidden with what its card says, and the sho
  assert.deepEqual(hiddenCards(h),['a']);await tick();await tick();
  const [entry]=h.api.getAllHiddenItems();assert.deepEqual([entry.itemId,entry.name,entry.seriesName,entry.type,entry.hideScope],['a','','a','Episode','nextup']);
  assert.deepEqual([reads,hiddenCards(h)],[['a','a'],['a']],'asked once more');
+});
+// A library, a collection or the cast, not one of Home's two rows.
+const LIBRARY=(id,type)=>`<div id="library"><div class="card${type==='Person'?' personCard':''}" data-id="${id}"${type==='Person'?'':` data-type="${type}"`}><div class="cardBox"><span class="cardText">${id}</span></div></div></div>`;
+const TITLES={
+ Movie:{Id:'film',Type:'Movie',Name:'Film',ProviderIds:{Tmdb:'603'}},
+ Series:{Id:'show',Type:'Series',Name:'Show',ProviderIds:{Tmdb:'77'}},
+ Season:{Id:'s2',Type:'Season',Name:'Season 2',SeriesId:'show',SeriesName:'Show',IndexNumber:2,ProviderIds:{Tmdb:'8'}},
+ Episode:{Id:'e3',Type:'Episode',Name:'Pilot',SeriesId:'show',SeriesName:'Show',ParentIndexNumber:2,IndexNumber:3,ProviderIds:{Tmdb:'5'}},
+ Person:{Id:'p',Type:'Person',Name:'Ann',ProviderIds:{Tmdb:'9'}},
+};
+const pressHide=h=>{h.api.addLibraryHideButtons();h.document.querySelector('.je-hide-btn').click();h.document.querySelector('.je-hide-confirm-hide')?.click();};
+const keptOf=({itemId,name,type,tmdbId,seriesId,seriesName,seasonNumber,episodeNumber,hideScope})=>({itemId,name,type,tmdbId,seriesId,seriesName,seasonNumber,episodeNumber,hideScope});
+for(const [type,read] of Object.entries(TITLES))for(const asks of [true,false])test(`the button of a library card puts a ${type} onto the list as its own page does${asks?'':', also without the question'}`,async t=>{
+ const h=setup(t,{settings:{showButtonLibrary:true,showButtonCast:true,showHideConfirmation:asks},html:LIBRARY(read.Id,type)});h.window.ApiClient.getItem=async()=>read;
+ pressHide(h);assert.deepEqual(hiddenCards(h),[read.Id],'gone in the press');await tick();await tick();h.frames();
+ const [entry]=h.api.getAllHiddenItems();
+ assert.deepEqual(keptOf(entry),{itemId:read.Id,name:read.Name,type,tmdbId:read.ProviderIds.Tmdb,seriesId:read.SeriesId??'',seriesName:read.SeriesName??'',seasonNumber:read.ParentIndexNumber??null,episodeNumber:read.IndexNumber??null,hideScope:'global'});
+ assert.deepEqual([hiddenCards(h),h.api.getHiddenCount(),h.api.isHiddenByTmdbId(603,'movie'),h.api.isHiddenByTmdbId(77,'tv'),h.api.isHiddenByTmdbId(77,'movie')],[[read.Id],1,type==='Movie',type==='Series',false]);
+});
+test('a show hidden on its library card stays away while the server is slow, and is known as a show when it does not answer',async t=>{
+ const h=setup(t,{settings:{showButtonLibrary:true},html:LIBRARY('show','Series')});h.window.ApiClient.getItem=()=>new Promise((_,no)=>setTimeout(no,4000,new Error('busy')));
+ pressHide(h);const library=h.document.getElementById('library');library.innerHTML=library.innerHTML.replace(' je-hidden','');h.api.filterAllNativeCards();
+ assert.deepEqual([hiddenCards(h),h.api.getHiddenCount()],[['show'],0],'drawn anew meanwhile');
+ await advance(9000);h.frames();
+ const [entry]=h.api.getAllHiddenItems();assert.deepEqual([entry.itemId,entry.name,entry.type,hiddenCards(h)],['show','show','Series',['show']]);
+});
+test('a hidden collection takes no film or show with the same number out of Discover',async t=>{
+ const h=setup(t,{settings:{showButtonLibrary:true,experimentalHideCollections:true},html:LIBRARY('set','BoxSet')});h.window.ApiClient.getItem=async()=>({Id:'set',Type:'BoxSet',Name:'Set',ProviderIds:{Tmdb:'10'}});
+ pressHide(h);await tick();await tick();h.frames();
+ assert.deepEqual([h.api.isHidden('set'),h.api.isHiddenByTmdbId(10,'movie'),h.api.isHiddenByTmdbId(10,'tv')],[true,false,false]);
 });
 const PILOT={Id:'a',Type:'Episode',Name:'Pilot',SeriesId:'show',SeriesName:'Show',ParentIndexNumber:1,IndexNumber:2,ProviderIds:{Tmdb:'5'}};
 const slow=answer=>new Promise(resolve=>setTimeout(resolve,10000,answer));

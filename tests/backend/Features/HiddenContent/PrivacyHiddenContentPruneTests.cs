@@ -195,7 +195,7 @@ public class PrivacyHiddenContentPruneTests
     [Theory]
     [InlineData("", "CW: skipping orphan-prune for user")]
     [InlineData("{ not json", "CW: orphan-prune failed for user")]
-    public async Task ACorruptFileIsQuarantinedOnceAndOtherUsersAreStillPruned(string corruptText, string warning)
+    public async Task ACorruptFileIsLeftAsItIsAndOtherUsersAreStillPruned(string corruptText, string warning)
     {
         await using var h = await Harness.StartAsync(users: 2);
         var (corrupt, owner) = (h.Users[0], h.Users[1]);
@@ -207,10 +207,10 @@ public class PrivacyHiddenContentPruneTests
         h.Remove(r1, r2);
 
         await WaitUntil(() => h.Read(owner).Items.Count == 0, "the owner's entries to be pruned");
-        Assert.False(File.Exists(Path.Combine(h.Dir(corrupt), HiddenFile)));
-        var backup = Assert.Single(Directory.GetFiles(h.Dir(corrupt), HiddenFile + ".corrupt-*"));
-        Assert.Equal(corruptText, File.ReadAllText(backup));
-        Assert.Equal(1, h.LogLines($"{warning} {corrupt.Id}"));
+        Assert.Equal(corruptText, File.ReadAllText(Path.Combine(h.Dir(corrupt), HiddenFile)));
+        Assert.Empty(Directory.GetFiles(h.Dir(corrupt), HiddenFile + ".corrupt-*"));
+        // A line for each pass: one that has both removals does not try the file again for each of them.
+        Assert.InRange(h.LogLines($"{warning} {corrupt.Id}"), 1, 2);
     }
 
     [Fact]

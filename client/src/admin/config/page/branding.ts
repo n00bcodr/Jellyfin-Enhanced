@@ -24,7 +24,7 @@ async function brandingErrorText(response: Response): Promise<string> {
 }
 
 export function createBranding(m: BrandingDeps) {
-    const { ApiClient } = m.context;
+    const { ApiClient, lifecycle } = m.context;
 
         // The Elsewhere icon URL check. `elsewhereIconUploaded` stays null until the branding status is known, so the
         // first check cannot flash a warning for a URL that an uploaded icon already replaces.
@@ -58,6 +58,8 @@ export function createBranding(m: BrandingDeps) {
             } catch (err) {
                 brandingStatus = null;
             }
+            // The page was left meanwhile: the fields found now are those of a newer copy, which wires its own.
+            if (lifecycle.disposed) return;
 
             uploadConfigs.forEach(config => {
                 const input = asInput(document.getElementById(config.inputId));
@@ -95,7 +97,7 @@ export function createBranding(m: BrandingDeps) {
                     dropZone.style.borderColor = 'color-mix(in srgb, var(--primary-accent-color, #00a4dc) 50%, transparent)';
                     dropZone.style.backgroundColor = 'var(--je-surface-2)';
                     const dropped = e.dataTransfer?.files[0];
-                    if (dropped) {
+                    if (dropped && !input.disabled) {
                         uploadBrandingImage(dropped, config, statusDiv);
                     }
                 });

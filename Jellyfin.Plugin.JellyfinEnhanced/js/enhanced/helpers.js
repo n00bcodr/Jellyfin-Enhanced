@@ -328,7 +328,7 @@
       if (buttonsTray?.hasAttribute("data-je-header-fallback") && buttonsTray.previousElementSibling?.matches(".MuiBox-root")) {
         buttonsTray = buttonsTray.previousElementSibling;
       }
-      if (buttonsTray?.matches('.MuiBox-root:not(button, a, [role="button"])')) {
+      if (buttonsTray?.matches('.MuiBox-root:not(button):not(a):not([role="button"])')) {
         attachDrawerAutoClose(buttonsTray);
         return buttonsTray;
       }

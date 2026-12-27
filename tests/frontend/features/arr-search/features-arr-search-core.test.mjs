@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHarness, jsonResponse, plain } from '../../helpers/harness.mjs';
+import { pressEnter } from '../../helpers/window-keys.mjs';
 
 const MOVIE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
@@ -349,15 +350,6 @@ test('writes go once (no retry on a 502); a write timeout is an unknown outcome 
 
   // A9: "auto" (or nothing) is null, an explicit type is sent; numbers and flags are normalised.
   await P.addItem({ itemId: MOVIE, instanceName: 'tv', qualityProfileId: '4', rootFolderPath: '/tv', seriesType: 'auto', monitored: false });
-
-test('a grab cut short by a change of user may have gone through: its outcome is unknown, not a failure', async t => {
-  const h = setup(t, { routes: { '/arr/search/grab': hang } });
-  const failed = assert.rejects(h.P.grab(MOVIE, 'k1'), err => { assert.equal(plain(h.P.describeWriteError(err)).unknown, true); return true; });
-  await h.settle();
-  assert.equal(h.requests.length, 1);
-  h.switchUser();
-  await failed;
-});
   assert.deepEqual(h.requests.at(-1).body, { itemId: MOVIE, instanceName: 'tv', qualityProfileId: 4, rootFolderPath: '/tv', monitored: false, searchOnAdd: true, minimumAvailability: null, seriesType: null });
   await P.addItem({ itemId: MOVIE, instanceName: 'tv', qualityProfileId: 4, rootFolderPath: '/tv', seriesType: 'anime' });
   assert.equal(h.requests.at(-1).body.seriesType, 'anime');
@@ -378,6 +370,15 @@ test('a grab cut short by a change of user may have gone through: its outcome is
   assert.equal(h.requests.length, before);
   await P.setMonitored(MOVIE, false, 'tv');
   assert.deepEqual(h.requests.at(-1).body, { itemId: MOVIE, monitored: false, instanceName: 'tv' });
+});
+
+test('a grab cut short by a change of user may have gone through: its outcome is unknown, not a failure', async t => {
+  const h = setup(t, { routes: { '/arr/search/grab': hang } });
+  const failed = assert.rejects(h.P.grab(MOVIE, 'k1'), err => { assert.equal(plain(h.P.describeWriteError(err)).unknown, true); return true; });
+  await h.settle();
+  assert.equal(h.requests.length, 1);
+  h.switchUser();
+  await failed;
 });
 
 test('errorMessage: permission, the server\'s error, a ProblemDetails title, then the message', t => {
@@ -740,6 +741,25 @@ test('buildSelect makes a labelled emby-select; on the TV layout it opens an in-
   assert.equal(h.document.querySelector('.je-as-tv-picker'), null, 'Back closed the picker');
   assert.equal(handle.isActive(), true, 'and not the dialog');
   assert.equal(h.document.activeElement, select);
+  handle.close();
+  await h.wait(30);
+});
+
+test('on the TV layout OK held too long on a select neither chooses from the list it opened nor opens the list again', async t => {
+  const h = setup(t);
+  h.document.documentElement.classList.add('layout-tv');
+  const handle = h.P.openDialog({ title: 'T' }), list = () => h.document.querySelector('.je-as-tv-picker');
+  const { field, select } = h.P.buildSelect({ label: 'arr_search_sort', options: [{ value: 'a', label: 'a' }, { value: 'b', label: 'b' }] });
+  handle.body.append(field);
+  select.focus();
+  pressEnter(h);
+  pressEnter(h, true);
+  assert.ok(list(), 'the list stays open');
+  list().children[1].focus();
+  pressEnter(h);
+  assert.deepEqual([select.value, h.document.activeElement], ['b', select]);
+  pressEnter(h, true);
+  assert.equal(list(), null, 'the list stays closed');
   handle.close();
   await h.wait(30);
 });

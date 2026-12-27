@@ -362,7 +362,7 @@ html.layout-tv .jellyseerr-menu-busy, html.layout-tv[dir="rtl"] .jellyseerr-menu
    the text's colour, which keeps it readable on a light theme and brighter than its neighbours on a dark one. */
 .jellyseerr-discovery-header, .jellyseerr-join-jump, .jellyseerr-sort-menu { --jellyseerr-accent: var(--jf-palette-primary-main, #00a4dc); }
 @supports (color: color-mix(in oklab, red 60%, blue)) { .jellyseerr-discovery-header, .jellyseerr-join-jump, .jellyseerr-sort-menu { --jellyseerr-accent: color-mix(in oklab, var(--jf-palette-primary-main, #00a4dc) 60%, var(--jf-palette-text-primary, #fff)); } }
-.jellyseerr-discovery-header .jellyseerr-filter-btn.emby-tab-button-active { color: var(--jellyseerr-accent); text-decoration: underline 2px; text-underline-offset: .32em; }
+.jellyseerr-discovery-header .jellyseerr-filter-btn.emby-tab-button-active { color: var(--jellyseerr-accent); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .32em; }
 /* The sort: a quiet text button in the filter tabs' type and weight that names the current order,
    with a small chevron on the text's line; no box, no fill, the page's own text colour (as
    Jellyfin's own sort in its toolbar). At least 44px to press. */
@@ -741,6 +741,26 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
 .jellyseerr-sort-menu .jellyseerr-menu-done .actionSheetItemText { font-weight: 500; color: var(--jellyseerr-accent); }
 @media (pointer: coarse) { html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-done { display: flex !important; } }
 `;
+
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
 
   // client/src/features/seerr/discovery/filter-data.ts
   var FILTERS_API = "/JellyfinEnhanced/jellyseerr/filters";
@@ -1602,7 +1622,10 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
                 const sibling = row.nextElementSibling ?? row.previousElementSibling;
                 const next = sibling instanceof HTMLElement ? sibling : null;
                 row.remove();
-                if (held) (next ?? search).focus();
+                if (held) {
+                  pressOnce();
+                  (next ?? search).focus();
+                }
               }
               rule.hidden = chosen.childElementCount === 0;
               if (!isChosen && search.value.trim() === "") sayStatus(resting());
@@ -1968,6 +1991,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
                   list = list.filter((entry) => entry.id !== profile.id);
                   draw();
                   if (keyed) {
+                    pressOnce();
                     const deletes = rows.querySelectorAll(".jellyseerr-menu-profile-delete");
                     const head = body.previousElementSibling instanceof HTMLElement ? body.previousElementSibling : null;
                     (deletes[Math.min(at, deletes.length - 1)] ?? (field.disabled ? head : field))?.focus();
@@ -2196,8 +2220,10 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
           pieces.push(all);
         }
         line.replaceChildren(...pieces);
-        if (focusAt >= 0) (removes[Math.min(focusAt, removes.length - 1)] ?? button).focus();
-        else if (keyedAt >= 0) {
+        if (focusAt >= 0) {
+          pressOnce();
+          (removes[Math.min(focusAt, removes.length - 1)] ?? button).focus();
+        } else if (keyedAt >= 0) {
           const again = line.querySelectorAll("button");
           (again[Math.min(keyedAt, again.length - 1)] ?? button).focus();
         }
@@ -2730,7 +2756,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
         if (closed) return;
         closed = true;
         closeOpen = null;
-        document.removeEventListener("keydown", onKey, true);
+        document.removeEventListener("keydown", onKey2, true);
         document.removeEventListener("scroll", follow, true);
         cancelAnimationFrame(following);
         window.clearTimeout(settling);
@@ -2741,7 +2767,10 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
         container.remove();
         JE.discoveryBusy?.show?.();
         onClose?.();
-        if (anchor.isConnected) anchor.focus();
+        if (anchor.isConnected) {
+          pressOnce();
+          anchor.focus();
+        }
       }
       function focusInPlace(target) {
         target?.focus({ preventScroll: heldInSight(target) });
@@ -2755,7 +2784,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
         return box.top >= view.top - 1 && box.bottom <= view.bottom + 1;
       }
       if (tv) holdInSight(scroller, heldInSight);
-      function onKey(event) {
+      function onKey2(event) {
         const list = items(event.key === "Tab");
         const focused = document.activeElement;
         const index = focused instanceof HTMLElement ? list.indexOf(focused) : -1;
@@ -3206,7 +3235,8 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       }
       window.addEventListener("resize", resized);
       for (const type of ["popstate", "hashchange"]) window.addEventListener(type, close);
-      document.addEventListener("keydown", onKey, true);
+      document.addEventListener("keydown", onKey2, true);
+      pressOnce();
       (items().find((item) => item.getAttribute("aria-checked") === "true") ?? items()[0])?.focus();
       closeOpen = close;
       openAt = anchor;

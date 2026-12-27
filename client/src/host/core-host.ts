@@ -1,9 +1,10 @@
 import type { Lifecycle } from '../core/lifecycle';
 import type { Navigation } from '../core/navigation';
 import type { Identity, Session } from '../core/session';
+import type { SettingsClient } from './jellyfin-pages-host';
 
 /** Only the Jellyfin 12 host APIs consumed by the foundational runtime. */
-export interface JellyfinClient {
+export interface JellyfinClient extends SettingsClient {
     getCurrentUserId?(): unknown;
     serverId?: string | (() => unknown);
     _serverInfo?: { Id?: unknown };

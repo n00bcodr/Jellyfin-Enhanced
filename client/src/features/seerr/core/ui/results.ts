@@ -8,6 +8,7 @@ import { installAskedMarks } from './asked-marks';
 import { buildPlaceholderCards } from './placeholder-cards';
 import { createSearchRow } from './search-row';
 import { createCustomElement } from '../../../shared/dom';
+import { createScroller } from '../../../shared/scroller';
 
 /** Enough empty cards to fill the row of a wide window. */
 const PLACEHOLDER_CARDS = 10;
@@ -165,7 +166,7 @@ export function installResults(host: SeerrCoreHost): void {
             document.head.appendChild(style);
         }
         section.appendChild(title);
-        const scroller = createCustomElement('div', 'emby-scroller');
+        const scroller = createScroller();
         scroller.className = 'padded-top-focusscale padded-bottom-focusscale emby-scroller';
         scroller.dataset.horizontal = 'true';
         scroller.dataset.centerfocus = 'card';

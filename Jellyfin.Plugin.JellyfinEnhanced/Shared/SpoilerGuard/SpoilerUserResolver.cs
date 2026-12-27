@@ -725,10 +725,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             if (_warned.TryAdd(key, true)) _logger.Warning(message);
         }
 
-        // The damaged spoilerblur.json files that were moved aside to
-        // .corrupt-* since the start, one event per user, for
-        // GET spoiler-blur/health. That user has no file then, so nothing is
-        // guarded for them until they guard titles again.
+        // The damaged spoilerblur.json files that were refused since the
+        // start, one event per user, for GET spoiler-blur/health. Such a file
+        // stays where it is, and until it is repaired or started anew
+        // everything is guarded for that user.
         private static readonly ConcurrentDictionary<string, CorruptionEvent> _corruptionLog = new();
 
         public class CorruptionEvent

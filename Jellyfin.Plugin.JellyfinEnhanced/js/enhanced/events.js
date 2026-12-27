@@ -84,6 +84,16 @@
     return modifiers + (letter && shiftKey && !modifiers.endsWith("Shift+") ? "Shift+" : "") + latin;
   }
 
+  // client/src/features/shared/open-settings.ts
+  function openSettings(JE) {
+    const open = JE.showEnhancedPanel;
+    if (!open || open.jeAsked) return;
+    open.jeAsked = !!open.jeLazyGroup;
+    void Promise.resolve(JE.showEnhancedPanel?.()).finally(() => {
+      open.jeAsked = false;
+    });
+  }
+
   // client/src/features/shared/osd-playback.ts
   function playerVideo() {
     const container = document.querySelector(".videoPlayerContainer");
@@ -248,7 +258,7 @@
       if (isQuestionMark(event.key) && (event.key === "?" || JE.pluginConfig?.DisableAllShortcuts || !Object.values(canonicalShortcuts(JE.state.activeShortcuts)).includes(JE.keyCombo(event)))) {
         event.preventDefault();
         event.stopPropagation();
-        JE.showEnhancedPanel?.();
+        openSettings(JE);
       }
     }
     function playerActions(event) {

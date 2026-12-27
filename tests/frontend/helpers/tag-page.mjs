@@ -1,5 +1,6 @@
 import { setImmediate as settle } from 'node:timers/promises';
 import { createHarness, deferred } from './harness.mjs';
+import { withoutIs } from './old-selectors.mjs';
 
 /** A card id (32 hex digits, as Jellyfin's) for a label such as "r1c3", and back. */
 export const idOf = label => Buffer.from(label).toString('hex').padEnd(32, '0');
@@ -8,11 +9,12 @@ export const labelOf = id => Buffer.from(id.replace(/(00)+$/, ''), 'hex').toStri
  * A card whose image lies at [left, top] with the given size (none: not laid out).
  * @param {string} label
  * @param {number[]|null} box - [left, top, width, height]
+ * `hover`: with the layer that Jellyfin puts over the image for a mouse, in its desktop layout alone (a phone's and a TV's cards have none).
  */
-export const card = (label, box = [0, 0, 180, 200], { type = 'Movie', cls = '' } = {}) => `<div class="card ${cls}" data-id="${idOf(label)}" data-type="${type}"><div class="cardScalable">`
+export const card = (label, box = [0, 0, 180, 200], { type = 'Movie', cls = '', hover = true } = {}) => `<div class="card ${cls}" data-id="${idOf(label)}" data-type="${type}"><div class="cardScalable">`
   + `<div class="cardImageContainer"${box ? ` data-rect="${box.join(',')}"` : ''}></div>`
   // The link over the card, as in jellyfin-web's React libraries: the same class, and no card image.
-  + `<div class="cardOverlayContainer"><a class="cardImageContainer"${box ? ` data-rect="${box.join(',')}"` : ''}></a></div></div></div>`;
+  + `${hover ? `<div class="cardOverlayContainer"><a class="cardImageContainer"${box ? ` data-rect="${box.join(',')}"` : ''}></a></div>` : ''}</div></div>`;
 /** `count` cards 200 px apart, the first at `left`, all at `top`: cut off at the screen's right edge after six. */
 export const row = (name, top, count, left = 0) => Array.from({ length: count }, (_, i) => card(`${name}c${i}`, [left + i * 200, top, 180, 200])).join('');
 /** A library's grid: five cards to a row, `rows` rows of 220 px from `top` on. The screen is 1024 x 768. */
@@ -26,9 +28,10 @@ const KEPT = 'JellyfinEnhanced-recentTags';
  * whose time stands still: idle time, frames, timers, the clock and what is near the screen all move when the test says.
  * The server answers tag entries from `library` (label → entry fields; absent: it has none) when the test calls answer().
  * `kept`: what the browser kept from an earlier page load (page.kept() of that one, or null).
+ * `old`: the browser is one before Chrome 88 (old-selectors.mjs).
  * `layouts`: the browser says when it has laid the page out (pipeline/after-layout.ts): page.layout(). Otherwise boxes are read at once.
  */
-export async function tagPage(t, html, { library = {}, server = {}, kept = null, strip = 'none', user = 'user-a', settings = { qualityTagsEnabled: true }, config = {}, observer = true, answers = null, live = undefined, loader, layouts = false } = {}) {
+export async function tagPage(t, html, { library = {}, server = {}, kept = null, strip = 'none', user = 'user-a', settings = { qualityTagsEnabled: true }, config = {}, observer = true, answers = null, live = undefined, loader, layouts = false, old = false } = {}) {
   const idle = [], frames = [], timers = new Map(), requests = [], drawn = [], refreshed = [], userChange = new Map(), navigations = [], laidOut = new Set();
   let seq = 0, boxReads = 0, sizeReads = 0, epoch = 0, keptWrites = 0;
   const clock = { now: 1000 };
@@ -64,6 +67,7 @@ export async function tagPage(t, html, { library = {}, server = {}, kept = null,
     JE: { pluginConfig: { TagCacheServerMode: true, ...config }, currentSettings: settings, session, live,
       takePrefetched: name => (name === 'TagStripRevision' ? strip ?? undefined : undefined), core: {}, helpers: {}, loader } });
   t.after(() => h.close());
+  if (old) withoutIs(t, h);
   h.window.performance.now = () => clock.now;
   if (kept !== null) h.window.localStorage.setItem(KEPT, kept);
   const setItem = h.window.Storage.prototype.setItem;

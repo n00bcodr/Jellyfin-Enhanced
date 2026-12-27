@@ -7,6 +7,7 @@ import {
 } from './decode';
 import { createMovieRequests } from './movie-requests';
 import { matchOverrideRule, ruleKeywordIds, ruleMedia } from './override-rules';
+import { createRequestableUsers } from './requestable-users';
 import {
     RequestNotSentError, captureOrigin, classifyFailure, errorBody, errorStatus, firstInstall, isAbortError, recordOutcome,
     type Origin
@@ -20,7 +21,7 @@ import { requestStatePatterns, seerrKey, tmdbKey } from '../cache-keys';
 import { parseHttpUrl } from '../../../core/http-url';
 import { forgetKept } from '../../../core/live';
 import { escapeHtml } from '../../../core/ui/escape-html';
-import { mayHaveGoneThrough, readFailureText } from '../../shared/seerr-failure';
+import { fromDatabase, mayHaveGoneThrough, readFailureText, seerrHasChanged } from '../../shared/seerr-failure';
 
 const LOG = '🪼 Jellyfin Enhanced: Seerr API:';
 // Success is sticky for the SPA session; a negative answer expires so a transient outage recovers.
@@ -36,7 +37,7 @@ const MOVIE_COLLECTIONS_IDS_PER_REQUEST = 40;
 /** Reasons with words of their own (`seerr_status_<reason>`); every other one is a Seerr that did not answer. */
 const BANNER_REASONS: readonly string[] = ['blocked', 'unlinked', 'no_user'];
 /** Body keys a caller may set beside mediaType/mediaId/seasons/tvdbId; anything else is not forwarded. */
-const SETTING_KEYS = ['serverId', 'profileId', 'rootFolder', 'languageProfileId', 'tags', 'is4k', 'userId', 'requestedFor'] as const;
+const SETTING_KEYS = ['serverId', 'profileId', 'rootFolder', 'languageProfileId', 'tags', 'is4k', 'userId', 'requestedFor', 'seerr'] as const;
 type ForwardedSettings = RequestSettingsOverride & { languageProfileId?: number; is4k?: boolean };
 
 const segment = (value: number | string): string => encodeURIComponent(String(value));
@@ -54,7 +55,7 @@ function forwardedSettings(value: object): ForwardedSettings {
     const out: ForwardedSettings = {};
     for (const key of SETTING_KEYS) {
         const entry: unknown = Reflect.get(value, key);
-        if (key === 'rootFolder') { if (isString(entry)) out.rootFolder = entry; }
+        if (key === 'rootFolder' || key === 'seerr') { if (isString(entry)) out[key] = entry; }
         else if (key === 'is4k') { if (typeof entry === 'boolean') out.is4k = entry; }
         else if (key === 'tags') { if (Array.isArray(entry)) out.tags = entry.filter(isNumber); }
         else if (key === 'requestedFor') {
@@ -75,6 +76,8 @@ export function installApi(host: SeerrCoreHost): void {
 
     let cachedUserStatus: UserStatus | null = null;
     let cachedUserStatusAt = 0;
+    /** By the last answer that was Seerr's own: neither a save nor a Seerr that is away takes the options' window, and who was chosen in it, from a request. */
+    let mayChooseOptions = false;
     /** The lookup on its way, shared by everything that asks meanwhile. */
     let userStatusLookup: { origin: Origin; answer: Promise<UserStatus> } | null = null;
     let cachedOverrideRules: OverrideRule[] | null = null;
@@ -127,18 +130,22 @@ export function installApi(host: SeerrCoreHost): void {
     /** Reads the signed-in user's Seerr account and keeps the answer; a failure is an inactive account with its reason. */
     async function readUserStatus(): Promise<UserStatus> {
         // A status resolved after a user switch, or another address of Seerr, is returned to its caller, never cached.
-        const keeps = mayKeep();
+        const mayBeKept = mayKeep();
+        const kept = (status: UserStatus): UserStatus => {
+            if (!mayBeKept()) return status;
+            cachedUserStatus = status;
+            cachedUserStatusAt = Date.now();
+            // (Without an address or a key, too, nobody was asked what this account may do.)
+            if (status.reason !== 'unreachable' && status.reason !== 'disabled') mayChooseOptions = status.canRequestAdvanced === true;
+            api.surfaceUserStatusBanner(status);
+            return status;
+        };
         try {
             // The page-load bootstrap carries this answer when it needed no lookup; handed out once.
             const prefetched = JE.takePrefetched?.('SeerrUserStatus');
             const raw = isUserStatus(prefetched) ? prefetched : await get('/user-status', { skipCache: true });
             if (!isUserStatus(raw)) throw new SeerrDecodeError('user status');
-            if (keeps()) {
-                cachedUserStatus = raw;
-                cachedUserStatusAt = Date.now();
-                api.surfaceUserStatusBanner(raw);
-            }
-            return raw;
+            return kept(raw);
         } catch (error) {
             console.warn(`${LOG} Status check failed:`, error);
             const body = errorBody(error);
@@ -148,17 +155,12 @@ export function installApi(host: SeerrCoreHost): void {
             const fallback: UserStatus = { active: false, userFound: false, reason };
             const message = signedOut ? JE.t('error_signed_out') : body.message;
             if (message) fallback.message = message;
-            if (keeps()) {
-                cachedUserStatus = fallback;
-                cachedUserStatusAt = Date.now();
-                api.surfaceUserStatusBanner(fallback);
-            }
-            return fallback;
+            return kept(fallback);
         }
     }
     /** POSTs are not idempotent: one attempt, never retried automatically. */
-    function post(path: string, body: object): Promise<unknown> {
-        return coreApi().plugin(`/jellyseerr${path}`, { method: 'POST', body, skipRetry: true });
+    function post(path: string, body: object, database?: unknown): Promise<unknown> {
+        return coreApi().plugin(`/jellyseerr${path}`, { method: 'POST', body, skipRetry: true, ...fromDatabase(database) });
     }
     const forgetIssues = () => JE.requestManager?.clearCacheMatching?.(seerrKey('/issue'));
     let issuesSettleAt = 0;
@@ -167,10 +169,11 @@ export function installApi(host: SeerrCoreHost): void {
      * An issue write, then the cached issue reads go so the next one shows it. After a failure too: a lost answer
      * can belong to a write that was made.
      */
-    async function postIssue(path: string, body: object): Promise<unknown> {
+    async function postIssue(path: string, body: object, database: unknown): Promise<unknown> {
         try {
-            return await post(`/issue${path}`, body);
+            return await post(`/issue${path}`, body, database);
         } catch (error) {
+            if (seerrHasChanged(error)) JE.requestManager?.clearCacheMatching?.(seerrKey(''));
             if (mayHaveGoneThrough(error)) issuesSettleAt = Date.now() + ISSUE_WRITE_SETTLES_MS;
             throw error;
         } finally {
@@ -179,18 +182,6 @@ export function installApi(host: SeerrCoreHost): void {
     }
     /** A title, season, collection or issue always has its number: an object without one is a proxy's message. */
     const detailsOrNull = (value: unknown): SeerrDetails | null => isRecord(value) && isNumber(value.id) ? value : null;
-    /** The Seerr users a request can be made for ("Request as"): administrators only, as the user list is theirs alone. */
-    async function requestableUsers(): Promise<unknown> {
-        if (!JE.helpers?.isAdmin?.()) return [];
-        try {
-            const listed = await read('/user?take=1000', answer => isRecord(answer) && Array.isArray(answer.results) ? answer : null);
-            return listed?.results ?? [];
-        } catch (error) {
-            if (isAbortError(error)) throw error;
-            console.debug(`${LOG} Could not list Seerr users for "Request as":`, error);
-            return [];
-        }
-    }
 
     function recallMovieCollection(tmdbId: number): MovieCollection | null | undefined {
         const entry = movieCollections.get(tmdbId);
@@ -224,6 +215,7 @@ export function installApi(host: SeerrCoreHost): void {
     }
 
     const { took, drop: dropMovieRequests, requestsFromNow, answerFromNow } = createMovieRequests(mayKeep);
+    const requestableUsers = createRequestableUsers(JE, read);
 
     /**
      * The one write path for media requests. The originating account/server is
@@ -240,14 +232,14 @@ export function installApi(host: SeerrCoreHost): void {
             recordOutcome(JE, { ...outcomeBase, kind: 'not-sent', stale: false });
             throw new RequestNotSentError('invalid-input', `Invalid Seerr request target: ${mediaType} ${String(tmdbIdValue)}`);
         }
-        const supplied: object = isRecord(advancedSettings) ? advancedSettings : {};
+        const supplied: Record<string, unknown> = isRecord(advancedSettings) ? advancedSettings : {}, person = supplied.requestedFor;
         let settings: ForwardedSettings = forwardedSettings(supplied);
-        // Rules apply only when the caller chose no settings at all (as before).
-        if (Object.keys(supplied).length === 0 && mediaData) {
-            const override = await api.evaluateOverrideRules(mediaData, mediaType, is4k);
+        // Rules apply only when the caller chose nothing, or only who the request is for.
+        if (Object.keys(settings).every(key => key === 'userId' || key === 'requestedFor') && mediaData) {
+            const override = await api.evaluateOverrideRules(mediaData, mediaType, is4k, settings.userId, isRecord(person) && isString(person.seerr) ? person.seerr : undefined);
             if (override) {
                 console.debug(`${LOG} Applying override rule settings:`, override);
-                settings = forwardedSettings(override);
+                settings = { ...settings, ...forwardedSettings(override) };
             }
         }
         if (!origin.current()) {
@@ -282,7 +274,8 @@ export function installApi(host: SeerrCoreHost): void {
                 try { emitMediaRequested(tmdbId, mediaType, is4k); } catch (error) { console.warn(`${LOG} Request event failed:`, error); }
                 try { JE.helpers?.trackUsage?.('seerr.request_submitted'); } catch (error) { console.debug(`${LOG} Usage tracking failed:`, error); }
                 // (Sent now; the dialog does not stay open for it. It logs its own failure and changes nothing on the page.)
-                void api.addToWatchlist(tmdbId, mediaType);
+                // A request for somebody else is not theirs who pressed, and Seerr lets nobody change another person's watchlist.
+                if (settings.userId === undefined) void api.addToWatchlist(tmdbId, mediaType);
             }
         }
         return result;
@@ -343,8 +336,10 @@ export function installApi(host: SeerrCoreHost): void {
         },
 
         shouldShowAdvanced(): boolean {
-            return !!JE.pluginConfig?.JellyseerrShowAdvanced && cachedUserStatus?.canRequestAdvanced === true;
+            return !!JE.pluginConfig?.JellyseerrShowAdvanced && mayChooseOptions;
         },
+
+        canSetRequestUser: () => !!JE.helpers?.isAdmin?.() && cachedUserStatus?.canSetRequestUser !== false,
 
         willAutoApprove(mediaType: string, is4k?: boolean): boolean {
             const status = cachedUserStatus?.autoApprove;
@@ -486,7 +481,8 @@ export function installApi(host: SeerrCoreHost): void {
 
         async getCurrentJellyseerrUserId() {
             try {
-                const status = await api.checkUserStatus();
+                // (One that was away did not say who you are there.)
+                const status = await api.checkUserStatus({ again: true });
                 const id = status?.jellyseerrUserId;
                 return id || id === 0 ? String(id) : null;
             } catch (error) {
@@ -502,7 +498,7 @@ export function installApi(host: SeerrCoreHost): void {
             void api.fetchOverrideRules().then(rules => (rules.length ? read(serverListing(mediaType), decodeListing) : null)).catch(() => undefined);
         },
 
-        async evaluateOverrideRules(mediaData, mediaType, is4k = false) {
+        async evaluateOverrideRules(mediaData, mediaType, is4k = false, userId, seerr) {
             // Seerr applies its own rules to 4K requests (upstream 616ed621).
             if (is4k || !mediaData) return null;
             try {
@@ -524,7 +520,12 @@ export function installApi(host: SeerrCoreHost): void {
                 if (mediaType === 'tv' && media.keywordIds === null && (isNumber(id) || isString(id)) && id) {
                     media.keywordIds = ruleKeywordIds(await api.fetchTvShowDetails(id));
                 }
-                const match = await matchOverrideRule(rules, media, mediaType, defaultServer.id, () => api.getCurrentJellyseerrUserId());
+                const match = await matchOverrideRule(rules, media, mediaType, defaultServer.id, async () => {
+                    if (userId === undefined) return api.getCurrentJellyseerrUserId();
+                    // The number they had in another Seerr is somebody else's in this one. One that was away did not say which it is: it is
+                    // asked again, and may be another one as long as it does not answer. (The server looks up who the request is for.)
+                    return !seerr || (await api.checkUserStatus({ again: true })).seerr === seerr ? String(userId) : null;
+                });
                 if (!match) {
                     console.debug(`${LOG} No matching override rules found`);
                     return null;
@@ -580,16 +581,18 @@ export function installApi(host: SeerrCoreHost): void {
         },
 
         // Upstream 5421beaa: comment on, close or reopen an issue.
-        async replyToIssue(issueId, message) {
-            await postIssue(`/${segment(issueId)}/comment`, { message });
+        async replyToIssue(issueId, message, database) {
+            await postIssue(`/${segment(issueId)}/comment`, { message }, database);
         },
 
-        async setIssueStatus(issueId, status) {
-            await postIssue(`/${segment(issueId)}/status`, { status });
+        async setIssueStatus(issueId, status, database) {
+            await postIssue(`/${segment(issueId)}/status`, { status }, database);
         },
 
         async fetchAdvancedRequestData(mediaType) {
             const serverType = mediaType === 'movie' ? 'radarr' : 'sonarr';
+            // From before the lists, or a choice in those of the former Seerr would count as one in the next. After a save it is asked for first.
+            const { seerr } = dropped ? await api.checkUserStatus() : cachedUserStatus ?? {};
             const listed = await read(`/${serverType}`, decodeListing);
             const servers = await Promise.all(listed.map(async (server): Promise<AdvancedServer> => {
                 try {
@@ -604,8 +607,10 @@ export function installApi(host: SeerrCoreHost): void {
                 }
             }));
             const currentUserId = positiveInteger(cachedUserStatus?.jellyseerrUserId);
-            return decodeAdvancedData({ servers, users: await requestableUsers(), currentUserId });
+            return decodeAdvancedData({ servers, ...await requestableUsers.first(), currentUserId, seerr });
         },
+
+        fetchRequestableUsers: () => requestableUsers.all(),
 
         async fetchUserQuota(options = {}) {
             if (host.liveBridge()?.pluginConfig?.JellyseerrShowQuotaInfo === false) return null;
@@ -672,7 +677,8 @@ export function installApi(host: SeerrCoreHost): void {
                 // A numeric issue type (1 video, 2 audio, 3 subtitles, 4 other) from the form.
                 const issueType = parseInt(String(problemType), 10) || 4;
                 let details: unknown = null;
-                try { if (mediaType === 'movie' || mediaType === 'tv') details = await read(`/${mediaType}/${segment(mediaId)}`, detailsOrNull); }
+                // With the database its number is from, which only this read asks for: not the answer the browser kept.
+                try { if (mediaType === 'movie' || mediaType === 'tv') details = await read(`/${mediaType}/${segment(mediaId)}`, detailsOrNull, { skipCache: true, ...fromDatabase('?') }); }
                 // Nothing was sent yet: this must not be taken for a report that may have gone through.
                 catch (error) { throw new RequestNotSentError('unread', error instanceof Error ? error.message : String(error), errorStatus(error)); }
                 const mediaInfo = isRecord(details) && isRecord(details.mediaInfo) ? details.mediaInfo : null;
@@ -688,7 +694,7 @@ export function installApi(host: SeerrCoreHost): void {
                     message: message || ''
                 };
                 console.debug(`${LOG} Sending issue report with body:`, body);
-                const result = await postIssue('', body);
+                const result = await postIssue('', body, mediaInfo?.seerrDatabase);
                 console.debug(`${LOG} Issue reported for Seerr media ID ${internalId} (TMDB ${mediaId}, ${mediaType}): ${String(problemType)}`);
                 return result;
             } catch (error) {
@@ -780,6 +786,7 @@ export function installApi(host: SeerrCoreHost): void {
     }
     JE.session?.onUserChange('jellyseerr-api', () => {
         drop();
+        mayChooseOptions = false;
         // The status banner may surface again for the new user.
         host.window.__JE_userStatusBannerShown = null;
     });

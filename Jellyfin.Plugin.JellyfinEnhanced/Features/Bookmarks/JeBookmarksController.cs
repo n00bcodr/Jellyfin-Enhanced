@@ -66,13 +66,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Bookmarks
                 return authorizationResult;
             }
 
+            // As the shortcuts: a read error leaves the file as it is; one that does not parse is reported once and put aside.
             try
             {
-                return Ok(_userConfigurationManager.ReadUserConfiguration<UserBookmark>(authorizedUserId, "bookmark.json"));
+                return Ok(_userConfigurationManager.GetUserConfigurationStrict<UserBookmark>(authorizedUserId, "bookmark.json"));
             }
             catch (Exception)
             {
-                // The read has logged why.
+                // The strict read has logged why.
                 return StatusCode(500, new { success = false, message = "Bookmarks could not be read. Please retry." });
             }
         }

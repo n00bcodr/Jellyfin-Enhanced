@@ -50,6 +50,8 @@ interface SectionBase {
     icon?: string;
     iconImg?: string;
     title?: string;
+    /** Some of its settings also act while its main switch is off, so it does not fold then: those that do nothing hide one by one. */
+    keepOpen?: boolean;
 }
 /** `fields` is accepted as an alias of `items`. */
 export interface OwnSection extends SectionBase { title: string; items?: readonly SectionItem[]; fields?: readonly SectionItem[]; mirrorOf?: undefined }

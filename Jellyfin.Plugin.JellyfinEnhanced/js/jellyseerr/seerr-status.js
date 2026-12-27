@@ -221,12 +221,14 @@
     decodeProfiles: () => decodeProfiles,
     decodeRelatedPage: () => decodeRelatedPage,
     decodeRequestSettings: () => decodeRequestSettings,
+    decodeRequestableUsers: () => decodeRequestableUsers,
     decodeSearchPage: () => decodeSearchPage,
     decodeServer: () => decodeServer,
     decodeServiceTags: () => decodeServiceTags,
     decodeSonarrCandidates: () => decodeSonarrCandidates,
     decodeTvDetails: () => decodeTvDetails,
     isCollectionRef: () => isCollectionRef,
+    isMediaInfo: () => isMediaInfo,
     isMediaItem: () => isMediaItem,
     isMovieCollection: () => isMovieCollection,
     isNumber: () => isNumber,
@@ -365,8 +367,10 @@
     message: optional(isString),
     jellyseerrUserId: optional(either(isString, isNumber)),
     canRequestAdvanced: optional(isBoolean),
+    canSetRequestUser: nullable(isBoolean),
     canViewIssues: nullable(isBoolean),
-    autoApprove: nullable((value) => matches(value, autoApproveChecks))
+    autoApprove: nullable((value) => matches(value, autoApproveChecks)),
+    seerr: optional(isString)
   };
   var isUserStatus = (value) => matches(value, userStatusChecks);
   var quotaSideChecks = {
@@ -468,7 +472,9 @@
       servers,
       tags: Array.isArray(value.tags) ? value.tags.filter(isNumber) : [],
       users: decodeRequestableUsers(value.users),
-      currentUserId: isNumber(value.currentUserId) ? value.currentUserId : null
+      ...value.moreUsers === true ? { moreUsers: true } : {},
+      currentUserId: isNumber(value.currentUserId) ? value.currentUserId : null,
+      ...isString(value.seerr) ? { seerr: value.seerr } : {}
     };
   }
   var candidateChecks = {

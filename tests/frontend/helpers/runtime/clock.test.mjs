@@ -93,6 +93,21 @@ test('a timer does not overtake work outside this event loop', async () => {
   clearTimeout(limit);
 });
 
+test('a request that was under way when the clock started does not hide later work outside this event loop', async () => {
+  // Node 22 still closes the file of the module it has just loaded when the clock is installed.
+  const code = `import { stat, writeSync } from 'node:fs';
+    import { clock, real } from ${JSON.stringify(new URL('clock.mjs', import.meta.url).href)};
+    await new Promise(done => { stat('.', done); clock.reset(); });
+    let late = false;
+    process.stdin.once('data', () => { writeSync(1, String(late)); process.exit(); });
+    setTimeout(() => { late = true; }, 3_600_000);
+    for (let turn = 0; turn < 20; turn++) await new Promise(done => { real.setImmediate(done); });
+    writeSync(1, 'reading ');`;
+  const run = promisify(execFile)(process.execPath, ['--input-type=module', '-e', code]);
+  run.child.stdout.once('data', () => run.child.stdin.end('answer'));
+  assert.equal((await run).stdout, 'reading false', 'an hour did not pass while one answer was awaited');
+});
+
 test('a script is compiled once and still has its own functions and globals in every window', () => {
   const code = 'var count = 0; function next() { return ++count; } next.owner = this; next';
   const windows = [page(), page()], [first, second] = windows.map(window => evaluate(window, code, 'counter.js'));

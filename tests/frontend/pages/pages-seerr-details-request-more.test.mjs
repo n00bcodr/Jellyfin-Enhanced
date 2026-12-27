@@ -226,3 +226,69 @@ test('a refusal is an answer: the button is not asked about again', async t => {
   await advance(600000);
   assert.deepEqual([h.counts.details, h.button()], [1, null]);
 });
+
+const REQUESTED = { type: 'jellyseerr-tv-requested', mediaType: 'tv', tmdbId: '77', is4k: false };
+const UNSURE = { ...REQUESTED, type: 'jellyseerr-media-asked', step: 'unsure' };
+for (const [what, { type, ...detail }, left, checks, there] of [
+  ['the last season', REQUESTED, false, 2, false],
+  ['one of two seasons', REQUESTED, true, 2, true],
+  ['the last season, and nobody knows whether Seerr has it', UNSURE, false, 2, false],
+  ['a season that Seerr did not take', { ...UNSURE, step: 'undone' }, false, 1, true],
+  ['a season in 4K, which the button does not offer', { ...REQUESTED, is4k: true }, false, 1, true],
+  ['another show', { ...REQUESTED, tmdbId: '78' }, false, 1, true],
+  ['a film with the same number', { ...UNSURE, mediaType: 'movie' }, false, 1, true]
+]) {
+  test(`requested in JE while the page is open: ${what}`, async t => {
+    const answer = deferred();
+    let asked = 0;
+    const h = setup(t, { check: () => asked++ ? answer.promise : true });
+    await h.run();
+    const button = h.button();
+    h.document.dispatchEvent(new h.window.CustomEvent(type, { detail }));
+    await h.run();
+    assert.equal(h.button(), button, 'it stays until it is known what is left');
+    answer.resolve(left);
+    await h.run();
+    assert.deepEqual([h.button(), h.checks.length], [there ? button : null, checks]);
+    assert.equal(!!h.document.querySelector('.je-series-request-more-heading'), there);
+  });
+}
+
+test('a page that comes back loses the button when nothing is left by now, keeps the same one when something is, or when nobody can say', async t => {
+  for (const [what, check, there] of [['nothing left', async () => false, false], ['something left', async () => true, true], ['Seerr is away', async () => gone(), true]]) {
+    let now = async () => true;
+    const other = view('other hide', seasons().replace('</span>', '</span><button class="je-series-request-more-btn"></button>'));
+    const h = setup(t, { html: view('shown', seasons()) + other, check: () => now() });
+    h.allowConsoleError(/Error rendering button/);
+    await h.run();
+    const page = h.document.querySelector('.shown'), button = h.button(page);
+    assert.ok(button, what);
+    h.navigate('#!/home');
+    page.classList.add('hide');
+    now = check;
+    h.navigate('#!/details?id=s1');
+    page.classList.remove('hide');
+    await h.viewshow(page, 's1');
+    await h.run();
+    assert.equal(h.button(page), there ? button : null, what);
+    assert.ok(h.button(h.document.querySelector('.other')), 'the page of another show is not meant');
+  }
+});
+
+test('the button goes: who stood on it, or comes back to it from its window, is on the first season; anybody else stays where they are', async t => {
+  const cards = '<div class="itemsContainer"><div class="card"><a class="cardImageContainer" href="#s">Season 1</a></div><div class="card"><a href="#t">Season 2</a></div></div>';
+  for (const at of ['the button', 'its window', 'elsewhere']) {
+    let left = true;
+    const h = setup(t, { html: view('', seasons().replace('</h2>', `$&${cards}`)) + '<button id="window"></button>', check: async () => left });
+    await h.run();
+    const button = h.button(), other = h.document.getElementById('window');
+    (at === 'the button' ? button : other).focus();
+    left = false;
+    h.document.dispatchEvent(new h.window.CustomEvent(REQUESTED.type, { detail: REQUESTED }));
+    await h.run();
+    assert.equal(h.button(), null);
+    // What a window does as it closes, with the control that opened it.
+    if (at === 'its window') button.focus({ preventScroll: true });
+    assert.equal(h.document.activeElement.textContent, at === 'elsewhere' ? '' : 'Season 1', at);
+  }
+});

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHarness } from '../helpers/harness.mjs';
 
 // Audit follow-ups to #1158: what the request dialogs send, which servers they offer and which card a request marks.
-// Upstream's "Request as" tests wait with the picker itself (upstream a66d70c5), which this tree does not have yet.
+// (Upstream's "Request as" tests are in request-advanced-options and requests-approve-with-options.)
 
 function modalSetup(t) {
   const h = createHarness({ JE: {

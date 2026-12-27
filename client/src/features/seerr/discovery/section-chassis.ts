@@ -75,10 +75,10 @@ export function createSectionChassis(JE: SeerrDiscoveryHost, { key, page, person
             const detached = !section.isConnected;
             if (!detached && !section.closest('.page.hide')) return;
             // (Not the section's own list: the page's.)
-            const own = '.itemsContainer:not(.jellyseerr-discovery-section *)';
-            const container = shownView()?.querySelector<HTMLElement>(own) ??
-                document.querySelector<HTMLElement>(`.page:not(.hide) ${own}`) ??
-                document.querySelector<HTMLElement>(`.libraryPage:not(.hide) ${own}`) ?? listPage;
+            const own = (lists: Iterable<HTMLElement> = []) => [...lists].find(list => !list.closest('.jellyseerr-discovery-section'));
+            const container = own(shownView()?.querySelectorAll<HTMLElement>('.itemsContainer')) ??
+                own(document.querySelectorAll<HTMLElement>('.page:not(.hide) .itemsContainer')) ??
+                own(document.querySelectorAll<HTMLElement>('.libraryPage:not(.hide) .itemsContainer')) ?? listPage;
             if (!container.closest('.page, .libraryPage')?.contains(section)) placeInPage(container, section);
         });
         if (!handle) return;

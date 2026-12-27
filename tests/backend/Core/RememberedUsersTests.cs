@@ -8,6 +8,9 @@ using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Persistence;
 using MediaBrowser.Controller.Library;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,33 +19,185 @@ using Moq;
 namespace JE.Tests.Core;
 
 /// <summary>
-/// The memory in front of Jellyfin's user manager decides who may do and see what on the whole server, so it may never be
-/// behind the database. Everything here runs on SQLite itself, with the changes made on another connection as Jellyfin does.
+/// The memory in front of Jellyfin's user manager decides who may do and see what in every request to JE, so it may never be
+/// behind the database, and nobody else on the server gets an answer from it. Everything here runs on SQLite itself, with the
+/// changes made on another connection as Jellyfin does, and inside a request to JE unless a test says otherwise.
 /// </summary>
 public sealed class RememberedUsersTests : IDisposable
 {
     // The user with the picture, the permissions, the preferences and the allowed hours.
     private const int StatementsForOneUser = 4;
 
+    private const string ToJe = "/JellyfinEnhanced/bootstrap";
+    private const string ToJellyfin = "/Users/Me";
+
     private readonly SqliteDatabase _database = new();
-    private readonly DatabaseStamp _stamp;
     private readonly Mock<IUserManager> _jellyfin;
+    private readonly Server _server;
+    private readonly DatabaseStamp _stamp;
     private readonly IUserManager _users;
     private readonly Guid _id;
 
     public RememberedUsersTests()
     {
-        _stamp = new DatabaseStamp(_database);
         _jellyfin = _database.Jellyfin();
-        _users = RememberedUsers.InFrontOf(_jellyfin.Object, _database, _stamp);
+        _server = new Server(_jellyfin, _database);
+        (_stamp, _users) = (_server.Stamp, _server.Users);
         _id = _database.Add("ada").Id;
         _database.Add("bob");
+        _server.Begin(ToJe);
     }
 
     public void Dispose()
     {
-        _stamp.Dispose();
+        _server.Dispose();
         _database.Dispose();
+    }
+
+    /// <summary>
+    /// As much of a server as this needs: Jellyfin's registrations, JE's after them, and requests whose context ASP.NET makes
+    /// and ends. The address below which Jellyfin answers is taken off as Jellyfin does it (Startup.Configure).
+    /// </summary>
+    private sealed class Server : IDisposable
+    {
+        private readonly ServiceProvider _services;
+        private readonly IHttpContextFactory _contexts;
+
+        public Server(Mock<IUserManager> jellyfin, IDbContextFactory<JellyfinDbContext> databases, IHttpContextAccessor? requests = null)
+        {
+            var services = new ServiceCollection();
+            if (requests != null) services.AddSingleton(requests);
+            services.AddOptions().AddHttpContextAccessor().AddSingleton(databases).AddSingleton(jellyfin).AddSingleton<IUserManager, OwnManager>();
+            RememberedUsers.AddTo(services);
+            _services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
+            _contexts = new DefaultHttpContextFactory(_services);
+            Users = _services.GetRequiredService<IUserManager>();
+            Stamp = _services.GetRequiredService<DatabaseStamp>();
+        }
+
+        public IUserManager Users { get; }
+
+        public DatabaseStamp Stamp { get; }
+
+        public OwnManager Own => _services.GetRequiredService<OwnManager>();
+
+        public IEnumerable<IUserManager> Managers => _services.GetServices<IUserManager>();
+
+        public HttpContext Begin(string path)
+        {
+            var features = new FeatureCollection();
+            features.Set<IHttpRequestFeature>(new HttpRequestFeature { Method = "GET", Path = path });
+            features.Set<IHttpResponseFeature>(new HttpResponseFeature());
+            return _contexts.Create(features);
+        }
+
+        public void End(HttpContext request)
+        {
+            _contexts.Dispose(request);
+            ((DefaultHttpContext)request).Uninitialize(); // the web server's own factory does both in one
+        }
+
+        /// <summary>One request from its beginning to its end.</summary>
+        public void Request(string path, Action<IUserManager> work, string below = "")
+        {
+            var app = new ApplicationBuilder(_services);
+            app.Map(below, jellyfin => jellyfin.Run(_ => { work(Users); return Task.CompletedTask; }));
+            var request = Begin(path);
+            try { Assert.True(app.Build()(request).IsCompletedSuccessfully); }
+            finally { End(request); }
+        }
+
+        public void Dispose() => _services.Dispose();
+    }
+
+    [Theory]
+    [InlineData("/JellyfinEnhanced/bootstrap", "", true)]
+    [InlineData("/jellyfinenhanced/Bootstrap", "", true)] // routes do not mind the case
+    [InlineData("/media/JellyfinEnhanced/bootstrap", "/media", true)] // a server below an address of its own
+    [InlineData("/Users/Me", "", false)]
+    [InlineData("/media/Items", "/media", false)]
+    [InlineData("/web/ConfigurationPages", "", false)]
+    [InlineData("/JellyfinEnhancedToo/users", "", false)] // another plugin
+    [InlineData("/Other/JellyfinEnhanced/users", "", false)]
+    public void OnlyARequestToJeIsAnsweredFromMemory(string path, string below, bool remembered)
+    {
+        _server.Request(ToJe, users => { users.GetUserById(_id); users.GetUsers(); });
+        var (own, everybody) = (new User("ada", "default", "default"), new[] { new User("bob", "default", "default") });
+        _jellyfin.Setup(users => users.GetUserById(_id)).Returns(own);
+        _jellyfin.Setup(users => users.GetUsers()).Returns(everybody);
+
+        var answers = new List<string>();
+        _server.Request(path, users => answers =
+        [
+            ReferenceEquals(own, users.GetUserById(_id)) ? "Jellyfin" : "memory",
+            ReferenceEquals(everybody, users.GetUsers()) ? "Jellyfin" : "memory",
+        ], below);
+
+        // Who is not JE gets the very objects Jellyfin gives.
+        Assert.Equal(remembered ? ["memory", "memory"] : ["Jellyfin", "Jellyfin"], answers);
+    }
+
+    [Fact]
+    public async Task WorkInTheBackgroundIsAnsweredByJellyfin()
+    {
+        _server.Request(ToJe, users => users.GetUserById(_id));
+        var own = new User("ada", "default", "default");
+        _jellyfin.Setup(users => users.GetUserById(_id)).Returns(own);
+
+        // What a request to JE leaves running is work in the background as soon as the request has ended.
+        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<User?>? left = null;
+        _server.Request(ToJe, users => left = Task.Run(async () => { await ended.Task; return users.GetUserById(_id); }));
+        ended.SetResult();
+        Assert.Same(own, await left!);
+
+        // And what no request began, such as a scheduled task.
+        using (ExecutionContext.SuppressFlow()) left = Task.Run(() => _users.GetUserById(_id));
+        Assert.Same(own, await left);
+    }
+
+    /// <summary>The request can end at any moment for work that runs beside it. That is Jellyfin's to answer, and no fault.</summary>
+    [Fact]
+    public void ARequestThatEndsWhileItIsLookedAtIsAnsweredByJellyfin()
+    {
+        var requests = new Mock<IHttpContextAccessor>();
+        using var server = new Server(_jellyfin, _database, requests.Object);
+        var request = server.Begin(ToJe);
+        requests.SetupGet(accessor => accessor.HttpContext).Returns(request);
+        server.Users.GetUserById(_id);
+        var own = new User("ada", "default", "default");
+        _jellyfin.Setup(users => users.GetUserById(_id)).Returns(own);
+
+        server.End(request);
+
+        Assert.Same(own, server.Users.GetUserById(_id));
+    }
+
+    private static readonly Dictionary<string, (Action<JellyfinDbContext, User> Change, Func<User?, bool> Counts)> Taken = new()
+    {
+        ["disabled"] = ((_, user) => user.SetPermission(PermissionKind.IsDisabled, true), user => user!.HasPermission(PermissionKind.IsDisabled)),
+        ["no administrator any more"] = ((_, user) => user.SetPermission(PermissionKind.IsAdministrator, false), user => !user!.HasPermission(PermissionKind.IsAdministrator)),
+        ["a library less"] = ((_, user) => { user.SetPermission(PermissionKind.EnableAllFolders, false); user.SetPreference(PreferenceKind.EnabledFolders, ["f137a2dd21bbc1b99aa5c0f6bf02a805"]); },
+            user => !user!.HasPermission(PermissionKind.EnableAllFolders) && user.GetPreference(PreferenceKind.EnabledFolders) is ["f137a2dd21bbc1b99aa5c0f6bf02a805"]),
+        ["another password"] = ((_, user) => user.Password = "$PBKDF2-SHA512$other", user => user!.Password == "$PBKDF2-SHA512$other"),
+        ["deleted"] = ((db, user) => db.Users.Remove(user), user => user == null),
+    };
+
+    public static TheoryData<string> EverythingTaken() => [.. Taken.Keys];
+
+    /// <summary>The dashboard is Jellyfin's: it reads and writes past the memory, and JE's next request may not be behind it.</summary>
+    [Theory]
+    [MemberData(nameof(EverythingTaken))]
+    public void WhatSomebodyMayNoLongerDoCountsForTheNextRequestToJe(string what)
+    {
+        var (change, counts) = Taken[what];
+        _database.Write(db => SqliteDatabase.Tracked(db, _id).SetPermission(PermissionKind.IsAdministrator, true));
+        _server.Request(ToJe, users => { Assert.False(counts(users.GetUserById(_id))); Assert.False(counts(users.GetUsers().FirstOrDefault(user => user.Id == _id))); });
+        _jellyfin.Setup(users => users.UpdateUserAsync(It.IsAny<User>())).Callback(() => _database.Write(db => change(db, SqliteDatabase.Tracked(db, _id)))).Returns(Task.CompletedTask);
+
+        _server.Request(ToJellyfin, users => Assert.True(users.UpdateUserAsync(users.GetUserById(_id)!).IsCompletedSuccessfully));
+
+        _server.Request(ToJe, users => { Assert.True(counts(users.GetUserById(_id))); Assert.True(counts(users.GetUsers().FirstOrDefault(user => user.Id == _id))); });
     }
 
     private int ReadsOf(Action action)
@@ -221,7 +376,9 @@ public sealed class RememberedUsersTests : IDisposable
         var databases = new Mock<IDbContextFactory<JellyfinDbContext>>();
         databases.Setup(d => d.CreateDbContext()).Returns(() => broken ? throw new InvalidOperationException("the disk is away") : _database.CreateDbContext());
         _jellyfin.Setup(users => users.GetUserById(_id)).Returns(() => broken ? throw new InvalidOperationException("the disk is away") : new User("ada", "default", "default"));
-        var users = RememberedUsers.InFrontOf(_jellyfin.Object, databases.Object, _stamp);
+        using var server = new Server(_jellyfin, databases.Object);
+        server.Begin(ToJe);
+        var users = server.Users;
 
         Assert.Equal("the disk is away", Assert.Throws<InvalidOperationException>(() => users.GetUserById(_id)).Message);
         broken = false;
@@ -232,12 +389,12 @@ public sealed class RememberedUsersTests : IDisposable
     public void ADatabaseThatCannotSayWhetherItChangedIsAskedEachTime()
     {
         var table = new UserTable(new User("ada", "default", "default") { Id = _id });
-        using var stamp = new DatabaseStamp(table);
-        var users = RememberedUsers.InFrontOf(_jellyfin.Object, table, stamp);
+        using var server = new Server(_jellyfin, table);
+        server.Begin(ToJe);
 
-        for (var i = 0; i < 3; i++) Assert.Equal("ada", users.GetUserById(_id)!.Username);
+        for (var i = 0; i < 3; i++) Assert.Equal("ada", server.Users.GetUserById(_id)!.Username);
 
-        Assert.Null(stamp.Now());
+        Assert.Null(server.Stamp.Now());
         _jellyfin.Verify(jellyfin => jellyfin.GetUserById(_id), Times.Exactly(3));
     }
 
@@ -282,20 +439,13 @@ public sealed class RememberedUsersTests : IDisposable
     [Fact]
     public void ItStandsInFrontOfTheManagerJellyfinRegistered()
     {
-        var services = new ServiceCollection();
-        services.AddSingleton<IDbContextFactory<JellyfinDbContext>>(_database);
-        services.AddSingleton<IUserManager, OwnManager>();
-        RememberedUsers.AddTo(services);
-
         OwnManager own;
-        using (var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true }))
+        using (var server = new Server(_jellyfin, _database))
         {
-            var users = provider.GetRequiredService<IUserManager>();
-            Assert.IsNotType<OwnManager>(users);
-            Assert.Same(users, Assert.Single(provider.GetServices<IUserManager>()));
-            Assert.Equal("ada", users.GetUserById(_id)!.Username);
-            own = provider.GetRequiredService<OwnManager>();
-            Assert.Equal("ada", users.GetFirstUser()!.Username);
+            own = server.Own;
+            Assert.IsNotType<OwnManager>(server.Users);
+            Assert.Same(server.Users, Assert.Single(server.Managers));
+            Assert.Equal("ada", server.Users.GetFirstUser()!.Username);
             Assert.False(own.Disposed);
         }
 
@@ -333,29 +483,30 @@ public sealed class RememberedUsersTests : IDisposable
         public int GetHashCode(IEnumerable<Guid> obj) => 0;
     }
 
-    private sealed class OwnManager : IUserManager, IDisposable
+    // Jellyfin's user manager: a class of its own, because the server is told a class and not an object.
+    private sealed class OwnManager(Mock<IUserManager> jellyfin) : IUserManager, IDisposable
     {
-        public event EventHandler<GenericEventArgs<User>>? OnUserUpdated { add { } remove { } }
+        public event EventHandler<GenericEventArgs<User>>? OnUserUpdated { add => jellyfin.Object.OnUserUpdated += value; remove => jellyfin.Object.OnUserUpdated -= value; }
 
         public bool Disposed { get; private set; }
 
         public void Dispose() => Disposed = true;
 
-        public User? GetUserById(Guid id) => throw new NotSupportedException();
+        public User? GetUserById(Guid id) => jellyfin.Object.GetUserById(id);
 
         public User? GetFirstUser() => new("ada", "default", "default");
 
-        public IEnumerable<User> GetUsers() => throw new NotSupportedException();
+        public IEnumerable<User> GetUsers() => jellyfin.Object.GetUsers();
 
         public IEnumerable<Guid> GetUsersIds() => throw new NotSupportedException();
 
         public Task InitializeAsync() => throw new NotSupportedException();
 
-        public User? GetUserByName(string name) => throw new NotSupportedException();
+        public User? GetUserByName(string name) => jellyfin.Object.GetUserByName(name);
 
         public Task RenameUser(Guid userId, string oldName, string newName) => throw new NotSupportedException();
 
-        public Task UpdateUserAsync(User user) => throw new NotSupportedException();
+        public Task UpdateUserAsync(User user) => jellyfin.Object.UpdateUserAsync(user);
 
         public Task<User> CreateUserAsync(string name) => throw new NotSupportedException();
 

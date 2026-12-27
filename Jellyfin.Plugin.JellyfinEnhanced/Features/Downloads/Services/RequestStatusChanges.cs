@@ -126,16 +126,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads.Services
         /// <param name="seen">The stored document to update.</param>
         /// <param name="seerrUserId">The Seerr user the requests belong to.</param>
         /// <param name="seerrSource">The Seerr server identity (address and key digest).</param>
+        /// <param name="database">The mark of the database they are from, or null when nobody said.</param>
         /// <param name="entries">The user's requests now.</param>
         /// <returns>1 when the document changed, else 0 (the caller then skips the write).</returns>
-        public static int MarkSeen(RequestsSeen seen, int seerrUserId, string seerrSource, IReadOnlyCollection<Entry> entries)
+        public static int MarkSeen(RequestsSeen seen, int seerrUserId, string seerrSource, string? database, IReadOnlyCollection<Entry> entries)
         {
             var states = new Dictionary<string, string>();
             foreach (var entry in entries) states[Key(entry)] = entry.State;
-            var upTo = entries.Max(entry => entry.UpdatedAt);
+            var upTo = entries.Max(entry => entry.UpdatedAt) ?? seen.SeenUpTo;
 
             if (seen.SeerrUserId == seerrUserId
                 && string.Equals(seen.Seerr, seerrSource, StringComparison.Ordinal)
+                && (database == null || string.Equals(seen.Database, database, StringComparison.Ordinal))
                 && seen.SeenUpTo == upTo
                 && seen.States != null
                 && seen.States.Count == states.Count
@@ -146,9 +148,41 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads.Services
 
             seen.SeerrUserId = seerrUserId;
             seen.Seerr = seerrSource;
+            seen.Database = database;
             seen.SeenUpTo = upTo;
             seen.States = states;
             return 1;
+        }
+
+        /// <summary>
+        /// Goes on in this database. What was seen in another one is of other requests: it is put by, for when that database is back
+        /// (somebody puts back a backup), and taken out again then. In a database that is not known, what changed after everything seen
+        /// is news; without a request seen there is nothing to tell that by, and it begins as on the first day.
+        /// </summary>
+        /// <param name="seen">What they saw last time; afterwards what they saw in this database.</param>
+        /// <param name="seerrUserId">The Seerr user the requests belong to here.</param>
+        /// <param name="database">The mark of the database that answers now, or null when nobody said: then nothing changes.</param>
+        /// <returns>Whether the document changed.</returns>
+        public static bool GoOnIn(ref RequestsSeen seen, int seerrUserId, string? database)
+        {
+            if (database == null || string.Equals(seen.Database, database, StringComparison.Ordinal)) return false;
+            if (seen.Database != null)
+            {
+                var (left, before) = (seen, seen.Former);
+                seen = before != null && string.Equals(before.Database, database, StringComparison.Ordinal) ? before : new RequestsSeen
+                {
+                    SeerrUserId = left.SeenUpTo == null ? 0 : seerrUserId,
+                    Seerr = left.Seerr,
+                    // Later than the newest request seen: that one can be here too, in an older copy.
+                    SeenUpTo = left.SeenUpTo?.AddTicks(1),
+                };
+                // Only the last one is kept.
+                left.Former = null;
+                seen.Former = left;
+            }
+
+            seen.Database = database;
+            return true;
         }
 
         private static string Key(Entry entry) => entry.Id.ToString(CultureInfo.InvariantCulture);

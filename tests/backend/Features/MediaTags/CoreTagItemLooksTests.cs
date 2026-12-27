@@ -107,6 +107,14 @@ public class CoreTagItemLooksTests
         {
             Assert.False(anonymous.RootElement.TryGetProperty("TagLookItemOverrides", out _));
         }
+
+        // An API key has no user either, and Jellyfin throws when asked for it.
+        var users = new Mock<IUserManager>();
+        users.Setup(m => m.GetUserById(Guid.Empty)).Throws(new ArgumentException("Guid can't be empty"));
+        controller = ApiAssetTests.Controller(fixture.Core, maintenance, users.Object, Mock.Of<ILibraryManager>());
+        controller.HttpContext.User = JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(Guid.Empty, true);
+        using var apiKey = JsonDocument.Parse(JsonSerializer.Serialize(Assert.IsType<JsonResult>(controller.GetPublicConfig()).Value));
+        Assert.Equal(JsonValueKind.Null, apiKey.RootElement.GetProperty("TagLookItemOverrides").ValueKind);
     }
 
     [Theory]

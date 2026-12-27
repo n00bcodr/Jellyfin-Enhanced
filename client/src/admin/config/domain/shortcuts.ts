@@ -70,6 +70,7 @@ export function shortcutClash(
         const key = keyOf(entry);
         // The number keys are one shortcut, stored as "0-9".
         if (entry.Name === 'JumpToPercentage' && key !== '' && /^[0-9]$/.test(combo)) return true;
+        if (shortcut.Name === 'JumpToPercentage' && /^[0-9]$/.test(key)) return true;
         // Two shortcuts may share the key both have by default (Play Random Item and Reset Playback Speed).
         return key === combo && !(entry.Key === combo && shortcut.Key === combo);
     };

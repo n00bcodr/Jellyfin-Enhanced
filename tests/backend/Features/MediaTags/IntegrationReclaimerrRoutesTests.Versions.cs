@@ -1,15 +1,26 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Models;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Dto;
+using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Globalization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 
@@ -167,6 +178,374 @@ public sealed partial class IntegrationReclaimerrRoutesTests
         }
     }
 
+    /// <summary>A film's file in a library that some accounts may not open.</summary>
+    private sealed class FilmFor : Movie
+    {
+        public HashSet<Guid> ClosedTo { get; } = new();
+        public override bool IsVisibleStandalone(User user) => !ClosedTo.Contains(user.Id);
+        public override string GetClientTypeName() => nameof(Movie);
+        public override List<MediaSourceInfo> GetMediaSources(bool enablePathSubstitution) => [];
+    }
+
+    /// <summary>Puts a film into the library, each file as an item of its own or as a hidden version of the first, and has Reclaimerr know its files.</summary>
+    private FilmFor[] Shelve(Reclaimerr server, int film, params bool[] merged)
+    {
+        var items = merged.Select((_, i) => new FilmFor { Id = Guid.NewGuid(), Name = $"{film}/{i + 1}", Size = 1_000 }).ToArray();
+        foreach (var (item, hidden) in items.Zip(merged)) if (hidden) item.PrimaryVersionId = items[0].Id;
+        _items.AddRange(items);
+        server.Routes[$"GET /api/v1/movies/{film}"] = (200, FilmOf(film, items.Select(i => i.Id).ToArray()));
+        return items;
+    }
+
+    /// <summary>The entry of the removal list about one file of a film.</summary>
+    private static string Goes(int film, FilmFor[] files, int file, int days) => Leaves(Number(film, file), film, Number(film, file), files[file - 1].PrimaryVersionId ?? files[file - 1].Id, files[file - 1].Id, days, 1_000);
+
+    /// <summary>The posters Jellyfin has for an account: a version is hidden behind its film where the account can open that.</summary>
+    private IEnumerable<FilmFor> Posters(User? user) => _items.OfType<FilmFor>().Where(i => user == null
+        || (i.IsVisibleStandalone(user) && (i.PrimaryVersionId is not { } film || !_items.OfType<FilmFor>().Single(f => f.Id == film).IsVisibleStandalone(user))));
+
+    /// <summary>Has the library answer about them as Jellyfin does. One that is asked for by its id is there though it is hidden.</summary>
+    private void LendPosters()
+    {
+        IEnumerable<BaseItem> Select(InternalItemsQuery q) => (q.IncludeItemTypes.Length == 0 || q.IncludeItemTypes.Contains(BaseItemKind.Movie) ? q.IncludeOwnedItems ? _items.OfType<FilmFor>() : Posters(q.User) : [])
+            .Where(i => q.ItemIds.Length == 0 || q.ItemIds.Contains(i.Id)).Skip(q.StartIndex ?? 0).Take(q.Limit ?? int.MaxValue);
+        _library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => Select(q).Select(i => i.Id).ToList());
+        _library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => Select(q).ToList());
+        _library.Setup(l => l.GetItemById<BaseItem>(It.IsAny<Guid>(), It.IsAny<User>())).Returns((Guid id, User user) => _items.OfType<FilmFor>().SingleOrDefault(i => i.Id == id && i.IsVisibleStandalone(user)));
+    }
+
+    /// <summary>The tag cache, stamped with what <paramref name="leaving"/> knows.</summary>
+    private TagCacheService CacheWith(LeavingSoonService leaving)
+        => new(_library.Object, _f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), _f.Core.Logger, new MatroskaLanguageCache(_f.Core.Paths.Object, _f.Core.Logger), leavingSoonService: leaving);
+
+    // A film in 4K and HD is one film with one poster. Its files can leave on different days, and not everybody may open both. The sign on the
+    // poster says to somebody what the Leaving soon page says to them, whichever way the sign gets there, and also when what they may open changes
+    // or what leaves was read a moment ago.
+    [Fact]
+    public async Task The_sign_on_a_film_says_to_each_account_what_the_page_says_to_it()
+    {
+        var (owner, viewer, users) = People();
+        using var server = new Reclaimerr();
+        FilmFor[] On(int film, params (bool Merged, int? Leaves)[] files) => Shelve(server, film, files.Select(f => f.Merged).ToArray());
+
+        var hdStays = On(1, (false, null), (true, 5));
+        var hdLater = On(2, (false, 9), (true, 2));
+        var hdLaterToo = On(3, (false, 9), (true, 2));
+        var twoLibraries = On(4, (false, null), (false, 2));
+        var stays = On(5, (false, null));
+        string[] others = [Goes(2, hdLater, 1, 9), Goes(2, hdLater, 2, 2), Goes(3, hdLaterToo, 1, 9), Goes(3, hdLaterToo, 2, 2), Goes(4, twoLibraries, 2, 2)];
+        server.Routes[Feed] = (200, Page([Goes(1, hdStays, 2, 5), .. others]));
+        // They may open the HD file of the first and the third film, and not the 4K one.
+        hdStays[1].ClosedTo.Add(viewer.Id);
+        hdLaterToo[1].ClosedTo.Add(viewer.Id);
+
+        LendPosters();
+
+        var (actions, leaving, unused) = Services(server);
+        unused.Dispose();
+        using var cache = CacheWith(leaving);
+        var guard = new SpoilerUserResolver(_f.Core.Manager, _library.Object, _f.Core.Logger, null!);
+        var stripper = SeriesProgressFake.Stripper(_library.Object, Mock.Of<IUserDataManager>(), guard);
+        using var posters = new PosterTagDataProvider(cache, _library.Object, stripper, guard, new PosterTagReviewRatings(_f.Core.Manager, new PosterTagUserCache(users.Object), _f.Core.Logger), _f.Core.Logger);
+        var web = new ServiceCollection().AddLogging();
+        // As Jellyfin sets them: the first answer's are kept for the whole process.
+        web.AddControllers().AddJsonOptions(options => (options.JsonSerializerOptions.PropertyNamingPolicy, options.JsonSerializerOptions.DefaultIgnoreCondition) = (null, JsonIgnoreCondition.WhenWritingNull));
+        using var provider = web.BuildServiceProvider();
+
+        async Task<JsonElement> Ask(User user, Func<JeMediaTagsController, Task<IActionResult>> route)
+        {
+            var controller = ControllerAs(user, user == owner, users.Object, cache, guard, stripper, Mock.Of<IUserDataManager>(), _f.Core.Manager);
+            controller.HttpContext.RequestServices = provider;
+            using var body = new MemoryStream();
+            controller.HttpContext.Response.Body = body;
+            await (await route(controller)).ExecuteResultAsync(new ActionContext(controller.HttpContext, new RouteData(), new ActionDescriptor()));
+            using var answer = JsonDocument.Parse(body.ToArray());
+            return answer.RootElement.Clone();
+        }
+
+        static string? Says(string name, JsonElement at) => at is { ValueKind: JsonValueKind.Number } ? $"{name} in {(at.GetInt64() - Today.ToUnixTimeMilliseconds()) / 86_400_000}" : null;
+        static JsonElement DeleteAt(JsonElement entry) => entry.TryGetProperty("Leaving", out var fact) && fact is { ValueKind: JsonValueKind.Object } ? fact.GetProperty("DeleteAt") : default;
+        string Name(string id) => _items.Single(i => i.Id == Guid.Parse(id)).Name;
+        string[] Signs(JsonElement answer) => InOrder(answer.GetProperty("items").EnumerateObject().Select(e => Says(Name(e.Name), DeleteAt(e.Value))));
+        static string[] InOrder(IEnumerable<string?> signs) => signs.OfType<string>().Order(StringComparer.Ordinal).ToArray();
+
+        // What a browser tab of the release before keeps: the whole list, brought up to date by what changed.
+        var copies = new Dictionary<User, (Dictionary<string, JsonElement> Items, long Timestamp, string Revision)>();
+        async Task<string[]> Kept(User user)
+        {
+            var known = copies.GetValueOrDefault(user);
+            var answer = await Ask(user, c => known.Items == null ? c.GetTagCache(user.Id) : c.GetTagCache(user.Id, since: known.Timestamp, known: known.Revision));
+            var items = known.Items ?? new();
+            foreach (var item in answer.GetProperty("items").EnumerateObject()) items[item.Name] = item.Value;
+            if (answer.TryGetProperty("visible", out var visible) && visible.ValueKind == JsonValueKind.Array)
+            {
+                var left = visible.EnumerateArray().Select(id => id.GetString()!).ToHashSet();
+                foreach (var gone in items.Keys.Except(left).ToList()) items.Remove(gone);
+                // A film they did not have: such a tab reads the list again.
+                if (left.Count > items.Count)
+                {
+                    copies.Remove(user);
+                    return await Kept(user);
+                }
+            }
+
+            copies[user] = (items, answer.GetProperty("timestamp").GetInt64(), answer.GetProperty("filterRevision").GetString()!);
+            return InOrder(items.Select(i => Says(Name(i.Key), DeleteAt(i.Value))));
+        }
+
+        var wrong = new List<string>();
+        async Task SaysTheSame(string when, User user, params string[] expected)
+        {
+            var who = $"{when}, {user.Username}";
+            var ids = Posters(user).Select(i => i.Id.ToString("N")).ToArray();
+            var page = Answer(await ControllerAs(user, user == owner, users.Object, cache).GetLeavingSoonList(leaving, actions, CancellationToken.None)).GetProperty("items").EnumerateArray();
+            Assert.Equal((who, "the page", string.Join(", ", expected)), (who, "the page", string.Join(", ", InOrder(page.Select(i => Says(i.GetProperty("name").GetString()!, i.GetProperty("deleteAt")))))));
+            var ways = new (string Way, Func<Task<string[]>> Signs)[]
+            {
+                ("a page of posters", async () => Signs(await Ask(user, c => c.GetTagCache(user.Id, ids: string.Join(',', ids))))),
+                ("the titles one by one", async () => InOrder((await Ask(user, c => c.GetTagData(user.Id, ids))).GetProperty("Items").EnumerateArray().Select(i => Says(Name(i.GetProperty("Id").GetString()!), DeleteAt(i))))),
+                ("the picture itself", () => Task.FromResult(InOrder(ids.Select(id => posters.GetPinnedSnapshot(Guid.Parse(id), user, includeStatus: true)!.Entry.Leaving is { } sign ? Says(Name(id), JsonSerializer.SerializeToElement(sign.DeleteAt)) : null)))),
+                ("the whole list", async () => Signs(await Ask(user, c => c.GetTagCache(user.Id)))),
+                ("the list in parts", async () => Signs(await Ask(user, c => c.GetTagCache(user.Id, limit: 100)))),
+                ("the list kept from before", () => Kept(user)),
+            };
+            foreach (var (way, signs) in ways)
+            {
+                var said = await signs();
+                if (!said.SequenceEqual(expected)) wrong.Add($"{who}: {way} says {string.Join(", ", said)}; the page says {string.Join(", ", expected)}");
+            }
+        }
+
+        cache.BuildFullCache(null, CancellationToken.None);
+        await cache.RefreshLeavingAsync(force: true, CancellationToken.None);
+        await leaving.FilmsRead;
+        await SaysTheSame("both files of the second film leave", owner, "1/1 in 5", "2/1 in 9", "3/1 in 9", "4/2 in 2");
+        await SaysTheSame("they may open only HD", viewer, "2/1 in 9", "3/1 in 9", "4/2 in 2");
+        await SaysTheSame("after the other account", owner, "1/1 in 5", "2/1 in 9", "3/1 in 9", "4/2 in 2");
+
+        // They get the library with the 4K files, and lose the HD file of the third film.
+        hdStays[1].ClosedTo.Clear();
+        hdLaterToo[1].ClosedTo.Clear();
+        hdLaterToo[0].ClosedTo.Add(viewer.Id);
+        cache.InvalidateUserAccess();
+        await SaysTheSame("they may open 4K", viewer, "1/1 in 5", "2/1 in 9", "3/2 in 2", "4/2 in 2");
+        hdStays[1].ClosedTo.Add(viewer.Id);
+        cache.InvalidateUserAccess();
+        await SaysTheSame("they may open only HD again", viewer, "2/1 in 9", "3/2 in 2", "4/2 in 2");
+
+        // The first film stays after all. That is known, and the list of all signs is not brought up to date yet, as while it is built.
+        server.Routes[Feed] = (200, Page(others));
+        await ReadAsync(leaving);
+        await SaysTheSame("read a moment ago", viewer, "2/1 in 9", "3/2 in 2", "4/2 in 2");
+        await SaysTheSame("read a moment ago", owner, "2/1 in 9", "3/1 in 9", "4/2 in 2");
+        await cache.RefreshLeavingAsync(force: false, CancellationToken.None);
+        await SaysTheSame("brought up to date", viewer, "2/1 in 9", "3/2 in 2", "4/2 in 2");
+        await SaysTheSame("brought up to date", owner, "2/1 in 9", "3/1 in 9", "4/2 in 2");
+
+        // The fifth film is on the list for a moment: the signs of all titles were never brought up to date with it.
+        server.Routes[Feed] = (200, Page([Goes(5, stays, 1, 4), .. others]));
+        await ReadAsync(leaving);
+        await SaysTheSame("a film is new on the list", viewer, "2/1 in 9", "3/2 in 2", "4/2 in 2", "5/1 in 4");
+        server.Routes[Feed] = (200, Page(others));
+        await ReadAsync(leaving);
+        await SaysTheSame("it is off the list again", viewer, "2/1 in 9", "3/2 in 2", "4/2 in 2");
+        await cache.RefreshLeavingAsync(force: false, CancellationToken.None);
+        await SaysTheSame("and that is brought up to date", viewer, "2/1 in 9", "3/2 in 2", "4/2 in 2");
+
+        // They see the same titles as the administrator, and only a file leaves that they may not open. The administrator has the whole list sent,
+        // which is kept for whoever may see the same, and then switches Reclaimerr off.
+        hdLaterToo[0].ClosedTo.Clear();
+        hdLaterToo[1].ClosedTo.Add(viewer.Id);
+        cache.InvalidateUserAccess();
+        server.Routes[Feed] = (200, Page(Goes(1, hdStays, 2, 5)));
+        await cache.RefreshLeavingAsync(force: true, CancellationToken.None);
+        await leaving.FilmsRead;
+        await SaysTheSame("only a file they may not open leaves", viewer);
+        await SaysTheSame("only a file the viewer may not open leaves", owner, "1/1 in 5");
+        _f.Plugin.Configuration.ReclaimerrEnabled = false;
+        foreach (var when in new[] { "just switched off", "switched off" })
+        {
+            foreach (var user in new[] { viewer, owner })
+            {
+                var said = Signs(await Ask(user, c => c.GetTagCache(user.Id)));
+                if (said.Length > 0) wrong.Add($"{when}, {user.Username}: the whole list says {string.Join(", ", said)}; nothing leaves");
+            }
+
+            await cache.RefreshLeavingAsync(force: true, CancellationToken.None);
+        }
+
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+    }
+
+    // The removal list is read again while JE works out the sign of one title. The 4K file of that title is on the new list, and they may not open it.
+    [Fact]
+    public async Task The_sign_on_one_title_comes_from_one_read_of_the_list()
+    {
+        using var server = new Reclaimerr();
+        var (_, viewer, _) = People();
+        var (listed, film) = (Shelve(server, 1, false, true), Shelve(server, 2, false, true));
+        film[1].ClosedTo.Add(viewer.Id);
+        LendPosters();
+        var (_, leaving, unused) = Services(server);
+        unused.Dispose();
+        using var cache = CacheWith(leaving);
+        server.Routes[Feed] = (200, Page(Goes(1, listed, 2, 5)));
+        await ReadAsync(leaving);
+        server.Routes[Feed] = (200, Page(Goes(1, listed, 2, 5), Goes(2, film, 2, 5)));
+        var looking = true;
+        _library.Setup(l => l.GetItemById(It.IsAny<Guid>())).Returns((Guid id) =>
+        {
+            if (looking)
+            {
+                looking = false;
+                leaving.RefreshAsync(_f.Plugin.Configuration, force: true, CancellationToken.None).GetAwaiter().GetResult();
+            }
+
+            return _items.SingleOrDefault(i => i.Id == id);
+        });
+        Assert.Null(cache.GetLeavingForUser(film[0], viewer));
+        looking = false;
+        await ReadAsync(leaving);
+        Assert.Null(cache.GetLeavingForUser(film[0], viewer));
+    }
+
+    // Reclaimerr was switched off, and Jellyfin stopped before that was dealt with. The next start does it, or nobody would share an answer from then on.
+    [Fact]
+    public async Task What_a_tool_that_is_switched_off_had_said_is_dropped_at_the_next_start()
+    {
+        using var server = new Reclaimerr();
+        var (_, viewer, _) = People();
+        var film = Shelve(server, 1, false, true);
+        LendPosters();
+        server.Routes[Feed] = (200, Page(Goes(1, film, 2, 5)));
+        var (_, leaving, unused) = Services(server);
+        unused.Dispose();
+        await ReadAsync(leaving);
+        _f.Plugin.Configuration.ReclaimerrEnabled = false;
+        using var cache = CacheWith(leaving);
+        cache.BuildFullCache(null, CancellationToken.None);
+        bool Shared()
+        {
+            cache.TryGetSerializedItems(viewer, out _, out _, out _, out _, out _, out var shareable);
+            return shareable;
+        }
+
+        Assert.False(Shared());
+        using var start = new LeavingSoonStartupRefresh(new ServiceCollection().AddSingleton(cache).BuildServiceProvider(), _f.Core.Logger) { StartDelay = TimeSpan.Zero };
+        await start.StartAsync(CancellationToken.None);
+        await start.ExecuteTask!.WaitAsync(Until.Hang);
+        Assert.True(Shared());
+    }
+
+    // A long removal list. Whoever opens the first page after the list was read, or after a restart, waits for the films on that page and not for all of
+    // them. Who needs all of them, a browser tab of the release before, has them looked up together, and once.
+    [Fact]
+    public async Task Nobody_waits_until_every_film_on_a_long_removal_list_was_looked_up()
+    {
+        using var server = new Reclaimerr();
+        var (_, viewer, _) = People();
+        var films = Enumerable.Range(1, 60).Select(n => (Number: n, Files: Shelve(server, n, false, true))).ToArray();
+        // Two films of Reclaimerr that somebody merged in Jellyfin: one poster.
+        films[1].Files[0].PrimaryVersionId = films[1].Files[1].PrimaryVersionId = films[0].Files[0].Id;
+        films[0].Files[1].ClosedTo.Add(viewer.Id);
+        var free = Shelve(server, 61, false);
+        LendPosters();
+        server.Routes[Feed] = (200, Page([Goes(1, films[0].Files, 2, 2), .. films.Skip(1).Select(f => Goes(f.Number, f.Files, 2, 5))]));
+        server.Routes["GET /api/v1/movies?per_page=200&page=1"] = (200, "{\"items\":[" + string.Join(",", films.Select(f => FilmOf(f.Number, f.Files.Select(i => i.Id).ToArray()))) + "],\"total_pages\":1}");
+        var (_, leaving, unused) = Services(server);
+        unused.Dispose();
+        await ReadAsync(leaving);
+        var clients = new ServiceCollection();
+        LeavingSoonService.AddHttpClient(clients);
+        var http = clients.BuildServiceProvider().GetRequiredService<IHttpClientFactory>();
+        var restarted = new LeavingSoonService(http, Directory.GetFiles(_f.Core.Root, "leaving-soon-*.json").Single(), _library.Object, _f.Core.Logger);
+
+        // How often the library was read, and which films were looked at one by one.
+        var (reads, looked) = (0, new System.Collections.Concurrent.ConcurrentDictionary<string, bool>());
+        _library.Setup(l => l.GetItemById(It.IsAny<Guid>())).Returns((Guid id) =>
+        {
+            Interlocked.Increment(ref reads);
+            var item = _items.SingleOrDefault(i => i.Id == id);
+            looked[item?.Name.Split('/')[0] ?? "?"] = true;
+            return item;
+        });
+        async Task<(int Reads, string Films)> Counted(Func<Task> work)
+        {
+            reads = 0;
+            looked.Clear();
+            await work();
+            return (reads, string.Join(", ", looked.Keys.Order(StringComparer.Ordinal)));
+        }
+
+        var wrong = new List<string>();
+        foreach (var (when, service) in new[] { ("after a read", leaving), ("after a restart", restarted) })
+        {
+            using var cache = CacheWith(service);
+            foreach (var (title, expected, needed) in new[] { (free[0], "none", ""), (films[2].Files[0], "in 5", "3"), (films[0].Files[0], "in 5", "1, 2") })
+            {
+                var sign = string.Empty;
+                var (_, found) = await Counted(() =>
+                {
+                    sign = cache.GetLeavingForUser(title, viewer)?.DeleteAt is { } at ? $"in {(at - Today.ToUnixTimeMilliseconds()) / 86_400_000}" : "none";
+                    return Task.CompletedTask;
+                });
+                Assert.Equal((when, title.Name, expected), (when, title.Name, sign));
+                if (found != needed) wrong.Add($"{when}, the poster of {title.Name}: looks up {looked.Count} films");
+            }
+
+            cache.BuildFullCache(null, CancellationToken.None);
+            var lists = 0;
+            _library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.IncludeOwnedItems))).Returns((InternalItemsQuery q) =>
+            {
+                Interlocked.Increment(ref lists);
+                return _items.Where(i => q.ItemIds.Contains(i.Id)).ToList();
+            });
+            long since = 0;
+            // Eight tabs at once, the whole list in parts, and what changed since.
+            var whole = await Counted(async () =>
+            {
+                await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => cache.GetCachePageForUser(viewer, null, 10, out long _, out long _, out string _, out string? _))));
+                for (string? after = null; ;)
+                {
+                    cache.GetCachePageForUser(viewer, after, 10, out _, out since, out _, out var next);
+                    if ((after = next) == null) break;
+                }
+
+                cache.GetCacheForUser(viewer, out _, out _, out _, since);
+                cache.GetReconcileForUser(viewer, since, null, false, out _, out _, out _, out _, out _);
+            });
+            if (whole.Reads + lists > 10) wrong.Add($"{when}, eight tabs at once, the whole list in parts and what changed since: {whole.Reads} looks at one title and {lists} at many");
+        }
+
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+    }
+
+    // Of a film that also is in one of the administrator's leaving collections, the page still says nothing to somebody who may not open the file that goes.
+    // "Leaving soon" on its poster would tell them that there is one.
+    [Fact]
+    public async Task A_film_whose_leaving_file_they_may_not_open_has_no_sign_from_a_leaving_collection_either()
+    {
+        var film = Shelve(1, new Copy(), new Copy(Open: false, Merged: true));
+        var other = Shelve(2, new Copy());
+        var collection = new BoxSet { Id = Guid.NewGuid(), Name = "Leaving Soon", LinkedChildren = [new LinkedChild { ItemId = film[0] }, new LinkedChild { ItemId = other[0] }] };
+        _items.Add(collection);
+        _library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.IncludeItemTypes.Contains(BaseItemKind.BoxSet)))).Returns([collection]);
+        _library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => _items.Select(i => i.Id).Where(id => q.ItemIds.Length == 0 || q.ItemIds.Contains(id)).ToList());
+        using var server = new Reclaimerr();
+        server.Routes[Feed] = (200, Page(Leaves(1, 1, Number(1, 2), film[0], film[1], 5, 1)));
+        server.Routes["GET /api/v1/movies/1"] = (200, FilmOf(1, film));
+        var (_, leaving, unused) = Services(server);
+        unused.Dispose();
+        _f.Plugin.Configuration.LeavingSoonCollections = "Leaving Soon";
+        using var cache = CacheWith(leaving);
+        await ReadAsync(leaving);
+        var (_, viewer, _) = People();
+        TagLeaving? Sign(Guid id) => cache.GetLeavingForUser(_items.Single(i => i.Id == id), viewer);
+        Assert.Equal((null, new TagLeaving()), (Sign(film[0]), Sign(other[0])));
+        TagLeaving? Drawn(Guid id) => cache.FilterForUser(new TagCacheEntry { Type = "Movie", Leaving = leaving.Get(id, _f.Plugin.Configuration) }, id, viewer).Leaving;
+        Assert.Equal((null, new TagLeaving()), (Drawn(film[0]), Drawn(other[0])));
+    }
+
     // The card of a film that goes completely says the last day. Change date moves the file that leaves first, and counts from its day.
     [Fact]
     public async Task An_administrator_is_told_the_day_that_change_date_moves_where_it_is_not_the_day_on_the_card()
@@ -188,6 +567,48 @@ public sealed partial class IntegrationReclaimerrRoutesTests
             Assert.Equal(["3 same", "9 2"], await Days(admin));
             Assert.Equal(["3 same", "9 same"], await Days(viewer));
             Assert.Equal(2, Day(JsonSerializer.SerializeToElement(actions.State(_items.Single(i => i.Id == both[0]), _f.Plugin.Configuration).DeleteAt)));
+        }
+    }
+
+    // Whoever may ask for removals can have a title's menu say what is known of it, and ask. The day in both answers is the one their own page has, or
+    // none: the first day that any file leaves tells them of a file they may not open.
+    [Fact]
+    public async Task Whoever_may_ask_for_a_removal_is_told_the_day_of_their_own_page_and_no_other()
+    {
+        using var server = new Reclaimerr();
+        var (admin, viewer, users) = People();
+        var (closed, both, asked) = (Shelve(server, 1, false, true), Shelve(server, 2, false, true), Shelve(server, 3, false, true));
+        closed[1].ClosedTo.Add(viewer.Id);
+        asked[1].ClosedTo.Add(viewer.Id);
+        var show = new OpenSeries { Id = Guid.NewGuid(), Name = "Show" };
+        _items.Add(show);
+        string[] feed = [Goes(1, closed, 2, 5), Goes(2, both, 1, 9), Goes(2, both, 2, 2), Leaves(520, 52, null, show.Id, show.Id, 4, 7_000).Replace("\"movie\"", "\"series\"", StringComparison.Ordinal)];
+        server.Routes[Feed] = (200, Page(feed));
+        var (actions, leaving, cache) = Services(server);
+        using (cache)
+        {
+            _f.Plugin.Configuration.ReclaimerrUserRequests = true;
+            await ReadAsync(leaving);
+            static string Told(JsonElement state) => (state.GetProperty("Marked").GetBoolean() ? "leaves " : "stays ")
+                + (state.GetProperty("DeleteAt") is { ValueKind: JsonValueKind.Number } at ? $"in {(at.GetInt64() - Today.ToUnixTimeMilliseconds()) / 86_400_000}" : "on no day");
+            string[] Menus(User caller) => new BaseItem[] { closed[0], both[0], show, asked[0] }
+                .Select(item => $"{item.Name} {Told(Answer(ControllerAs(caller, caller == admin, users.Object, cache).GetReclaimerrItemState(item.Id, actions)))}").ToArray();
+            Assert.Equal(["1/1 leaves in 5", "2/1 leaves in 2", "Show leaves in 4", "3/1 stays on no day"], Menus(admin));
+            Assert.Equal(["1/1 leaves on no day", "2/1 leaves in 9", "Show leaves in 4", "3/1 stays on no day"], Menus(viewer));
+
+            // The 4K file of the third film comes on the list while they ask for its removal.
+            asked[0].SetProviderId(MetadataProvider.Tmdb, "550");
+            server.Routes["GET /api/v1/movies?tmdb_id=550&per_page=5"] = (200, $"{{\"items\":[{FilmOf(3, [asked[0].Id])}]}}");
+            server.Routes["GET /api/v1/users?limit=1000&offset=0"] = (200, $"[{{\"id\":4,\"username\":\"sam\",\"is_active\":true,\"media_identities\":[{{\"source_service\":\"jellyfin\",\"source_user_id\":\"{viewer.Id:N}\"}}]}}]");
+            server.Routes["POST /api/delete-requests"] = (200, "{\"id\":1}");
+            server.Before = hit =>
+            {
+                if (hit.Path != "/api/delete-requests") return Task.CompletedTask;
+                server.Routes[Feed] = (200, Page([.. feed, Goes(3, asked, 2, 5)]));
+                return Task.Run(() => leaving.RefreshAsync(_f.Plugin.Configuration, force: true, CancellationToken.None));
+            };
+            var answer = Answer(await ControllerAs(viewer, false, users.Object, cache).RequestReclaimerrRemoval(new ReclaimerrItemRequest { ItemId = asked[0].Id }, actions, CancellationToken.None));
+            Assert.Equal("leaves on no day", Told(answer));
         }
     }
 

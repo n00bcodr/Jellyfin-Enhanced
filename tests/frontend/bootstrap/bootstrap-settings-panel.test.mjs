@@ -40,6 +40,12 @@ test('pause delay digit keys do not bubble into host playback shortcuts', t => {
   assert.equal(keys, 0);
 });
 
+test("a remote's Back in the pause delay field reaches the settings, which close with it", t => {
+  const h = setup(t); let keys = 0; h.document.addEventListener('keydown', () => keys++);
+  h.document.getElementById('pauseScreenDelayInput').dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'GoBack', keyCode: 461, bubbles: true }));
+  assert.equal(keys, 1);
+});
+
 for (const enabled of [false, true]) test(`native poster preference is editable only with server feature enabled=${enabled}`, async t => {
   const h = setup(t, { NativePosterTagsEnabled: enabled }); await h.change('nativePosterTagsToggle', false);
   assert.equal(h.writes.length, enabled ? 1 : 0);

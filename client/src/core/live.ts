@@ -113,6 +113,8 @@ export interface Live {
      * be said. For a save that writes a whole document and would else have to read it first.
      */
     unchanged(document: LiveDocument): Promise<boolean>;
+    /** The stamp of what the page shows, for a save after `unchanged` was true. (On a page that started without one the server refuses it.) */
+    stamp(): string | null;
     /**
      * A save has written this document, as the page shows it already. Call it before the promise given to `wrote` settles.
      * When it was the only change since, the page asks for nothing because of it.

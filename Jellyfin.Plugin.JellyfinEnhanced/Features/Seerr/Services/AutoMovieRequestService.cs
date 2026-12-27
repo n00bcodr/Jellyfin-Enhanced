@@ -37,6 +37,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
         private (string Urls, string ApiKeyHash, Dictionary<int, bool> Is4kById, DateTime CachedAt)? _radarrServerCache;
         private readonly object _radarrServerCacheLock = new();
 
+        // The Seerr that was last said not to get the numbers of another one.
+        private string? _toldOf;
+
         public AutoMovieRequestService(
             IHttpClientFactory httpClientFactory,
             Logger logger,
@@ -160,7 +163,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             }
 
             // Resolve quality profile settings based on configuration mode
-            var (qualitySettings, qualityAnswered) = await ResolveQualityProfileAsync(tmdbId);
+            // The settings of one moment: the numbers are not sent to another Seerr that is saved meanwhile.
+            config = JellyfinEnhanced.Instance?.Configuration ?? config;
+            var (qualitySettings, qualityAnswered) = await ResolveQualityProfileAsync(config, tmdbId);
             if (!qualityAnswered)
             {
                 // Made now, the request would ask for the usual quality instead of the one that was chosen.
@@ -176,8 +181,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             }
 
             // A 4K request is tracked in Seerr's status4k, not status, so the collection check above
-            // can't see it. Treat a pending, processing or available 4K copy as already requested.
-            if (qualitySettings?.Is4k == true && nextMovieInfo.Status4k is 2 or 3 or 5)
+            // can't see it. Treat a pending, processing or available 4K copy as already requested when
+            // this request is 4K too, or for any request when the admin chose to skip those movies.
+            if ((qualitySettings?.Is4k == true || config.AutoMovieRequestSkipIf4k) && nextMovieInfo.Status4k is 2 or 3 or 5)
             {
                 lock (_movieCacheLock)
                 {
@@ -191,7 +197,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             }
 
             // Request the movie
-            var result = await RequestMovie(nextMovieInfo.TmdbId, user.Id.ToString(), qualitySettings);
+            var result = await RequestMovie(config, nextMovieInfo.TmdbId, user.Id.ToString(), qualitySettings);
 
             if (result is AutoRequestResult.Requested or AutoRequestResult.NothingToRequest)
             {
@@ -360,7 +366,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                                     int? status4k = null;
                                     if (nextPart.TryGetProperty("mediaInfo", out var mediaInfo))
                                     {
-                                        // The 4K copy's status; checked once the request is known to be 4K
+                                        // The 4K copy's status; checked once the request's own quality is known
                                         if (mediaInfo.TryGetProperty("status4k", out var status4kProp) &&
                                             status4kProp.ValueKind == JsonValueKind.Number)
                                         {
@@ -434,10 +440,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
         }
 
         // Gets the quality profile of a movie from its existing Jellyseerr request, and whether Seerr answered (one nobody requested has none)
-        private async Task<(QualityProfileSettings? Settings, bool Answered)> GetOriginalMovieQualityProfileAsync(string tmdbId)
+        private async Task<(QualityProfileSettings? Settings, bool Answered)> GetOriginalMovieQualityProfileAsync(PluginConfiguration config, string tmdbId)
         {
-            var config = JellyfinEnhanced.Instance?.Configuration;
-            if (config == null || string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
+            if (string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
             {
                 return (null, true);
             }
@@ -526,19 +531,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
         }
 
         // Resolves quality profile settings based on configuration mode, and says whether what they depend on could be read
-        private async Task<(QualityProfileSettings? Settings, bool Answered)> ResolveQualityProfileAsync(string watchedTmdbId)
+        private async Task<(QualityProfileSettings? Settings, bool Answered)> ResolveQualityProfileAsync(PluginConfiguration config, string watchedTmdbId)
         {
-            var config = JellyfinEnhanced.Instance?.Configuration;
-            if (config == null)
-            {
-                return (null, true);
-            }
-
             var mode = config.AutoMovieRequestQualityMode ?? "default";
 
             if (mode == "original")
             {
-                var (settings, answered) = await GetOriginalMovieQualityProfileAsync(watchedTmdbId);
+                var (settings, answered) = await GetOriginalMovieQualityProfileAsync(config, watchedTmdbId);
                 if (!answered) return (null, false);
                 if (settings == null)
                 {
@@ -574,11 +573,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 // Only return if at least one value is set
                 if (settings.ServerId.HasValue || settings.ProfileId.HasValue || !string.IsNullOrEmpty(settings.RootFolder))
                 {
+                    if (Shared.Seerr.AutoMovieChoice.IsOfAnotherSeerr(config))
+                    {
+                        var seerr = Shared.Seerr.AutoMovieChoice.MarkOf(config.JellyseerrApiKey);
+                        if (System.Threading.Interlocked.Exchange(ref _toldOf, seerr) != seerr)
+                            _logger.Warning("[Auto-Movie-Request] The Radarr server, quality profile and root folder were chosen with another API key of Seerr than the one set now, so they may belong to another Seerr: they are not sent, and Seerr's defaults are used. Choose them again in the settings of Jellyfin Enhanced, under Seerr > Auto Movie Requests.");
+                        return (null, true);
+                    }
+
                     // Seerr matches serverId against its 4K or non-4K server list depending on is4k,
                     // so a 4K server has to be requested as a 4K request.
                     if (settings.ServerId.HasValue)
                     {
-                        if (await IsRadarrServer4kAsync(settings.ServerId.Value) is not { } is4k) return (null, false);
+                        if (await IsRadarrServer4kAsync(config, settings.ServerId.Value) is not { } is4k) return (null, false);
                         settings.Is4k = is4k;
                     }
                     return (settings, true);
@@ -598,10 +605,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
 
         // Returns whether the given Radarr server is a 4K server in Seerr, null when the server list could not be read.
         // If the list doesn't contain the id, logs a warning and returns false (request sent without is4k).
-        private async Task<bool?> IsRadarrServer4kAsync(int serverId)
+        private async Task<bool?> IsRadarrServer4kAsync(PluginConfiguration config, int serverId)
         {
-            var config = JellyfinEnhanced.Instance?.Configuration;
-            if (config == null || string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
+            if (string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
             {
                 return false;
             }
@@ -709,10 +715,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
         }
 
         // Requests a movie from Jellyseerr
-        private async Task<AutoRequestResult> RequestMovie(int tmdbId, string jellyfinUserId, QualityProfileSettings? qualitySettings)
+        private async Task<AutoRequestResult> RequestMovie(PluginConfiguration config, int tmdbId, string jellyfinUserId, QualityProfileSettings? qualitySettings)
         {
-            var config = JellyfinEnhanced.Instance?.Configuration;
-            if (config == null || string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
+            if (string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
             {
                 _logger.Warning("[Auto-Movie-Request] Jellyseerr configuration is missing");
                 return AutoRequestResult.NotSent;

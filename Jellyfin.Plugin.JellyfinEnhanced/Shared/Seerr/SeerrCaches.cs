@@ -328,6 +328,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
         public static void ClearAllSeerrCachesOnConfigChange()
         {
             ClearUserCaches();
+            SeerrDatabases.Forget();
             SeerrResponses.Clear();
             lock (_tmdbEnrichmentCacheLock)
             {

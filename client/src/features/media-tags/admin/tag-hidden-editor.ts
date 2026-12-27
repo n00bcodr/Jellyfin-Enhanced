@@ -52,7 +52,6 @@ export interface HiddenEditorHost {
     renderTargets(): void;
     renderGroup(): void;
     renderSample(): void;
-    renderPreview(): void;
 }
 
 export function createHiddenTags(h: HiddenEditorHost) {
@@ -100,7 +99,6 @@ export function createHiddenTags(h: HiddenEditorHost) {
             texts?.set(g, picked, input.value.trim());
             h.renderTargets();
             h.renderSample();
-            h.renderPreview();
         });
         const scope = el('span', 'je-ts-hide-scope', T('Replaces the whole chip text for everyone. Leave empty to keep "{name}".', { name: picked.name }));
         scope.id = 'tagStyleTextHint';
@@ -163,7 +161,6 @@ export function createHiddenTags(h: HiddenEditorHost) {
         h.renderTargets();
         renderHideRow();
         h.renderSample();
-        h.renderPreview();
         // Live again only after this change has been observed (not announced).
         setTimeout(() => now?.setAttribute('aria-live', 'polite'), 250);
     }
@@ -189,7 +186,6 @@ export function createHiddenTags(h: HiddenEditorHost) {
         if (!on && orphan) {
             h.pick(ALL);
             h.renderTabs();
-            h.renderPreview();
             find(root, '#tagStyleTargets .je-ts-target-all')?.focus();
             return;
         }
@@ -357,20 +353,6 @@ export function createHiddenTags(h: HiddenEditorHost) {
         });
     }
 
-    /** Whether the preview leaves a sample chip out (it is hidden). */
-    function previewHides(g: string, label: Label): boolean {
-        if (!store) return false;
-        if (g === 'ageRating') return list('ageRating').some((id) => ratingsOf(id).includes(label.name));
-        // The preview's flag stands for English.
-        if (g === 'language' && label.key === 'flag') return isHidden('language', 'en');
-        return isHidden(g, label.key);
-    }
-    /** Sample genres for a preview card: its own, with hidden ones replaced by the next genres that show. */
-    function previewGenres(own: readonly string[]): string[] {
-        const pool = own.concat(h.labelsOf('genre').map((l) => l.key)).filter((k, i, a) => a.indexOf(k) === i && !(store && isHidden('genre', k)));
-        return pool.slice(0, own.length);
-    }
-
     /** Say, beside the colour rows, that tag colours are off. The switch's name is a way to it (it never turns colours on: that recolours every poster). */
     function setColoursOffNote(off: boolean, focusSwitch?: () => void): void {
         const note = find(root, '#tagStyleOffRowNote');
@@ -399,5 +381,5 @@ export function createHiddenTags(h: HiddenEditorHost) {
         (find(root, '#tagStyleTargets .je-ts-target[tabindex="0"]') || tab)?.focus?.({ preventScroll: true });
     }
 
-    return { isHidden, shownHidden, countOf, withOrphans, markTab, optionSuffix, markNow, tile, hint, renderLine, renderHideRow, refreshViews, previewHides, previewGenres, setColoursOffNote, openGroup };
+    return { isHidden, shownHidden, countOf, withOrphans, markTab, optionSuffix, markNow, tile, hint, renderLine, renderHideRow, refreshViews, setColoursOffNote, openGroup };
 }

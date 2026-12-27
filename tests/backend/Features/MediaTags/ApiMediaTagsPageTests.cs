@@ -709,6 +709,8 @@ public class ApiMediaTagsPageTests
         Assert.Equal("badges", mediaTags.GetProperty("statusTagsJustAddedDays").GetProperty("tab").GetString());
         Assert.Equal("rating", mediaTags.GetProperty("ratingTagsOnNextUp").GetProperty("group").GetString());
         Assert.False(mediaTags.TryGetProperty("devMode", out _), "main-page settings keep their badges there");
+        // The releases that added them, each with its date (devMode is older than the record, which starts after 12.2.0.0).
+        Assert.Equal("{\"12.15.0.0\":\"2026-11-07\",\"12.10.0.0\":\"2026-10-03\"}", json.RootElement.GetProperty("releaseDates").GetRawText());
     }
 
     [Fact]

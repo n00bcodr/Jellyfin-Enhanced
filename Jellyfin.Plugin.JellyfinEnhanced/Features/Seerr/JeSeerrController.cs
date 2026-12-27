@@ -155,7 +155,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         /// list responses come back filtered, blocked detail/sub-resource
         /// responses become 403. Unrestricted users pass through untouched.
         /// </summary>
-        private async Task<IActionResult> ApplyParentalFilterAsync(string json, string apiPath, string jellyfinUserId, string apiKey = "")
+        /// <param name="database">The mark of the database it is from, for the numbers in it (<see cref="SeerrNumberSource"/>).</param>
+        private async Task<IActionResult> ApplyParentalFilterAsync(string json, string apiPath, string jellyfinUserId, string apiKey = "", string? database = null)
         {
             try
             {
@@ -173,8 +174,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 // out of the shared response cache, so one user's guards never reach another.
                 var body = _spoilerSeerrRedactor.RedactSeerr(result.Body, apiPath, jellyfinUserId, HttpContext, _requestUsers);
                 var servers = Shared.Seerr.SeerrServices.KindIn(apiPath);
-                return SeerrAnswer(MarkHiddenItems(body, jellyfinUserId), rules: string.Equals(apiPath, OverrideRules, StringComparison.OrdinalIgnoreCase),
-                    unnamed: servers != null && !Shared.Arr.ArrServiceNames.ToldTo(false, Guid.TryParse(jellyfinUserId, out var id) ? _requestUsers.Get(id) : null) ? servers : null, apiKey: apiKey);
+                return SeerrAnswer(SeerrNumberSource.Mark(MarkHiddenItems(body, jellyfinUserId), apiPath, database, wanted: Request.Headers.ContainsKey(SeerrNumberSource.Header)), rules: string.Equals(apiPath, OverrideRules, StringComparison.OrdinalIgnoreCase),
+                    unnamed: servers != null && !Shared.Arr.ArrServiceNames.ToldTo(false, Guid.TryParse(jellyfinUserId, out var id) ? _requestUsers.Get(id) : null) ? servers : null, apiKey: apiKey,
+                    marked: string.Equals(apiPath, RadarrServers, StringComparison.OrdinalIgnoreCase));
             }
             catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
             {
@@ -193,6 +195,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 : json;
 
         private const string OverrideRules = "/api/v1/overrideRule";
+        private const string RadarrServers = "/api/v1/service/radarr";
 
         /// <summary>
         /// Every successful Seerr answer leaves here. People's e-mail addresses are for Jellyfin administrators; an
@@ -203,9 +206,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         /// <param name="rules">Whether these are the override rules, which only Seerr administrators are given.</param>
         /// <param name="unnamed">What of Seerr's servers is listed here (<see cref="Shared.Seerr.SeerrServices.KindIn"/>) when this caller does not read their names.</param>
         /// <param name="apiKey">The API key of the Seerr those servers were read from.</param>
-        private IActionResult SeerrAnswer(string json, Shared.Seerr.SeerrRequestOutcome? unreadable = null, bool rules = false, string? unnamed = null, string apiKey = "")
+        /// <param name="marked">Whether an administrator's settings page chooses from this list, and stores which Seerr it was of.</param>
+        private IActionResult SeerrAnswer(string json, Shared.Seerr.SeerrRequestOutcome? unreadable = null, bool rules = false, string? unnamed = null, string apiKey = "", bool marked = false)
         {
-            if (IsAdminUser()) return Content(json, "application/json");
+            if (IsAdminUser()) return Content(marked ? Shared.Seerr.AutoMovieChoice.Marked(json, apiKey) : json, "application/json");
             if ((unnamed == null || Shared.Seerr.SeerrServices.TryUnname(json, unnamed, apiKey, out json))
                 && Shared.Seerr.SeerrPeople.TryRedact(json, out var redacted, rules)) return Content(redacted, "application/json");
             _logger.Warning("A Seerr answer could not be read, so it was not sent on: it may hold people's e-mail addresses, or names that are not for everybody.");
@@ -286,18 +290,26 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         /// then clears those.</summary>
         private static (long CacheClears, Configuration.PluginConfiguration? Config) SeerrSettings() => (SeerrResponses.Clears, JellyfinEnhanced.Instance?.Configuration);
 
+        /// <summary>Stands in a path for the number of the caller's Seerr account, so that it is the one of the account that asks.</summary>
+        private const string CallersNumber = "{caller}";
+
         /// <param name="callerResolved">Receives the caller's linked Seerr user once it is looked up, for an action that
         /// shapes the reply by it (the issue detail's canComment) without resolving the caller a second time.</param>
         /// <param name="settings">What <see cref="SeerrSettings"/> gave an action that has used it already; null: the present ones.</param>
         /// <param name="forWrite">A read that a write waits for: like that one it runs to its end when the browser goes away.</param>
+        /// <param name="again">Whether this is the second try: the account of the first one was not good any more when Seerr was to be asked.</param>
+        /// <param name="numbers">For what names something by a number of Seerr's, to change it: the database that number is from.</param>
+        /// <param name="until">For a read that has less time than the browser gives it: ends it, and stands for the browser going away too.
+        /// While the caller is looked up it throws <see cref="OperationCanceledException"/>.</param>
         private async Task<IActionResult> ProxyJellyseerrRequest(string apiPath, HttpMethod method, string? content = null, Action<JellyseerrUser?>? callerResolved = null,
-            (long CacheClears, Configuration.PluginConfiguration? Config)? settings = null, bool forWrite = false)
+            (long CacheClears, Configuration.PluginConfiguration? Config)? settings = null, bool forWrite = false, bool again = false, SeerrNumberSource? numbers = null, CancellationToken until = default)
         {
+            var (askedPath, asked) = (apiPath, content);
             // Propagate client disconnects (superseded search queries, page
             // navigations) to the upstream Seerr/TMDB call so we stop doing
             // work nobody will read. Only GETs are cancellable: POSTs (requests,
             // issues) must run to completion even if the browser goes away.
-            var ct = method == HttpMethod.Get && !forWrite ? HttpContext.RequestAborted : CancellationToken.None;
+            var ct = until.CanBeCanceled ? until : method == HttpMethod.Get && !forWrite ? HttpContext.RequestAborted : CancellationToken.None;
 
             // Writes are not idempotent: every failed write says whether it may have
             // been applied (docs/rewrite/seerr-proxy-outcomes.md), and once one has been
@@ -326,10 +338,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             // both ID-extraction and the non-admin permission check below.
             // Previously made TWO calls (and TWO Seerr round-trips when
             // JellyseerrDisableCache=true), doubling load on debugging admins.
-            var (seerrUser, lookupFailed) = await _seerrUserLookup.FindJellyseerrUser(jellyfinUserId, config);
-            // The settings were saved while the former Seerr was asked who this is. (Who brings settings has a path with the
-            // caller's number in that Seerr, and stays with it.)
-            if (!isWrite && settings == null && SeerrResponses.Clears != cacheClears) return await ProxyJellyseerrRequest(apiPath, method, content, callerResolved);
+            // An answer that may be kept needs no Seerr: for that one the account is confirmed only when Seerr is asked after all.
+            // For everything else before its rights refuse anything.
+            var use = isWrite || forWrite ? SeerrAccountUse.Changed
+                : IsCacheableApiPath(apiPath, method) && !again ? SeerrAccountUse.Kept : SeerrAccountUse.Asked;
+            var databases = SeerrDatabases.Changes;
+            var (seerrUser, lookupFailed) = await _seerrUserLookup.FindJellyseerrUser(jellyfinUserId, config, use: use).WaitAsync(until);
+            // The settings were saved while the former Seerr was asked who this is. (Who brings settings stays with that Seerr.)
+            if (!isWrite && settings == null && SeerrResponses.Clears != cacheClears) return await ProxyJellyseerrRequest(apiPath, method, content, callerResolved, until: until);
             callerResolved?.Invoke(seerrUser);
             var jellyseerrUserId = seerrUser?.Id.ToString();
             if (string.IsNullOrEmpty(jellyseerrUserId))
@@ -362,6 +378,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 }
                 return NotFound(Shared.Seerr.SeerrProxyErrorResponse.Create("unlinked", "Current Jellyfin user is not linked to a Jellyseerr user.", notSent));
             }
+
+            apiPath = apiPath.Replace(CallersNumber, jellyseerrUserId, StringComparison.Ordinal);
 
             // Whom a request is for is taken out of it: Seerr does not know the field, and only administrators can choose somebody.
             var meant = method == HttpMethod.Post && apiPath.StartsWith("/api/v1/request", StringComparison.OrdinalIgnoreCase) ? PersonMeant.In(content) : null;
@@ -438,6 +456,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
 
             if (method == HttpMethod.Post && apiPath.StartsWith("/api/v1/request", StringComparison.OrdinalIgnoreCase))
             {
+                (content, var elsewhere) = ChosenInThisSeerr(content, config);
+                if (elsewhere != null) return elsewhere;
                 (content, var noFolder) = await WithFolderPathAsync(content, config, jellyseerrUserId);
                 if (noFolder != null) return noFolder;
             }
@@ -469,20 +489,37 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 return StatusCode(403, Shared.Seerr.SeerrProxyErrorResponse.Create("parental_block", "This title is above your parental rating limit.", notSent));
             }
 
+            // Taken before the answer is: should another database be found in between, a change that names a number in it is refused, never sent.
+            var database = SeerrDatabases.MarkOf(config.JellyseerrUrls, config.JellyseerrApiKey);
             if (isCacheable && SeerrResponses.TryGet(cacheKey, GetResponseCacheTtl, out var cachedContent))
             {
-                return await ApplyParentalFilterAsync(cachedContent, apiPath, jellyfinUserId);
+                return await ApplyParentalFilterAsync(cachedContent, apiPath, jellyfinUserId, database: database);
             }
             // The limit and the guards of now, as over any answer. One they cannot pass as it is waits for Seerr instead.
             if (isCacheable && Request.Headers.ContainsKey(AcceptPastHeader) && SeerrResponses.TryGetPast(cacheKey, out var pastContent))
             {
-                if (await ApplyParentalFilterAsync(pastContent, apiPath, jellyfinUserId) is ContentResult past)
+                if (await ApplyParentalFilterAsync(pastContent, apiPath, jellyfinUserId, database: database) is ContentResult past)
                 {
                     past.StatusCode = StatusCodes.Status203NonAuthoritative;
                     return past;
                 }
                 Response.Headers.Remove("Retry-After");
             }
+
+            // Seerr is asked in the caller's name from here on: with the number they have in the database that answers now.
+            if ((use == SeerrAccountUse.Kept && !config.JellyseerrDisableCache
+                    && !await SeerrDatabases.IsStillAsync(_httpClientFactory, config.JellyseerrUrls, config.JellyseerrApiKey, forWrite: false))
+                || SeerrDatabases.Changes != databases)
+            {
+                return !again
+                    ? await ProxyJellyseerrRequest(askedPath, method, asked, callerResolved, settings, forWrite, again: true, numbers, until)
+                    : StatusCode(502, Shared.Seerr.SeerrProxyErrorResponse.Create("unreachable", "Can't reach Seerr right now. Please try again in a moment.", notSent));
+            }
+            // (With nothing kept nobody has asked yet which it is.)
+            database = config.JellyseerrDisableCache && SeerrNumberSource.IsNumbered(apiPath)
+                ? await SeerrDatabases.MarkAsync(_httpClientFactory, config.JellyseerrUrls, config.JellyseerrApiKey, forWrite: false)
+                : SeerrDatabases.MarkOf(config.JellyseerrUrls, config.JellyseerrApiKey);
+            if (numbers?.IsFormer == true) return SeerrHasChanged();
 
             // The same read by this user is on its way (another row, tab or device): its answer serves both.
             IDisposable? lead = null;
@@ -499,7 +536,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
 
                 if (SeerrResponses.TryGet(cacheKey, GetResponseCacheTtl, out var shared))
                 {
-                    return await ApplyParentalFilterAsync(shared, apiPath, jellyfinUserId);
+                    return await ApplyParentalFilterAsync(shared, apiPath, jellyfinUserId, database: database);
                 }
 
                 // The settings were saved, or the title requested, while this waited: what was read above is from before.
@@ -629,7 +666,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                             Shared.Seerr.SeerrCaches.ForgetTitle(Shared.Seerr.SeerrCaches.TitleOf(content));
                         }
                         return method == HttpMethod.Get
-                            ? await ApplyParentalFilterAsync(json, apiPath, jellyfinUserId, config.JellyseerrApiKey)
+                            ? await ApplyParentalFilterAsync(json, apiPath, jellyfinUserId, config.JellyseerrApiKey, database)
                             : SeerrAnswer(json, Shared.Seerr.SeerrRequestOutcome.Unknown);
                     }
 

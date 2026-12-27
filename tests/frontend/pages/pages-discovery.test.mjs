@@ -12,6 +12,7 @@ import { resolve } from 'node:path';
 import { rules, selectors } from '../helpers/css-rules.mjs';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { createHarness, deferred, englishT, jsonResponse, plain } from '../helpers/harness.mjs';
+import { pressEnter } from '../helpers/window-keys.mjs';
 
 // The discovery modules in the manifest's order (component-scripts.json). Upstream ships the section's parts
 // (styles, busy, menu, roles, section, filters, filter panel) as scripts of their own before
@@ -352,6 +353,22 @@ test('the sort button opens Jellyfin\'s action sheet with the current order tick
   // Opened again, the tick has moved.
   button.click();
   assert.deepEqual([...menuOf(h).querySelectorAll('.actionSheetMenuItem')].map(item => item.getAttribute('aria-checked')), ['false', 'true', 'false', 'false', 'false']);
+});
+
+test('Enter held too long neither chooses from the sort menu it opened nor opens the menu again', async t => {
+  const h = setup(t, PERSON);
+  h.load('jellyseerr/discovery/person-discovery.js');
+  await until(() => h.section('person'), 'person section');
+  const button = h.section('person').querySelector('.jellyseerr-sort-btn');
+  button.focus();
+  pressEnter(h);
+  pressEnter(h, true);
+  assert.ok(menuOf(h), 'the menu stays open');
+  key(h, 'ArrowDown');
+  pressEnter(h);
+  assert.deepEqual([button.textContent, h.document.activeElement], ['Top rated', button]);
+  pressEnter(h, true);
+  assert.equal(menuOf(h), null, 'the menu stays closed');
 });
 
 test('the sort menu closes without a change on Escape, on a press outside it, on a remote\'s Back, on leaving, and when the current order is chosen', async t => {

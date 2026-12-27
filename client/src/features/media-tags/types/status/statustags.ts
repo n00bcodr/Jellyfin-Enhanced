@@ -6,6 +6,7 @@ import { fromItem, fromServerEntry, normId, readSeriesFacts, type MediaInputs, t
 import { statusStyles } from './status-styles';
 import type { RefreshInfo, TagCtx, TagSpec } from '../../pipeline/contract';
 import { isPageChange } from '../../../../core/dom/own-insides';
+import { createCheckWatch } from './check-watch';
 import { createSeriesWatch } from './series-watch';
 import { createBackdropRequest } from './status-backdrop-request';
 
@@ -72,20 +73,20 @@ export function createStatusTags(JE: TagRuntimeBridge) {
 
     /**
      * Trending list shared by every card of this page lifetime.
-     * 
      */
     const trending: { data: TrendingList | null; fetchedAt: number; retryAt: number; promise: Promise<void> | null } = { data: null, fetchedAt: 0, retryAt: 0, promise: null };
 
     /**
      * TMDB schedule facts per series item id (normalised, see normId), with
      * when they expire and whether a request for them is running.
-     * 
      */
     const seriesInfo = new Map<string, SeriesInfo>();
-    /** The badge rules, reading the two live sources above. */
+    /** The badge rules, reading the two live sources above and Jellyfin's played check, which the badges it decides follow. */
+    const checkWatch = createCheckWatch(() => JE.core.dom, ids => { if (statusCtx) applyLivePass(statusCtx, ids); });
     const { pickBadge, badgeDefinition, dateContext, isTrendingWanted, wantsDirectPlay, wantsSeriesFacts, versionOf, localDay, airDay } = createStatusBadges(JE, {
         trending: () => trending.data,
         series: id => seriesInfo.get(id)?.facts ?? null,
+        check: checkWatch,
     });
     JE.getStatusDateContext = dateContext;
     /** series ids waiting for the next batched request */
@@ -133,7 +134,6 @@ export function createStatusTags(JE: TagRuntimeBridge) {
      * detached ones need no pruning. A record is only trusted while it is
      * current (see isCurrentRecord): a live pass leaves a stale card alone
      * until the pipeline renders it again.
-     * 
      */
     const liveCards = new WeakMap<HTMLElement, LiveCard>();
     /** Tag host → the badge it shows, as badgeKey names it; stays with a host whose card left the page. */
@@ -146,7 +146,6 @@ export function createStatusTags(JE: TagRuntimeBridge) {
      * Item id → revision a delta replaced it at; a record older than that is
      * stale. Cleared whenever everything is marked stale at once, and when it
      * reaches REPLACED_AT_CAP (then everything is simply marked stale instead).
-     * 
      */
     const replacedAt: Map<string, number> = new Map();
     const REPLACED_AT_CAP = 2000;
@@ -344,7 +343,7 @@ export function createStatusTags(JE: TagRuntimeBridge) {
      * when a card has no server entry) hold the same dates and go the same
      * way, so a re-render cannot be served the outdated entry as a hit.
      * @param ctx - Factory context.
-     * @param updatedIds - Item ids a delta replaced, or null for everything.
+     * @param updatedIds - Item ids a delta replaced (info.letGo: only no longer held, no record is stale), or null for everything.
      * @param [info] - What the pipeline did with the cache.
      * */
     function onCacheReplaced(ctx: TagCtx, updatedIds: readonly string[] | null, info?: RefreshInfo): void {
@@ -354,10 +353,10 @@ export function createStatusTags(JE: TagRuntimeBridge) {
                 ctx.deletePersistent(String(id));
                 ctx.hot?.delete(String(id));
             }
-            if (replacedAt.size + updatedIds.length > REPLACED_AT_CAP) {
+            if (!info?.letGo && replacedAt.size + updatedIds.length > REPLACED_AT_CAP) {
                 staleBelowRev = trackRev;
                 replacedAt.clear();
-            } else {
+            } else if (!info?.letGo) {
                 for (const id of updatedIds) replacedAt.set(normId(id) ?? '', trackRev);
             }
             // A resting card whose parent facts left the cache can ask again.
@@ -639,6 +638,7 @@ export function createStatusTags(JE: TagRuntimeBridge) {
         }
         midnightTimer = seriesTimer = seriesRetryTimer = parentFactsTimer = null;
         seriesWatch.stop();
+        checkWatch.stop();
         seriesQueue.clear();
         parentFactsQueue.clear();
         parentFactsLoads.clear();

@@ -130,8 +130,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             if (User?.Identity?.IsAuthenticated != true) return null;
             var looks = TagLookValidation.NormalizeItemOverrides(config.TagLookItemOverrides);
             if (looks is null) return null;
-            var id = UserHelper.GetCurrentUserId(User);
-            var user = id.HasValue ? _userManager?.GetUserById(id.Value) : null;
+            var user = UserHelper.GetCurrentUserId(User) is { } id && id != Guid.Empty ? _userManager?.GetUserById(id) : null;
             if (user is null || _libraryManager is null) return null;
             var visible = looks.Where(look => _libraryManager.GetItemById<BaseItem>(Guid.Parse(look.ItemId), user) is not null).ToList();
             return visible.Count == 0 ? null : visible;
@@ -623,7 +622,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
         /// using /public-config); the private config is included only when the
         /// caller passes the same IsAdminUser() gate as /private-config (null
         /// otherwise); the user documents are always those of the TOKEN's user —
-        /// there is no userId parameter to point elsewhere.
+        /// there is no userId parameter to point elsewhere. An API key has no user and is refused.
         /// </summary>
         [HttpGet("bootstrap")]
         [Authorize]
@@ -637,7 +636,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             }
 
             var userId = UserHelper.GetCurrentUserId(User);
-            if (!userId.HasValue)
+            if (!userId.HasValue || userId.Value == Guid.Empty)
             {
                 return Forbid();
             }
@@ -715,7 +714,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                     // update reads this list when somebody signs in, and then saves it whole.
                     Bookmark = bookmarkSnapshot == null ? null : TryLoadUserDocument("bookmark.json", authorizedUserId, () => WholeBookmarkList(bookmarkSnapshot.Document)),
                     BookmarkSnapshot = bookmarkSnapshot,
-                    Elsewhere = TryLoadUserDocument("elsewhere.json", authorizedUserId, () => _userConfigurationManager.ReadUserConfiguration<ElsewhereSettings>(authorizedUserId, "elsewhere.json")),
+                    Elsewhere = TryLoadUserDocument("elsewhere.json", authorizedUserId, () => _userConfigurationManager.GetUserConfigurationStrict<ElsewhereSettings>(authorizedUserId, "elsewhere.json")),
                     HiddenContent = hiddenContent,
                 },
                 ComponentScripts = componentScripts,
@@ -816,15 +815,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
         }
 
         /// <summary>
-        /// The bookmarks for a page of an older release. That page saves the whole list, so what cannot be sent is left out
-        /// alone: a null, and a time of "NaN", which is a number for this reader and which no answer can carry.
+        /// The bookmarks for a page of an older release. That page saves the whole list, so a null, which cannot be sent, is
+        /// left out alone.
         /// </summary>
         private static UserBookmark? WholeBookmarkList(string document)
         {
             var list = UserConfigurationManager.ParseStored<UserBookmark>(document);
             foreach (var (id, bookmark) in list?.Bookmarks.ToArray() ?? [])
             {
-                if (bookmark is null || !double.IsFinite(bookmark.Timestamp)) list!.Bookmarks.Remove(id);
+                if (bookmark is null) list!.Bookmarks.Remove(id);
             }
 
             return list;
@@ -840,6 +839,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             try
             {
                 return load();
+            }
+            catch (Exception ex) when (UserConfigurationManager.IsDamage(ex) && StaysWhenDamagedAttribute.Marks(typeof(T)))
+            {
+                // The read has said it once; the file is as damaged at the next page load.
+                return null;
             }
             catch (Exception ex)
             {
@@ -871,8 +875,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
         /// <summary>
         /// The caller's Spoiler Guard state exactly as GET spoiler-blur/series returns
         /// it on success, for the bootstrap payload. Null when the file cannot be read
-        /// cleanly: the client then asks that endpoint, which quarantines and reports
-        /// a corrupt file as before (this read never quarantines anything).
+        /// cleanly: the client then asks that endpoint, which reports a damaged file.
         /// </summary>
         private UserSpoilerBlur? TryReadSpoilerBlurStateForBootstrap(string userKey)
         {

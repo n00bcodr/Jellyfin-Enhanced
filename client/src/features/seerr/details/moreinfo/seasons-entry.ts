@@ -1,4 +1,4 @@
-import { apiClient, bridge, identityLease, moreInfoRegistry, SEERR_LOG, translator, type FollowUpOptions, type MoreInfoModalElement, type TmdbId } from '../../host-details';
+import { apiClient, bridge, identityLease, moreInfoRegistry, SEERR_LOG, translator, type FollowUpOptions, type MoreInfoModalElement, type TmdbId, type UnrequestedSeasonsOptions } from '../../host-details';
 import { calendarYear, isIsoDate } from '../domain/dates';
 import { filled, idText, isRecord, num, record, records, str, type JsonRecord } from '../domain/json';
 import { detailsHref, isPosterPath, tmdbImage } from '../domain/links';
@@ -148,8 +148,8 @@ function buildSeasonAvailabilityLinks(season: JsonRecord | null, seasonId: strin
     const available = (status === media?.AVAILABLE && !!seasonId) || status === media?.PARTIALLY_AVAILABLE || (!status && !!seasonId);
     const available4k = (status4k === media?.AVAILABLE && !!seasonId4k) || status4k === media?.PARTIALLY_AVAILABLE || (!status4k && !!seasonId4k);
     const pills: string[] = [];
-    if (available) pills.push(seasonChip('available', hidden ? null : seasonId, 'Available'));
-    if (available4k) pills.push(seasonChip('available-4k', hidden ? null : seasonId4k ?? seasonId, '4K Available'));
+    if (available) pills.push(seasonChip('available', hidden ? null : seasonId, escapeHtml(t('jellyseerr_btn_available', 'Available'))));
+    if (available4k) pills.push(seasonChip('available-4k', hidden ? null : seasonId4k ?? seasonId, `4K ${escapeHtml(t('jellyseerr_btn_available', 'Available'))}`));
     return pills.length ? `<div class="season-links">${pills.join('')}</div>` : '';
 }
 
@@ -252,14 +252,14 @@ async function enrichSeasonCardsWithJellyfinLinks(details: unknown, modal: MoreI
  * Which seasons Jellyfin has of a series, as this user sees it; null when that is unknown (no user, a lookup that failed, ran out of
  * time or was cancelled). `throwAway`: throws when Jellyfin gave no answer, for a caller that asks again; its refusal stays null.
  */
-async function fetchSeasonPresence(seriesId: string, signal: AbortSignal | undefined, { timeoutMs, throwAway }: { timeoutMs?: number; throwAway?: boolean } = {}): Promise<SeasonPresence | null> {
+async function fetchSeasonPresence(seriesId: string, signal: AbortSignal | undefined, throwAway = false): Promise<SeasonPresence | null> {
     const client = apiClient();
     const userId = client.getCurrentUserId();
     if (!userId || !JE.core?.api) return null;
     try {
         return seasonPresence(await JE.core.api.fetch(client.getUrl('/Items', {
             userId, ParentId: seriesId, IncludeItemTypes: 'Season', Recursive: false, Fields: 'IndexNumber',
-        }), { skipRetry: true, ...(signal && { signal }), ...(timeoutMs && { timeoutMs }) }));
+        }), { skipRetry: true, ...(signal && { signal }) }));
     } catch (error) {
         if (throwAway && isAway(error)) throw error;
         // Without presence data the show-level id decides, as for any other title.
@@ -267,43 +267,24 @@ async function fetchSeasonPresence(seriesId: string, signal: AbortSignal | undef
     }
 }
 
-/**
- * How long the check waits for Jellyfin's seasons before it reads Seerr's requests without them: a lookup that never
- * answers must not hold back the list, whose failure answers the check.
- */
-const SEASON_LOOKUP_HEAD_START_MS = 3000;
-
-/**
- * Whether a show has seasons left to request; false as well when the signal cancelled the check. Seerr's request list
- * is read only when it can still make a season requestable (domain/request-more.ts).
- */
-async function checkForUnrequestedSeasons(details: unknown, signal?: AbortSignal, options?: { throwOnError?: boolean }): Promise<boolean> {
-    if (!isRecord(details)) return false;
+/** Whether a show has seasons left to request; false as well when the signal cancelled the check. */
+async function checkForUnrequestedSeasons(details: unknown, signal?: AbortSignal, options?: UnrequestedSeasonsOptions): Promise<boolean> {
+    if (!isRecord(details) || signal?.aborted) return false;
+    // Jellyfin's seasons are read once, whichever details they are for.
+    let presence: SeasonPresence | null = null;
+    const ask = async (of: JsonRecord) => {
+        const question = createSeasonQuestion(of);
+        if (question.decidedBy) presence ??= await fetchSeasonPresence(question.decidedBy, signal, options?.throwOnError);
+        return question;
+    };
     try {
-        const { seerrStatus } = JE;
-        const coreApi = JE.core?.api;
-        if (!seerrStatus || !coreApi) throw new Error('Seerr status or core API unavailable');
-        const question = createSeasonQuestion(seerrStatus, details);
-        const { seasons, jellyfinMediaId } = question;
-        if (seasons.length === 0 || signal?.aborted) return false;
-        // Not even with every season missing from Jellyfin: neither is asked.
-        if (!question.needsRequests(null)) return false;
-        // Jellyfin's seasons can settle it: a show the library has in full, say.
-        if (jellyfinMediaId && !question.needsRequestsWhateverJellyfinHas()) {
-            const presence = await fetchSeasonPresence(jellyfinMediaId, signal, { timeoutMs: SEASON_LOOKUP_HEAD_START_MS });
-            if (signal?.aborted || !question.needsRequests(presence)) return false;
+        let question = await ask(details);
+        if (options?.anew && !signal?.aborted && !question.complete(presence)) {
+            const now = await options.anew();
+            if (!isRecord(now)) return false;
+            question = await ask(now);
         }
-
-        // Through the core client (one attempt, like ApiClient.ajax) so the signal cancels the request itself.
-        const reply = await coreApi.plugin('/jellyseerr/request?take=500&skip=0&filter=all', { skipRetry: true, ...(signal && { signal }) });
-        const statuses = question.statusesWith(records(record(reply)?.results));
-
-        // Available can be stale: Seerr keeps a season available after it left the library, and the show-level id only
-        // catches a whole show going. So when Jellyfin's seasons decide, they are read (again) after the list: a season
-        // added or removed while it loaded counts.
-        const decides = jellyfinMediaId !== null && question.presenceDecides(statuses);
-        const presence = decides ? await fetchSeasonPresence(jellyfinMediaId, signal, { throwAway: options?.throwOnError === true }) : null;
-        return !signal?.aborted && question.requestable(statuses, presence);
+        return !signal?.aborted && question.requestable(presence);
     } catch (error) {
         if (signal?.aborted) return false;
         if (options?.throwOnError) throw error;

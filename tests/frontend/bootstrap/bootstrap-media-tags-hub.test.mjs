@@ -948,8 +948,8 @@ test('Quality includes and display modes keep the dialog body, preview, scroll a
 });
 
 
-test('preview pointer and focus reveal only their card, touch pins all and hide-on-hover explains the fade', async t => {
-  const h = setup(t, { stored: { tagsHideOnHover: true } });
+test('preview pointer and focus reveal only their card, and touch pins all', async t => {
+  const h = setup(t);
   await h.open();
   const cards = [...h.document.querySelectorAll('.je-mtp-card')];
   const revealed = () => cards.map(c => c.classList.contains('je-tag-reveal'));
@@ -961,10 +961,8 @@ test('preview pointer and focus reveal only their card, touch pins all and hide-
   assert.deepEqual(revealed(), [false, false, false, false]);
   pointer(cards[0], 'pointerenter');
   assert.deepEqual(revealed(), [true, false, false, false]);
-  assert.equal(h.$('.je-mtp-note').hidden, false);
   pointer(cards[0], 'pointerleave');
   assert.deepEqual(revealed(), [false, false, false, false]);
-  assert.equal(h.$('.je-mtp-note').hidden, true);
   cards[1].focus();
   assert.deepEqual(revealed(), [false, true, false, false]);
   cards[1].blur();
@@ -979,6 +977,30 @@ test('preview pointer and focus reveal only their card, touch pins all and hide-
   pointer(cards[0], 'pointerleave');
   assert.deepEqual(revealed(), [true, true, true, true], 'leaving restores the pin');
 });
+
+for (const layout of ['corners', 'bands', 'caption', 'summary', 'minimal']) {
+  const reveals = layout === 'summary' || layout === 'minimal';
+  test(`with Hide tags on hover, pointing at a ${layout} sample ${reveals ? 'still reveals its chips' : 'leaves its tags up'}, and the Hover view shows the fade`, async t => {
+    const h = setup(t, { stored: { tagsHideOnHover: true, tagLayout: layout } });
+    await h.open();
+    const cards = [...h.document.querySelectorAll('.je-mtp-card')];
+    const revealed = () => cards.map(c => c.classList.contains('je-tag-reveal'));
+    assert.equal(cards[0].querySelector('.je-tag-host').dataset.jeLayout, layout);
+    cards[0].dispatchEvent(new h.window.Event('pointerenter'));
+    assert.deepEqual(revealed(), [reveals, false, false, false]);
+    assert.equal(h.$('.je-mtp-note').hidden, !reveals);
+    cards[0].dispatchEvent(new h.window.Event('pointerleave'));
+    cards[0].focus();
+    assert.deepEqual(revealed(), [reveals, false, false, false]);
+    cards[0].blur();
+    h.click(h.$('.je-mtp [data-view="hover"]'));
+    assert.deepEqual(revealed(), [true, true, true, true]);
+    assert.equal(h.$('.je-mtp-note').hidden, false);
+    h.click(h.$('.je-mtp [data-view="rest"]'));
+    assert.deepEqual(revealed(), [false, false, false, false]);
+    assert.equal(h.$('.je-mtp-note').hidden, true);
+  });
+}
 
 
 test('audio detail languages stay in UI Settings after file sizes, outside Media Tags and its search provider', async t => {

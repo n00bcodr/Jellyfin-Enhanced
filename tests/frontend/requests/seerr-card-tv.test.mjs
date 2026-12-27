@@ -95,6 +95,31 @@ test('an available title opens in Jellyfin only where this user has it, and in M
   assert.equal(open({ jellyfinMediaId: 'hd', jellyfinMediaIdHidden: true, jellyfinMediaId4k: 'uhd' }).href, '#!/details?id=uhd');
 });
 
+test("a title of the library is loaded anew from its Seerr card, by the poster and by the title, also when Jellyfin's router still stands at it", t => {
+  const { h, card } = setup(t, { tv: false, modal: true, item: { mediaInfo: { status: 5, jellyfinMediaId: 'film' } }, config: { JellyseerrAvailablePosterLinksToJellyfin: true } });
+  const opened = [], page = h.window.Emby = { Page: { show: path => opened.push(path.replace('!', '')), showItem: id => opened.push(id) } };
+  const poster = card.querySelector('.jellyseerr-poster-image'), title = card.querySelector('.jellyseerr-more-info-link');
+  // What Jellyfin's own link button does with a press. (With `true`: Chromium before 89 runs the listeners of the pressed element in their order.)
+  title.addEventListener('click', event => { event.preventDefault(); page.Page.show(title.getAttribute('href')); }, true);
+  const press = (element, lastPath) => {
+    page.Page.lastPath = lastPath; h.window.location.hash = '#/recommendations';
+    element.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    return [opened.splice(0), h.window.location.hash];
+  };
+  // Recommendations was opened from the menu over the film's page: the router was not told, and would load nothing.
+  assert.deepEqual(press(poster, '/details?id=film&serverId=s'), [[], '#!/details?id=film&serverId=s'], 'Jellyfin sends this address on and loads the page');
+  assert.deepEqual(press(title, '/details?id=film'), [[], '#!/details?id=film']);
+  assert.deepEqual([press(poster, '/recommendations'), press(title, '/recommendations')], [[['film'], '#/recommendations'], [['#/details?id=film'], '#/recommendations']]);
+});
+
+test('what closes at a press beside it hears of a press on the title of a library card', t => {
+  const { h, card } = setup(t, { tv: false, modal: true, item: { mediaInfo: { status: 5, jellyfinMediaId: 'film' } } });
+  h.window.Emby = { Page: { show() {}, showItem() {}, lastPath: '/recommendations' } };
+  let heard = 0; h.document.addEventListener('click', event => { heard++; event.preventDefault(); });
+  card.querySelector('.jellyseerr-more-info-link').click();
+  assert.equal(heard, 1);
+});
+
 test('a screen reader gets the poster as a button with the title and what Seerr has of it', t => {
   const poster = card => card.querySelector('.jellyseerr-poster-image');
   const wanted = poster(setup(t, { tv: false, modal: false }).card);

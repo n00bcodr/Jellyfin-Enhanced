@@ -234,13 +234,13 @@ After setting up the master switch and key above:
 | **Enable MDBList Ratings** | Off | Master switch for ratings requests, display, and both rating tasks. |
 | **MDBList API Key** | Empty | Key from [MDBList preferences](https://mdblist.com/preferences/#api). Administrators can view, edit, and test it; ordinary viewer requests go through JE. |
 | **Show Ratings Row on Item Details** | On | Displays source badges on supported movie/series detail pages; seasons and episodes use their parent series. Requires the master switch. |
-| **Configure ratings shown** | Empty source list: all returned sources | Expands checkboxes and up/down controls to select and order detail-page badges independently of sync sources. |
+| **Configure ratings shown** | Empty source list: all returned sources | Expands checkboxes and up/down controls to select and order detail-page badges independently of sync sources. With the master switch or **Show Ratings Row on Item Details** off, only its scale dropdowns can be changed, and only while **Use These Scales on Poster Tags** is on. |
 | **Per-source scale** | Default | Dropdown on each row under **Configure ratings shown**: Default follows **Rating Scale**; 0-100, 0-10 or 0-5 overrides it for that source. For Roger Ebert, picking one converts the score out of 4. |
 | **Use These Scales on Poster Tags** | Off | Poster rating tags write MDBList sources with the **Rating Scale**, per-source scales and **Show % Symbol** above. Community and critic ratings do not change, and minimum score and score colours work as before. Off keeps the usual poster formats. |
 | **Show % Symbol** | Off | Adds `%` to normalized badge scores; raw-value fallbacks retain their source scale and precision. |
 | **Rating Scale** | 0-100 | Scale of the detail-page badge numbers: 0-100 (MDBList's score), 0-10, 0-5 or each source's own scale (IMDb, Metacritic User and MAL out of 10, Letterboxd out of 5, the rest out of 100). Numbers out of 10 or 5 show one decimal (for example 6.4) and ignore **Show % Symbol**; raw-value fallbacks keep their source scale. |
 
-To hide the entire row, turn off **Show Ratings Row on Item Details**. Clearing every badge checkbox saves an empty list, which shows all usable returned sources.
+To hide the entire row, turn off **Show Ratings Row on Item Details**. A list without a tick is not saved: the page asks for at least one source, and the sources chosen before stay.
 
 ### Fetch controls
 

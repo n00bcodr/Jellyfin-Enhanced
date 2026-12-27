@@ -276,6 +276,37 @@ test.describe('admin configuration page', () => {
     expect(await visit({}, dismissedElsewhere.kept, null), 'the height is forgotten').toMatchObject({ moved: 0, room: 'none' });
   });
 
+  // Neither a field nor the "New in" mark gives way: the name beside them was left with one letter a line.
+  test('on a narrow phone the name beside a field keeps its words whole, with a "New in" mark too, and nothing leaves the row', { tag: '@phone-only' }, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await open(page);
+    await settled(page);
+    const marked = { mdblistRatingsScale: 'display', DefaultSubtitleTextEffect: 'playback', LeavingSoonRefreshHours: 'arr' };
+    await page.evaluate(ids => {
+      const { ajax } = window.ApiClient;
+      const news = { pluginVersion: '12.19.0.0', newSettings: Object.fromEntries(ids.map(id => [id, '12.19.0.0'])) };
+      window.ApiClient.ajax = request => (/whats-new$/.test(request.url) ? Promise.resolve(news) : ajax(request));
+      document.querySelector('#JellyfinEnhancedPage').dispatchEvent(new Event('pageshow'));
+    }, Object.keys(marked));
+    for (const [id, name] of Object.entries({ ...marked, DefaultSubtitleStyle: 'playback' })) {
+      await clickTab(page, name);
+      const row = page.locator('.jea-row', { has: page.locator(`#${id}`) });
+      if (id in marked) await row.locator('.je-new-badge').waitFor({ state: 'attached' });
+      const seen = await row.evaluate(async element => {
+        for (let at = element; at; at = at.parentElement) if (at.matches('details')) at.open = true; else at.classList.remove('jea-off', 'jea-dep-hidden');
+        element.scrollIntoView();
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const text = document.createTreeWalker(element.querySelector('.inputLabel'), NodeFilter.SHOW_TEXT).nextNode(), range = document.createRange();
+        const words = [...text.data.matchAll(/\S+/g)].map(word => { range.setStart(text, word.index); range.setEnd(text, word.index + word[0].length); return [word[0], range.getClientRects().length]; });
+        const edge = element.getBoundingClientRect().right;
+        return { name: text.data.trim(), wrong: [...words.filter(([, lines]) => lines !== 1).map(([word, lines]) => `"${word}" on ${lines} lines`),
+          ...[...element.children].map(part => [part.localName, Math.round(part.getBoundingClientRect().right - edge)]).filter(([, over]) => over > 0).map(([part, over]) => `${part} ${over}px outside`)].join(', ') };
+      });
+      expect(seen.name, id).toMatch(/ /);
+      expect(seen.wrong, seen.name).toBe('');
+    }
+  });
+
   // These tests share one page, with the saved settings in it (see rememberPage).
   test.describe(() => {
     const test = keptPage();

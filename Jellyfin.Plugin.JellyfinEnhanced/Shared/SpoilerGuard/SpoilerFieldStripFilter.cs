@@ -52,6 +52,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         // - /Items?<search>               → Items.GetItems with searchTerm
         // - /Search/Hints                 → Search.GetSearchHints
         // - /Users/{uid}/Suggestions      → Suggestions.GetSuggestions / Legacy
+        // - /Trailers                     → Trailers.GetTrailers (Jellyfin 12.4 fails to answer it itself)
         // - /HomeScreen/Section/{type}    → HomeScreen.GetSectionContent (Home Screen Sections plugin)
         private static readonly Dictionary<(string, string), bool> _routes
             = new()
@@ -78,6 +79,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 { ("Suggestions", "GetSuggestions"),         true },
                 { ("Suggestions", "GetSuggestionsLegacy"),   true },
                 { ("Search",      "GetSearchHints"),         true },
+                { ("Trailers",    "GetTrailers"),            true },
                 // "More Like This" rail emits BaseItemDto[] including
                 // episode-shaped items — strip those too.
                 { ("Library",     "GetSimilarItems"),        true },

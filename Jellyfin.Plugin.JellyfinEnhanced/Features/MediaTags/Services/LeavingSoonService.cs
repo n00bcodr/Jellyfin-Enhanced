@@ -216,12 +216,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <summary>
         /// A copy of the current item map (N-format id → facts with their provenance), for
         /// publishing to the cache, and the snapshot revision it belongs to (for <see cref="MarkPublished"/>).
+        /// <paramref name="shown"/>: <see cref="Snapshot.Shown"/>.
         /// </summary>
-        internal IReadOnlyDictionary<string, TagLeaving> Items(PluginConfiguration? config, out long revision)
+        internal IReadOnlyDictionary<string, TagLeaving> Items(PluginConfiguration? config, out long revision, out IReadOnlyCollection<string> shown)
         {
             lock (_sync)
             {
-                revision = _snapshot.Revision;
+                (revision, shown) = (_snapshot.Revision, _snapshot.Shown);
                 if (!Configured(config) || _snapshot.Signature != Signature(config!)) return new Dictionary<string, TagLeaving>();
                 return Merge(_snapshot);
             }
@@ -244,20 +245,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             {
                 if (revision <= _snapshot.PublishedRevision) return;
                 _snapshot.PublishedRevision = Math.Min(revision, _snapshot.Revision);
+                if (_snapshot.PublishedRevision == _snapshot.Revision) _snapshot.Shown = [];
             }
 
             Save();
-        }
-
-        /// <summary>The leaving collections found by the last read (N-format ids), for the per-user access revision.</summary>
-        internal IReadOnlyList<string> NamedCollectionIds(PluginConfiguration? config)
-        {
-            if (!Configured(config)) return Array.Empty<string>();
-            var signature = Signature(config!);
-            lock (_sync)
-            {
-                return _snapshot.Signature != signature ? Array.Empty<string>() : _snapshot.NamedCollections;
-            }
         }
 
         /// <summary>
@@ -320,6 +311,92 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             var ofFilms = films.Films.Values.SelectMany(entries => entries).Select(entry => entry.Owner).ToHashSet();
             var others = now.Api.Where(m => !now.ApiCollections.TryGetValue(m.Key, out var owner) || !ofFilms.Contains(owner));
             return films.Listed(others.Select(m => Whole(Guid.ParseExact(m.Key, "N"), m.Value)), film => Films.Last(config, new(film), Now()).Files, Find, canOpen);
+        }
+
+        /// <summary>
+        /// The sign on films as one account has it: what <see cref="Listed"/> says to it. An item that belongs to no film of Reclaimerr's
+        /// removal list has the same fact for everybody. All of it is from one read, so an answer is made with one of these.
+        /// </summary>
+        /// <param name="config">The configuration.</param>
+        /// <param name="user">The account.</param>
+        /// <param name="only">The items asked about (N format): only their films are looked at. Null for all.</param>
+        /// <param name="known">All of them as worked out before, given back while they are the same.</param>
+        internal FilmSigns SignsFor(PluginConfiguration? config, JUser user, IEnumerable<string>? only = null, FilmSigns? known = null)
+        {
+            Snapshot now;
+            bool published;
+            lock (_sync) (now, published) = (_snapshot, _snapshot.PublishedRevision == _snapshot.Revision);
+            // Switched off: nothing leaves, but the entries say so only when what was read is dropped and they were stamped with that.
+            if (config == null || Settings(config) is not { Configured: true, Signature: var signature })
+                return published && now.Signature.Length == 0 ? FilmSigns.None : FilmSigns.Nothing(";o");
+            // Another tool or key was set, and it was not read yet.
+            if (now.Signature != signature) return FilmSigns.Nothing(";p");
+            var from = (now, published, Films.Version);
+            if (only == null && from.Equals(known?.From)) return known!;
+            var signs = new Dictionary<string, TagLeaving?>(StringComparer.Ordinal);
+            if (now.Films is { } films)
+            {
+                var filmsOf = now.FilmsOf ??= FilmsOf(now, films);
+                var asked = new HashSet<int>();
+                foreach (var id in only ?? filmsOf.Keys)
+                {
+                    if (!filmsOf.TryGetValue(id, out var its)) continue;
+                    signs[id] = null;
+                    asked.UnionWith(its);
+                }
+
+                IReadOnlyList<FilmFile>? Files(int film) => Films.Last(config, new(film), Now()).Files;
+                var find = only == null ? FindAll(films, Files) : Find;
+                foreach (var (item, day) in films.Signs(asked, Files, find, item => LeavingFilms.CanOpen(item, user, find)))
+                {
+                    var id = item.ToString("N");
+                    if (signs.TryGetValue(id, out var sign) && (sign == null || day < sign.DeleteAt)) signs[id] = new TagLeaving { DeleteAt = day };
+                }
+            }
+
+            if (only == null) foreach (var id in now.Shown) signs.TryAdd(id, Lookup(now, id));
+            return new(signs, id => Lookup(now, id), published ? string.Empty : ";p" + now.Revision.ToString(CultureInfo.InvariantCulture)) { Collections = now.NamedCollections, From = from };
+        }
+
+        /// <summary>
+        /// The items (N format) whose fact comes from a film on the removal list, each with its films: the files that go, and the film
+        /// Jellyfin shows them under. From what the read noted: somebody waits for this, and the list can have thousands of films.
+        /// </summary>
+        private static Dictionary<string, HashSet<int>> FilmsOf(Snapshot snapshot, LeavingFilms films)
+        {
+            var filmsOf = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
+            var owners = new Dictionary<int, int>();
+            void Add(string id, int film)
+            {
+                if (!filmsOf.TryGetValue(id, out var its)) filmsOf[id] = its = [];
+                its.Add(film);
+            }
+
+            foreach (var (film, entry) in films.Films.SelectMany(film => film.Value.Select(entry => (film.Key, entry))))
+            {
+                owners[entry.Owner] = film;
+                foreach (var id in entry.Items)
+                {
+                    Add(id.ToString("N"), film);
+                    if (films.Mains.TryGetValue(id, out var main)) Add(main.ToString("N"), film);
+                }
+            }
+
+            foreach (var (id, owner) in snapshot.ApiCollections)
+            {
+                if (owners.TryGetValue(owner, out var film)) Add(id, film);
+            }
+
+            return filmsOf;
+        }
+
+        /// <summary><see cref="Find"/> for whoever needs all films of the list: they are read together, not each by itself.</summary>
+        private Func<Guid, BaseItem?> FindAll(LeavingFilms films, Func<int, IReadOnlyList<FilmFile>?> filesOf)
+        {
+            var ids = films.Films.Values.SelectMany(entries => entries).SelectMany(entry => entry.Items).Concat(films.Mains.Values)
+                .Concat(films.InVersions.SelectMany(film => filesOf(film) ?? []).Select(file => file.Item)).Where(id => id != Guid.Empty).Distinct();
+            var read = (_library?.ReadInPages(ids) ?? []).ToDictionary(item => item.Id);
+            return id => read.TryGetValue(id, out var item) ? item : Find(id);
         }
 
         /// <summary>The library's item, or null.</summary>
@@ -390,7 +467,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 {
                     if (before.Api.Count == 0 && before.Named.Count == 0 && before.Signature.Length == 0) return false;
                     var cleared = Merge(before).Count > 0;
-                    lock (_sync) _snapshot = new Snapshot { Revision = before.Revision + (cleared ? 1 : 0), PublishedRevision = before.PublishedRevision };
+                    lock (_sync) _snapshot = new Snapshot { Revision = before.Revision + (cleared ? 1 : 0), PublishedRevision = before.PublishedRevision, Shown = NotStamped(before) };
                     Save();
                     return cleared;
                 }
@@ -476,6 +553,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 {
                     // A publish that finished while this refresh ran.
                     next.PublishedRevision = Math.Max(next.PublishedRevision, _snapshot.PublishedRevision);
+                    next.Shown = NotStamped(before);
                     _snapshot = next;
                 }
 
@@ -488,6 +566,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 _refresh.Release();
             }
         }
+
+        /// <summary>What the next snapshot notes as <see cref="Snapshot.Shown"/> when it takes this one's place.</summary>
+        private static List<string> NotStamped(Snapshot before)
+            => before.PublishedRevision == before.Revision ? []
+                : before.Films is { } films ? before.Shown.Union((before.FilmsOf ??= FilmsOf(before, films)).Keys).ToList() : before.Shown;
 
         /// <summary>When the next refresh is due: as noted, or sooner when the hours between two were shortened since.</summary>
         private static long? DueAt(Snapshot snapshot, PluginConfiguration config) => snapshot.NextRefresh is { } noted
@@ -593,7 +676,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             if (outOfRange > 0) _logger.Warning($"[LeavingSoon] Skipped {outOfRange} of Reclaimerr's leaving entries with a date more than ten years away.");
             if (unmatched > 0) _logger.Debug($"[LeavingSoon] {unmatched} of Reclaimerr's leaving entries name no Jellyfin item.");
             var sizes = new Dictionary<string, long>(StringComparer.Ordinal);
-            var resolved = ToItems(members, null, out var collections, primaryOf: PrimaryVersionOf, sizes: sizes);
+            var resolved = ToItems(members, null, out var collections, primaryOf: id => PrimaryVersionOf(id) is { } main ? films.Mains[id] = main : null, sizes: sizes);
             return (resolved, collections, sizes, films);
         }
 
@@ -1043,6 +1126,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             public Dictionary<string, long> ApiSizes { get; set; } = new(StringComparer.Ordinal);
             /// <summary>Reclaimerr's films, file by file. Null with Maintainerr, and in older snapshots until the next read, which is then due.</summary>
             public LeavingFilms? Films { get; set; }
+            /// <summary>The items of those films (<see cref="LeavingSoonService.FilmsOf"/>), worked out once when somebody looks; not saved.</summary>
+            internal Dictionary<string, HashSet<int>>? FilmsOf { get; set; }
             /// <summary>Collection members (N format) → the ids of the leaving collections holding them (sorted, comma-separated).</summary>
             public Dictionary<string, string> Named { get; set; } = new(StringComparer.Ordinal);
             /// <summary>The ids (N format) of the leaving collections the last read found.</summary>
@@ -1057,6 +1142,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             public long Revision { get; set; }
             /// <summary>The last revision published to the tag cache.</summary>
             public long PublishedRevision { get; set; }
+            /// <summary>
+            /// The items (N format) of films in reads before this one that were not published. Somebody may have been shown their signs,
+            /// and an entry that never had one does not differ from this read, so nothing would tell them that it is gone.
+            /// </summary>
+            public List<string> Shown { get; set; } = new();
         }
     }
 

@@ -2,6 +2,7 @@ import { installOnce, selectionLease } from './host';
 import { newestFirst, normalizeId, type ListedItem } from './model';
 import { drawnCards, growList } from '../shared/grow-list';
 import { errorStateHtml, pageHeader } from '../shared/page-chrome';
+import { damagedNotice } from '../shared/damaged-list';
 import { asGuardedNow, offeredUsers, type Group, type PageState, type PageSurface } from './page-model';
 import { host, registry } from './host';
 /**
@@ -283,7 +284,8 @@ import { host, registry } from './host';
   let asking: Promise<boolean> | null = null;
   /**
    * The user's list did not come with the start-up answers (a server that was busy or away): asks for it now. When it
-   * comes the page draws itself (je-hidden-content-changed); when it does not, the page says so and a press asks again.
+   * comes the page draws itself (je-hidden-content-changed); when it does not, the page says so and a press asks again. A
+   * damaged list never comes: the page lets its owner start it anew.
    */
   function loadList(container: HTMLElement): void {
     const selection = selectionLease(JE);
@@ -291,6 +293,7 @@ import { host, registry } from './host';
     asking ??= JE.hiddenContent.refresh().finally(() => { asking = null; });
     void asking.then(() => {
       if (!selection.current() || JE.hiddenContent.isLoadOk()) return;
+      if (hiddenList.isDamaged()) { container.replaceChildren(damagedNotice(JE, JE.t('hidden_content_damaged'), hiddenList.startAnew)); return; }
       container.innerHTML = errorStateHtml(JE.t('hidden_content_admin_load_error'), JE.t('discovery_retry'));
       container.querySelector('button')?.addEventListener('click', () => { loadList(container); });
     });

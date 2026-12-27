@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'no
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import link from '../../runner/all/link.cjs';
+import { typeScriptFlags } from '../helpers/discovery.mjs';
 import { unpackError } from './errors.mjs';
 
 const worker = fileURLToPath(new URL('./worker.mjs', import.meta.url));
@@ -23,7 +24,7 @@ const TOGETHER = /^\/\/ je-test: with (\S+)$/m;
  * slowest compiler (TurboFan), as optimized code rarely pays for itself in a run this short. Before V8 13 (Node 22)
  * TurboFan is the only optimizing compiler in use, so there it stays on.
  */
-const NODE_FLAGS = ['--max-semi-space-size=64', '--initial-old-space-size=1500', '--single-threaded-gc', '--invocation-count-for-maglev=3000',
+const NODE_FLAGS = [...typeScriptFlags, '--max-semi-space-size=64', '--initial-old-space-size=1500', '--single-threaded-gc', '--invocation-count-for-maglev=3000',
   ...(parseInt(process.versions.v8) >= 13 ? ['--no-turbofan'] : []), ...(process.env.JE_TEST_NODE_FLAGS ?? '').split(' ').filter(Boolean)];
 /** A test that is not finished after a day of virtual time waits for something that never happens. It fails at once. */
 const TIME_LIMIT = 24 * 60 * 60 * 1000;

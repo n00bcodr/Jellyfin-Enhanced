@@ -22,11 +22,11 @@ test('Spoiler Guard switched in the open window: the same window, filled anew wh
   h.JE.pluginConfig = {JellyseerrEnabled:true};
   h.internal.buildModalContent = data => `<div class="modal-container"><div class="modal-content">${data.overview}<div data-mount="ratings">${data.ratings?.label ?? ''}</div><button class="je-spoiler-pending-btn"></button></div></div>`;
   await h.P.open(1, 'movie'); await nextTurn();
-  const modal = h.state.currentModal, box = modal.querySelector('.modal-container');
+  const modal = h.state.currentModal, scrolls = () => modal.querySelector('.modal-content'); // (more-info.css: the box around it never does)
   assert.match(modal.textContent, /Plot9\.1/);
-  box.scrollTop = 120; modal.querySelector('.je-spoiler-pending-btn').focus();
+  scrolls().scrollTop = 120; modal.querySelector('.je-spoiler-pending-btn').focus();
   change({answers:true}); await nextTurn();
-  assert.equal(h.state.currentModal, modal); assert.equal(box.scrollTop, 120);
+  assert.equal(h.state.currentModal, modal); assert.equal(scrolls().scrollTop, 120);
   assert.equal(modal.textContent, 'Hidden', 'a guarded title keeps no rating until the server says it may');
   assert.equal(h.document.activeElement, modal.querySelector('.je-spoiler-pending-btn'));
   later.resolve({label:'after'}); await nextTurn();

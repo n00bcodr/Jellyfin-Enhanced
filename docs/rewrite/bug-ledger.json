@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updated": "2026-11-07T15:51:44.862163+00:00",
+  "updated": "2026-12-26T09:50:00+00:00",
   "baseline": "2e0f9251bfe833cb58866e9e245ba62be69a69ad",
   "scope": "Distinct confirmed review and integration findings. Additional owner-found candidates are separately audited for evidence and deduplication. This is not a claim that every possible bug is known.",
   "counting": "One stable finding ID per distinct defect; repeat findings, failing-test multiplicity, fixture corrections and architectural gaps do not increase the count.",
@@ -12,8 +12,7 @@
   "summary": {
     "total": 145,
     "by_status": {
-      "verified": 140,
-      "open": 3,
+      "verified": 143,
       "fixed_awaiting_review": 2
     },
     "by_severity": {
@@ -660,7 +659,7 @@
       "id": "DETAILS-PROVIDERS-003",
       "severity": "P1",
       "summary": "Elsewhere preferences can be saved before incoming account data loads; mounted provider panels retain old settings",
-      "status": "open",
+      "status": "verified",
       "classification": "inherited",
       "discovery": "implementation_then_independent_review",
       "report": "artifacts/reviews/details-providers-r1/REPORT.md",
@@ -670,9 +669,9 @@
         "R1-019"
       ],
       "fix_evidence": "artifacts/reviews/parent-remediation/details-providers-r1/report.md",
-      "verification": "artifacts/reviews/details-providers-r2/report.md",
-      "scope_note": "R2 confirms earlier client fixes but reproduces a remaining boundary case; see R2 report. DPB-004 mounted-panel subcase is cleared.",
-      "verification_pending": true
+      "verification": "tests/frontend/features/details-providers/features-details-providers-rewrite.test.mjs",
+      "scope_note": "Rechecked on 26 December 2026, independently of the repair: the tests \"R2 providers: incoming Elsewhere preferences rebuild the already mounted provider panel\" and \"R2 providers: a stale Elsewhere read cannot reopen a form after incoming data\" pass, and fail when the page no longer follows a change of user. Includes the mounted-panel subcase DPB-004. No real-host certification.",
+      "verification_pending": false
     },
     {
       "id": "DETAILS-PROVIDERS-007",
@@ -1342,12 +1341,13 @@
       "id": "REVIEW-DP-R2-03",
       "severity": "P2",
       "summary": "Typed Elsewhere GET and POST discard unknown stored fields",
-      "status": "open",
+      "status": "verified",
       "classification": "retained baseline",
       "discovery": "independent_review",
       "report": "artifacts/reviews/details-providers-r2/report.md",
-      "fix_evidence": null,
-      "verification": null
+      "fix_evidence": "docs/rewrite/elsewhere-document.md",
+      "verification": "tests/backend/Features/DetailsProviders/ElsewhereDocumentTests.cs",
+      "scope_note": "Rechecked on 26 December 2026, independently of the repair: its 94 tests pass, and SaveOfTheFourEditableFieldsKeepsEveryExtraOnDisk fails when a save starts from the defaults instead of the stored document. No real-host certification."
     },
     {
       "id": "REVIEW-DP-R2-04",
@@ -1860,13 +1860,13 @@
       "id": "ATB-R2-001",
       "severity": "P1",
       "summary": "An already-started admin reset/apply confirmation resumes with replacement account credentials",
-      "status": "open",
+      "status": "verified",
       "classification": "retained baseline caller behavior",
       "discovery": "independent_review",
       "report": "artifacts/reviews/admin-tags-r2/review.md",
-      "verification": null,
+      "verification": "tests/frontend/admin/config/admin-config-rewrite.test.mjs",
       "fix_evidence": "artifacts/reviews/parent-remediation/admin-held-scope/",
-      "scope_note": "Exact emitted reset callback reproduces config and reset writes under B after A confirms. Root added callback ownership scope; admin-config owner is wiring checks after awaits before effects. Remains open until actual caller integration and independent review. Not an ACL bypass."
+      "scope_note": "Rechecked on 26 December 2026, independently of the repair: the callers check the scope after each wait (client/src/admin/config/domain/write-scope.ts). The tests named ATB-R2-001 pass, and \"Apply all plugin settings resumed after a change of token, user, server or client sends nothing and says nothing\" fails without those checks. Not an ACL bypass. No real-host certification."
     }
   ],
   "candidate_audit": {
@@ -1879,8 +1879,8 @@
         "recorded_failure_and_success": 8,
         "integration_candidate": 6,
         "owner_reported": 32,
-        "independently_verified": 66,
-        "confirmed_failure": 3,
+        "independently_verified": 67,
+        "confirmed_failure": 2,
         "reviewed_prevented_hazard": 3
       },
       "warning": "Historical candidates overlap confirmed bugs; never sum the two totals. Prevented hazards are not confirmed product defects."
@@ -3347,15 +3347,15 @@
       "trigger": "User A (GB, DE, Netflix) signs out, user B (DE, Hulu) signs in, je:user-data-loaded fires; open settings: A's values; Save persists them for B.",
       "impact": "The settings modal was rendered once at start-up with the first account's region/regions/services. After an SPA account switch the next user saw the previous user's choices and Save wrote them into the next user's elsewhere.json. Regions/providers loaded after the modal was built never appeared.",
       "baseline": "inherited",
-      "evidence_tier": "confirmed_failure",
-      "status": "promoted_open",
+      "evidence_tier": "independently_verified",
+      "status": "promoted_verified",
       "fix": "The form is rendered from the current user's settings on every open; the session user change resets state and closes the modal.",
       "evidence": [
         "artifacts/rewrite-details-providers/bugs.json",
         "artifacts/rewrite-details-providers/REPORT.md"
       ],
       "test_evidence": "DETAILS-PROVIDERS-002/003 …",
-      "independent_validation": "R1 open/partial; current parent remediation awaits paired R2. Candidate is counted once under confirmed stable ID.",
+      "independent_validation": "Repaired and rechecked; see the finding of the same ID under bugs.",
       "deduplication": "Counted once under DETAILS-PROVIDERS-003; historical candidate is not another finding.",
       "owner_record": {
         "id": "DETAILS-PROVIDERS-003",

@@ -404,7 +404,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
             if (!config.DownloadsPageEnabled && !callerIsAdmin)
                 return NotFound();
 
-            if (!config.DownloadsShowHistory)
+            // The page shows no history without its downloads, and the settings page holds both switches of the history then.
+            if (!config.ShowDownloadsInRequests || !config.DownloadsShowHistory)
                 return Ok(new { items = new List<object>(), totalPages = 0, visible = false });
 
             // A trusted user passes this gate only: the rows are still filtered as for any other non-admin.
@@ -480,7 +481,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                     // of several seasons is one card for each, as a card names one season and its episodes.
                     var items = new List<object>();
                     var groups = entries
-                        .Select((e, idx) => new { Entry = e, Key = string.IsNullOrEmpty(e.DownloadId) ? (Download: $"__single_{idx}", (int?)null) : (e.DownloadId!, e.Season) })
+                        .Select((e, idx) => new { Entry = e, Key = string.IsNullOrEmpty(e.DownloadId) ? ($"__single_{idx}", (int?)null) : (e.DownloadId!, e.Season) })
                         .GroupBy(x => x.Key, x => x.Entry);
 
                     foreach (var group in groups)

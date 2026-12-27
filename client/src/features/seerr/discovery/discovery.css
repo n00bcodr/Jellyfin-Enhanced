@@ -53,7 +53,7 @@
    the text's colour, which keeps it readable on a light theme and brighter than its neighbours on a dark one. */
 .jellyseerr-discovery-header, .jellyseerr-join-jump, .jellyseerr-sort-menu { --jellyseerr-accent: var(--jf-palette-primary-main, #00a4dc); }
 @supports (color: color-mix(in oklab, red 60%, blue)) { .jellyseerr-discovery-header, .jellyseerr-join-jump, .jellyseerr-sort-menu { --jellyseerr-accent: color-mix(in oklab, var(--jf-palette-primary-main, #00a4dc) 60%, var(--jf-palette-text-primary, #fff)); } }
-.jellyseerr-discovery-header .jellyseerr-filter-btn.emby-tab-button-active { color: var(--jellyseerr-accent); text-decoration: underline 2px; text-underline-offset: .32em; }
+.jellyseerr-discovery-header .jellyseerr-filter-btn.emby-tab-button-active { color: var(--jellyseerr-accent); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .32em; }
 /* The sort: a quiet text button in the filter tabs' type and weight that names the current order,
    with a small chevron on the text's line; no box, no fill, the page's own text colour (as
    Jellyfin's own sort in its toolbar). At least 44px to press. */

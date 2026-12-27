@@ -37,7 +37,7 @@
 
   // client/src/core/answer-first.ts
   var FAILURE_MS = 6e3;
-  function createAnswerFirst(say, report) {
+  function createAnswerFirst(say, report, stillSaving = () => void 0) {
     const lines = /* @__PURE__ */ new Map();
     let told = 0;
     function attempt(step) {
@@ -54,6 +54,10 @@
         attempt(earlier);
       };
     }
+    function forget() {
+      lines.clear();
+      told = 0;
+    }
     async function send(key, line) {
       while (lines.get(key) === line) {
         const [entry] = line;
@@ -61,7 +65,7 @@
           lines.delete(key);
           return;
         }
-        const { press } = entry;
+        const { press } = entry, saved = press.own ? stillSaving(forget) : void 0;
         try {
           const answer = await press.send();
           if (lines.get(key) !== line) return;
@@ -69,20 +73,24 @@
           attempt(() => {
             press.done?.(answer);
           });
+          saved?.();
         } catch (error) {
           if (lines.get(key) !== line) return;
           line.shift();
           const next = givesState(entry) && line.find(givesState);
           if (next) {
             next.takeBack = both(next, entry);
+            saved?.();
             continue;
           }
           told = Date.now() + FAILURE_MS;
           attempt(entry.takeBack);
           attempt(() => {
             const text = press.failed(error);
+            if (text !== "") saved?.(Object(error));
             if (text) say(text);
           });
+          saved?.();
         }
       }
     }
@@ -115,11 +123,7 @@
       },
       unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
       busy: () => lines.size > 0 || Date.now() < told,
-      /** Another user: nothing of the one before is sent, shown or said any more. */
-      forget() {
-        lines.clear();
-        told = 0;
-      }
+      forget
     };
   }
   function answerFirst(JE2) {
@@ -131,7 +135,8 @@
       },
       (error) => {
         console.error("🪼 Jellyfin Enhanced: after a press:", error);
-      }
+      },
+      (callOff) => JE2.stillSaving?.(callOff)
     );
     JE2.session?.onUserChange?.("answer-first", forget);
     return core.answerFirst = {
@@ -559,14 +564,14 @@ ${message}` : message);
             ${!adding ? "" : `<h4 class="je-review-form-title">${t("reviews_add")}</h4>`}
             <div class="je-review-star-picker" role="radiogroup">
                 ${[1, 2, 3, 4, 5].map((n) => `<button class="je-star-btn" data-value="${n}" type="button" aria-label="${escapeHtml2(t("reviews_stars", { count: n }))}">${starIconHtml(0)}</button>`).join("")}
-                <button class="je-star-clear-btn" type="button"><span class="material-icons" aria-hidden="true">close</span></button>
+                <button class="je-star-clear-btn" type="button" aria-label="${escapeHtml2(t("reviews_stars", { count: 0 }))}"><span class="material-icons" aria-hidden="true">close</span></button>
                 <span class="je-star-label" aria-live="polite"></span>
             </div>
             <textarea class="je-review-textarea" maxlength="2000">${escapeHtml2(start?.content || "")}</textarea>
             <div class="je-review-char-counter"><span class="je-review-char-count">${start?.content?.length || 0}</span>/2000</div>
             <div class="je-review-form-btns">
-                <button class="je-review-btn je-review-submit-btn" type="button"><span class="material-icons" aria-hidden="true">save</span></button>
-                <button class="je-review-btn je-review-cancel-btn" type="button"><span class="material-icons" aria-hidden="true">close</span></button>
+                <button class="je-review-btn je-review-submit-btn" type="button" title="${escapeHtml2(t("elsewhere_settings_save"))}"><span class="material-icons" aria-hidden="true">save</span></button>
+                <button class="je-review-btn je-review-cancel-btn" type="button" title="${escapeHtml2(t("elsewhere_settings_cancel"))}"><span class="material-icons" aria-hidden="true">close</span></button>
             </div>
             <div class="je-review-form-error" aria-live="polite"></div>
         `;
@@ -656,6 +661,7 @@ ${message}` : message);
                 :root { --je-ink: var(--jf-palette-text-primaryChannel, 255 255 255); --je-ground: var(--jf-palette-common-backgroundChannel, 0 0 0); }
                 .tmdb-reviews-section { margin: 2em 0 1em 0; display: flex !important; flex-direction: column; width: 100%; min-width: 0;}
                 .tmdb-reviews-section summary { cursor: pointer; display: flex; align-items: center; justify-content: space-between; user-select: none; -webkit-user-select: none; -moz-user-select: none; -ms-user-select: none; -webkit-tap-highlight-color: transparent;}
+                .tmdb-reviews-section summary::-webkit-details-marker { display: none; }
                 .tmdb-reviews-section summary .expand-icon { color: rgba(var(--je-ink) / .8);transition: transform 0.2s ease-in-out;}
                 .tmdb-reviews-section[open] summary .expand-icon { transform: rotate(180deg);}
                 /* A closed section's buttons keep a size in Chromium: a TV remote is sent to them, cannot go there, and stands still. */

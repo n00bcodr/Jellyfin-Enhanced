@@ -201,12 +201,15 @@
     if (live) live.kept = { owner: "", since: Infinity };
   }
 
+  // client/src/features/shared/damaged-list.ts
+  var saysDamaged = (body) => typeof body === "object" && body !== null && "damaged" in body && body.damaged === true;
+
   // client/generated-shared/stub/client/src/features/spoiler-guard/host.ts
   var shared = /* @__PURE__ */ sharedModule("features/spoiler-guard/host");
   var export0 = /* @__PURE__ */ sharedExport(shared, "spoilerHost");
 
   // client/src/features/spoiler-guard/state.ts
-  var { JE, internal, ctx } = export0();
+  var { JE, internal, ctx, ApiClient } = export0();
   var owner = own(JE, "state", false);
   var logPrefix = "🪼 Jellyfin Enhanced [SpoilerGuard]:";
   var enabledSeries = /* @__PURE__ */ new Set();
@@ -220,13 +223,14 @@
   var userPrefs = {};
   var loaded = false;
   var loadOk = false;
+  var damaged = false;
   var statePromise = null;
   var reading = false;
   var reads = 0;
   var retryDelay = 0;
   function invalidateGuardedResponses() {
     const manager = JE.core.api.manager;
-    ["jellyseerr", "tmdb", "mdblist-ratings", "/arr/"].forEach((pattern) => manager?.clearCacheMatching?.(pattern));
+    ["jellyseerr", "tmdb", "anilist", "mdblist-ratings", "/arr/"].forEach((pattern) => manager?.clearCacheMatching?.(pattern));
     window.dispatchEvent(new CustomEvent("je:spoiler-state-changed"));
   }
   var NO_TAG_STRIP = "none";
@@ -266,6 +270,9 @@
         invalidateGuardedResponses();
       }
       return result;
+    }, (error) => {
+      if (token.current() && !damaged && saysDamaged(Object(error).responseJSON)) void readAgain();
+      throw error;
     }).finally(() => {
       unanswered.delete(change);
       owner.later(() => {
@@ -310,6 +317,7 @@
     reading = false;
     loaded = true;
     loadOk = true;
+    damaged = false;
     retryDelay = 0;
     return known() !== had;
   }
@@ -387,6 +395,10 @@
       reading = false;
       loaded = true;
       loadOk = false;
+      if (!damaged && saysDamaged(Object(err).responseJSON)) {
+        damaged = true;
+        JE.toast?.(JE.t("spoiler_guard_damaged"), 8e3, { failed: true });
+      }
       statePromise = null;
       retryDelay = Math.min(retryDelay * 2 || 5e3, 3e5);
       owner.later(() => {
@@ -410,6 +422,19 @@
   };
   internal.isLoadOk = function() {
     return loadOk;
+  };
+  internal.isDamaged = function() {
+    return damaged;
+  };
+  internal.startAnew = async function() {
+    try {
+      await request(`/user-settings/${encodeURIComponent(ApiClient.getCurrentUserId() ?? "")}/spoilerblur.json`, { method: "POST", body: { StartAnew: true }, skipRetry: true });
+      await readAgain();
+      return loadOk;
+    } catch (e) {
+      console.warn(`${logPrefix} the damaged list could not be started anew:`, e);
+      return false;
+    }
   };
   internal.isLoaded = function() {
     return loaded;
@@ -599,6 +624,7 @@
     retryDelay = 0;
     loaded = false;
     loadOk = false;
+    damaged = false;
     enabledSeries.clear();
     enabledMovies.clear();
     movieVersions.clear();

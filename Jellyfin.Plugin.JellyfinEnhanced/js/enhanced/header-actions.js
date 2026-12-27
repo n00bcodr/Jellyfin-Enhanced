@@ -31,7 +31,7 @@
   }
 
   // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
   function pressOnce() {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", letGo, true);
@@ -368,6 +368,7 @@ ${SIGNING_IN} > [data-je-header-fallback] { flex-shrink: 0; }
       }
     }
     function changePage(view, delta) {
+      pressOnce();
       pageIndex += delta;
       layoutPanel();
       [...view.grid.children].find((button) => isButton(button) && !button.hidden && !button.disabled)?.focus();
@@ -525,6 +526,7 @@ ${SIGNING_IN} > [data-je-header-fallback] { flex-shrink: 0; }
           panel.style.setProperty("--je-launcher-surface", theme.backgroundColor);
           panel.style.setProperty("--je-launcher-text", theme.color);
         }
+        pressOnce();
         panel.show();
         page.hold();
         if (window.CloseWatcher) {

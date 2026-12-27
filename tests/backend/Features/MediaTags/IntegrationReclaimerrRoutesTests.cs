@@ -570,6 +570,45 @@ public sealed partial class IntegrationReclaimerrRoutesTests : IDisposable
         }
     }
 
+    // Reclaimerr took the approval and may have acted on it: "not reachable" would say that it never heard of it.
+    [Theory]
+    [InlineData("")]
+    [InlineData("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 50\r\n\r\n{\"id\"")]
+    public async Task An_approval_whose_answer_gets_lost_says_so_and_not_that_Reclaimerr_is_not_reachable(string answered)
+    {
+        using var server = new Reclaimerr();
+        var (actions, _, cache) = Services(server);
+        using (cache)
+        using (var listener = new TcpListener(IPAddress.Loopback, 0))
+        {
+            listener.Start();
+            _f.Plugin.Configuration.ReclaimerrUrl = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
+            var (admin, _, users) = People();
+            Task<IActionResult> Approve() => ControllerAs(admin, true, users.Object, cache).ApproveReclaimerrRequest(7, null, actions, CancellationToken.None);
+
+            // Takes one request, answers this much and ends the connection.
+            async Task<string?> Take(string answer)
+            {
+                using var client = await listener.AcceptTcpClientAsync().WaitAsync(Until.Hang);
+                using var reader = new StreamReader(client.GetStream(), leaveOpen: true);
+                var request = await reader.ReadLineAsync().WaitAsync(Until.Hang);
+                for (var line = request; !string.IsNullOrEmpty(line);) line = await reader.ReadLineAsync().WaitAsync(Until.Hang);
+                await client.GetStream().WriteAsync(Encoding.ASCII.GetBytes(answer));
+                return request;
+            }
+
+            var pressed = Approve();
+            const string Version = "{\"info\":{\"title\":\"reclaimerr API\",\"version\":\"0.6.15\"}}";
+            Assert.StartsWith("GET /openapi.json ", await Take($"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {Version.Length}\r\n\r\n{Version}"), StringComparison.Ordinal);
+            Assert.StartsWith("POST /api/v1/delete-requests/7/approve ", await Take(answered), StringComparison.Ordinal);
+            var lost = Assert.IsType<ObjectResult>(await pressed);
+            Assert.Equal((502, "Reclaimerr: the connection was lost before the whole answer came"), (lost.StatusCode, Error(lost)));
+
+            listener.Stop();
+            Assert.Equal("Reclaimerr: not reachable", Error(await Approve()));
+        }
+    }
+
     // Upstream da3d9ee9: the import and the audit need Reclaimerr on with a URL and token (not the item-menu actions), and answer
     // 400 saying so until then; both are for administrators only.
     [Fact]

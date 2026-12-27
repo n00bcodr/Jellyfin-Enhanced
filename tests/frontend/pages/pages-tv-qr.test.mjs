@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createHarness } from '../helpers/harness.mjs';
+import { pressEnter } from '../helpers/window-keys.mjs';
 
 // Upstream 412f7c72 (tests/frontend/pages/pages-tv-qr.test.mjs): the TV layout's phone links and QR dialog in More Info.
 // Here the QR encoder (upstream's vendored more-info-qr.js) is bundled into more-info-modal-init.js, which draws the dialog.
@@ -107,6 +108,17 @@ test('TV QR revalidates the target and restores focus after each Back', async t 
         assert.equal(document.activeElement, tile);
         assert.ok(internal.state.currentModal.contains(tile));
     }
+});
+
+test('OK held too long on Close does not show the QR code again', async t => {
+    const { window, document, tile } = await openWithTile(t), h = { window, document };
+    tile.focus();
+    pressEnter(h);
+    assert.equal(document.activeElement, document.querySelector('.je-phone button'));
+    pressEnter(h);
+    assert.equal(document.activeElement, tile);
+    pressEnter(h, true);
+    assert.equal(document.querySelector('.je-phone'), null);
 });
 
 test('a pointer press beside the QR code closes only the code, and Back then still closes More Info', async t => {

@@ -2,7 +2,7 @@ import { settingDescriptions } from '../setting-descriptions';
 
 /** What the sections of one mount drew, found once. */
 export interface DrawnSections {
-    /** Each section with its main switch, if it has one. */
+    /** Each section with the main switch that folds it, if it has one. */
     readonly sections: ReadonlyArray<{ readonly section: HTMLElement; readonly main: HTMLInputElement | null }>;
     /** Each corner picker with its corners. */
     readonly positions: ReadonlyArray<{ readonly group: HTMLElement; readonly cells: readonly HTMLElement[] }>;
@@ -19,7 +19,7 @@ export interface DrawnSections {
  */
 export function drawnSections(): DrawnSections {
     return {
-        sections: Array.from(document.querySelectorAll<HTMLElement>('.jea-section'), section => ({ section, main: section.querySelector<HTMLInputElement>('.je-main-feature input') })),
+        sections: Array.from(document.querySelectorAll<HTMLElement>('.jea-section'), section => ({ section, main: section.querySelector<HTMLInputElement>(':scope:not([data-jea-keep-open]) .je-main-feature input') })),
         positions: Array.from(document.querySelectorAll<HTMLElement>('.jea-pos'), group => ({ group, cells: Array.from(group.querySelectorAll<HTMLElement>('.jea-pos-cell')) })),
         conditional: Array.from(document.querySelectorAll<HTMLElement>('[data-jea-showif]')),
         descriptions: settingDescriptions(),

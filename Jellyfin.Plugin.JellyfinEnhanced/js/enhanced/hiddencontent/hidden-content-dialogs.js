@@ -98,7 +98,7 @@
   }
 
   // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
   function pressOnce() {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", letGo, true);
@@ -154,7 +154,7 @@
     const onKey2 = (event) => {
       if ([...document.querySelectorAll(OPEN)].pop() !== dialog) return;
       if (isTvBackKey(event)) {
-        if (event.key === "Escape" && document.activeElement?.matches('[role="combobox"][aria-expanded="true"]')) return;
+        if (document.activeElement?.matches('[role="combobox"][aria-expanded="true"]')) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         close();
@@ -472,19 +472,16 @@
     }
     function confirmAndHide(itemData, onHidden, dialogOptions = {}) {
       if (internal.refuseEditIfNotLoaded()) return;
-      if (!dialogOptions.showEpisodeChoice && !dialogOptions.surface && isConfirmationSuppressed()) {
-        hideItem(itemData);
-        if (onHidden) onHidden();
-        return;
-      }
-      showHideConfirmation(itemData.name || JE.t("hidden_content_item"), () => {
+      const hide = () => {
         if (dialogOptions.onChooseEverywhere) {
           dialogOptions.onChooseEverywhere();
           return;
         }
         hideItem(itemData);
         if (onHidden) onHidden();
-      }, dialogOptions);
+      };
+      if (!dialogOptions.showEpisodeChoice && !dialogOptions.surface && isConfirmationSuppressed()) hide();
+      else showHideConfirmation(itemData.name || JE.t("hidden_content_item"), hide, dialogOptions);
     }
     JE.session?.onUserChange("hidden-content-dialogs", () => {
       document.querySelectorAll(".je-undo-toast,.je-hide-confirm-overlay").forEach((el) => el.remove());

@@ -145,6 +145,7 @@
       },
       "random-button": {
         title: "Random Button",
+        keepOpen: true,
         fields: [
           {
             id: "randomButtonEnabled",
@@ -351,14 +352,15 @@
       "mdblist": {
         title: "MDBList Ratings",
         iconImg: "mdblist-static/favicon.ico",
+        keepOpen: true,
         items: [
           tog("mdblistRatingsEnabled", "Enable MDBList Ratings", UL("Shows TMDB, Rotten Tomatoes, IMDb, Trakt and other ratings on item-details pages", "Can fill in Jellyfin's own missing Community/Critic Rating fields", "Requires a free API key from mdblist.com"), { main: true }),
           { type: "custom", html: '<div class="inputContainer jea-row"><label class="inputLabel" for="mdblistApiKey">MDBList API Key</label><div class="je-api-row"><input id="mdblistApiKey" type="text" autocomplete="off" class="je-api-input jea-input"/><span id="mdblistStatusIndicator" class="material-icons"></span><button type="button" id="checkMdblistStatusBtn" class="jea-btn">Check</button></div><div id="mdblistStatusLine" class="jea-hint">&nbsp;</div></div><div class="je-setting-description" data-desc-for="mdblistApiKey"><div class="fieldDescription">Your API key from <a class="sectionTitle" href="https://mdblist.com/preferences/#api" target="_blank" rel="noopener noreferrer">mdblist.com</a>.</div></div>' },
-          tog("mdblistRatingsShowOnItemDetails", "Show Ratings Row on Item Details", "Displays the MDBList ratings row on item-details pages."),
-          tog("mdblistRatingsShowPercentSymbol", "Show % Symbol", `Appends "%" after each rating badge's number.`),
-          sel("mdblistRatingsScale", "Rating Scale", [["100", "0-100 (MDBList score)"], ["10", "0-10"], ["5", "0-5"], ["source", "Each source's own scale"]], "Scale of the numbers on the item-details ratings row. Each source's own scale shows IMDb, Metacritic User and MAL out of 10, Letterboxd out of 5 and the rest out of 100. Numbers out of 10 or 5 show one decimal (e.g. 6.4) and no % symbol. Default 0-100."),
+          tog("mdblistRatingsShowOnItemDetails", "Show Ratings Row on Item Details", "Displays the MDBList ratings row on item-details pages.", { showIf: "mdblistRatingsEnabled" }),
+          tog("mdblistRatingsShowPercentSymbol", "Show % Symbol", `Appends "%" after each rating badge's number.`, { showIf: { anyOf: ["mdblistRatingsShowOnItemDetails", "mdblistRatingsScaleOnPosters"] } }),
+          sel("mdblistRatingsScale", "Rating Scale", [["100", "0-100 (MDBList score)"], ["10", "0-10"], ["5", "0-5"], ["source", "Each source's own scale"]], "Scale of the numbers on the item-details ratings row. Each source's own scale shows IMDb, Metacritic User and MAL out of 10, Letterboxd out of 5 and the rest out of 100. Numbers out of 10 or 5 show one decimal (e.g. 6.4) and no % symbol. Default 0-100.", { showIf: { anyOf: ["mdblistRatingsShowOnItemDetails", "mdblistRatingsScaleOnPosters"] } }),
           tog("mdblistRatingsScaleOnPosters", "Use These Scales on Poster Tags", "Poster rating tags then write MDBList sources with the Rating Scale, row dropdowns and % setting. Community and critic ratings do not change. Off keeps the usual poster formats."),
-          { type: "group", title: "Configure ratings shown", items: [
+          { type: "group", title: "Configure ratings shown", showIf: { anyOf: ["mdblistRatingsShowOnItemDetails", "mdblistRatingsScaleOnPosters"] }, items: [
             { type: "note", html: "Pick which ratings appear on the item-details row, and the order they're shown in. Use the " + arrow("up") + " / " + arrow("down") + " buttons to reorder. All checked by default. The dropdown on a row sets that source's scale; Default follows Rating Scale." },
             // Filled by renderMdblistSourcesAdmin (page/display-cards.ts); the Services tab copy gets its own list, kept in step there.
             { type: "custom", html: '<div id="mdblistRatingsSourcesAdmin"></div>' }
@@ -368,7 +370,7 @@
               "Looks up MDBList data for any movie/series whose cached ratings are missing or stale, and saves it. Doesn't touch Jellyfin's own rating fields",
               `A found title stays cached for 7 days (3 days for a confirmed "no match") before being refetched. Already-fresh titles are skipped on a re-run, so it's safe to schedule this frequently, even daily`,
               "Stops once today's quota drops to the reserve below"
-            )),
+            ), { showIf: "mdblistRatingsEnabled" }),
             {
               id: "mdblistFetchReserve",
               type: "number",
@@ -376,11 +378,10 @@
               label: "Fetch Task Reserve",
               min: 1,
               max: 1e5,
-              showIf: "mdblistRatingsFetchEnabled",
               desc: "The fetch task stops once today's live remaining quota drops to this many, reserving that much for people browsing the library (an item-details page fetches live if nothing's cached yet)."
             }
           ] },
-          { type: "group", title: "Sync ratings into Jellyfin (scheduled task)", items: [
+          { type: "group", title: "Sync ratings into Jellyfin (scheduled task)", showIf: "mdblistRatingsEnabled", items: [
             tog("mdblistRatingsAutoSyncEnabled", "Sync Ratings from MDBList to Jellyfin", "Enables the <strong>Sync Ratings from MDBList to Jellyfin</strong> scheduled task:" + UL(
               "Sets Community / Critic Ratings (source selectable below, default TMDB / Rotten Tomatoes) from whatever's already cached (see Fetch above) into Jellyfin's own fields",
               "Requires the <strong>Fetch Ratings from MDBList</strong> task to be enabled and run first"
@@ -419,6 +420,7 @@
       "elsewhere": {
         title: "Elsewhere (Streaming Providers)",
         icon: "live_tv",
+        keepOpen: true,
         items: [
           {
             id: "elsewhereEnabled",
@@ -428,7 +430,7 @@
             label: "Enable Elsewhere",
             desc: `Adds an "Elsewhere" panel to item detail pages showing where the title is available on streaming services in the user's region (powered by TMDB watch-provider data).`
           },
-          { type: "custom", html: '<div class="jea-note je-region-source-note" style="display:none;align-items:flex-start;gap:12px;"><i class="material-icons je-info-icon" aria-hidden="true">info</i><span><strong>Seerr is enabled and no TMDB key is set:</strong> streaming providers come from Seerr. Per-season providers still need a TMDB key.</span></div>' },
+          { type: "custom", showIf: "elsewhereEnabled", html: '<div class="jea-note je-region-source-note" style="display:none;align-items:flex-start;gap:12px;"><i class="material-icons je-info-icon" aria-hidden="true">info</i><span><strong>Seerr is enabled and no TMDB key is set:</strong> streaming providers come from Seerr. Per-season providers still need a TMDB key.</span></div>' },
           {
             id: "DEFAULT_PROVIDERS",
             prop: "DEFAULT_PROVIDERS",
@@ -461,7 +463,7 @@
             label: "Per-season providers",
             desc: "On Series and Season pages, look up streaming providers per season from TMDB. Requires a TMDB API key (not available when Elsewhere runs on Seerr data). A season is labelled only when seasons differ; seasons TMDB has no data for fall back to the series providers. Only applies when the series uses the default (aired) season order. Users can turn this off for themselves in the Elsewhere search settings."
           },
-          { type: "group", title: "Custom Branding", items: [
+          { type: "group", title: "Custom Branding", showIf: "elsewhereEnabled", items: [
             {
               id: "ElsewhereCustomBrandingText",
               prop: "ElsewhereCustomBrandingText",
@@ -479,7 +481,7 @@
               desc: "Optional icon shown next to the custom message, at 24 × 24. Each viewer's browser loads it, so use a web address such as <code>https://example.com/logo.png</code> or a path Jellyfin serves such as <code>/web/favicons/touchicon.png</code>, not a file path on the server. Any image type browsers show works (PNG, SVG, WebP). To use an image from your computer, upload it below instead; an uploaded icon is used in place of this URL. Leave both blank for no icon."
             },
             { type: "custom", html: '<div class="jea-note jea-note-warn" id="je-elsewhere-icon-warning" style="display:none;"></div>' },
-            { type: "custom", html: '<div class="je-branding-grid"><div class="je-branding-card"><label class="je-branding-label-bold">Upload Icon</label><label class="je-branding-label">Stored on the server and used instead of the URL above. Open pages show it at once.</label><div class="je-branding-size-hint">Shown at 24×24px &nbsp;·&nbsp; PNG, JPG, GIF, WebP or SVG</div><div class="je-branding-dropzone" id="elsewhereIconDropZone"><input type="file" id="elsewhereIconInput" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" class="je-branding-file-input" /><div id="elsewhereIconPlaceholder" class="je-branding-placeholder"><i class="material-icons je-branding-placeholder-icon" aria-hidden="true">image</i></div><img id="elsewhereIconPreview" class="je-branding-preview" style="display:none;" /><div id="elsewhereIconDimensions" class="je-branding-dimensions" style="display:none;"></div><div id="elsewhereIconStatus" class="je-branding-status"></div><button type="button" class="je-branding-delete" id="elsewhereIconDelete" style="display:none;"><i class="material-icons" aria-hidden="true">delete</i></button></div></div></div>' }
+            { type: "custom", html: '<div class="je-branding-grid"><div class="je-branding-card"><label class="je-branding-label-bold">Upload Icon</label><label class="je-branding-label">Stored on the server and used instead of the URL above. Open pages show it at once.</label><div class="je-branding-size-hint">Shown at 24×24px &nbsp;·&nbsp; PNG, JPG, GIF, WebP or SVG</div><div class="je-branding-dropzone" id="elsewhereIconDropZone"><input type="file" id="elsewhereIconInput" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" class="je-branding-file-input" /><div id="elsewhereIconPlaceholder" class="je-branding-placeholder"><i class="material-icons je-branding-placeholder-icon" aria-hidden="true">image</i></div><img id="elsewhereIconPreview" class="je-branding-preview" style="display:none;" /><div id="elsewhereIconDimensions" class="je-branding-dimensions" style="display:none;"></div><div id="elsewhereIconStatus" class="je-branding-status"></div><button type="button" class="je-branding-delete" id="elsewhereIconDelete" aria-label="Remove the Elsewhere icon image" style="display:none;"><i class="material-icons" aria-hidden="true">delete</i></button></div></div></div>' }
           ] }
         ]
       },
@@ -558,6 +560,7 @@
       "reviews-user": {
         title: "User Reviews",
         icon: "rate_review",
+        keepOpen: true,
         items: [
           { type: "note", html: "Completely independent of Elsewhere being enabled and TMDB Reviews being enabled." },
           {
@@ -591,7 +594,7 @@
             label: "Also save review star ratings as the user's Jellyfin rating",
             desc: "When a user rates a movie or series in a review, also write that rating (scaled to Jellyfin's 0-10) to their Jellyfin user rating for the item, so scrobblers and rating sync tools that read Jellyfin user data pick it up. Overwrites any rating the user set elsewhere. Deleting a review, or removing its stars, clears the Jellyfin rating only if it still matches the review; a rating changed elsewhere since is left alone. Season/episode reviews are not mirrored."
           },
-          { type: "group", title: "Poster cards", items: [
+          { type: "group", title: "Poster cards", showIf: "showUserReviews", items: [
             {
               id: "showUserRatingOnPosters",
               prop: "ShowUserRatingOnPosters",
@@ -922,6 +925,7 @@
       "pages-hidden-content": {
         title: "Hidden Content",
         icon: "visibility_off",
+        keepOpen: true,
         items: [
           note("<strong>Hidden Content</strong> lets users hide individual items from Home and Library views and browse them from a dedicated Hidden Content page. Per-user state with a server-wide enable/disable kill switch."),
           T(
@@ -931,7 +935,7 @@
             "Enable or disable the Hidden Content feature server-wide. When disabled, hide buttons, filtering, sidebar navigation, and settings panel options are all removed. User data is preserved and restored when re-enabled.",
             { main: true }
           ),
-          placement({
+          { ...placement({
             p: "hiddenContent",
             en: "hiddenContentEnabled",
             name: "Hidden Content",
@@ -942,7 +946,7 @@
             hint: "hiddenContent",
             cls: "jellyfinenhanced hidden-content",
             text: "Hidden Content"
-          }),
+          }), showIf: "hiddenContentEnabled" },
           T(
             "hiddenContentAdmin",
             "HiddenContentAdmin",
@@ -953,6 +957,7 @@
           {
             type: "group",
             title: "Defaults for new users",
+            showIf: { anyOf: ["hiddenContentEnabled", "removeContinueWatchingEnabled"] },
             items: [
               note("<strong>Defaults for new users</strong> and the <em>Apply all plugin settings to every user</em> action in Overview &gt; Quick Actions. Existing users keep their current settings until you apply them."),
               HC_DEFAULT(
@@ -1111,7 +1116,7 @@
             "DownloadsFilterByUserRequests",
             "Filter Downloads by User Requests",
             "When enabled, non-admin users only see downloads and requests they made themselves, regardless of their Seerr permissions. When disabled, all authenticated users can see every item in the download queue, and the request list follows each user's Seerr permissions.",
-            { default: true, showIf: "showDownloadsInRequests" }
+            { default: true }
           ),
           T("downloadsPageShowIssues", "DownloadsPageShowIssues", "Show Seerr Issues Section", "Shows open/resolved Seerr issues beneath Requests."),
           T(
@@ -1170,7 +1175,6 @@
             default: 30,
             label: "Poll Interval (seconds)",
             desc: "How often the Requests page refreshes download status while auto-refresh is on. It also sets how often the download ring and import pickup (under Search &amp; Manage) check Sonarr/Radarr, with or without auto-refresh. Minimum is 30 seconds.",
-            showIf: "downloadsPagePollingEnabled",
             toConfig: (v) => {
               const n = Math.floor(Number(v));
               return n >= 30 ? n : 30;
@@ -1511,7 +1515,7 @@
             ["bannerDark", "Banner Dark", "Splash Screen Banner for Light Mode", "1302×378px &nbsp;·&nbsp; PNG, JPG, or WebP"],
             ["bannerLight", "Banner Light", "Splash Screen Banner for Dark Mode", "1302×378px &nbsp;·&nbsp; PNG, JPG, or WebP"],
             ["touchicon", "Apple Touch Icon", "Icon shown when adding to iOS Home Screen", "180×180px &nbsp;·&nbsp; PNG"]
-          ].map(([k, name, what, size]) => '<div class="je-branding-card"><label class="je-branding-label-bold">' + name + '</label><label class="je-branding-label">' + what + '</label><div class="je-branding-size-hint">' + size + '</div><div class="je-branding-dropzone" id="' + k + 'DropZone"><input type="file" id="' + k + 'Input" accept="image/*" class="je-branding-file-input" /><div id="' + k + 'Placeholder" class="je-branding-placeholder"><i class="material-icons je-branding-placeholder-icon" aria-hidden="true">image</i></div><img id="' + k + 'Preview" class="je-branding-preview" style="display:none;" /><div id="' + k + 'Dimensions" class="je-branding-dimensions" style="display:none;"></div><div id="' + k + 'Status" class="je-branding-status"></div><button type="button" class="je-branding-delete" id="' + k + 'Delete" style="display:none;"><i class="material-icons" aria-hidden="true">delete</i></button></div></div>').join("") + "</div>" }
+          ].map(([k, name, what, size]) => '<div class="je-branding-card"><label class="je-branding-label-bold">' + name + '</label><label class="je-branding-label">' + what + '</label><div class="je-branding-size-hint">' + size + '</div><div class="je-branding-dropzone" id="' + k + 'DropZone"><input type="file" id="' + k + 'Input" accept="image/*" class="je-branding-file-input" /><div id="' + k + 'Placeholder" class="je-branding-placeholder"><i class="material-icons je-branding-placeholder-icon" aria-hidden="true">image</i></div><img id="' + k + 'Preview" class="je-branding-preview" style="display:none;" /><div id="' + k + 'Dimensions" class="je-branding-dimensions" style="display:none;"></div><div id="' + k + 'Status" class="je-branding-status"></div><button type="button" class="je-branding-delete" id="' + k + 'Delete" aria-label="Remove the ' + name + ' image" style="display:none;"><i class="material-icons" aria-hidden="true">delete</i></button></div></div>').join("") + "</div>" }
         ]
       },
       "keyboard": {
@@ -1985,8 +1989,16 @@
             label: "Use default instead of 4K fallback",
             desc: `Only applies when Quality Profile Mode is set to "Original". If the watched movie was requested with a 4K profile, the auto-request will use Seerr's default profile instead. This prevents requests from failing or requiring manual approval for users who don't have 4K request permissions in Seerr. Disable this if all your users have 4K request access and you want to preserve the original 4K profile.`
           },
-          { type: "custom", html: '<div id="autoMovieRequestCustomSettings" class="jea-custom-box" style="display:none;"><div class="inputContainer jea-row"><label class="inputLabel" for="autoMovieRequestServer">Radarr Server</label><select id="autoMovieRequestServer" name="autoMovieRequestServer" class="jea-input"></select></div><div class="inputContainer jea-row"><label class="inputLabel" for="autoMovieRequestProfile">Quality Profile</label><select id="autoMovieRequestProfile" name="autoMovieRequestProfile" class="jea-input"></select></div><div class="inputContainer jea-row"><label class="inputLabel" for="autoMovieRequestRootFolder">Root Folder</label><select id="autoMovieRequestRootFolder" name="autoMovieRequestRootFolder" class="jea-input"></select></div><div class="je-setting-description" data-desc-for="autoMovieRequestRootFolder"><div class="fieldDescription">These settings are only used when Quality Profile Mode is set to "Custom".</div></div></div>' },
-          { type: "note", html: 'Only works for movies that are part of a TMDB collection (e.g., <a class="je-bold-link" href="https://www.themoviedb.org/collection/86311" target="_blank" rel="noopener noreferrer">The Avengers Collection</a>, <a class="je-bold-link" href="https://www.themoviedb.org/collection/10" target="_blank" rel="noopener noreferrer">Star Wars Collection</a>).<br/>Automatically requests the next movie in the collection based on release order.<br/>Movies already available or requested are skipped.' }
+          {
+            id: "autoMovieRequestSkipIf4k",
+            prop: "AutoMovieRequestSkipIf4k",
+            type: "toggle",
+            default: false,
+            label: "Skip movies already in 4K",
+            desc: "When enabled, the next movie is not requested if Seerr already has it in 4K, or has an open 4K request for it. Applies to every Quality Profile Mode. Leave this off if you want both a 4K and a non-4K copy."
+          },
+          { type: "custom", html: `<div id="autoMovieRequestCustomSettings" class="jea-custom-box" style="display:none;"><div class="jea-note jea-note-warn" data-choose-again hidden>The server, quality profile and folder were chosen with another API key of Seerr than the one set now, so they may belong to another Seerr. Choose them again: until then, Seerr's defaults are used.</div><div class="inputContainer jea-row"><label class="inputLabel" for="autoMovieRequestServer">Radarr Server</label><select id="autoMovieRequestServer" name="autoMovieRequestServer" class="jea-input"></select></div><div class="inputContainer jea-row"><label class="inputLabel" for="autoMovieRequestProfile">Quality Profile</label><select id="autoMovieRequestProfile" name="autoMovieRequestProfile" class="jea-input"></select></div><div class="inputContainer jea-row"><label class="inputLabel" for="autoMovieRequestRootFolder">Root Folder</label><select id="autoMovieRequestRootFolder" name="autoMovieRequestRootFolder" class="jea-input"></select></div><div class="je-setting-description" data-desc-for="autoMovieRequestRootFolder"><div class="fieldDescription">These settings are only used when Quality Profile Mode is set to "Custom".</div></div></div>` },
+          { type: "note", html: 'Only works for movies that are part of a TMDB collection (e.g., <a class="je-bold-link" href="https://www.themoviedb.org/collection/86311" target="_blank" rel="noopener noreferrer">The Avengers Collection</a>, <a class="je-bold-link" href="https://www.themoviedb.org/collection/10" target="_blank" rel="noopener noreferrer">Star Wars Collection</a>).<br/>Automatically requests the next movie in the collection based on release order.<br/>Movies already available or requested are skipped. A copy that exists only in 4K does not count for a non-4K request unless "Skip movies already in 4K" is on.' }
         ]
       },
       "seerr-auto-request-removal": {
@@ -2043,7 +2055,7 @@
               prop: "AddRequestedMediaToWatchlist",
               type: "toggle",
               label: "Requested media goes on the requester's watchlist",
-              desc: "Something a user requests through Seerr Search here goes on that user's Seerr watchlist as soon as the request is made, and on their Jellyfin watchlist when it arrives in your library. This is independent of the two adding options below. Changing it needs a Jellyfin restart."
+              desc: "Something a user requests through Seerr Search here goes on that user's Seerr watchlist as soon as the request is made, and on their Jellyfin watchlist when it arrives in your library. This is independent of the two adding options below."
             },
             {
               id: "syncJellyseerrWatchlist",
@@ -2565,6 +2577,7 @@
       "arr-tags": {
         title: "Tags Sync",
         icon: "label",
+        keepOpen: true,
         items: [
           {
             id: "arrTagsSyncEnabled",
@@ -2599,7 +2612,7 @@
             label: "Show synced tags as links",
             desc: "Displays tags with the configured prefix as clickable links on item detail pages. Helpful if your theme hides tags."
           },
-          { type: "group", title: "Tag Filters", items: [
+          { type: "group", title: "Tag Filters", showIf: { anyOf: ["arrTagsSyncEnabled", "arrTagsShowAsLinks"] }, items: [
             {
               id: "arrTagsSyncFilter",
               prop: "ArrTagsSyncFilter",
@@ -2692,7 +2705,7 @@
             label: "Duration (minutes)",
             desc: "0 = stays on until you turn it off. Otherwise maintenance ends itself after this many minutes: the banner shows a live countdown and the toggle above switches off automatically. Changing the number restarts the clock; saving other settings does not."
           },
-          { type: "group", showIf: "maintenanceModeEnabled", title: "Messages", open: true, items: [
+          { type: "group", showIf: { anyOf: ["maintenanceModeEnabled", "maintenanceScheduleEnabled"] }, title: "Messages", open: true, items: [
             {
               id: "maintenanceModeMessage",
               type: "textarea",
@@ -2706,6 +2719,7 @@
               id: "maintenanceModeNotificationMessage",
               type: "textarea",
               manual: true,
+              showIf: "maintenanceModeEnabled",
               rows: 2,
               label: "Active Session Notification",
               placeholder: "Server maintenance is starting. Please finish up and try again later.",
@@ -2784,7 +2798,7 @@
             prop: "DevMode",
             type: "toggle",
             label: "Dev Mode",
-            desc: "Disables JS caching so scripts are always re-fetched from the server. While it is on, everyone also sees the technical reason when Sonarr, Radarr, Shoko or Reclaimerr fails, not only administrators. Default: OFF."
+            desc: "Disables JS caching so scripts are always re-fetched from the server. Pages follow the next time they are loaded. While it is on, everyone also sees the technical reason when Sonarr, Radarr, Shoko or Reclaimerr fails, not only administrators. Default: OFF."
           },
           { type: "note", tone: "warn", html: "Do not change this if you do not know why you are changing it." }
         ]
@@ -3043,6 +3057,7 @@
    *  { id: 'autoMovieRequestCheckReleaseDate', type: 'toggle' }
    *  { id: 'autoMovieRequestQualityMode', type: 'select' }
    *  { id: 'autoMovieRequestFallbackOn4k', type: 'toggle' }
+   *  { id: 'autoMovieRequestSkipIf4k', type: 'toggle' }
    *  { id: 'autoRequestRemovalEnabled', type: 'toggle' }
    *  { id: 'triggerSeerrScanOnItemAdded', type: 'toggle' }
    *  { id: 'seerrScanDebounceSeconds', type: 'number' }

@@ -4,10 +4,11 @@
 import { bindToSession, filterOf, translate, type SeerrDiscoveryHost } from '../host-discovery';
 import { isAbortError } from '../discovery/domain';
 import type { FeedKind, GenreSliderEntry, ProfilesHost, SeerrResult } from '../discovery/types';
-import { FILTER_MODULE, LOG_PREFIX, PAGE_ID, part, recommendationsHost } from './stage';
+import { FILTER_MODULE, LOG_PREFIX, nameTvList, PAGE_ID, part, recommendationsHost } from './stage';
 import type { LiveChange } from '../../../core/live';
 import type { CatalogEntry, RecommendationsStage, RenderOwner, RowDefinition, RowResult } from './types';
 import { createCustomElement } from '../../shared/dom';
+import { createScroller, hasArrows, isMoved, measureAgain } from '../../shared/scroller';
 import { notUpdatedLine, outlasts } from '../../shared/last-shown';
 import { pageTitle } from '../../shared/page-chrome';
 import { tmdbImage } from '../../../core/tmdb-image';
@@ -114,14 +115,16 @@ function enableRowScroll(section: HTMLElement, scroller: HTMLElement, owner?: Re
     };
     const left = makeButton('left');
     const right = makeButton('right');
+    let recounted = false;
     const measure = () => {
+        // (A hidden row has no width: it is measured when it shows.)
+        if (recounted && scroller.clientWidth > 0) { recounted = false; measureAgain(scroller); }
         const canLeft = scroller.scrollLeft > 4;
-        const canRight = scroller.scrollLeft < scroller.scrollWidth - scroller.clientWidth - 4;
-        // Centre the arrows on the card images rather than the whole row.
-        const items = scroller.firstElementChild;
-        const image = scroller.querySelector('.cardScalable');
-        const middle = items instanceof HTMLElement && image instanceof HTMLElement
-            ? scroller.offsetTop + items.offsetTop + image.offsetTop + image.offsetHeight / 2 : null;
+        // Where Jellyfin's own pair can be seen the row needs no second one: it moves the row without scrolling it, and this arrow and fade would stay at the end.
+        const canRight = !hasArrows(scroller) && scroller.scrollLeft < scroller.scrollWidth - scroller.clientWidth - 4;
+        // Centre the arrows on the card images rather than the whole row. (A hidden title has no place.)
+        const image = [...scroller.querySelectorAll('.cardScalable')].find(box => box.getClientRects().length > 0)?.getBoundingClientRect();
+        const middle = image ? image.top + image.height / 2 - section.getBoundingClientRect().top : null;
         return () => {
             scroller.classList.toggle('je-fade-l', canLeft);
             scroller.classList.toggle('je-fade-r', canRight);
@@ -139,6 +142,15 @@ function enableRowScroll(section: HTMLElement, scroller: HTMLElement, owner?: Re
         if (scroller.firstElementChild) observer.observe(scroller.firstElementChild);
         owner?.disposers.push(() => observer.disconnect());
     }
+    // Cards that a newer answer brings or takes, which change no size here, and Jellyfin's arrows, which come when their file is there.
+    const changes = new MutationObserver(records => {
+        recounted ||= records.some(record => record.target !== section);
+        update();
+    });
+    for (const box of [section, scroller.firstElementChild]) if (box) changes.observe(box, { childList: true });
+    // A title hidden or shown again stays in the row.
+    window.addEventListener('je-hidden-content-changed', update);
+    owner?.disposers.push(() => { changes.disconnect(); window.removeEventListener('je-hidden-content-changed', update); });
     update();
     owner?.disposers.push(() => { measuring.delete(measure); });
 }
@@ -146,12 +158,13 @@ interface RowShell { section: HTMLElement; scroller: HTMLElement; items: HTMLEle
 /** The horizontal row layout of the Seerr search-results row, with its scroller still to fill. */
 function createRowShell(): RowShell {
     const section = element('div', 'verticalSection emby-scroller-container je-recommendations-section');
-    const scroller = createCustomElement('div', 'emby-scroller');
-    scroller.className = 'padded-top-focusscale padded-bottom-focusscale emby-scroller';
+    const scroller = createScroller();
+    scroller.className = 'padded-top-focusscale padded-bottom-focusscale emby-scroller je-pad-left je-pad-right';
     scroller.dataset.horizontal = 'true';
     scroller.dataset.centerfocus = 'card';
     const items = createCustomElement('div', 'emby-itemscontainer');
-    items.className = 'focuscontainer-x itemsContainer scrollSlider je-pad-left je-pad-right';
+    items.className = 'focuscontainer-x itemsContainer scrollSlider';
+    nameTvList(items);
     scroller.appendChild(items);
     return {
         section, scroller, items,
@@ -407,7 +420,7 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
      */
     function correctRow(section: HTMLElement, results: SeerrResult[], anyway: boolean): HTMLElement {
         const scroller = section.querySelector('.emby-scroller'), items = section.querySelector<HTMLElement>('.itemsContainer');
-        const keyed = section.contains(document.activeElement), inUse = keyed || section.matches(':hover') || (scroller?.scrollLeft ?? 0) > 0;
+        const keyed = section.contains(document.activeElement), inUse = keyed || section.matches(':hover') || (!!scroller && isMoved(scroller));
         if (items) filterOf(JE).correctCards(items, results, { cardClass: 'overflowPortraitCard', whole: anyway || !inUse });
         if (keyed && !section.contains(document.activeElement)) section.querySelector<HTMLElement>(FOCUSABLE)?.focus({ preventScroll: true });
         return section;
@@ -467,8 +480,8 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
         };
         const drawSoon = () => { if (titled || refused) drawFrame ||= requestAnimationFrame(draw); };
         /** Keeps the next place on the page, shimmering under its title, for what the returned function draws; it can draw again. */
-        const place = (title: string) => {
-            const spot = JE.core?.ui?.createSkeletonRows([title]) ?? element('div', '');
+        const place = (title: string, tiles = false) => {
+            const spot = JE.core?.ui?.createSkeletonRows([title], undefined, tiles) ?? element('div', '');
             spot.className = 'je-pad-left je-pad-right';
             spot.removeAttribute('role');
             box.appendChild(spot);
@@ -497,9 +510,9 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
         const shows = (kind: FeedKind | undefined) => part(P, 'shownForType')(kind, filterOf(JE).getFilterMode(FILTER_MODULE));
         const places = new Map(part(P, 'ROWS').filter(row => shows(row.kind)).map(row => [row, place(text(row.titleKey))]));
         const kinds = (['movie', 'tv'] as const).filter(shows);
-        const genrePlaces = kinds.map(kind => [kind, place(text(kind === 'movie' ? 'recommendations_movie_genres' : 'recommendations_tv_genres'))] as const);
-        if (shows('movie')) place(text('recommendations_studios'))(() => rows.createTileRow(text('recommendations_studios'), part(P, 'STUDIOS'), 'studio', owner));
-        if (shows('tv')) place(text('recommendations_networks'))(() => rows.createTileRow(text('recommendations_networks'), part(P, 'NETWORKS'), 'network', owner));
+        const genrePlaces = kinds.map(kind => [kind, place(text(kind === 'movie' ? 'recommendations_movie_genres' : 'recommendations_tv_genres'), true)] as const);
+        if (shows('movie')) place(text('recommendations_studios'), true)(() => rows.createTileRow(text('recommendations_studios'), part(P, 'STUDIOS'), 'studio', owner));
+        if (shows('tv')) place(text('recommendations_networks'), true)(() => rows.createTileRow(text('recommendations_networks'), part(P, 'NETWORKS'), 'network', owner));
         const last = new Map<RowDefinition, RowResult>(), genresDrawn = new Map<FeedKind, string>();
         // (Only the latest read counts: an answer asked before the settings changed can come after those of now.)
         let round = 0, renewing = false, unread = true;

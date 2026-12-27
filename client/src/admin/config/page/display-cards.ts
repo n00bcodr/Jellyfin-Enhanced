@@ -1,7 +1,7 @@
 import { cdnUrl } from '../../../host/admin-config-host';
 import type { PageModules } from './modules';
 import { text } from '../domain/config';
-import { asControl, asHtml, asInput, closestTo } from './dom';
+import { asControl, asHtml, asInput, closestTo, needControl, needHtml, needInput, setDisabled, setStyle } from './dom';
 import type { AdminConfig } from '../domain/config';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
@@ -22,24 +22,52 @@ export function createDisplayCards(m: DisplayCardsDeps) {
             m.actions.updateClearTagCachesQuickBtnVisibility();
         }
 
+        /** The switch that keeps the MDBList ratings row from item pages, if one does. */
+        function ratingsRowLacks() : string | undefined {
+            if (!needInput(document.querySelector('#mdblistRatingsEnabled')).checked) return 'Enable MDBList Ratings';
+            return needInput(document.querySelector('#mdblistRatingsShowOnItemDetails')).checked ? undefined : 'Show Ratings Row on Item Details';
+        }
+
         // Updates the disabled/opacity styling on the up/down buttons so the
-        // top row can't go up and the bottom row can't go down.
+        // top row can't go up and the bottom row can't go down. While the ratings
+        // row is not shown no button and no tick can be used: they are for it
+        // alone. The scales are for poster tags too and stay free with those.
+        // What a save says of a list without a tick is then said here.
         function refreshQualityCatAdminArrows(container: Element) : void {
+            const missing = ratingsRowLacks();
+            const held = !!missing;
+            const scalesHeld = held && !needInput(document.querySelector('#mdblistRatingsScaleOnPosters')).checked;
+            const hint = container.querySelector(':scope > .dep-hint-text');
+            if (!held) hint?.remove();
+            else {
+                const wanted = (container.querySelector('.je-mdblist-source-toggle:checked') ? '' : 'No MDBList rating sources are ticked. This is not saved. ')
+                    + 'Enable "' + missing + '" to configure';
+                const shown = hint ?? document.createElement('div');
+                if (shown.textContent !== wanted) shown.textContent = wanted;
+                if (!hint) {
+                    shown.className = 'dep-hint-text';
+                    container.prepend(shown);
+                }
+            }
             var rows = container.querySelectorAll<HTMLElement>('.je-quality-cat-admin-row');
             rows.forEach(function (row, idx) {
+                const tick = needInput(row.querySelector('.je-mdblist-source-toggle'));
+                setDisabled(tick, held);
+                setStyle(needHtml(tick.closest('.checkboxContainer')), 'opacity', held ? '0.5' : '');
+                setDisabled(needControl(row.querySelector('.je-mdblist-source-scale')), scalesHeld);
                 var up = asControl(row.querySelector('.je-cat-up'));
                 var down = asControl(row.querySelector('.je-cat-down'));
-                var first = idx === 0;
-                var last = idx === rows.length - 1;
+                var first = held || idx === 0;
+                var last = held || idx === rows.length - 1;
                 if (up) {
-                    up.disabled = first;
-                    up.style.opacity = first ? '0.4' : '1';
-                    up.style.cursor = first ? 'not-allowed' : 'pointer';
+                    setDisabled(up, first);
+                    setStyle(up, 'opacity', first ? '0.4' : '1');
+                    setStyle(up, 'cursor', first ? 'not-allowed' : 'pointer');
                 }
                 if (down) {
-                    down.disabled = last;
-                    down.style.opacity = last ? '0.4' : '1';
-                    down.style.cursor = last ? 'not-allowed' : 'pointer';
+                    setDisabled(down, last);
+                    setStyle(down, 'opacity', last ? '0.4' : '1');
+                    setStyle(down, 'cursor', last ? 'not-allowed' : 'pointer');
                 }
             });
         }
@@ -181,6 +209,14 @@ export function createDisplayCards(m: DisplayCardsDeps) {
             });
         }
 
+        /** Holds or frees both lists by whether the ratings row is shown. */
+        function holdMdblistSources() : void {
+            MDBLIST_SOURCES_LIST_IDS.forEach(function (id) {
+                const list = asHtml(document.getElementById(id));
+                if (list) refreshQualityCatAdminArrows(list);
+            });
+        }
+
         /** What computeMdblistRatingsSources reads with every source ticked in the built-in order; stored as '', which includes later sources. */
         const ALL_RATING_SOURCES = MDBLIST_SOURCES.map(function (s) { return s.key; }).join(',');
 
@@ -250,6 +286,8 @@ export function createDisplayCards(m: DisplayCardsDeps) {
         computeMdblistRatingsSources,
         computeMdblistRatingsSourceScales,
         renderMdblistSourcesAdmin,
+        holdMdblistSources,
+        ratingsRowLacks,
         noteMediaTagsConfig,
     };
 }

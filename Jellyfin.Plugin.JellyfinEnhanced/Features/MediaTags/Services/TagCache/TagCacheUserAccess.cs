@@ -111,6 +111,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             /// cursor can answer without the walk (see GetCacheForUser).
             /// </summary>
             public volatile AccessDigest? Digest;
+
+            /// <summary>The signs on all films worked out with this set (see SignsFor); read and set under a lock on it.</summary>
+            public FilmSigns? Signs;
         }
 
         /// <summary>

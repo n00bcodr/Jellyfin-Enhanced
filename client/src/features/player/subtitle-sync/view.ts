@@ -2,6 +2,7 @@
  * @file Subtitle sync: the dialog's markup and what it shows (the sync point, the offset, the hint, the
  * lines and the search). Every value is written through textContent.
  */
+import { pressOnce } from '../../../core/ui/held-key';
 import { filterLines, formatTime, lineIndexAt, roundOffset, searchKey, type SubtitleLine } from './lines';
 import type { LookupState } from './track';
 import { syncSupport, type Renderer, type SubtitleWatch } from './watch';
@@ -27,8 +28,13 @@ export interface DialogState extends LookupState {
 }
 export type Translate = (key: string, fallback: string, params?: Record<string, string | number>) => string;
 
+/*
+ * tabindex="0" on the window, though Tab never stops there (dialog.ts): at the next movement of the pointer jellyfin-web's
+ * player takes the focus from an element with "-1". Its class `focusable` would do too, but then a TV that focuses what the
+ * pointer passes takes the focus from the search box when the pointer crosses the title.
+ */
 const OVERLAY_MARKUP = `
-            <div class="je-subsync-dialog" role="dialog" aria-modal="true" aria-labelledby="je-subsync-title">
+            <div class="je-subsync-dialog" role="dialog" aria-modal="true" aria-labelledby="je-subsync-title" tabindex="0">
                 <div class="je-subsync-head">
                     <div class="je-subsync-titles">
                         <h2 class="je-subsync-title" id="je-subsync-title"></h2>
@@ -55,6 +61,23 @@ export function part(state: { overlay: HTMLElement }, selector: string): HTMLEle
     return el;
 }
 export const searchInput = (state: { overlay: HTMLElement }): HTMLInputElement | null => state.overlay.querySelector<HTMLInputElement>('.je-subsync-input');
+
+/** Gives the focus to the window itself: a TV and a phone open their keyboard for the search box, and OK on Close would close it. */
+export function focusWindow(state: { overlay: HTMLElement }): void {
+    pressOnce();
+    part(state, '.je-subsync-dialog').focus({ preventScroll: true });
+}
+
+/**
+ * Changes what the dialog shows. When the element that has the focus goes with it (a pressed button, a line, a line the search
+ * hides), the window takes the focus: with none in the dialog, the next key would reach the player behind it.
+ */
+export function change(state: { overlay: HTMLElement }, make: () => void): void {
+    const inside = state.overlay.contains(document.activeElement);
+    make();
+    const left = document.activeElement;
+    if (inside && (!state.overlay.contains(left) || left?.closest('[hidden]'))) focusWindow(state);
+}
 
 export function createView(watch: SubtitleWatch, tr: Translate) {
     /** Formats an offset the way jellyfin-web's sync control shows it, with a sign: "+1.5 s". */
@@ -198,35 +221,42 @@ export function createView(watch: SubtitleWatch, tr: Translate) {
     }
 
     /**
-     * Moves focus between the visible lines (and from the search box into the list).
+     * Moves focus up or down through the dialog: Close, "Reset offset", the search box, the button of a message, the
+     * visible lines. From the window itself it goes on as from the search box.
      * @returns Whether focus moved.
      */
     function moveFocus(state: DialogState, from: Element, step: 1 | -1): boolean {
-        const buttons = Array.from(state.overlay.querySelectorAll<HTMLElement>('.je-subsync-row:not([hidden]) .je-subsync-line'));
-        if (!buttons.length) return false;
-        const input = searchInput(state);
-        if (from === input) {
-            if (step < 0) return false;
-            // Into the list at the highlighted line when it is shown, else at the first match.
-            const first = state.overlay.querySelector<HTMLElement>('.je-subsync-row.is-current:not([hidden]) .je-subsync-line') || buttons[0];
-            first?.focus();
-            first?.scrollIntoView({ block: 'nearest' });
-            return true;
-        }
-        const own = from.closest('.je-subsync-row')?.querySelector<HTMLElement>('.je-subsync-line');
-        const at = own ? buttons.indexOf(own) : -1;
-        if (at === -1) return false;
-        const next = at + step;
-        if (next < 0) {
-            input?.focus();
-            return true;
-        }
-        const target = buttons[next];
-        if (!target) return false;
+        const stops = Array.from(state.overlay.querySelectorAll<HTMLElement>(
+            '.je-subsync-close, .je-subsync-reset:not([hidden]), .je-subsync-input, .je-subsync-row:not([hidden]) .je-subsync-line'));
+        const search = searchInput(state);
+        const own = from.closest('.je-subsync-row')?.querySelector('.je-subsync-line') ?? (from.matches('.je-subsync-dialog') ? search : from);
+        const at = stops.findIndex(stop => stop === own);
+        // Into the list at the highlighted line when it is shown, else at the first match.
+        const current = step > 0 && own === search
+            ? state.overlay.querySelector<HTMLElement>('.je-subsync-row.is-current:not([hidden]) .je-subsync-line') : null;
+        const target = current ?? stops[at + step];
+        if (at === -1 || !target) return false;
         target.focus();
         target.scrollIntoView({ block: 'nearest' });
         return true;
     }
 
-    return { formatOffset, buildOverlay, setStatus, refreshMeta, applyFilter, renderLines, moveFocus };
+    /**
+     * Moves focus between a line and its jump button, which lies at the line's end.
+     * @returns Whether focus moved.
+     */
+    function moveAside(state: DialogState, from: Element, key: 'ArrowLeft' | 'ArrowRight'): boolean {
+        const end = getComputedStyle(state.overlay).direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight';
+        const target = from.closest('.je-subsync-row')?.querySelector<HTMLElement>(key === end ? '.je-subsync-jump' : '.je-subsync-line');
+        if (!target || target === from) return false;
+        target.focus();
+        return true;
+    }
+
+    const keeping = <More extends unknown[]>(make: (state: DialogState, ...more: More) => void) =>
+        (state: DialogState, ...more: More): void => { change(state, () => { make(state, ...more); }); };
+    return {
+        formatOffset, buildOverlay, moveFocus, moveAside,
+        setStatus: keeping(setStatus), refreshMeta: keeping(refreshMeta), applyFilter: keeping(applyFilter), renderLines: keeping(renderLines),
+    };
 }

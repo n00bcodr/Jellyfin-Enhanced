@@ -120,7 +120,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 }
 
                 // Switched off while the items were counted.
-                if (!config.JellyseerrEnabled) return;
+                if (!config.JellyseerrEnabled || !config.TriggerSeerrScanOnItemAdded) return;
 
                 var apiKey = config.JellyseerrApiKey;
                 var urls = Shared.Seerr.SeerrAddresses.Parse(config.JellyseerrUrls, Shared.Seerr.SeerrAddressSeparators.Lines);

@@ -49,6 +49,8 @@ export interface AdminEngine {
     load(config: AdminConfig, only?: ReadonlySet<string> | null): void;
     collect(config: AdminConfig): AdminConfig;
     markApplied(): void;
+    /** Settings were held or let go: their linked copies follow, and so does what is shown only with them. */
+    followHeld(): void;
     setPerUser(properties: readonly string[]): void;
     /** The label and the control id of the field that edits a configuration property. */
     labelOf(property: string): string | undefined;

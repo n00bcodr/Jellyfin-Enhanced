@@ -227,6 +227,26 @@
     };
   }
 
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
   // client/src/features/shared/settings-values.ts
   function isSafeCssColor(value) {
     if (typeof value !== "string") return false;
@@ -397,7 +417,7 @@
 #je-subtitle-sync .je-subsync-dialog {
     display: flex; flex-direction: column; width: min(680px, 100%); max-height: min(80vh, 760px);
     background: rgba(24,24,24,0.97); color: #fff; border: 1px solid rgba(255,255,255,0.12);
-    border-radius: 12px; box-shadow: 0 16px 48px rgba(0,0,0,0.6); overflow: hidden; font-size: 15px;
+    border-radius: 12px; box-shadow: 0 16px 48px rgba(0,0,0,0.6); overflow: hidden; font-size: 15px; outline: none;
 }
 #je-subtitle-sync .je-subsync-head { display: flex; align-items: flex-start; gap: 12px; padding: 16px 16px 8px 20px; }
 #je-subtitle-sync .je-subsync-titles { flex: 1; min-width: 0; }
@@ -442,6 +462,8 @@
 #je-subtitle-sync .je-subsync-empty { padding: 24px 20px; text-align: center; color: rgba(255,255,255,0.6); }
 #je-subtitle-sync .je-subsync-foot { padding: 8px 20px 12px; font-size: 0.8em; color: rgba(255,255,255,0.55); border-top: 1px solid rgba(255,255,255,0.08); }
 #je-subtitle-sync .material-icons { font-size: 22px; }
+/* Seen from across the room, and after a gamepad's key, which is no key to :focus-visible. */
+.layout-tv #je-subtitle-sync button:focus, .layout-tv #je-subtitle-sync input:focus, .layout-tv #je-subtitle-sync .je-subsync-dialog:focus { outline: 3px solid #fff; outline-offset: -3px; }
 @media (max-width: 600px) {
     #je-subtitle-sync { padding: 16px; align-items: flex-end; }
     #je-subtitle-sync .je-subsync-dialog { max-height: 85vh; }
@@ -715,7 +737,7 @@
   // client/src/features/player/subtitle-sync/view.ts
   var OVERLAY_ID = "je-subtitle-sync";
   var OVERLAY_MARKUP = `
-            <div class="je-subsync-dialog" role="dialog" aria-modal="true" aria-labelledby="je-subsync-title">
+            <div class="je-subsync-dialog" role="dialog" aria-modal="true" aria-labelledby="je-subsync-title" tabindex="0">
                 <div class="je-subsync-head">
                     <div class="je-subsync-titles">
                         <h2 class="je-subsync-title" id="je-subsync-title"></h2>
@@ -740,6 +762,16 @@
     return el;
   }
   var searchInput = (state) => state.overlay.querySelector(".je-subsync-input");
+  function focusWindow(state) {
+    pressOnce();
+    part(state, ".je-subsync-dialog").focus({ preventScroll: true });
+  }
+  function change(state, make) {
+    const inside = state.overlay.contains(document.activeElement);
+    make();
+    const left = document.activeElement;
+    if (inside && (!state.overlay.contains(left) || left?.closest("[hidden]"))) focusWindow(state);
+  }
   function createView(watch, tr) {
     function formatOffset(seconds) {
       const v = roundOffset(seconds);
@@ -862,31 +894,41 @@
       applyFilter(state);
     }
     function moveFocus(state, from, step) {
-      const buttons = Array.from(state.overlay.querySelectorAll(".je-subsync-row:not([hidden]) .je-subsync-line"));
-      if (!buttons.length) return false;
-      const input = searchInput(state);
-      if (from === input) {
-        if (step < 0) return false;
-        const first = state.overlay.querySelector(".je-subsync-row.is-current:not([hidden]) .je-subsync-line") || buttons[0];
-        first?.focus();
-        first?.scrollIntoView({ block: "nearest" });
-        return true;
-      }
-      const own = from.closest(".je-subsync-row")?.querySelector(".je-subsync-line");
-      const at = own ? buttons.indexOf(own) : -1;
-      if (at === -1) return false;
-      const next = at + step;
-      if (next < 0) {
-        input?.focus();
-        return true;
-      }
-      const target = buttons[next];
-      if (!target) return false;
+      const stops = Array.from(state.overlay.querySelectorAll(
+        ".je-subsync-close, .je-subsync-reset:not([hidden]), .je-subsync-input, .je-subsync-row:not([hidden]) .je-subsync-line"
+      ));
+      const search = searchInput(state);
+      const own = from.closest(".je-subsync-row")?.querySelector(".je-subsync-line") ?? (from.matches(".je-subsync-dialog") ? search : from);
+      const at = stops.findIndex((stop) => stop === own);
+      const current = step > 0 && own === search ? state.overlay.querySelector(".je-subsync-row.is-current:not([hidden]) .je-subsync-line") : null;
+      const target = current ?? stops[at + step];
+      if (at === -1 || !target) return false;
       target.focus();
       target.scrollIntoView({ block: "nearest" });
       return true;
     }
-    return { formatOffset, buildOverlay, setStatus, refreshMeta, applyFilter, renderLines, moveFocus };
+    function moveAside(state, from, key) {
+      const end = getComputedStyle(state.overlay).direction === "rtl" ? "ArrowLeft" : "ArrowRight";
+      const target = from.closest(".je-subsync-row")?.querySelector(key === end ? ".je-subsync-jump" : ".je-subsync-line");
+      if (!target || target === from) return false;
+      target.focus();
+      return true;
+    }
+    const keeping = (make) => (state, ...more) => {
+      change(state, () => {
+        make(state, ...more);
+      });
+    };
+    return {
+      formatOffset,
+      buildOverlay,
+      moveFocus,
+      moveAside,
+      setStatus: keeping(setStatus),
+      refreshMeta: keeping(refreshMeta),
+      applyFilter: keeping(applyFilter),
+      renderLines: keeping(renderLines)
+    };
   }
 
   // client/src/features/shared/dom.ts
@@ -914,16 +956,24 @@
   var KEY_CODE_NAMES = {
     13: "Enter",
     27: "Escape",
+    37: "ArrowLeft",
     38: "ArrowUp",
+    39: "ArrowRight",
     40: "ArrowDown",
     138: "ArrowUp",
     139: "ArrowDown",
+    140: "ArrowLeft",
+    141: "ArrowRight",
     195: "GamepadA",
     196: "Escape",
     203: "ArrowUp",
     204: "ArrowDown",
+    205: "ArrowLeft",
+    206: "ArrowRight",
     211: "ArrowUp",
     212: "ArrowDown",
+    213: "ArrowRight",
+    214: "ArrowLeft",
     461: "Back",
     10009: "Back"
   };
@@ -982,7 +1032,9 @@
       state.lines = null;
       state.renderer = null;
       state.rows = /* @__PURE__ */ new Map();
-      part(state, ".je-subsync-list").replaceChildren();
+      change(state, () => {
+        part(state, ".je-subsync-list").replaceChildren();
+      });
       part(state, ".je-subsync-foot").textContent = "";
       view.refreshMeta(state);
       view.setStatus(state, tr("subtitle_sync_stale", "These lines don't match the subtitles on screen."), "error", {
@@ -1122,9 +1174,13 @@
         if (view.moveFocus(state, target, key === "ArrowDown" ? 1 : -1)) e.preventDefault();
         return;
       }
+      if ((key === "ArrowLeft" || key === "ArrowRight") && !e.altKey && !e.metaKey) {
+        if (view.moveAside(state, target, key)) e.preventDefault();
+        return;
+      }
       if ((key === "Enter" || key === "GamepadA") && target.classList.contains("je-subsync-input")) {
         e.preventDefault();
-        view.moveFocus(state, target, 1);
+        if (view.moveFocus(state, target, 1)) pressOnce();
         return;
       }
       if (key === "GamepadA" && target instanceof HTMLButtonElement) {
@@ -1137,7 +1193,7 @@
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
         if (!first || !last) return;
-        if (e.shiftKey && document.activeElement === first) {
+        if (e.shiftKey && (document.activeElement === first || target.matches(".je-subsync-dialog"))) {
           e.preventDefault();
           last.focus();
         } else if (!e.shiftKey && document.activeElement === last) {
@@ -1169,7 +1225,8 @@
         setTimeout(() => {
           if (dialog === state) view.refreshMeta(state);
         }, 250);
-        searchInput(state)?.focus();
+        if (JE2.core?.ui?.isTvLayout?.()) focusWindow(state);
+        else searchInput(state)?.focus();
         return;
       }
       const row = target.closest(".je-subsync-row");
@@ -1247,6 +1304,7 @@
       window.addEventListener("hashchange", onGone, { signal });
       document.body.appendChild(overlay);
       view.refreshMeta(state);
+      pressOnce();
       searchInput(state)?.focus();
       void populate(state);
     }
@@ -1295,6 +1353,7 @@
       }
       const back = state.returnFocus;
       if (back instanceof HTMLElement && back.isConnected) {
+        pressOnce();
         try {
           back.focus({ preventScroll: true });
         } catch {

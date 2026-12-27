@@ -375,6 +375,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             AutoMovieRequestCustomProfileId = 0; // Quality profile ID for "custom" mode
             AutoMovieRequestCustomRootFolder = ""; // Root folder path for "custom" mode
             AutoMovieRequestFallbackOn4k = true; // When original mode finds a 4K profile, fall back to default instead
+            AutoMovieRequestSkipIf4k = false; // Also skip a non-4K request when Seerr already has the movie in 4K
 
             // Auto Request Removal Settings
             AutoRequestRemovalEnabled = false; // Delete a Seerr request once its requester has watched it
@@ -1267,7 +1268,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public int AutoMovieRequestCustomServerId { get; set; } // Radarr server ID for "custom" mode
         public int AutoMovieRequestCustomProfileId { get; set; } // Quality profile ID for "custom" mode
         public string AutoMovieRequestCustomRootFolder { get; set; } // Root folder path for "custom" mode
+        /// <summary>
+        /// A mark of the Seerr those three were chosen in, empty as long as nothing was. The settings page saves it with a
+        /// choice; any other save keeps it right (<c>Shared/Seerr/AutoMovieChoice.cs</c>).
+        /// </summary>
+        public string AutoMovieRequestCustomSeerr { get; set; } = string.Empty;
         public bool AutoMovieRequestFallbackOn4k { get; set; } // When original mode finds a 4K profile, fall back to default
+        public bool AutoMovieRequestSkipIf4k { get; set; } // Also skip a non-4K request when Seerr already has the movie in 4K
 
         // Auto Request Removal Settings
         public bool AutoRequestRemovalEnabled { get; set; } // Delete a Seerr request once its requester has watched it

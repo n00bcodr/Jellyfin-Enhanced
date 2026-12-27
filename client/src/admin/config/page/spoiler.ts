@@ -2,12 +2,12 @@ import type { PageModules } from './modules';
 import { asObject, asObjects, num, shown, text } from '../domain/config';
 import { isAbortError, requestFailureWithBody } from '../domain/http';
 import { notSavedReason } from './autosave';
-import { asControl, asHtml, asInput, needControl, needHtml } from './dom';
+import { asControl, asHtml, asInput, needControl, needHtml, release } from './dom';
 import type { JsonObject } from '../domain/config';
 import { whenSeen } from './when-seen';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
-export type SpoilerDeps = Pick<PageModules, 'context' | 'autosave'>;
+export type SpoilerDeps = Pick<PageModules, 'context' | 'autosave' | 'dependencies' | 'mediaTagsTab'>;
 
 export function createSpoiler(m: SpoilerDeps) {
     const { ApiClient, Dashboard, lifecycle } = m.context;
@@ -72,6 +72,7 @@ export function createSpoiler(m: SpoilerDeps) {
                     wrap.appendChild(label);
                     host.appendChild(wrap);
                 });
+                m.dependencies.holdDrawn('.spoilerAutoEnableLibrary');
                 if (!eligible.length) {
                     // Left unrendered: an empty answer must not save as "every library".
                     host.innerHTML = '<div class="fieldDescription">No movie or TV libraries found. Saving keeps the current selection.</div>';
@@ -172,13 +173,18 @@ export function createSpoiler(m: SpoilerDeps) {
          * this page has finished, mirroring progress and then the result into
          * the status line under the button.
          * @param {number} completedRunsBefore - Server's finished-run counter just before this run started
+         * @param goesOn - Whether the account that started it is still signed in; clears the status line when not
          */
-        function pollSpoilerApplyExisting(completedRunsBefore: number) : void {
+        function pollSpoilerApplyExisting(completedRunsBefore: number, goesOn: () => boolean) : void {
+            // The page was left while the run was started: the line and button found now are those of a newer copy.
+            if (lifecycle.disposed) return;
             var statusEl = needHtml(document.getElementById('spoilerApplyExistingStatus'));
             var btn = needControl(document.getElementById('spoilerApplyExistingBtn'));
             var idleTicks = 0;
             var tick = function () {
+                if (!goesOn()) return;
                 ApiClient.getJSON(ApiClient.getUrl('JellyfinEnhanced/spoiler-blur/apply-existing/status')).then(function (response) {
+                    if (!goesOn()) return;
                     const st = asObject(response);
                     var finished = num(st.completedRuns) > completedRunsBefore && st.lastRun;
                     if (!finished) {
@@ -186,7 +192,7 @@ export function createSpoiler(m: SpoilerDeps) {
                         // never ran (or the server restarted); stop polling.
                         idleTicks = st.state === 'Idle' ? idleTicks + 1 : 0;
                         if (idleTicks > 10) {
-                            btn.disabled = false;
+                            release(btn);
                             statusEl.textContent = 'The run did not report back; check Dashboard > Scheduled Tasks and the server log.';
                             return;
                         }
@@ -195,7 +201,7 @@ export function createSpoiler(m: SpoilerDeps) {
                         return;
                     }
                     var last = asObject(st.lastRun);
-                    btn.disabled = false;
+                    release(btn);
                     if (last.Error) {
                         statusEl.textContent = 'Apply failed: ' + last.Error;
                     } else if (last.Cancelled) {
@@ -204,7 +210,8 @@ export function createSpoiler(m: SpoilerDeps) {
                         statusEl.textContent = 'Done in ' + (num(last.ElapsedMs) / 1000).toFixed(1) + ' s. ' + describeSpoilerApplyExistingRun(last);
                     }
                 }).catch(function () {
-                    btn.disabled = false;
+                    if (!goesOn()) return;
+                    release(btn);
                     statusEl.textContent = 'Lost track of the run; check Dashboard > Scheduled Tasks and the server log.';
                 });
             };
@@ -223,12 +230,20 @@ export function createSpoiler(m: SpoilerDeps) {
             const statusEl = asHtml(document.getElementById('spoilerApplyExistingStatus'));
             if (!btn || !statusEl) return;
             btn.addEventListener('click', async function () {
+                const asked = m.mediaTagsTab.jeWriteOrigin();
+                /** Whether this still runs for the account that asked. When someone else signed in meanwhile it stops without a word. */
+                const goesOn = (): boolean => {
+                    if (asked.isCurrent()) return true;
+                    release(btn);
+                    statusEl.textContent = '';
+                    return false;
+                };
                 btn.disabled = true;
                 try {
                     // A change made just now is part of what this uses.
                     await m.autosave.saveNow();
                 } catch (error) {
-                    btn.disabled = false;
+                    release(btn);
                     if (!isAbortError(error)) Dashboard.alert({ title: 'Not saved yet', message: 'This uses the saved auto-enable settings. ' + (notSavedReason(error) ?? 'The settings could not be saved.') });
                     return;
                 }
@@ -237,6 +252,7 @@ export function createSpoiler(m: SpoilerDeps) {
                 statusEl.textContent = 'Counting titles…';
                 var previewUrl = ApiClient.getUrl('JellyfinEnhanced/spoiler-blur/apply-existing/preview', { skipStarted: skipStarted });
                 ApiClient.getJSON(previewUrl).then(function (preview) {
+                    if (lifecycle.disposed || !goesOn()) return;
                     const p = asObject(preview);
                     statusEl.textContent = '';
                     var armed = num(p.SeriesArmed) + num(p.MoviesArmed);
@@ -244,7 +260,7 @@ export function createSpoiler(m: SpoilerDeps) {
                     var skipped = 'Skipped: ' + (p.AlreadyArmed || 0) + ' already guarded, ' + (p.SkippedWatched || 0) + ' fully watched' + (p.SkipStarted ? ', ' + (p.SkippedStarted || 0) + ' started' : '') + '.'
                         + (p.UsersFailed ? ' ' + p.UsersFailed + ' user' + (p.UsersFailed === 1 ? '' : 's') + ' could not be read (see the server log).' : '');
                     if (armed === 0) {
-                        btn.disabled = false;
+                        release(btn);
                         Dashboard.alert({ title: 'Nothing to apply', message: spoilerApplyExistingLinesHtml([scope, '', 'Every user who can see them already has them guarded or has watched them.', skipped]) });
                         return;
                     }
@@ -261,30 +277,34 @@ export function createSpoiler(m: SpoilerDeps) {
                     lines.push(skipped);
                     lines.push('Users can switch it off again per title. Running this again later re-arms titles they switched off, unless they have watched them.');
                     Dashboard.confirm(spoilerApplyExistingLinesHtml(lines), 'Apply Spoiler Guard to existing titles?', function (confirmed) {
-                        if (!confirmed) { btn.disabled = false; return; }
+                        if (!confirmed) { release(btn); return; }
+                        if (!goesOn()) return;
                         statusEl.textContent = 'Starting…';
                         ApiClient.ajax({
                             type: 'POST',
                             url: ApiClient.getUrl('JellyfinEnhanced/spoiler-blur/apply-existing', { skipStarted: skipStarted }),
                             dataType: 'json'
                         }).then(function (res) {
+                            if (!goesOn()) return;
                             const started = asObject(res).completedRuns;
                             if (typeof started === 'number') {
-                                pollSpoilerApplyExisting(started);
+                                pollSpoilerApplyExisting(started, goesOn);
                             } else {
-                                btn.disabled = false;
+                                release(btn);
                                 statusEl.textContent = 'Started. Follow it in Dashboard > Scheduled Tasks.';
                             }
                         }).catch(function (err) {
                             spoilerApplyExistingErrorMessage(err).then(function (msg) {
-                                btn.disabled = false;
+                                if (!goesOn()) return;
+                                release(btn);
                                 statusEl.textContent = 'Could not start the run: ' + (msg || 'see Dashboard > Scheduled Tasks and the server log.');
                             });
                         });
                     });
                 }).catch(function (err) {
                     spoilerApplyExistingErrorMessage(err).then(function (msg) {
-                        btn.disabled = false;
+                        if (!goesOn()) return;
+                        release(btn);
                         statusEl.textContent = 'Could not count titles: ' + (msg || 'check the server log.');
                     });
                 });

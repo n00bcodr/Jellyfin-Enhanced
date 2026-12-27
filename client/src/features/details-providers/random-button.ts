@@ -18,6 +18,7 @@ import { prepare as prepareItemPage } from './item-ahead';
 import { createCustomElement } from '../shared/dom';
 import { headerButton } from '../shared/header-button';
 import { isIdle, setIdle } from '../shared/idle-control';
+import { openTitle } from '../shared/open-title';
 
 const JE = bridge<RandomBridge>('Random button');
 const ctx = detailsContext(JE);
@@ -134,7 +135,9 @@ function openNext(titles: Drawn): void {
     openedAt = Date.now();
     if (titles.missing || titles.empty !== null) forget(); // the next press asks for the chosen source again
     const page = embyPage(), host = dashboard();
-    if (typeof page?.show === 'function') page.show(detailsRoute(itemId, serverId()));
+    // Its page is open already: it is loaded anew in its own place, so one press of Back leaves it.
+    if (/details/.test(window.location.hash) && hashItemId() === itemId) window.location.replace(window.location.href.replace('#/', '#!/'));
+    else if (typeof page?.show === 'function') openTitle(`#${detailsRoute(itemId, serverId())}`);
     else if (typeof host?.navigate === 'function') host.navigate(`details.html?id=${itemId}`);
     else window.location.hash = `#!${detailsRoute(itemId, serverId())}`;
     if (titles.missing) JE.toast(JE.t('toast_random_source_missing'), 3000);

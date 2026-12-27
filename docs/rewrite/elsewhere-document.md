@@ -12,18 +12,22 @@ GET returns the stored document as JSON, with `Cache-Control: no-store`.
 
 | Stored state | Response |
 | --- | --- |
-| No file | `200` with the `ElsewhereSettings` defaults; nothing is written |
+| No file, or an empty one | `200` with the `ElsewhereSettings` defaults; nothing is written |
 | Valid document | `200` with every stored field, including unknown ones |
 | Comments, a comma after the last entry, UTF-16 with a byte order mark | `200`, as every release up to 12.19 |
 | `"SeasonProviders":"true"` or `1`, `"Region":5` | `200` with `true` and `"5"`, as every release up to 12.19 |
 | A field twice, in any casing | `200`: the last one counts, two lists are one, as every release up to 12.19 |
-| Empty, malformed, non-UTF-8, or not an object | `500`; the file is untouched |
-| An editable field no release could read, such as `"SeasonProviders":"abc"` | `500`; the file is untouched |
+| Malformed or `null` | `500` once; the file is kept as `elsewhere.json.corrupt-*`, and the next read has the defaults |
+| Letters in another encoding | `200` with a sign in their place; the file is untouched |
+| Not an object | `200` with the defaults; the file is untouched |
+| An editable field no release could read, such as `"SeasonProviders":"abc"` | `200` with that field's default and everything else as stored; the file is untouched |
 | A null inside a list, `"Regions":[null,"DE"]` | `200` with `["DE"]`. Releases up to 12.19 answered the null |
 | Unreadable entry, or a symbolic link | `500`; it is never treated as absent |
 
-Only an absent file has defaults. Nothing is quarantined, repaired or replaced, so
-an administrator resolves a rejected document by correcting or removing the file.
+A damaged file is set aside by the store ([persistence.md](persistence.md)). Where the
+table says that a file with something wrong in it is untouched, the next save puts it
+right and the store keeps a copy of it first. An unreadable entry is left alone, so an
+administrator resolves it by correcting or removing the file.
 
 An editable field that is missing or null is valid and means "unset", because older
 documents can contain either. GET returns it as stored and does not fill it in; the
@@ -55,7 +59,7 @@ omitted field from a default one, which is how a partial save erased stored choi
 | Not an object, or no editable field | `400` |
 | `null` or a wrong type for an editable field | `400` |
 | One editable field supplied twice, in any casing | `400` |
-| Stored document is invalid | `500`; no write and no save event |
+| Stored document is damaged | `500`; no write and no save event. It is set aside as above, and the next save works |
 | Writers outlast all three attempts | `409`; nothing is merged |
 
 With no file, a save writes the defaults overlaid with the request's fields. Editable
@@ -73,7 +77,8 @@ it can hold exactly: `1E2` becomes `100.0`, and both `-0` and `-0.0` lose their 
   It does not detect a form opened from an older copy. The form sends all four
   fields, so of two open tabs the later save wins for those fields. Unknown fields
   survive either way. Preventing this needs a revision in the route and client.
-- **Bootstrap stays lenient.** `GetBootstrap` reads this document into its type and
+- **Bootstrap reads it into its type** and
   sends null when that fails, and the fallback loader keeps defaults after a failed GET.
-  Provider panels can therefore show defaults for a corrupt document. Neither path
-  writes: the settings form loads its own document, and a failed load prevents Save.
+  Provider panels can therefore show defaults for a corrupt document. A damaged file is
+  set aside then as by every other read, so the next page has the defaults and the log is quiet. Neither path
+  saves: the settings form loads its own document, and a failed load prevents Save.

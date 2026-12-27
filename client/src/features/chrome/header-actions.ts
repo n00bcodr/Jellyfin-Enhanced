@@ -302,6 +302,7 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
     }
 
     function changePage(view: Launcher, delta: number): void {
+        pressOnce(); // (An action of that page gets the focus.)
         pageIndex += delta;
         layoutPanel();
         [...view.grid.children].find((button): button is HTMLButtonElement => isButton(button) && !button.hidden && !button.disabled)?.focus();
@@ -457,6 +458,7 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
                 panel.style.setProperty('--je-launcher-surface', theme.backgroundColor);
                 panel.style.setProperty('--je-launcher-text', theme.color);
             }
+            pressOnce(); // (Close gets the focus.)
             panel.show();
             page.hold();
             if (window.CloseWatcher) {

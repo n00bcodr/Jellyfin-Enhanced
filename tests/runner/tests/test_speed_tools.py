@@ -357,6 +357,19 @@ class LaneTests(unittest.TestCase):
         # The program itself, not the shells around it, and what the test host without a result said last.
         self.assertRegex(ran.stderr, r'\nlane hangs was still running \(seconds, program\):\n  \| \d+ sleep 300\ntest host dotnet-T-a had no result; its last lines:\n  \| 3 tests so far\nlane hangs: FAILED')
 
+    def test_a_lane_that_ends_while_the_result_of_another_is_shown_is_reported_too(self):
+        # Bash 5.2 forgets what ended meanwhile (Ubuntu 24.04, GitHub's checks); on 5.3 this passes either way.
+        with tempfile.TemporaryDirectory() as d:
+            stub = Path(d) / 'tail'
+            stub.write_text('#!/bin/sh\n: > "$GO"\nwhile kill -0 "$(cat "$SECOND")" 2>/dev/null; do sleep 0.01; done\n')
+            stub.chmod(0o755)
+            lanes = ('first() ( until [ -s "$SECOND" ]; do sleep 0.01; done; false )\n'
+                     'second() { echo $BASHPID > "$SECOND"; until [ -e "$GO" ]; do sleep 0.01; done; }\n')
+            ran = limited.run(['bash', '-c', self.lanes + lanes + 'run_lanes first=first second=second'], cwd=ROOT, text=True, capture_output=True,
+                              timeout=60, env={**os.environ, 'GO': f'{d}/go', 'SECOND': f'{d}/second', 'PATH': f'{d}:{os.environ["PATH"]}'})    # a hang guard
+        said = [' '.join(line.split()[:3]) for line in ran.stderr.splitlines() if re.match(r'lane \S+: (passed|FAILED)', line)]
+        self.assertEqual(['lane first: FAILED', 'lane second: passed'], said)
+
     def test_fail_fast_ends_every_process_of_the_other_lanes_before_the_gate_ends(self):
         # A lane that waits for a program that started another, as `dotnet test` starts its test host; that one ignores SIGTERM.
         lanes = ('slow() ( bash -c \'bash -c "trap : TERM; echo \\$\\$ > $PIDS/inner; while :; do sleep 0.1; done" & echo $$ > $PIDS/outer; wait\'; : )\n'
@@ -572,27 +585,33 @@ class TypecheckSelfTestTests(unittest.TestCase):
     """The type checker's self-test fails when a checker misses the planted errors."""
 
     planted = json.loads((ROOT / 'tests/typecheck/planted.json').read_text())
-    on_commit, on_tree = 'planted cases on the recorded commit', 'planted cases on the current tree (the recorded commit is not in this clone)'
+    on_commit, on_tree = 'planted cases on the recorded commit', 'planted cases on the current tree'
 
-    def self_test(self, *args):
-        r = limited.run(['node', 'scripts/typecheck-selftest.mjs', *args], cwd=ROOT, capture_output=True, text=True, timeout=300)
+    def self_test(self, *args, **options):
+        r = limited.run(['node', 'scripts/typecheck-selftest.mjs', *args], cwd=ROOT, capture_output=True, text=True, timeout=300, **options)
         return r.returncode, r.stdout
 
     def test_a_checker_that_reports_nothing_fails_the_self_test(self):
-        has_commit = limited.run(['git', 'cat-file', '-e', f"{self.planted['recordedAt']}^{{commit}}"], cwd=ROOT, capture_output=True).returncode == 0
         with tempfile.TemporaryDirectory() as d:
             silent = Path(d) / 'silent-checker'
             silent.write_text('#!/bin/sh\nexit 0\n')
             silent.chmod(0o755)
-            for args, mode in (((), self.on_commit if has_commit else self.on_tree), (('--live',), self.on_tree)):
+            for args, mode in (((), self.on_commit), (('--live',), self.on_tree)):
                 code, said = self.self_test('--checker', str(silent), *args)
                 self.assertEqual(1, code)
                 self.assertIn('fixture strict-null-checks.ts: missed TS2322 at line 2', said)
                 self.assertRegex(said, r'case 115 \(wrong-generic-argument\) .*: missed .* TS2349')
                 self.assertIn(mode, said)
 
-    def test_no_case_fails_in_a_clone_without_the_recorded_commit(self):
-        # Not the exit code: that also says when too few cases apply to today's sources, which only such a clone has to act on.
+    def test_a_clone_without_the_recorded_commit_checks_every_case(self):
+        with tempfile.TemporaryDirectory() as d:
+            limited.run(['git', 'init', '--quiet', '--bare', d], check=True)
+            code, said = self.self_test(env=os.environ | {'GIT_DIR': d})
+        self.assertEqual(0, code, said)
+        self.assertIn(f"{len(self.planted['cases'])} of {len(self.planted['cases'])} {self.on_commit}", said)
+
+    def test_no_case_fails_on_the_current_tree(self):
+        # Not the exit code: that also says when too few cases apply to today's sources. On the recorded tree they all do.
         _, said = self.self_test('--live')
         self.assertNotIn('FAIL case', said)
         self.assertIn(self.on_tree, said)

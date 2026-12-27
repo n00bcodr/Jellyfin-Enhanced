@@ -9,12 +9,12 @@ import { asObject, type AdminConfig, type JsonValue } from '../domain/config';
 import { dialogList } from '../domain/dialog-list';
 import { isAbortError } from '../domain/http';
 import { createSettingChanges, pick, sameSetting, settingValue, without } from '../domain/setting-changes';
-import { waitsForApply, isSecretSetting, serviceOf } from '../domain/setting-policy';
-import { canUndoAlone, changedFields, describeEntry, undoPlan, type FieldChange, type HistoryEntry } from '../domain/settings-history';
+import { waitsForApply, isSecretSetting, keptTogether, serviceOf, withMadeIn } from '../domain/setting-policy';
+import { addFields, canUndoAlone, changedFields, describeEntry, undoPlan, type FieldChange, type HistoryEntry } from '../domain/settings-history';
 import { sameWriteOrigin, type WriteOrigin, type WriteScope } from '../domain/write-scope';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
-export type AutosaveDeps = Pick<PageModules, 'context' | 'changesView' | 'customTabsSync' | 'formValues' | 'formWatch' | 'gatedHelp' | 'load' | 'maintenanceSwitch' | 'mediaTagsTab' | 'serviceStatus' | 'settingLabels'>;
+export type AutosaveDeps = Pick<PageModules, 'context' | 'autoMovie' | 'changesView' | 'customTabsSync' | 'formValues' | 'formWatch' | 'gatedHelp' | 'load' | 'maintenanceSwitch' | 'mediaTagsTab' | 'serviceStatus' | 'settingLabels'>;
 
 /** How long a change waits for the next one before it is saved, and how soon after a save a switch does not wait. */
 const SETTLE_MS = 400;
@@ -357,12 +357,13 @@ export function createAutosave(m: AutosaveDeps) {
     }
 
     /** @param agreed What the administrator said may be overwritten, when the same settings are sent in several goes. */
-    async function commit(names: readonly string[], server: AdminConfig, built: AdminConfig, agreed: Set<string>): Promise<Saved> {
+    async function commit(changed: readonly string[], server: AdminConfig, built: AdminConfig, agreed: Set<string>): Promise<Saved> {
+        const names = withMadeIn(changed);
         const [first] = names;
         if (!first) return NOTHING_SAVED;
         const values = Object.fromEntries(names.map(name => [name, settingValue(built[name])]));
         const answer = await send(values, without(changes.expected(names), agreed), server, agreed);
-        if (answer.kind === 'declined') return { ...NOTHING_SAVED, declined: answer.names };
+        if (answer.kind === 'declined') return { ...NOTHING_SAVED, declined: keptTogether(answer.names, names) };
         if (answer.kind === 'refused') return { ...NOTHING_SAVED, refused: [{ name: first, reason: answer.reason }] };
         const stored: Record<string, JsonValue> = {};
         for (const name of names) {
@@ -373,6 +374,7 @@ export function createAutosave(m: AutosaveDeps) {
         if (form.isConnected) {
             if (names.includes('MaintenanceModeEnabled')) m.formValues.maintenanceStored(stored.MaintenanceModeEnabled === true);
             m.serviceStatus.settingsStored(names);
+            m.autoMovie.settingsStored(names);
         }
         await m.customTabsSync.afterSave(names);
         return { ...NOTHING_SAVED, fields: changedFields(names, server, stored) };
@@ -394,7 +396,7 @@ export function createAutosave(m: AutosaveDeps) {
         for (const name of [...names.filter(each => built[each] === false), ...names.filter(each => built[each] !== false)]) {
             try {
                 const one = await commit([name], server, built, agreed);
-                all = { fields: { ...all.fields, ...one.fields }, refused: [...all.refused, ...one.refused], declined: [...all.declined, ...one.declined] };
+                all = { fields: addFields(all.fields, one.fields), refused: [...all.refused, ...one.refused], declined: [...all.declined, ...one.declined] };
             } catch (error) {
                 // What was stored before this is still to be listed, so it can be undone.
                 return { ...all, failure: { error } };
@@ -722,7 +724,7 @@ export function createAutosave(m: AutosaveDeps) {
             const index = history.indexOf(entry);
             if (index < 0) return [];
             if (canUndoAlone(history, index)) return [entry];
-            Dashboard.alert({ title: 'Changed again since', message: 'A later change touched the same setting. Use "Undo this and everything above" on it.' });
+            Dashboard.alert({ title: 'Changed again since', message: 'A later change touched the same setting, or one that belongs to it. Use "Undo this and everything above" on it.' });
             return [];
         });
     }

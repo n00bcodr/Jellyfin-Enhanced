@@ -75,10 +75,8 @@ export function createPageRules(JE: LoaderNamespace, pluginPagesInstalled: () =>
         const isActive = JE.helpers?.isActiveTabContainer;
         if (typeof isActive !== 'function') return false;
         const selector = markerSelector(page);
-        const markers = placeholders?.pages.includes(page)
-            ? Array.from(placeholders.elements).filter(element => element.matches(selector))
-            : Array.from(document.querySelectorAll(selector));
-        return markers.some(element => isActive(element));
+        return [...(placeholders?.pages.includes(page) ? placeholders.elements : document.querySelectorAll(selector))]
+            .some(element => element.matches(selector) && isActive(element));
     }
 
     /** Whether somebody looks at the place of a page: its address, or the active tab that holds it. */

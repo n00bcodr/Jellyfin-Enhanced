@@ -29,13 +29,6 @@ export const RATING_SAMPLES: Readonly<Record<string, readonly [string | null, st
 export const STATUS_SAMPLES: Readonly<Record<string, string>> = { added: T('Just Added'), newMovie: T('New Movie'), newSeries: T('New Series'), newEpisode: T('New Episode'), trending: T('#{rank} Today', { rank: 3 }) };
 export const RATING_IDS: readonly RatingSourceId[] = ['community', 'critic', 'imdb', 'tmdb', 'rtCritic', 'rtAudience', 'metacritic', 'letterboxd', 'trakt', 'myAnimeList', 'metacriticUser', 'rogerEbert', 'mdblist'];
 export const ALL = '*';
-// Preview samples: a few genres in their own colours.
-export const GENRE_SAMPLES = { movie: ['horror', 'comedy'], episode: ['animation'] };
-// The container class each group's chips sit in on a poster.
-export const CONTAINERS: Readonly<Record<string, string>> = {
-    quality: 'quality-overlay-container', ageRating: 'age-rating-overlay-container', rating: 'rating-overlay-container',
-    genre: 'genre-overlay-container', status: 'status-overlay-container', language: 'language-overlay-container', awards: 'awards-overlay-container', logos: 'logo-overlay-container', custom: 'custom-overlay-container',
-};
 
 /**
  * Creates an element with an optional class and text. An icon is a picture, not a word to read out.

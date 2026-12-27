@@ -8,12 +8,18 @@ import { currentRoute, isDetailsRoute, isHomeRoute } from './route';
  * done before them, or in the frame that shows them, is time the user looks at an empty page.
  */
 export interface FirstView {
-    /** Whether it is on the screen. */
+    /**
+     * Whether it is on the screen, and nobody is about to open another page: a tap takes a phone several turns, and JE's start would come in between.
+     * So while somebody presses something JE waits as before the view, and then for the first view of the page that has opened.
+     */
     shown(): boolean;
+    /** The next moment of which `shown` is true. */
     readonly whenShown: Promise<void>;
+    /** JE has started: presses are nothing to it any more. */
+    over(): void;
     /**
      * Home's first posters are on the screen, though not yet all of them with their pictures; at once on every other page. Until
-     * then JE takes neither the processor nor the connection, for a second at most: on a page with no poster nobody waits long for JE.
+     * then nothing of JE runs, for a second at most: on a page with no poster nobody waits long for JE. Its scripts come meanwhile.
      */
     readonly posters: Promise<void>;
     /** Home has put up its rows, still empty, and is about to fill them: from what Jellyfin kept, or from the server. */
@@ -33,6 +39,8 @@ const POSTERS_LIMIT_MS = 1000;
 const PICTURES_LIMIT_MS = 1000;
 /** How long its other rows are: they mostly come together, but Next Up takes the server of a large library seconds. */
 const ROWS_LIMIT_MS = 200;
+/** How long after a finger came down, and after it has pressed something, Jellyfin has to open that. */
+const PRESS_MS = 300, PRESSES = ['pointerdown', 'click', 'pointercancel'];
 /** Home and the lists of a library, by their router path. The other pages are not waited for. */
 const isPosterRoute = (path: string): boolean => /^(list|movies|tv|mixed|boxsets|homevideos|music|musicvideos|books|playlists|livetv)$/.test(path);
 
@@ -44,6 +52,9 @@ function firstContent(): string | null {
     if (isHomeRoute(route) && Number(new URLSearchParams(route.query).get('tab')) > 1) return null;
     return isHomeRoute(route) || isPosterRoute(route.path) ? '.card' : null;
 }
+
+/** The page the address names, whatever follows that; of a title also which one: each has a page of its own. */
+const routePath = (route = currentRoute()): string => (route.path || 'home') + (isDetailsRoute(route) ? new URLSearchParams(route.query).get('id') : '');
 
 /** Whether this browser can tell when something has been drawn. */
 const canWatch = (): boolean => typeof MessageChannel === 'function';
@@ -64,66 +75,113 @@ export const pagesHost = (): HTMLElement | null => document.querySelector('main'
 
 /** Watch for the first view from now on; null when the page has none to wait for. */
 export function watchFirstView(): FirstView | null {
-    const content = firstContent(), home = showsPosters();
+    let content = firstContent(), home = showsPosters(), path = routePath();
     const pages = home ? pagesHost() : document.querySelector('main');
     if (!content || !pages || !canWatch()) return null;
-    let shown = false, frame = 0;
+    /** `shown` once the view is complete and nobody presses anything (`pressed`), until JE has started (`ended`). */
+    let complete = false, shown = false, ended = false, frame = 0;
+    let pressed: ReturnType<typeof setTimeout> | null = null;
     let allowed = (): boolean => false;
     /** Set while the other rows are waited for. */
     let rows: ReturnType<typeof setTimeout> | null = null, rowsOver = false;
-    /** The page the first posters came on. */
-    let postersOn: string | null = null;
+    /** The page of the first posters, and the one somebody has left: that stands there while the next is built. */
+    let page: Element | null = null, before: Element | null = null, picturesTimed = false;
     let show = (): void => {};
-    const whenShown = new Promise<void>(resolve => { show = resolve; });
+    const next = (): Promise<void> => new Promise(resolve => { show = resolve; });
+    let whenShown = next();
+    const watch = (): void => { observer.observe(pages, { childList: true, subtree: true }); };
+    const hold = (): void => {
+        if (!shown) return;
+        shown = false;
+        whenShown = next();
+        watch();
+    };
+    const settle = (): void => {
+        if (!complete || pressed) return;
+        shown = true;
+        observer.disconnect();
+        show();
+    };
     let drawn = (): void => {};
     const posters = new Promise<void>(resolve => { drawn = resolve; });
     let due = (): void => {};
     const rowsDue = new Promise<void>(resolve => { due = resolve; });
     const headStart = setTimeout(drawn, home ? POSTERS_LIMIT_MS : 0);
+    /**
+     * Somebody has opened another page before JE has started. Its start would fall into the moment in which the browser builds that page, whose first
+     * content is the view to wait for now.
+     */
+    const goneOn = (): boolean => {
+        if (routePath() === path) return false;
+        hold();
+        if (pressed) clearTimeout(pressed);
+        pressed = null;
+        complete = false;
+        [path, content, home, before, page, picturesTimed] = [routePath(), firstContent(), showsPosters(), page, null, false];
+        if (!home) { due(); drawn(); }
+        clearTimeout(limit);
+        cancelAnimationFrame(frame);
+        frame = 0;
+        limit = setTimeout(finish, FIRST_VIEW_LIMIT_MS);
+        if (content) look(); else finish();
+        return true;
+    };
     const finish = (): void => {
-        if (shown) return;
-        shown = true;
-        observer.disconnect();
+        if (goneOn() || complete) return;
+        complete = true;
         clearTimeout(limit);
         clearTimeout(headStart);
         if (rows) clearTimeout(rows);
         due();
         drawn();
-        show();
+        settle();
+    };
+    const press = ({ type }: Event): void => {
+        hold();
+        if (pressed) clearTimeout(pressed);
+        // Cancelled: the page is being scrolled, and nothing opens.
+        pressed = setTimeout(() => { pressed = null; if (!goneOn()) settle(); }, type === 'pointercancel' ? 0 : PRESS_MS);
     };
     const pictures = createFirstPictures(pages, () => { look(); });
     /** In the next frame, before it is drawn: the layout read here is the one it needs anyway. */
     const inFrame = (): void => {
         frame = 0;
-        if (shown) return;
-        if (!home) { afterThisFrame(finish); return; }
+        if (goneOn() || complete) return;
+        const on = path;
+        if (!home) { afterThisFrame(() => { if (on === path) finish(); }); return; }
         afterThisFrame(drawn);
         rows ??= setTimeout(() => { rowsOver = true; look(); }, ROWS_LIMIT_MS);
         const rest = !rowsOver && awaitsRows(pages);
         if (!allowed()) return;
         pictures.take();
-        if (postersOn === null) {
-            postersOn = currentRoute().path;
+        if (!picturesTimed) {
+            picturesTimed = true;
             clearTimeout(limit);
             limit = setTimeout(finish, PICTURES_LIMIT_MS);
         }
         // What was added meanwhile has a frame of its own, which decides again.
-        afterThisFrame(() => { if (!frame && !rest && !pictures.loading()) finish(); });
+        afterThisFrame(() => { if (on === path && !frame && !rest && !pictures.loading()) finish(); });
     };
     const look = (): void => {
-        if (shown) return;
+        if (goneOn() || complete) return;
         if (home) {
             watchRows(pages, look);
             if (pages.querySelector('.itemsContainer')) due();
         }
-        if (frame) return;
-        // Somebody has opened another page already: that one waits for JE, and nothing more comes here.
-        if (postersOn !== null && currentRoute().path !== postersOn) finish();
-        else if (pages.querySelector(content)) frame = requestAnimationFrame(inFrame);
+        const first = !frame && content && [...pages.querySelectorAll(content)].find(element => !before?.contains(element));
+        if (!first) return;
+        page = first.closest('.page') ?? first;
+        frame = requestAnimationFrame(inFrame);
     };
     const observer = new MutationObserver(look);
     let limit = setTimeout(finish, FIRST_VIEW_LIMIT_MS);
-    observer.observe(pages, { childList: true, subtree: true });
+    watch();
+    for (const type of PRESSES) document.addEventListener(type, press, true);
     look();
-    return { shown: () => shown, whenShown, posters, rowsDue, allowPictures(value) { allowed = value; look(); } };
+    return {
+        shown() { if (!ended) goneOn(); return shown; },
+        get whenShown() { return whenShown; },
+        over() { ended = true; for (const type of PRESSES) document.removeEventListener(type, press, true); },
+        posters, rowsDue, allowPictures(value) { allowed = value; look(); }
+    };
 }

@@ -172,7 +172,15 @@ public sealed class SeerrDialogAnswersTests : IDisposable
         Assert.Equal("FR", await Region(f.Controller));
         await Until.True(() => Asked("/api/v1/user/27/settings/main") > own && Asked("/api/v1/settings/main") > all, "the region to be asked for again");
         clock.Advance(SeerrCaches.GetResponseCacheTtl() * 0.3);
+        // As Seerr did not say, this call asks once more, and that question must not come late: the ones below are counted. A call
+        // while the question before is at its end asks nothing. So one is held until it is there, and shared by all calls until then.
+        (own, all) = (Asked("/api/v1/user/27/settings/main"), Asked("/api/v1/settings/main"));
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Hold = request => request.RequestUri!.AbsolutePath == "/api/v1/user/27/settings/main" ? held.Task : Task.CompletedTask;
         Assert.Equal("FR", await Region(f.Controller));
+        await Until.True(() => Region(f.Controller).Result == "FR" && Asked("/api/v1/user/27/settings/main") > own, "the region to be asked for once more");
+        held.SetResult();
+        await Until.True(() => Asked("/api/v1/settings/main") > all, "that question to come to its end");
 
         // An account Seerr does not have has none of its own: that is an answer.
         ownStatus = 404;

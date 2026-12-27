@@ -42,13 +42,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity
         }
 
         /// <summary>
-        /// The user with this id, or null when there is none; read once, then remembered.
-        /// Throws whatever <see cref="IUserManager.GetUserById"/> throws (for example on an empty id).
+        /// The user with this id, or null when there is none; read once, then remembered. The empty id, which a request with
+        /// an API key has, is nobody: <see cref="IUserManager.GetUserById"/> throws on it and is not asked.
+        /// Throws whatever that throws otherwise.
         /// </summary>
         /// <param name="userId">The Jellyfin user id.</param>
         /// <returns>The user, or null.</returns>
         public JUser? Get(Guid userId)
         {
+            if (userId == Guid.Empty) return null;
+
             // GetOrAdd may build a spare Lazy when two callers race, but every caller gets the one that
             // was stored, so only that one runs the read.
             var lookup = _users.GetOrAdd(

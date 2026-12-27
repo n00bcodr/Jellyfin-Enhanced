@@ -13,15 +13,18 @@ in transport; the browser parses a display view, which is never sent back as a
 whole document. Bootstrap carries this exact envelope in
 `UserSettings.BookmarkSnapshot`, from one store read. The bootstrap `Bookmark`
 property is the typed list, for a page of an older release that stayed open; an entry
-that is null or whose time is no number is left out of it, because the browser refuses
+that is null is left out of it, because the browser refuses
 the whole bootstrap for one value of another type. Standalone fallback validates the same
-generated envelope. Missing files return revision `missing` and an empty map
-without writing a file. Malformed JSON, null/non-object roots and invalid bookmark
-maps fail without quarantine or replacement. As up to 12.19, a null map is an empty
+generated envelope. Missing and empty files return revision `missing` and an empty map
+without writing a file. Malformed JSON and a null root fail once and are kept as
+`bookmark.json.corrupt-*`, see `persistence.md`; the next read has an empty map. Other
+non-object roots and invalid bookmark maps count as an empty map; the file stays, and a copy
+of it is kept before a save writes over it. As up to 12.19, a null map is an empty
 one, two maps (in any casing) are one, and a known record field written in another
 kind (`"Timestamp": "12.5"`) is answered as its type, see `persistence.md`. A known
-field there in two casings is one, and the last counts. A record
-which that reader cannot read remains stored as it is, and the page leaves it out.
+field there in two casings is one, and the last counts. A known field
+that cannot be read (`"Label": {}`) has its default, and a copy of the file is kept before the next save. A
+record whose time cannot be read remains stored as it is, and the page leaves it out.
 
 Both routes use `[Authorize]` and the existing token-principal self/admin access
 rule. Cookies, presentation markers, and loopback addresses grant no authority.
@@ -38,6 +41,7 @@ atomic rename, content-hash revision, and power-loss limitations documented in
 ## Operations and preservation
 
 - `create`: a fresh, collision-checked record ID and explicit fields.
+- A known field with a value that could not be read back, such as `"seasonNumber": "abc"`, refuses the batch with HTTP 400.
 - `edit`: an existing record ID, optional expected item ID, and explicit changed
   fields. It never replaces the record or map.
 - `delete` / `delete-all`: remove the requested membership while retaining root

@@ -149,6 +149,41 @@
     return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
   }
 
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  // client/src/features/shared/idle-control.ts
+  var isIdle = (control) => control.getAttribute("aria-disabled") === "true";
+  function swallow(event) {
+    if (!isIdle(event.currentTarget)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+  function setIdle(control, off) {
+    control.addEventListener("click", swallow, true);
+    if (off) {
+      control.setAttribute("aria-disabled", "true");
+      pressOnce();
+    } else control.removeAttribute("aria-disabled");
+  }
+
   // client/src/features/shared/page-chrome.ts
   var CSS_ID = "je-page-chrome-css";
   var CSS = `
@@ -199,6 +234,147 @@
     ensurePageChromeCss();
     const button = retryLabel ? `<div><button type="button" ${retryAttrs}>${escapeHtml(retryLabel)}</button></div>` : "";
     return `<div class="je-page-state" role="alert">${escapeHtml(text)}${button}</div>`;
+  }
+
+  // client/src/core/ui/tv-back.ts
+  function isTvBackKey(event) {
+    const key = "key" in event ? event.key : void 0;
+    const code = "keyCode" in event ? event.keyCode : void 0;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+  }
+
+  // client/src/features/shared/modal-focus.ts
+  var CONTROLS = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex="0"]';
+  var OPEN = "[data-je-window]";
+  function controlsOf(root) {
+    const laidOut = document.body.getClientRects().length > 0;
+    return [...root.querySelectorAll(CONTROLS)].filter((control) => control.tabIndex >= 0 && (!laidOut || control.getClientRects().length > 0));
+  }
+  function focusWindow(JE, dialog) {
+    const active = document.activeElement, first = JE.core?.ui?.isTvLayout?.() ? controlsOf(dialog)[0] : void 0;
+    if (active !== dialog && dialog.contains(active) || active === dialog && !first) return;
+    pressOnce();
+    (first ?? dialog).focus({ preventScroll: true });
+  }
+  function holdFocus(JE, dialog, close, opener) {
+    const before = document.activeElement, ui = JE.core?.ui, address = window.location.href;
+    const heading = dialog.querySelector("h1, h2, h3");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("data-je-window", "");
+    dialog.setAttribute("data-je-own-keys", "");
+    if (heading && !dialog.hasAttribute("aria-label")) {
+      heading.id || (heading.id = `je-window-title-${Math.random().toString(36).slice(2)}`);
+      dialog.setAttribute("aria-labelledby", heading.id);
+    }
+    dialog.classList.add("focuscontainer");
+    dialog.tabIndex = -1;
+    dialog.style.outline = "none";
+    const onKey2 = (event) => {
+      if ([...document.querySelectorAll(OPEN)].pop() !== dialog) return;
+      if (isTvBackKey(event)) {
+        if (document.activeElement?.matches('[role="combobox"][aria-expanded="true"]')) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        close();
+        ui?.swallowTvBack?.();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const controls = controlsOf(dialog), first = controls[0] ?? dialog, last = controls[controls.length - 1] ?? dialog;
+      const active = document.activeElement, outside = !dialog.contains(active);
+      const target = event.shiftKey ? active === first || active === dialog || outside ? last : null : active === last || outside ? first : null;
+      if (!target) return;
+      event.preventDefault();
+      target.focus();
+    };
+    const onLeave = () => {
+      if (window.location.href !== address) close();
+    };
+    document.addEventListener("keydown", onKey2, true);
+    window.addEventListener("popstate", onLeave);
+    focusWindow(JE, dialog);
+    return () => {
+      document.removeEventListener("keydown", onKey2, true);
+      window.removeEventListener("popstate", onLeave);
+      dialog.removeAttribute("data-je-window");
+      const active = document.activeElement;
+      if (active && active !== document.body && !dialog.contains(active)) return;
+      const back = before instanceof HTMLElement && before !== document.body && before.isConnected ? before : opener?.();
+      if (!back) return;
+      pressOnce();
+      back.focus({ preventScroll: true });
+    };
+  }
+
+  // client/src/features/shared/question.css
+  var question_default = ".je-question {\n  position: fixed;\n  inset: 0;\n  z-index: 1000001; /* over Jellyfin's own windows (999999): a menu can still be open or closing */\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  background: rgba(0, 0, 0, .75);\n}\n.je-question-box {\n  box-sizing: border-box;\n  width: 90%;\n  max-width: 480px;\n  max-height: 85vh;\n  overflow-y: auto;\n  padding: 24px;\n  border-radius: 12px;\n  background: #181818;\n  color: #fff;\n  box-shadow: 0 8px 32px rgba(0, 0, 0, .8);\n}\n.je-question-title { margin: 0 0 12px; font-size: 20px; font-weight: 600; }\n.je-question-text { margin: 0; color: #ccc; line-height: 1.5; }\n.je-question-answers { display: flex; flex-wrap: wrap; gap: 12px; justify-content: flex-end; margin-top: 24px; }\n.je-question-answers button {\n  padding: 10px 20px;\n  border: 1px solid rgba(255, 255, 255, .2);\n  border-radius: 6px;\n  background: rgba(255, 255, 255, .08);\n  color: #fff;\n  font: inherit;\n  cursor: pointer;\n}\n.je-question-answers button:hover { background: rgba(255, 255, 255, .15); }\n.je-question-answers button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }\n.je-question-answers .je-question-yes { background: #b3261e; border-color: #b3261e; }\n.je-question-answers .je-question-yes:hover { background: #c9372e; }\n";
+
+  // client/src/features/shared/question.ts
+  var holdHere = (JE) => (element, closed) => {
+    const close = () => {
+      if (!element.isConnected) return;
+      element.remove();
+      release();
+      closed();
+    };
+    const release = holdFocus(JE, element, close);
+    element.querySelector("button")?.focus();
+    return close;
+  };
+  function ask(JE, { text, accept }, hold = holdHere(JE)) {
+    return new Promise((resolve) => {
+      const element = document.createElement("div"), box = document.createElement("div");
+      element.className = "je-question";
+      box.className = "je-question-box";
+      const make = (tag, className, words) => Object.assign(document.createElement(tag), { className, textContent: words });
+      const answers = make("div", "je-question-answers", "");
+      const no = make("button", "je-question-no", JE.t("remove_confirm_cancel")), yes = make("button", "je-question-yes", accept);
+      no.type = yes.type = "button";
+      answers.append(no, yes);
+      box.append(make("h2", "je-question-title", accept), make("p", "je-question-text", text), answers);
+      element.append(make("style", "", question_default), box);
+      document.body.appendChild(element);
+      let answer = false;
+      const close = hold(element, () => {
+        resolve(answer);
+      });
+      no.addEventListener("click", close);
+      const isAnswer = (event) => event.detail < 2;
+      yes.addEventListener("click", (event) => {
+        if (isAnswer(event)) {
+          answer = true;
+          close();
+        }
+      });
+      element.addEventListener("click", (event) => {
+        if (event.target === element && isAnswer(event)) close();
+      });
+    });
+  }
+
+  // client/src/features/shared/damaged-list.ts
+  async function offerAnew(JE, startAnew, hold = holdHere(JE), why = "") {
+    if (!await ask(JE, { text: `${why} ${JE.t("start_anew_confirm")}`.trim(), accept: JE.t("start_anew") }, hold)) return false;
+    const done = await startAnew();
+    if (!done) JE.toast?.(JE.t("start_anew_failed"), 5e3, { failed: true });
+    return done;
+  }
+  function damagedNotice(JE, text, startAnew, hold) {
+    const notice = document.createElement("div");
+    notice.className = "je-damaged-list";
+    notice.innerHTML = errorStateHtml(text, JE.t("start_anew"));
+    notice.querySelector("button")?.addEventListener("click", (event) => {
+      void press(event.currentTarget);
+    });
+    async function press(button) {
+      await offerAnew(JE, () => {
+        setIdle(button, true);
+        return startAnew();
+      }, hold);
+      setIdle(button, false);
+    }
+    return notice;
   }
 
   // client/src/features/hidden-content/page-model.ts
@@ -444,6 +620,10 @@
       }));
       void asking.then(() => {
         if (!selection.current() || JE.hiddenContent.isLoadOk()) return;
+        if (hiddenList.isDamaged()) {
+          container.replaceChildren(damagedNotice(JE, JE.t("hidden_content_damaged"), hiddenList.startAnew));
+          return;
+        }
         container.innerHTML = errorStateHtml(JE.t("hidden_content_admin_load_error"), JE.t("discovery_retry"));
         container.querySelector("button")?.addEventListener("click", () => {
           loadList(container);
@@ -499,7 +679,7 @@
       if (cards.view !== view) cards = { view, made: /* @__PURE__ */ new Map() };
       const typing = container.querySelector(".je-hidden-content-page-search");
       const selected = typing && document.activeElement === typing ? [typing.selectionStart, typing.selectionEnd] : null;
-      const CONTROLS = "button, a[href]", place = [...container.querySelectorAll(CONTROLS)].findIndex((control) => control === document.activeElement);
+      const CONTROLS2 = "button, a[href]", place = [...container.querySelectorAll(CONTROLS2)].findIndex((control) => control === document.activeElement);
       const had = new Map([...container.querySelectorAll("[data-section]")].map((section) => [section.dataset.section, drawnCards(section.querySelector(".je-hidden-content-page-grid"))]));
       container.replaceChildren();
       container.appendChild(pageHeader(
@@ -558,7 +738,7 @@
         toolbar.searchInput.focus();
         toolbar.searchInput.setSelectionRange(...selected);
       } else if (place >= 0) {
-        const controls = container.querySelectorAll(CONTROLS);
+        const controls = container.querySelectorAll(CONTROLS2);
         controls[Math.min(place, controls.length - 1)]?.focus({ preventScroll: true });
       }
       toolbar.scopedToggle.addEventListener("click", () => {

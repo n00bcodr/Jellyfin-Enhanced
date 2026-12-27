@@ -37,25 +37,6 @@ export function seasonYear(season: JsonRecord): string {
     return date && isIsoDate(date) ? date.slice(0, 4) : '';
 }
 
-/** The strongest status each season reached, across requests and the media record. */
-export function mergeSeasonStatuses(requests: readonly unknown[], tmdbId: unknown, mediaSeasons: unknown): Map<number, number | undefined> {
-    const statuses = new Map<number, number | undefined>();
-    const note = (season: JsonRecord) => {
-        const number = num(season.seasonNumber);
-        if (number === undefined) return;
-        const status = num(season.status);
-        const previous = statuses.get(number);
-        if (!previous || (status !== undefined && status > previous)) statuses.set(number, status);
-    };
-    for (const request of records(requests)) {
-        const media = record(request.media);
-        if (request.type !== 'tv' || !media || String(media.tmdbId) !== String(tmdbId)) continue;
-        records(request.seasons).forEach(note);
-    }
-    records(mediaSeasons).forEach(note);
-    return statuses;
-}
-
 /** The numbered seasons with episodes: only those can be requested. */
 export function requestableSeasons(details: JsonRecord): number[] {
     const numbers: number[] = [];

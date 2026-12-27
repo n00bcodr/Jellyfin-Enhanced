@@ -35,8 +35,8 @@ export function letLaterTabsWait(): void {
     const elements = elementUpgrades();
     const upgrade = elements?.upgradeSubtree;
     if (!elements || !upgrade) return;
-    elements.upgradeSubtree = root => {
-        upgrade.call(elements, root);
+    elements.upgradeSubtree = (root, attached) => {
+        upgrade.call(elements, root, attached);
         const bar = root.querySelector<TabBar>('[is="emby-tabs"]');
         const select = bar?.selectedIndex;
         if (!bar || !select) return;

@@ -79,6 +79,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 return false;
             }
 
+            // Met by somebody else since the start of this save: the line may say that their title has none.
+            if (_entrySchema == DamagedSchema) return false;
+
             using (var file = new FileStream(JournalPath, _journalBytes == 0 ? FileMode.Create : FileMode.Open, FileAccess.Write, FileShare.Read))
             {
                 // Shorter or longer than it was left: not the file this process wrote.

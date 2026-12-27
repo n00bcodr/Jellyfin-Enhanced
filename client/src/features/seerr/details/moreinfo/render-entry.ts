@@ -3,7 +3,9 @@ import { longDate } from '../domain/dates';
 import { filled, idText, isRecord, record, records, str, type JsonRecord } from '../domain/json';
 import { externalLinkAttrs, isExternalTrailerUrl, isYouTubeVideoId, tmdbImage } from '../domain/links';
 import { crewSummary, headerYear, runtimeText, streamingProviders, titleOf } from '../domain/media';
+import { movieReleases } from '../domain/releases';
 import { escapeHtml } from '../../../../core/ui/escape-html';
+import factsCss from './facts.css';
 
 const JE = bridge();
 const seerr = seerrDetailsContext(JE);
@@ -12,6 +14,9 @@ const t = translator(JE);
 const label = (key: string, fallback = ''): string => escapeHtml(t(key, fallback));
 /** A value for the page; what Seerr does not know reads "N/A" in the user's language. */
 const shown = (value: string | number): string => value === 'N/A' ? label('common_not_available', 'N/A') : escapeHtml(value);
+
+// Here and not in more-info.css, which every page with Seerr on it loads before anybody opens the window.
+JE.core?.ui?.injectCss?.('je-more-info-facts-styles', factsCss);
 
 /** TMDB's names for where a title stands. One that is not listed stays as it is. */
 const STATUS_KEYS: Readonly<Record<string, string>> = {
@@ -24,20 +29,76 @@ function titleStatus(status: string | null): string {
     return key ? label(key, status) : shown(status ?? 'N/A');
 }
 
-function statRow(title: string, value: string): string {
+/** `lines`: the value can have several, and the title stands beside the first. */
+function statRow(title: string, value: string, lines = false): string {
     return `
-                <div class="je-more-info-stat-row">
+                <div class="je-more-info-stat-row${lines ? ' je-more-info-stat-row-list' : ''}">
                     <div class="je-more-info-stat-label">${title}</div>
                     <div class="je-more-info-stat-value">${value}</div>
                 </div>
             `;
 }
 
-function dateRow(key: string, value: unknown): string {
-    const text = filled(value);
-    // In the UI language, like the rest of the panel.
-    const date = text ? longDate(text, JE.core?.mediaLanguage?.dateLocale?.()) : undefined;
-    return date ? statRow(label(key), escapeHtml(date)) : '';
+/** In the UI language, like the rest of the panel. */
+const writtenDate = (value: string): string | undefined => longDate(value, JE.core?.mediaLanguage?.dateLocale?.());
+
+/** The class je-msym-rounded gives an icon its box (settings-panel/ui-styles.ts), facts.css the rest. `name`: what it says, where no words beside it do. */
+const factIcon = (icon: string, name = ''): string =>
+    `<span class="je-msym-rounded je-more-info-release-icon" ${name ? `role="img" aria-label="${escapeHtml(name)}"` : 'aria-hidden="true"'}>${escapeHtml(icon)}</span>`;
+
+/** A day a series was on. */
+function airDateRow(key: string, value: unknown): string {
+    const text = filled(value), date = text ? writtenDate(text) : undefined;
+    return date ? statRow(label(key), factIcon('tv') + escapeHtml(date)) : '';
+}
+
+/** The country whose dates and streaming services are shown: the user's Seerr streaming region when the admin option is on, else their Elsewhere country, else the admin default. */
+function viewerRegion(): string {
+    const config = JE.pluginConfig;
+    const seerrRegion = config?.ElsewhereUseSeerrRegion && config.JellyseerrEnabled ? JE.jellyseerrAPI?.streamingRegion : null;
+    return seerrRegion || String(JE.userConfig?.elsewhere?.Region || '').toUpperCase() || String(config?.DEFAULT_REGION || 'US').toUpperCase();
+}
+
+/** A film's dates for cinemas, online and discs, a line each. */
+function releaseRow(details: JsonRecord): string {
+    const lines = movieReleases(details, viewerRegion()).map(({ day, kind, country }) => {
+        const date = escapeHtml(writtenDate(day));
+        if (!kind) return `<div>${date}</div>`;
+        const name = `${t(kind.titleKey)} (${country})`;
+        return `<div title="${escapeHtml(name)}">${factIcon(kind.icon, name)}${date}</div>`;
+    });
+    return lines.length ? statRow(label('jellyseerr_modal_release_date'), lines.join(''), true) : '';
+}
+
+/** A language of TMDB by its name in the UI language: "English" for `en`. */
+function languageName(details: JsonRecord, code: string): string {
+    const media = JE.core?.mediaLanguage;
+    // Two codes are TMDB's own: Cantonese, and no language at all.
+    const known = code === 'cn' ? 'yue' : code === 'xx' ? 'zxx' : code;
+    const name = media?.localName?.(known);
+    // (A browser says a code that it has no name for again.)
+    if (name && name.toLowerCase() !== known.toLowerCase()) return name.charAt(0).toLocaleUpperCase(media?.uiLocale?.()) + name.slice(1);
+    // (Seerr passes a film's on as TMDB has it, and writes a series' its own way.)
+    const spoken = records(details.spokenLanguages).find(language => language.iso_639_1 === code);
+    return filled(spoken?.english_name) ?? filled(spoken?.englishName) ?? code.toUpperCase();
+}
+
+const STUDIOS_SHOWN = 3;
+/** The studios, a line each; those past the first few wait behind Read More. */
+function studiosRow(details: JsonRecord): string {
+    const names = records(details.productionCompanies).flatMap(company => filled(company.name) ?? []);
+    if (!names.length) return '';
+    const lines = names.map((name, index) => `<div${index < STUDIOS_SHOWN ? '' : ' data-extra-studio hidden'}>${escapeHtml(name)}</div>`).join('');
+    const more = names.length > STUDIOS_SHOWN ? `<button type="button" class="je-more-info-studios-toggle" aria-expanded="false">${label('reviews_read_more')}</button>` : '';
+    return statRow(label('jellyseerr_modal_studios'), lines + more, true);
+}
+
+/** Shows the studios past the first few, or hides them again. */
+function toggleStudios(button: HTMLElement): void {
+    const open = button.getAttribute('aria-expanded') !== 'true';
+    button.parentElement?.querySelectorAll<HTMLElement>('[data-extra-studio]').forEach(studio => { studio.hidden = !open; });
+    button.setAttribute('aria-expanded', String(open));
+    button.textContent = t(open ? 'reviews_read_less' : 'reviews_read_more');
 }
 
 /** The certification badge; coloured like the details-page box with Colored Ratings on. */
@@ -49,10 +110,9 @@ function ratingBadge(details: JsonRecord, mediaType: MediaType): string {
     return `<span class="rating-badge">${shown(rating)}</span>`;
 }
 
-function buildRightPanel(rawDetails: unknown, mediaType: MediaType, { budget, revenue, releaseDate, tmdbId }: { budget: string | null; revenue: string | null; releaseDate: string | undefined; tmdbId: TmdbId }): string {
+function buildRightPanel(rawDetails: unknown, mediaType: MediaType, { budget, revenue, tmdbId }: { budget: string | null; revenue: string | null; tmdbId: TmdbId }): string {
     const details = record(rawDetails) ?? {};
     const countries = records(details.productionCountries);
-    const companies = records(details.productionCompanies);
     const language = filled(details.originalLanguage);
     // (None at all is an answer too: the TMDB score stands alone then.)
     const ratings = details.ratings !== undefined
@@ -72,18 +132,18 @@ function buildRightPanel(rawDetails: unknown, mediaType: MediaType, { budget, re
             <div class="je-more-info-stats-panel">
                 ${statRow(label('jellyseerr_modal_status'), titleStatus(filled(details.status)))}
                 ${mediaType === 'tv'
-                    ? `${dateRow('jellyseerr_modal_first_air_date', details.firstAirDate)}${dateRow('jellyseerr_modal_last_air_date', details.lastAirDate)}`
-                    : dateRow('jellyseerr_modal_release_date', releaseDate)}
+                    ? `${airDateRow('jellyseerr_modal_first_air_date', details.firstAirDate)}${airDateRow('jellyseerr_modal_last_air_date', details.lastAirDate)}`
+                    : releaseRow(details)}
                 ${revenue ? statRow(label('jellyseerr_modal_revenue'), escapeHtml(revenue)) : ''}
                 ${budget ? statRow(label('jellyseerr_modal_budget'), escapeHtml(budget)) : ''}
-                ${language ? statRow(label('jellyseerr_modal_original_language'), escapeHtml(language.toUpperCase())) : ''}
+                ${language ? statRow(label('jellyseerr_modal_original_language'), escapeHtml(languageName(details, language))) : ''}
                 ${countries.length ? statRow(label('jellyseerr_modal_production_country'), countries.map(country => {
                     const name = str(country.name) ?? '';
                     const shown = name === 'United States of America' ? 'United States' : name;
                     const flag = JE.cdn?.flagPng((str(country.iso_3166_1) ?? '').toLowerCase()) ?? '';
                     return `<div><img src="${escapeHtml(flag)}" alt="${escapeHtml(shown)}" title="${escapeHtml(shown)}" style="margin-right: 6px; vertical-align: middle;" /> ${escapeHtml(shown)}</div>`;
-                }).join('')) : ''}
-                ${companies.length ? statRow(label('jellyseerr_modal_studios'), companies.slice(0, 3).map(company => escapeHtml(str(company.name))).join(', ')) : ''}
+                }).join(''), true) : ''}
+                ${studiosRow(details)}
                 ${buildStreamingProviders(details)}
             </div>
             ${sibling(internal, 'buildMediaFacts')(details, mediaType, tmdbId)}
@@ -94,12 +154,8 @@ function buildRightPanel(rawDetails: unknown, mediaType: MediaType, { budget, re
 /** The streaming row, from Seerr's own detail (watchProviders), so it needs no TMDB key. */
 function buildStreamingProviders(rawDetails: unknown): string {
     if (!isRecord(rawDetails)) return '';
-    // The user's Seerr streaming region when the admin option is on, else their Elsewhere country, else the admin default.
-    const config = JE.pluginConfig;
-    const seerrRegion = config?.ElsewhereUseSeerrRegion && config.JellyseerrEnabled ? JE.jellyseerrAPI?.streamingRegion : null;
-    const region = seerrRegion || String(JE.userConfig?.elsewhere?.Region || '').toUpperCase() || String(config?.DEFAULT_REGION || 'US').toUpperCase();
     // With TMDB the row falls back to another region's list; on Seerr data alone it shows only the user's region, as Seerr does.
-    const { region: shown, providers } = streamingProviders(rawDetails, region, !!config?.TmdbEnabled);
+    const { region: shown, providers } = streamingProviders(rawDetails, viewerRegion(), !!JE.pluginConfig?.TmdbEnabled);
     if (!providers.length) return '';
     return `
         <div class="je-more-info-stat-row">
@@ -357,7 +413,7 @@ function buildModalContent(rawDetails: unknown, mediaType: MediaType, opening = 
                         </div>
 
                         <div class="modal-right">
-                            ${opening ? `<div class="je-more-info-right-panel">${skeleton('100%', '14em')}</div>` : buildRightPanel(details, mediaType, { budget, revenue, releaseDate, tmdbId })}
+                            ${opening ? `<div class="je-more-info-right-panel">${skeleton('100%', '14em')}</div>` : buildRightPanel(details, mediaType, { budget, revenue, tmdbId })}
                         </div>
                     </div>
 
@@ -377,3 +433,4 @@ internal.buildCrewSection = buildCrewSection;
 internal.buildTrailersSection = buildTrailersSection;
 internal.buildCastSection = buildCastSection;
 internal.buildPersonPlaceholder = buildPersonPlaceholder;
+internal.toggleStudios = toggleStudios;

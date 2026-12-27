@@ -85,7 +85,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             // below read it from the cache instead of all looking it up cold at
             // the same time. Without one (unlinked, blocked, Seerr unreachable)
             // every per-movie call fails, so every id stays unknown.
-            if ((await _seerrUserLookup.FindJellyseerrUser(callerId, config)).User == null)
+            if ((await _seerrUserLookup.FindJellyseerrUser(callerId, config, use: Shared.Seerr.SeerrAccountUse.Kept)).User == null)
             {
                 return Content(Features.Seerr.Services.MovieCollectionsBatch.Serialize(requested, results), "application/json");
             }

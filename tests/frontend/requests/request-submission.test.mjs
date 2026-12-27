@@ -1,14 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, deferred, plain } from '../helpers/harness.mjs';
+import { liveFixture } from '../helpers/live.mjs';
 import { advance } from '../helpers/runtime/clock.mjs';
 
-function setup(t, { get = async () => ({}), post = async () => ({ id: 7 }), config = {} } = {}) {
+function setup(t, { get = async () => ({}), post = async () => ({ id: 7 }), config = {}, live } = {}) {
   const calls = [], invalidated = [], usage = [], events = [], toasts = [];
   const changes = [];
   let epoch = 0;
   const h = createHarness({ JE: {
-    pluginConfig: config, t: (key, args) => key + (args ? JSON.stringify(args) : ''),
+    ...(live ? { live } : {}), pluginConfig: config, t: (key, args) => key + (args ? JSON.stringify(args) : ''),
     escapeHtml: value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),
     toast: (...args) => toasts.push(args), helpers: { trackUsage: key => usage.push(key) },
     session: { getEpoch: () => epoch, isCurrent: value => value === epoch, onUserChange: (_, fn) => { changes.push(fn); } },
@@ -49,6 +50,25 @@ test('selected seasons and manual TVDB match survive override-rule evaluation', 
   const h = setup(t, { get: async path => (String(path).includes('overrideRule') ? [{ sonarrServiceId: 9, language: 'ja', profileId: 3, rootFolder: '/anime' }] : [{ id: 9, isDefault: true, is4k: false }]) });
   await h.api.requestTvSeasons('42', [0, 2], {}, { originalLanguage: 'ja', keywords: [] }, false, 777);
   assert.deepEqual(h.calls[0][1].body, { mediaType: 'tv', mediaId: 42, seasons: [0, 2], serverId: 9, profileId: 3, rootFolder: '/anime', tvdbId: 777 });
+});
+
+test('a request for somebody else with nothing else chosen goes by the override rules as well, and by their number in one that names people', async t => {
+  const rule = (id, users, profileId) => ({ id, radarrServiceId: 9, language: 'ja', users, profileId, rootFolder: null });
+  const bob = { userId: 5, requestedFor: { jellyfinUserId: 'b0b', name: 'Bob' } };
+  const h = setup(t, { get: async path => (String(path).includes('overrideRule') ? [rule(1, '1', 3), rule(2, '5,6', 4)] : String(path).includes('user-status') ? { active: true, userFound: true, jellyseerrUserId: '1' } : [{ id: 9, isDefault: true, is4k: false }]) });
+  for (const settings of [{}, bob, { serverId: 9, ...bob }]) await h.api.requestMedia('42', 'movie', settings, false, { originalLanguage: 'ja' });
+  assert.deepEqual(h.calls.map(call => call[1].body), [{ serverId: 9, profileId: 3 }, { serverId: 9, profileId: 4, ...bob }, { serverId: 9, ...bob }].map(more => ({ mediaType: 'movie', mediaId: 42, ...more })));
+});
+
+test('an override rule that names you holds for your own request also when Seerr was away a moment ago', async t => {
+  let status = { active: false, userFound: false, reason: 'unreachable' }, asked = 0;
+  const h = setup(t, { get: async path => (String(path).includes('overrideRule') ? [{ id: 1, radarrServiceId: 9, users: '1', profileId: 3 }]
+    : String(path).includes('user-status') ? (asked++, status) : [{ id: 9, isDefault: true, is4k: false }]) });
+  await h.api.checkUserStatus();
+  status = { active: true, userFound: true, jellyseerrUserId: '1' };
+  for (const id of [42, 43]) await h.api.requestMedia(id, 'movie', {}, false, { originalLanguage: 'ja' });
+  assert.deepEqual(h.calls.map(([, { body }]) => body.profileId), [3, 3]);
+  assert.equal(asked, 2, 'once it has answered it is not asked again');
 });
 
 for (const status of [403, 404, 429, 503]) test(`request ${status} fails without success side effects or retry`, async t => {
@@ -254,6 +274,22 @@ for (const split of [false, true]) test(`advanced-permission UI opens options wi
   assert.equal(opened[0][3], false);
 });
 
+test('a press asks for the options while Seerr is away, and after a save before anything was read again', async t => {
+  const { live, change } = liveFixture();
+  let status = { active: true, userFound: true, canRequestAdvanced: true };
+  const h = uiSetup(t, { live, config: { JellyseerrShowAdvanced: true }, get: async () => status });
+  await h.api.checkUserStatus(); const opened = []; h.JE.jellyseerrUI.showMovieRequestModal = (...args) => opened.push(args[0]);
+  const press = async () => { h.configure(); h.button.click(); await flush(); return [opened.length, h.calls.length]; };
+  change({ answers: true });
+  assert.deepEqual(await press(), [1, 0], 'after a save');
+  status = { active: false, userFound: false, reason: 'unreachable' };
+  await h.api.checkUserStatus();
+  assert.deepEqual(await press(), [2, 0], 'Seerr is away');
+  status = { active: true, userFound: false, reason: 'unlinked' };
+  await h.api.checkUserStatus({ again: true });
+  assert.deepEqual(await press(), [2, 1], 'Seerr says that they may not choose');
+});
+
 for (const split of [false, true]) for (const code of ['no_request_permission']) test(`typed permission denial ${code} is shown without success state (split=${split})`, async t => {
   const h = uiSetup(t, { config: { JellyseerrEnable4KRequests: split }, post: async () => { throw { status: 403, responseJSON: { code } }; } });
   h.configure(); const button = mainButton(h, split); button.click(); await flush();
@@ -355,6 +391,26 @@ test("a TV remote's OK ticks and unticks a season, and Select All", async t => {
   assert.equal(box.checked, false);
   ok(h.el.querySelector('#jellyseerr-select-all-seasons'));
   assert.deepEqual([box.checked, seasonCheckbox(h, 2).checked], [true, true]);
+});
+
+/** What a screen reader says a box is; a press on that ticks the box. */
+function nameThatTicks(box) {
+  const [label] = box.labels, was = box.checked;
+  label?.click();
+  return [label?.textContent.replace(/\s+/g, ' ').trim(), box.checked !== was];
+}
+
+test('each season to tick has its name, after a refresh too, and a press on the name ticks it', async t => {
+  let seasons = [{ seasonNumber: 1, name: 'First', episodeCount: 3, airDate: '2020-01-01' }, { seasonNumber: 2, name: 'Second', episodeCount: 3, airDate: '2021-01-01' }];
+  const h = await seasonModal(t, { api: { fetchTvShowDetails: async () => ({ seasons, externalIds: { tvdbId: 1 } }) } });
+  const names = () => [1, 2].map(number => nameThatTicks(seasonCheckbox(h, number)));
+  for (const first of ['First', 'Renamed']) {
+    const [one, two] = names();
+    assert.deepEqual([one[1], two[1]], [true, true]);
+    assert.match(one[0], new RegExp(`^${first} 2020`)); assert.match(two[0], /^Second 2021/);
+    seasons = [{ ...seasons[0], name: 'Renamed' }, seasons[1]];
+    await h.poll();
+  }
 });
 
 test('season modal refreshes from the server, so a cached answer cannot undo a protected one', async t => {
@@ -545,6 +601,13 @@ test('movie request modal needs every advanced option before it submits them', a
   assert.deepEqual([h.calls[0][1].body.serverId, h.calls[0][1].body.profileId, h.calls[0][1].body.rootFolder], [2, 5, '/movies']);
 });
 
+test('each movie of a collection has its name on its box, and a press on the name ticks it', async t => {
+  const h = requestModals(t);
+  h.api.fetchCollectionDetails = async () => ({ parts: [{ id: 1, title: 'One', releaseDate: '1999-01-01' }, { id: 2, title: 'Two' }] });
+  await h.JE.jellyseerrUI.showCollectionRequestModal(9, 'Saga');
+  assert.deepEqual([1, 2].map(id => nameThatTicks(h.modal().querySelector(`#movie-${id}`))), [['One 1999', true], ['Two', true]]);
+});
+
 test('collection request modal escapes titles, skips owned movies and stops at the quota', async t => {
   let posts = 0;
   const h = requestModals(t, { post: async () => { if (++posts === 1) throw { status: 403, responseJSON: { message: 'Movie Quota exceeded.' } }; return { id: 7 }; } });
@@ -571,6 +634,14 @@ for (const type of ['movie', 'tv']) test(`a ${type} request also goes on the See
   const h = setup(t, { config: on });
   if (type === 'tv') await h.api.requestTvSeasons('42', [1]); else await h.api.requestMedia('42', 'movie');
   assert.deepEqual(watchlistCalls(h), [['/jellyseerr/watchlist', { method: 'POST', skipRetry: true, body: { tmdbId: 42, mediaType: type } }]]);
+});
+
+test('a title requested for somebody else ("Request As") does not go on the Seerr watchlist of whoever pressed', async t => {
+  const h = setup(t, { config: on });
+  const bob = { userId: 5, requestedFor: { jellyfinUserId: 'b0b', name: 'Bob' } };
+  await h.api.requestMedia('42', 'movie', bob);
+  await h.api.requestTvSeasons('43', [1], bob);
+  assert.deepEqual(h.calls.map(([url, { body }]) => [url, body.mediaId, body.userId]), [['/jellyseerr/request', 42, 5], ['/jellyseerr/request', 43, 5]]);
 });
 
 for (const config of [{}, { AddRequestedMediaToWatchlist: true }, { JellyseerrEnabled: true }]) test(`no Seerr watchlist call unless both settings are on (${JSON.stringify(config)})`, async t => {
@@ -773,6 +844,32 @@ for (const [outcome, post] of [['worked', async url => (url === '/jellyseerr/iss
     if (outcome !== 'worked') h.expectConsoleError(/Failed to report issue/);
     await h.api.reportIssue(42, 'movie', 1, 'text').catch(() => undefined);
     assert.ok(h.invalidated.includes('jellyseerr:/issue'));
+  });
+}
+
+const seerrChanged = () => Object.assign(new Error('HTTP 409'), { status: 409, responseJSON: { code: 'seerr_changed', message: 'Seerr has changed.', requestOutcome: 'not_sent' } });
+const ISSUE_WRITES = {
+  report: api => api.reportIssue(42, 'movie', 1, 'text'),
+  comment: (api, mark) => api.replyToIssue(7, 'text', mark),
+  status: (api, mark) => api.setIssueStatus(7, 'resolved', mark),
+};
+for (const [what, write] of Object.entries(ISSUE_WRITES)) {
+  // Each database of Seerr's numbers its issues and titles from one: the server sends nothing for a number of another one.
+  test(`a ${what} says which database its number is from, and nothing when nobody knows`, async t => {
+    let mark = 'former';
+    // The server names it to who asks; what the browser kept of the title does not have it.
+    const h = setup(t, { get: async (url, { headers, skipCache }) => ({ id: 42, mediaInfo: { id: 5, ...(mark && skipCache && headers?.['X-JE-Seerr'] ? { seerrDatabase: mark } : {}) } }) });
+    await write(h.api, mark);
+    mark = undefined;
+    await write(h.api, mark);
+    assert.deepEqual(h.calls.map(([, options]) => options.headers ?? null), [{ 'X-JE-Seerr': 'former' }, null]);
+  });
+  test(`when another database answers, a ${what} is not repeated and nothing that was read of Seerr is kept`, async t => {
+    const h = setup(t, { get: async () => ({ id: 42, mediaInfo: { id: 5, seerrDatabase: 'former' } }), post: async () => { throw seerrChanged(); } });
+    if (what === 'report') h.expectConsoleError(/Failed to report issue/);
+    await assert.rejects(write(h.api, 'former'), error => error.responseJSON.code === 'seerr_changed');
+    assert.equal(h.calls.length, 1);
+    assert.ok(h.invalidated.includes('jellyseerr:'), 'its titles, lists and issues');
   });
 }
 

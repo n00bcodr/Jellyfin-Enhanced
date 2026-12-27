@@ -9,7 +9,7 @@ import { finished } from 'node:stream/promises';
 import * as builtin from 'node:test/reporters';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { discoverTests, repositoryRoot, splitFirst, testArguments, testConcurrency, testEnvironment } from './helpers/discovery.mjs';
+import { discoverTests, repositoryRoot, splitFirst, testArguments, testConcurrency, testEnvironment, typeScriptFlags } from './helpers/discovery.mjs';
 import { runPool } from './pool/pool.mjs';
 
 const list = { type: 'string', multiple: true };
@@ -84,7 +84,7 @@ if (files.length === 0) {
   process.exitCode = 0;                 // an empty part runs nothing
 } else if (plain) {
   // `node --test` loads what is required into itself and its children, but what is imported only into them.
-  const load = [`--require=${join(repositoryRoot, 'tests/frontend/pool/watchdog-plain.cjs')}`,
+  const load = [...typeScriptFlags, `--require=${join(repositoryRoot, 'tests/frontend/pool/watchdog-plain.cjs')}`,
     ...(process.env.JE_EARLY_FAILURES ? [`--import=${join(repositoryRoot, 'tests/runner/early-failures.mjs')}`] : [])];
   const result = spawnSync(process.execPath, [...load, '--test', ...testArguments, ...args, ...(positionals.length ? [] : files)],
     { cwd: repositoryRoot, stdio: 'inherit', env: testEnvironment() });

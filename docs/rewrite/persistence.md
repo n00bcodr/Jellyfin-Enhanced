@@ -4,13 +4,25 @@
 returns an `Infrastructure.Persistence.UserConfigurationDocument`: `Document` is a
 complete, detached Newtonsoft `JToken`, `Revision` is an opaque string, and `Exists`
 is false only for a missing file. Missing files have revision `missing` and a null
-Document. Existing JSON null, empty, malformed, or non-UTF-8 files
-throw `InvalidDataException`; new document APIs never quarantine them. Comments, a
+Document, and a file with nothing in it, which a full disk leaves, counts as missing.
+Existing JSON null and malformed files throw
+`InvalidDataException` once: under the same lock the file is moved to
+`.corrupt-{ts}-{id}` beside its place, so the next read finds none and the owner is
+not locked out. Jellyfin's log names the document, the user and the kept file. If it
+cannot be moved it stays, and every read and save goes on
+failing; nothing is written over it. Before an empty or malformed file is taken for
+lost it is read once more after 20 ms, because another program may just be writing it.
+Bytes that are no text in the file's encoding do not make it malformed: they read as
+`U+FFFD`, as in `File.ReadAllText`, and before the next save the file as it was is
+copied to `.corrupt-{ts}` beside it. A real tab or line break inside a text is read, too, and the
+file is copied before the next save. Its numbers pass through a decimal then: digits after the 28th are only in the copy,
+and one that is too large for it, such as `1e400`, still makes the file malformed. Comments, a
 comma after the last entry, UTF-16 with a byte order mark and a property that stands
 there twice are read, as every release up to 12.19 read them: the last of the two
 counts. Of the document's own properties two maps or two lists are one; of two
 entries with one id in a map the last replaces the first, nothing is mixed. I/O and
-permission failures propagate instead of becoming missing documents. UTF-8 BOMs
+permission failures propagate instead of becoming missing documents, and leave the
+file where it is. UTF-8 BOMs
 are accepted and included in the hash. Settings routes must additionally validate
 that the JSON has the expected object/schema shape.
 
@@ -18,9 +30,34 @@ People and other tools edit these files. `UserConfigurationManager.ParseStored`,
 `UserConfigurationDocument.Read<T>` on top of it, is the one way a file becomes its
 type, with the coercions of 12.19: `"9"` is a number, `"true"` and `1` are a switch, a
 number is a text, and null or an empty text for a number is the field's default.
-`9.5` or `"abc"` for a whole number is an error. A route that hands out the raw tree
-puts those values into it. Reading writes nothing; the next save stores the value
-in its own type. Request bodies and answers of other servers are not read this way.
+A route that hands out the raw tree puts those values into it. Reading writes nothing;
+the next save stores the value in its own type. Request bodies and answers of other
+servers are not read this way.
+
+`9.5`, `"abc"` or `"NaN"` for a number does not fit. In a document whose type is marked
+`[KeepsWhatFits]` such a field has its default, as if it were not there, an entry of a
+list that does not fit is left out, and everything else counts. The file is not moved
+for it. The next save writes a file that is right, after the store has copied the old
+one to `.corrupt-{ts}`. When no copy can be kept, for example because the disk is full, nothing is
+saved and the save fails (`KeepBeforeSave`). Of each file the newest five `.corrupt-` copies stay; the store
+deletes older ones when it makes a new one. An empty file of such a document is none for the typed readers,
+too. Marked are the settings, shortcuts, bookmarks, Elsewhere, DoesTheDogDie triggers,
+filter profiles and Media Tags presets. Hidden Content, Spoiler Guard and the
+watchlist's memory are not, and must not be: a default there would show what somebody
+hid or ask again for what they took off a list. For them such a value stays an error.
+
+Hidden Content and Spoiler Guard are marked `[StaysWhenDamaged]` as well. Their file is
+never moved for being damaged, also not when the text itself does not parse: without it the
+next read would find no list, and show everything. Every read and save refuses it
+until it is repaired, with one line in the log per state of the file. Meanwhile the
+response filter of Hidden Content hides what can still be read of it
+(`UserConfigurationManager.ReadDamaged`, `DamagedHiddenContent`), or the whole list as it was last read while
+the server runs, when some of it is lost; Spoiler Guard guards everything, or
+follows the list as last read. Of a value that does not fit, everything else can be read;
+of a text with a fault, all up to the fault, because what stands behind it can belong anywhere. The owner starts such a
+list anew from the page: the whole-file POST with `StartAnew: true`
+copies the file to `.corrupt-{ts}`, and only then saves what can still be read
+(`UserConfigurationManager.StartAnew`). `StartAnew` is no part of the document and is not stored.
 
 `TryUpdateUserConfigurationDocument(string userId, string fileName,
 string expectedRevision, Func<UserConfigurationDocument, JToken> update,
@@ -59,7 +96,7 @@ links beneath the configured store root are rejected. The configured root is
 trusted; this is not protection against a local actor concurrently replacing
 filesystem entries. Existing case-variant startup migration and legacy
 strict/lenient policies remain: lenient reads return defaults for corrupt input;
-legacy strict reads retain their optional quarantine behavior and null-property
+legacy strict reads and whole-document replacements retain their quarantine behavior (except for `[StaysWhenDamaged]`) and null-property
 schema-drift handling. Strict quarantine now shares the writer lock. No new
 on-disk migration is necessary. Legacy typed whole-document saves retain their
 existing replacement semantics; callers needing unknown-field retention should

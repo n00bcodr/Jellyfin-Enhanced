@@ -1,7 +1,7 @@
 import type { LoaderNamespace, Translations } from '../../host/bootstrap-pages-host';
 import { switchHostLanguage } from '../../host/language-host';
 import type { BootDependencies } from './boot';
-import { reinitializeUserTags } from './features';
+import { reinitializeUserTags, startFeature } from './features';
 import { isRecord } from './keys';
 import { followDisplayLanguage } from './language';
 import { followSignInPage } from './sign-in-page';
@@ -32,7 +32,7 @@ async function rebootstrapUser({ JE, config, groups, live }: BootDependencies, u
         // were still cleared has not started anything for this user.)
         if (!groups.startedWith('tags', JE.currentSettings)) reinitializeUserTags(JE);
         // On, off and the delay of the pause screen are the user's own.
-        if (!groups.startedWith('player', JE.currentSettings)) JE.initializePauseScreen?.();
+        if (!groups.startedWith('player', JE.currentSettings)) startFeature(JE, 'initializePauseScreen');
         // What else is different from the page the previous user left, the interface's words among it: the configuration is
         // no older than this answer now.
         await live.arrived(answer);

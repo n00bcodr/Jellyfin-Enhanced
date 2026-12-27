@@ -37,6 +37,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// whose facts depend on access (<see cref="ProjectsAccess"/>) is re-sent when:
         /// <list type="bullet">
         /// <item>it has a collection-made fact (the collections' access is in the revision only as a digest);</item>
+        /// <item>it is a film whose Leaving sign depends on the files the user can open (the same);</item>
         /// <item>a source it draws facts from (<see cref="TagCacheEntry.LatestEpisodeId"/>,
         /// <see cref="TagCacheEntry.StatusEpisodeIds"/>, <see cref="TagCacheEntry.QualityEpisodeIds"/>) is not visible
         /// to the user now or has no entry: its projection depends on this access set, or on access to an id the
@@ -87,6 +88,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             var access = ResolveUserAccess(user);
             var accessibleSet = access.Ids;
             var cache = generation.Cache;
+            var signs = SignsFor(user, access);
             // A source settles an entry when the user can see it and it has an entry. Source lists are shared (one
             // StatusEpisodeIds array per season), so each distinct list is checked once.
             var settledLists = new Dictionary<string[], bool>();
@@ -115,6 +117,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 var projects = ProjectsAccess(entry);
                 if (entry.LastUpdated > since
                     || (alsoInclude != null && alsoInclude(kvp.Key, entry))
+                    || signs.Concern(kvp.Key, entry)
                     || (projects && (everyProjected
                         || HasCollectionFacts(entry)
                         || (entry.LatestEpisodeId != null && !Settled(entry.LatestEpisodeId))
@@ -164,13 +167,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             var result = new Dictionary<string, TagCacheEntry>(send.Count);
             foreach (var kvp in send)
             {
-                result[kvp.Key] = ProjectForUser(kvp.Key, kvp.Value, accessibleSet, cache);
+                result[kvp.Key] = ProjectForUser(kvp.Key, signs.On(kvp.Key, kvp.Value), accessibleSet, cache);
             }
 
             removed = RemovedSince(since, cache);
             // The excluded-key digest every other walk serves for this set and state (usually memoised by the
             // controller's first walk), so a reconcile never serves a revision a plain delta would not.
-            accessRevision = ResolveAccessDigest(access, generation) + CollectionAccessSuffix(accessibleSet) + LeavingAccessSuffix(accessibleSet);
+            accessRevision = ResolveAccessDigest(access, generation) + CollectionAccessSuffix(accessibleSet) + LeavingAccessSuffix(accessibleSet, signs, cache);
             // Under the same set: a set resolved again later (access changed meanwhile) could name an id this delta
             // was not chosen for, and the client would accept a copy no later reconcile repairs.
             visible = VisibleKeysOf(accessibleSet, cache);

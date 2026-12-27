@@ -173,6 +173,21 @@ test('what is read ahead for the request rules and the people of "Request as" is
   assert.deepEqual(plain((await h.api.fetchAdvancedRequestData('movie')).users.map(user => user.id)), [3]);
 });
 
+test('all the people of "Request as" are kept once they are all there; a list that broke off is asked for again', async t => {
+  const kept = new Map(), ann = { id: 3, displayName: 'Ann' }, bob = { id: 4, displayName: 'Bob' };
+  let results = [ann], asked = 0;
+  const get = async (url, { cacheKey } = {}) => {
+    if (!kept.has(cacheKey)) { asked++; kept.set(cacheKey, { pageInfo: { results: 2 }, results }); }
+    return kept.get(cacheKey);
+  };
+  const h = setup(t, { get, JE: { requestManager: { clearCacheMatching: part => { for (const key of kept.keys()) if (key.includes(part)) kept.delete(key); } } } });
+  const people = async () => { const { users, whole } = await h.api.fetchRequestableUsers(); return [plain(users.map(user => user.id)), whole, asked]; };
+  assert.deepEqual(await people(), [[3], false, 1]);
+  results = [ann, bob];
+  assert.deepEqual(await people(), [[3, 4], true, 2]);
+  assert.deepEqual(await people(), [[3, 4], true, 2]);
+});
+
 // Firefox with no configured locale reports navigator.language as the string "undefined"; Seerr then got language=undefined.
 // TMDB reads a bare "pt" as Portugal and "zh" as simplified Chinese, so the region is kept (upstream d33904bc): a Brazilian
 // browser got Portuguese (Portugal) titles, "Sacanas Sem Lei" instead of "Bastardos Inglórios".
@@ -352,7 +367,7 @@ test('a collection batch sends each movie once, reports unknown outcomes apart f
   for (let i = 0; i < 5; i++) await flush();
   assert.deepEqual(h.calls.map(call => call[1].body.mediaId), [1, 2, 3]);
   // Definite failures and unknown outcomes are counted apart (the second has an English fallback until translated).
-  assert.equal(h.toasts.at(-1)[0], 'jellyseerr_toast_collection_requested 1 of 3 jellyseerr_toast_movies jellyseerr_toast_collection_failed_count{"count":1} jellyseerr_toast_collection_uncertain_count{"count":1}');
+  assert.equal(h.toasts.at(-1)[0], 'jellyseerr_toast_collection_requested_count{"count":1,"total":3} jellyseerr_toast_collection_failed_count{"count":1} jellyseerr_toast_collection_uncertain_count{"count":1}');
   // An account change after the first movie: nothing more is sent and nothing is reported to the next account.
   posts = 10; switchAfter = 11; const before = h.calls.length;
   await h.JE.jellyseerrUI.showCollectionRequestModal(9, 'Saga');

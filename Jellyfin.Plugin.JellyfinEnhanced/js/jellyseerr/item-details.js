@@ -106,6 +106,9 @@
     if (typeof value === "number" && Number.isFinite(value)) return String(value);
     return filled(value);
   }
+  function detailOf(event) {
+    return event instanceof CustomEvent ? record(event.detail) : null;
+  }
 
   // client/src/features/seerr/core/library-item.ts
   function openableItemId(info, is4k = false) {
@@ -122,6 +125,40 @@
     return filled(details.title) ?? filled(details.name) ?? "";
   }
 
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  // client/src/features/shared/seerr-failure.ts
+  function property(value, key) {
+    if (typeof value !== "object" || value === null) return void 0;
+    const found = Reflect.get(value, key);
+    return found;
+  }
+  function errorStatus(error) {
+    const status = property(error, "status");
+    return typeof status === "number" ? status : null;
+  }
+
+  // client/src/features/seerr/core/ask.ts
+  var MEDIA_ASKED = "jellyseerr-media-asked";
+
   // client/src/features/seerr/details/domain/links.ts
   function detailsHref(itemId) {
     return `#!/details?id=${encodeURIComponent(itemId)}`;
@@ -133,6 +170,41 @@
     const element = create.call(document, tag, is);
     if (element.getAttribute("is") !== is) element.setAttribute("is", is);
     return element;
+  }
+
+  // client/src/features/shared/scroller.ts
+  function createScroller() {
+    const row = createCustomElement("div", "emby-scroller");
+    const insert = row.insertAdjacentHTML;
+    const pair = () => row.previousElementSibling?.classList.contains("emby-scrollbuttons") ? row.previousElementSibling : null;
+    row.insertAdjacentHTML = (position, html) => {
+      const former = position === "beforebegin" ? pair() : null;
+      if (former?.childElementCount === 0) return;
+      former?.remove();
+      insert.call(row, position, html);
+      const arrows = position === "beforebegin" ? pair() : null;
+      if (!arrows) return;
+      arrows.addEventListener("click", stepPastHidden, true);
+      let look = Reflect.get(arrows, "scrollHandler");
+      Object.defineProperty(arrows, "scrollHandler", { get: () => look ?? (() => {
+      }), set: (handler) => {
+        look = handler;
+      } });
+    };
+    return row;
+  }
+  function stepPastHidden(event) {
+    const button = event.target instanceof Element ? event.target.closest(".emby-scrollbuttons-button") : null;
+    const row = button?.parentElement?.nextElementSibling;
+    const widths = Array.from(row?.querySelectorAll(".scrollSlider > *") ?? [], (card) => card.offsetWidth);
+    if (!button || !row?.scrollToPosition || !widths.includes(0)) return;
+    event.stopImmediatePropagation();
+    button.parentElement?.dispatchEvent(new MouseEvent("click", event));
+    const width = widths.find(Boolean), direction = document.documentElement.dir === "rtl" ? -1 : 1;
+    if (!width) return;
+    const at = (row.getScrollPosition?.() ?? 0) * direction, seen = row.offsetWidth;
+    const to = button.getAttribute("data-direction") === "left" ? at - Math.floor(seen / width) * width : at + seen;
+    row.scrollToPosition(Math.floor(to / width) * width * direction);
   }
 
   // client/src/features/seerr/details/details-page/rows.ts
@@ -231,7 +303,7 @@
       titleElement.className = "sectionTitle sectionTitle-cards focuscontainer-x padded-right";
       titleElement.textContent = title;
       section.appendChild(titleElement);
-      const scroller = createCustomElement("div", "emby-scroller");
+      const scroller = createScroller();
       scroller.className = "padded-top-focusscale padded-bottom-focusscale no-padding emby-scroller";
       scroller.dataset.horizontal = "true";
       scroller.dataset.centerfocus = "card";
@@ -629,17 +701,6 @@
     };
   }
 
-  // client/src/features/shared/seerr-failure.ts
-  function property(value, key) {
-    if (typeof value !== "object" || value === null) return void 0;
-    const found = Reflect.get(value, key);
-    return found;
-  }
-  function errorStatus(error) {
-    const status = property(error, "status");
-    return typeof status === "number" ? status : null;
-  }
-
   // client/src/features/shared/last-shown.ts
   function isAway(error) {
     const status = errorStatus(error);
@@ -669,6 +730,7 @@
   var processedItems = /* @__PURE__ */ new Set();
   var processedRequestMoreItems = /* @__PURE__ */ new Set();
   var requestMoreInFlight = /* @__PURE__ */ new Map();
+  var requestMoreShow = null;
   var currentAbortController = null;
   var requestMoreAbortController = null;
   var loadingItemId = null;
@@ -949,10 +1011,11 @@
       return typeof check === "function" ? check : null;
     }, signal, 50, 3e3);
   }
-  function buildSeriesRequestMoreButton(tvDetails, stale) {
+  function buildSeriesRequestMoreButton(itemId, tvDetails, stale) {
     const label = t("jellyseerr_btn_request_more", "Request More");
     const button = document.createElement("button");
     button.type = "button";
+    button.dataset.series = itemId;
     button.className = `jellyseerr-request-button jellyseerr-button-request ${REQUEST_MORE_BTN_CLASS}`;
     button.title = label;
     button.style.display = "inline-flex";
@@ -979,10 +1042,16 @@
     });
     return button;
   }
-  function removeRequestMoreButtons() {
+  function removeRequestMoreButtons(itemId) {
     document.querySelectorAll(`.${REQUEST_MORE_BTN_CLASS}`).forEach((button) => {
-      button.parentElement?.classList.remove(REQUEST_MORE_HEADING_CLASS);
+      if (itemId !== void 0 && button.dataset.series !== itemId) return;
+      const heading = button.parentElement, held = button === document.activeElement;
+      heading?.classList.remove(REQUEST_MORE_HEADING_CLASS);
       button.remove();
+      button.focus = (options) => heading?.parentElement?.querySelector(".itemsContainer button, .itemsContainer a[href]")?.focus(options);
+      if (!held) return;
+      pressOnce();
+      button.focus({ preventScroll: true });
     });
   }
   async function runSeriesRequestMoreCheck(itemId, renew = false) {
@@ -1007,7 +1076,8 @@
       if (stale()) return;
       if (unanswered) requestMoreAgain.later(itemId);
       if (!tmdbId || type !== "tv") return;
-      const tvDetails = await api.fetchTvShowDetails(tmdbId, { skipCache: false, throwOnError: true });
+      requestMoreShow = { itemId, tmdbId: String(tmdbId) };
+      let tvDetails = await api.fetchTvShowDetails(tmdbId, { skipCache: false, throwOnError: true });
       if (stale() || !isRecord(tvDetails)) return;
       const checker = await waitForChecker(signal);
       if (stale()) return;
@@ -1015,11 +1085,16 @@
         console.warn(`${requestMoreLogPrefix} checkForUnrequestedSeasons unavailable after 3s, skipping`);
         return;
       }
-      const hasUnrequested = await checker(tvDetails, signal, { throwOnError: true });
-      if (stale()) return;
+      const hasUnrequested = await checker(tvDetails, signal, {
+        throwOnError: true,
+        // The browser keeps the details for half an hour; the window behind the button does not go by those either.
+        anew: async () => tvDetails = await api.fetchTvShowDetails(tmdbId, { skipCache: true, throwOnError: true })
+      });
+      if (stale() || !isRecord(tvDetails)) return;
       const name = filled(tvDetails.name) ?? anyTitle(tvDetails);
       if (!hasUnrequested) {
         processedRequestMoreItems.add(itemId);
+        removeRequestMoreButtons(itemId);
         console.debug(`${requestMoreLogPrefix} No unrequested seasons for "${name}"`);
         return;
       }
@@ -1034,7 +1109,7 @@
       placed = true;
       const former = heading.querySelector(`.${REQUEST_MORE_BTN_CLASS}`);
       if (former && !renew) return;
-      const button = buildSeriesRequestMoreButton(tvDetails, () => !sameAccount());
+      const button = buildSeriesRequestMoreButton(itemId, tvDetails, () => !sameAccount());
       if (former) {
         const focused = document.activeElement === former;
         former.replaceWith(button);
@@ -1064,6 +1139,13 @@
     });
     requestMoreInFlight.set(itemId, run);
     return run;
+  }
+  function followRequest(event) {
+    const detail = detailOf(event), itemId = detailsItemIdFromHash();
+    if (!detail || detail.mediaType !== "tv" || detail.is4k || (detail.step ?? "unsure") !== "unsure") return;
+    if (!itemId || requestMoreShow?.itemId !== itemId || requestMoreShow.tmdbId !== detail.tmdbId) return;
+    stopRequestMore();
+    void renderSeriesRequestMoreButton(itemId);
   }
   function handleItemDetailsPage() {
     const itemId = detailsItemIdFromHash();
@@ -1142,6 +1224,10 @@
       document.getElementById(REQUEST_MORE_STYLE)?.remove();
     });
     injectRequestMoreStyles();
+    for (const type of ["jellyseerr-tv-requested", MEDIA_ASKED]) {
+      document.addEventListener(type, followRequest);
+      undo(() => document.removeEventListener(type, followRequest));
+    }
     undo(lifecycle.teardownOn("navigate"));
     undo(navigation.onNavigate(() => handleItemDetailsPage()));
     handleItemDetailsPage();

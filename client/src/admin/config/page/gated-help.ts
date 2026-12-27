@@ -3,7 +3,7 @@ import { asHtml, asInput } from './dom';
 import { settingDescriptions } from '../setting-descriptions';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
-export type GatedHelpDeps = Pick<PageModules, 'context' | 'actions' | 'branding' | 'dependencies' | 'overviewCards' | 'serviceStatus'>;
+export type GatedHelpDeps = Pick<PageModules, 'context' | 'actions' | 'branding' | 'dependencies' | 'displayCards' | 'overviewCards' | 'serviceStatus'>;
 
 export function createGatedHelp(m: GatedHelpDeps) {
         // ==============================================================
@@ -80,9 +80,11 @@ export function createGatedHelp(m: GatedHelpDeps) {
         var allEvaluated = false;
 
         /**
-         * Orchestrator: evaluates all section, individual, and parent dependency rules.
+         * Orchestrator: evaluates all section, individual, and parent dependency rules. Not once the page was left: the
+         * settings found then are those of a newer copy, and what this one knows of plugins and services is old.
          */
         function updateAllDependencies() : void {
+            if (m.context.lifecycle.disposed) return;
             enforceTabExclusivity();
             m.dependencies.SECTION_DEPS.forEach(m.dependencies.updateSectionDep);
             m.dependencies.INDIVIDUAL_DEPS.forEach(m.dependencies.updateIndividualDep);
@@ -93,6 +95,8 @@ export function createGatedHelp(m: GatedHelpDeps) {
             m.dependencies.PARENT_DEPS.forEach(dep => m.dependencies.updateParentDep(dep, descriptions));
             m.dependencies.updateRegionSourceNote();
             m.dependencies.updateWatchlistMemoryVisibility(descriptions);
+            m.displayCards.holdMdblistSources();
+            m.context.JEAdmin.followHeld();
             m.actions.updateClearTagCachesQuickBtnVisibility();
             renderDashboards();
             allEvaluated = true;
@@ -105,6 +109,7 @@ export function createGatedHelp(m: GatedHelpDeps) {
         function updatePluginDependencies() : void {
             if (!allEvaluated) { updateAllDependencies(); return; }
             m.dependencies.INDIVIDUAL_DEPS.forEach(m.dependencies.updateIndividualDep);
+            m.context.JEAdmin.followHeld();
             renderDashboards();
         }
 

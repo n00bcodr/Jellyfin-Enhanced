@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as nextTurn} from 'node:timers/promises';
 import {createHarness} from '../helpers/harness.mjs';
+import {nameless} from '../helpers/names.mjs';
 
 async function setup(t,{item={Id:'item',Type:'Movie',ProviderIds:{Tmdb:'7'}},config={},spoilerBlur={},reviews=[],tmdb=[],anilist={Reviews:[]},admin=false,parent={Type:'Series',ProviderIds:{Tmdb:'9'}},lang,plugin,browser}={}) {
   let hook;const calls=[];
@@ -111,6 +112,13 @@ test('review form rejects empty input, counts characters, saves trimmed content 
   assert.equal(submit.disabled,false);assert.equal(textarea.value,'  Test review  ');
   assert.equal(h.document.querySelector('.je-review-form-error').textContent,'reviews_form_error_save');
   h.document.querySelector('.je-review-cancel-btn').click();assert.equal(h.document.querySelector('.je-review-form'),null);
+});
+test('the buttons of the review form that show only an icon say what they do',async t=>{
+  const h=await setup(t);h.JE.t=(key,params)=>params?.count===undefined?key:`${key} ${params.count}`;
+  h.document.querySelector('.je-review-write-btn').click();const form=h.document.querySelector('.je-review-form');
+  assert.deepEqual(nameless(form).filter(control=>control.startsWith('<button')),[]);
+  assert.equal(form.querySelector('.je-star-clear-btn').getAttribute('aria-label'),'reviews_stars 0','it takes the stars away, beside those that set 1 to 5');
+  assert.deepEqual(['.je-review-submit-btn','.je-review-cancel-btn'].map(button=>form.querySelector(button).title),['elsewhere_settings_save','elsewhere_settings_cancel']);
 });
 test('review star picker supports half stars and rating-only submissions',async t=>{
   const h=await setup(t);const mutations=[];

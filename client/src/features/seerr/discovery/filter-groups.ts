@@ -4,6 +4,7 @@
 // Also what is set, in words, one piece per thing that can be taken away again (the line of
 // filters under a section's header).
 import type { SeerrDiscoveryHost } from '../host-discovery';
+import { pressOnce } from '../../../core/ui/held-key';
 import { isBound, isRangeId, isReversed, MATCH_DEFAULTS, matchOf } from './filters';
 import { fieldsStartLocked } from './menu-remote';
 import type {
@@ -596,7 +597,7 @@ export function filterMenuGroups(JE: SeerrDiscoveryHost, options: FilterMenuOpti
                             const sibling = row.nextElementSibling ?? row.previousElementSibling;
                             const next = sibling instanceof HTMLElement ? sibling : null;
                             row.remove();
-                            if (held) (next ?? search).focus();
+                            if (held) { pressOnce(); (next ?? search).focus(); }
                         }
                         rule.hidden = chosen.childElementCount === 0;
                         if (!isChosen && search.value.trim() === '') sayStatus(resting());

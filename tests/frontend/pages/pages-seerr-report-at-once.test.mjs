@@ -405,6 +405,146 @@ test('Close with Comment: when only the close is refused the comment stays; one 
   assert.equal(h.reads.length, reads + 1);
 });
 
+const seerrChanged = () => Object.assign(new Error('HTTP 409'), { status: 409, responseJSON: { code: 'seerr_changed', message: 'Seerr has changed.', requestOutcome: 'not_sent' } });
+/** The dialog over a database whose issue 7 is about this title; another database with an issue 7 of its own takes over. */
+async function exchanged(t, extra = {}) {
+  const former = [issue(7, { seerrDatabase: 'former', ...extra }), issue(8, { seerrDatabase: 'former' })], backup = [...former], h = await opened(t, { issues: former }), marks = [];
+  const { replyToIssue, setIssueStatus } = h.JE.jellyseerrAPI;
+  h.JE.jellyseerrAPI.replyToIssue = (id, message, mark) => { marks.push(mark); return replyToIssue(id, message); };
+  h.JE.jellyseerrAPI.setIssueStatus = (id, status, mark) => { marks.push(mark); return setIssueStatus(id, status); };
+  const cards = () => [...h.document.querySelectorAll('.jellyseerr-issue-card')];
+  return { ...h, marks, cards, card: text => cards().find(one => one.querySelector('.jellyseerr-issue-message').textContent === text),
+    exchange() { former.splice(0, 2, issue(7, { seerrDatabase: 'present', comments: [comment('No picture', 'Eve'), comment('Which episode?', 'Dan')] })); },
+    back() { former.splice(0, 1, ...backup); } };
+}
+
+/** Sends a comment for issue 7 and closes the dialog. */
+function commentAndLeave(h) {
+  const box = h.card('Issue 7').querySelector('textarea');
+  box.value = 'try again';
+  box.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  h.card('Issue 7').querySelector('[data-comment]').click();
+  h.leave();
+}
+
+test('Seerr has changed: a comment is not sent, that is said, and what was typed is not put under the new issue of that number', async t => {
+  const h = await exchanged(t);
+  h.expectConsoleError(/Failed to update issue/);
+  h.exchange();
+  h.card('Issue 7').querySelector('textarea').value = 'try again';
+  h.card('Issue 7').querySelector('textarea').dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  h.card('Issue 7').querySelector('[data-comment]').click();
+  await h.server(seerrChanged());
+  assert.deepEqual(h.said(), ['seerr_changed']);
+  assert.deepEqual(h.cards().map(card => [card.querySelector('.jellyseerr-issue-message').textContent, card.querySelector('textarea').value]).sort(),
+    [['Issue 7', 'try again'], ['No picture', '']], 'the list is read again; only the card with the text is left of the former one');
+  // The text can still be copied; sent again, it is refused again.
+  h.card('Issue 7').querySelector('[data-comment]').click();
+  await h.server(seerrChanged());
+  h.card('No picture').querySelector('[data-status]').click();
+  await h.server('ok');
+  assert.deepEqual(h.marks, ['former', 'former', 'present']);
+  assert.equal(h.card('Issue 7').querySelectorAll('.pill-status-open').length, 1, 'the other issue 7 was closed');
+
+  h.leave(); h.open(); await settle();
+  assert.deepEqual(h.cards().map(card => card.querySelector('textarea').value), ['']);
+});
+
+test('Seerr has changed: the text of a comment refused after the dialog was closed is there the next time, on the card it was written on', async t => {
+  const h = await exchanged(t);
+  h.expectConsoleError(/Failed to update issue/);
+  const box = h.card('Issue 7').querySelector('textarea');
+  box.value = 'try again';
+  box.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  h.card('Issue 7').querySelector('[data-comment]').click();
+  h.leave();
+  h.exchange();
+  await h.server(seerrChanged());
+  assert.deepEqual(h.said(), ['seerr_changed']);
+  const texts = () => h.cards().map(card => [card.querySelector('.jellyseerr-issue-message').textContent, card.querySelector('textarea').value]);
+  h.open(); await settle();
+  assert.deepEqual(texts(), [['Issue 7', 'try again'], ['No picture', '']]);
+  assert.deepEqual(h.comments(), ['Which episode?'], 'it is not shown as sent');
+  // As when it is refused in an open dialog: it can be copied, and the next dialog has the present issues only.
+  h.leave(); h.open(); await settle();
+  assert.deepEqual(texts(), [['No picture', '']]);
+});
+
+test('Seerr has changed: the card with the text of a refused comment has its pictures too', async t => {
+  const h = await exchanged(t, { createdBy: { displayName: 'Ann', avatar: '/avatar/1' } });
+  h.expectConsoleError(/Failed to update issue/);
+  h.JE.helpers.hydrateAvatarImages = root => { for (const picture of root.querySelectorAll('img[data-avatar-src]')) picture.style.display = ''; };
+  commentAndLeave(h);
+  h.exchange();
+  await h.server(seerrChanged());
+  h.open(); await settle();
+  assert.equal(h.card('Issue 7').querySelector('.jellyseerr-issue-summary img').style.display, '');
+});
+
+test('Seerr has changed: the text of a comment refused while the title\'s next dialog is open is shown in that one', async t => {
+  const h = await exchanged(t);
+  h.expectConsoleError(/Failed to update issue/);
+  commentAndLeave(h);
+  h.exchange();
+  h.open(); await settle();
+  const texts = () => h.cards().map(card => [card.querySelector('.jellyseerr-issue-message').textContent, card.querySelector('textarea').value]);
+  assert.deepEqual(texts(), [['No picture', '']]);
+  await h.server(seerrChanged());
+  assert.deepEqual(texts(), [['Issue 7', 'try again'], ['No picture', '']]);
+  h.leave(); h.open(); await settle();
+  assert.deepEqual(texts(), [['No picture', '']], 'and only there');
+});
+
+test('Seerr has changed and changed back: the issue with the text of a refused comment is there once', async t => {
+  const h = await exchanged(t);
+  h.expectConsoleError(/Failed to update issue/);
+  const box = h.card('Issue 7').querySelector('textarea');
+  box.value = 'try again';
+  box.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  h.card('Issue 7').querySelector('[data-comment]').click();
+  h.leave();
+  h.exchange();
+  await h.server(seerrChanged());
+  h.back();
+  h.open(); await settle();
+  assert.deepEqual(h.cards().map(card => [card.querySelector('.jellyseerr-issue-message').textContent, card.querySelector('textarea').value]).sort(),
+    [['Issue 7', 'try again'], ['Issue 8', '']]);
+});
+
+test('Seerr has changed: an issue is not closed, that is said once, and the dialog shows the present issues', async t => {
+  const h = await exchanged(t);
+  h.expectConsoleError(/Failed to update issue/);
+  h.exchange();
+  h.card('Issue 8').querySelector('[data-status]').click();
+  await h.server(seerrChanged());
+  assert.deepEqual(h.said(), ['seerr_changed']);
+  assert.deepEqual(h.cards().map(card => card.querySelector('.jellyseerr-issue-message').textContent), ['No picture']);
+  assert.equal(h.status(), 'open');
+});
+
+test('Seerr has changed: an issue that is read again is not drawn over another one with its number', async t => {
+  const h = await exchanged(t);
+  h.card('Issue 7').querySelector('textarea').value = 'thanks';
+  h.card('Issue 7').querySelector('[data-comment]').disabled = false;
+  h.card('Issue 7').querySelector('[data-comment]').click();
+  h.exchange();
+  await h.server('ok');
+  assert.deepEqual([...h.card('Issue 7').querySelectorAll('.jellyseerr-issue-comment-body')].map(body => body.textContent), ['thanks']);
+});
+
+test('Seerr has changed: a report is not sent, that is said, and it is filled in when the dialog is opened again', async t => {
+  const h = setup(t);
+  h.expectConsoleError(/Error reporting issue/);
+  h.open(); await settle();
+  h.find('input[name="issue-type"][value="3"]').checked = true;
+  h.find('#issue-message').value = 'No subtitles';
+  h.submit().click();
+  await h.server(seerrChanged());
+  assert.deepEqual(h.said(), ['seerr_changed']);
+  h.leave(); h.open(); await settle();
+  assert.equal(h.find('#issue-message').value, 'No subtitles');
+});
+
 test('when nobody knows whether a change went through, that is said and the issue shows what Seerr has', async t => {
   const h = await opened(t);
   h.expectConsoleError(/Failed to update issue/);

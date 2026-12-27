@@ -457,6 +457,18 @@
     return next;
   }
 
+  // client/src/features/shared/damaged-list.ts
+  var saysDamaged = (body) => typeof body === "object" && body !== null && "damaged" in body && body.damaged === true;
+  async function refusalBody(error) {
+    const refusal = Object(error);
+    if (typeof refusal.json !== "function") return refusal.responseJSON;
+    try {
+      return await (refusal.clone?.() ?? refusal).json();
+    } catch {
+      return void 0;
+    }
+  }
+
   // client/src/features/hidden-content/hidden-content-data.ts
   (function(JE) {
     if (!installOnce(JE, "hidden-content-data")) return;
@@ -474,6 +486,8 @@
     let storedCopy = { items: {}, settings: {} };
     let asStored = null;
     let loadValid = true;
+    let damaged = false;
+    let refused = null;
     let dataOwner = null;
     let editSequence = 0;
     let policyRevision = 0;
@@ -511,12 +525,10 @@
       if (loadValid && dataOwner?.current()) return false;
       console.warn("🪼 Jellyfin Enhanced: Hidden Content list did not load; change not made so the stored list is kept");
       try {
-        JE.toast?.(JE.t("hidden_content_not_loaded_retry"), 5e3, { failed: true });
+        JE.toast?.(JE.t(damaged ? "hidden_content_damaged" : "hidden_content_not_loaded_retry"), 5e3, { failed: true });
       } catch {
       }
-      asking ?? (asking = refresh().finally(() => {
-        asking = null;
-      }));
+      void refresh();
       return true;
     }
     function assertEditable() {
@@ -647,7 +659,49 @@
       }
     }
     function refresh() {
-      return enqueueWrite(JE, readAgain).catch(() => false);
+      const read = () => enqueueWrite(JE, readAgain).catch(() => false);
+      if (loadValid) return read();
+      const mine = asking ?? (asking = read().finally(() => {
+        if (asking === mine) asking = null;
+      }));
+      return mine;
+    }
+    function askIfMissing() {
+      if (!loadValid && JE.pluginConfig?.HiddenContentEnabled !== false) void refresh();
+    }
+    async function noteDamage(refusal, asked) {
+      const body = await refusalBody(refusal);
+      if (!saysDamaged(body)) return false;
+      if (damaged || !asked.current()) return true;
+      damaged = true;
+      if (!loadValid && body.readable) {
+        hiddenData = withPlainNames(decodeDocument(body.readable));
+        (JE.userConfig || (JE.userConfig = {})).hiddenContent = hiddenData;
+        rebuildSets();
+      }
+      refused = JE.userConfig?.hiddenContent;
+      loadValid = false;
+      try {
+        JE.toast?.(JE.t("hidden_content_damaged"), 8e3, { failed: true });
+      } catch {
+      }
+      emitChange();
+      refreshNativeCardVisibility();
+      return true;
+    }
+    async function startAnew() {
+      try {
+        await enqueueWrite(JE, (api) => withTimeout(api.ajax({
+          type: "POST",
+          url: api.getUrl(`/JellyfinEnhanced/user-settings/${api.getCurrentUserId()}/hidden-content.json`),
+          data: JSON.stringify({ StartAnew: true }),
+          contentType: "application/json"
+        })));
+      } catch (e) {
+        console.warn("🪼 Jellyfin Enhanced: Could not start the hidden-content list anew", e);
+        return false;
+      }
+      return JE.pluginConfig?.HiddenContentEnabled === false || refresh();
     }
     function takeStored(document2, owner = lease(JE)) {
       asStored = null;
@@ -661,6 +715,7 @@
         return;
       }
       loadValid = true;
+      damaged = false;
       JE.userConfig = JE.userConfig || {};
       JE.userConfig.hiddenContent = next;
       noteItemChanges(hiddenData?.items ?? {}, next.items);
@@ -691,6 +746,7 @@
         return true;
       } catch (e) {
         console.warn("🪼 Jellyfin Enhanced: Failed to refresh hidden-content", e);
+        await noteDamage(e, requestToken);
         return false;
       }
     }
@@ -905,6 +961,8 @@
       policyRevision++;
       intentReset++;
       itemIntents.clear();
+      if (damaged && (JE.userConfig?.hiddenContent ?? refused) === refused) return;
+      damaged = false;
       try {
         const text = JE.userConfig?.hiddenContent == null ? { items: {}, settings: {} } : decodeDocument(JE.userConfig.hiddenContent), next = withPlainNames(text);
         hiddenData = next;
@@ -948,6 +1006,8 @@
       storedCopy = hiddenData;
       asStored = null;
       loadValid = false;
+      damaged = false;
+      asking = null;
       dataOwner = null;
       itemEdits.clear();
       clearSets();
@@ -956,12 +1016,17 @@
       resetFromUserConfig();
       emitChange();
       refreshNativeCardVisibility();
+      askIfMissing();
     });
     Object.assign(internal, {
       assertWritable,
       refuseEditIfNotLoaded,
       captureItemIntent,
       isLoadOk: () => loadValid,
+      isDamaged: () => damaged,
+      noteDamage,
+      startAnew,
+      askIfMissing,
       hiddenIdSet,
       hiddenIdsByScope,
       normalizeId,

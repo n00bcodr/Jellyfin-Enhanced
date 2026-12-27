@@ -161,7 +161,7 @@
 
   // client/src/core/answer-first.ts
   var FAILURE_MS = 6e3;
-  function createAnswerFirst(say, report) {
+  function createAnswerFirst(say, report, stillSaving = () => void 0) {
     const lines = /* @__PURE__ */ new Map();
     let told = 0;
     function attempt(step) {
@@ -178,6 +178,10 @@
         attempt(earlier);
       };
     }
+    function forget() {
+      lines.clear();
+      told = 0;
+    }
     async function send(key, line) {
       while (lines.get(key) === line) {
         const [entry] = line;
@@ -185,7 +189,7 @@
           lines.delete(key);
           return;
         }
-        const { press } = entry;
+        const { press } = entry, saved = press.own ? stillSaving(forget) : void 0;
         try {
           const answer = await press.send();
           if (lines.get(key) !== line) return;
@@ -193,20 +197,24 @@
           attempt(() => {
             press.done?.(answer);
           });
+          saved?.();
         } catch (error) {
           if (lines.get(key) !== line) return;
           line.shift();
           const next = givesState(entry) && line.find(givesState);
           if (next) {
             next.takeBack = both(next, entry);
+            saved?.();
             continue;
           }
           told = Date.now() + FAILURE_MS;
           attempt(entry.takeBack);
           attempt(() => {
             const text3 = press.failed(error);
+            if (text3 !== "") saved?.(Object(error));
             if (text3) say(text3);
           });
+          saved?.();
         }
       }
     }
@@ -239,11 +247,7 @@
       },
       unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
       busy: () => lines.size > 0 || Date.now() < told,
-      /** Another user: nothing of the one before is sent, shown or said any more. */
-      forget() {
-        lines.clear();
-        told = 0;
-      }
+      forget
     };
   }
   function answerFirst(JE2) {
@@ -255,7 +259,8 @@
       },
       (error) => {
         console.error("🪼 Jellyfin Enhanced: after a press:", error);
-      }
+      },
+      (callOff) => JE2.stillSaving?.(callOff)
     );
     JE2.session?.onUserChange?.("answer-first", forget);
     return core.answerFirst = {
@@ -268,7 +273,7 @@
   }
 
   // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
   function pressOnce() {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", letGo, true);
@@ -487,7 +492,10 @@
       menu = null;
       document.removeEventListener("click", onDocumentClick, true);
       document.removeEventListener("keydown", onBack, true);
-      if (focused) arrow.focus();
+      if (focused) {
+        pressOnce();
+        arrow.focus();
+      }
     };
     const onBack = (event) => {
       if (!isTvBackKey(event)) return;
@@ -599,9 +607,30 @@
   }
 
   // client/src/features/seerr/details/moreinfo/focus.ts
+  var FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
   function focusFirstAction(modal) {
     if (modal.querySelector(".je-phone, .je-tv-clip")) return;
     (modal.querySelector(".je-more-info-actions button:not([disabled])") ?? modal.querySelector(".modal-close"))?.focus();
+  }
+  function leaveFocus(modal) {
+    if (modal.querySelector(".je-phone, .je-tv-clip")) return;
+    const close = bridge().core?.ui?.isTvLayout?.() ? modal.querySelector(".modal-close") : null;
+    (close ?? modal).focus({ preventScroll: true });
+  }
+  var kindOf = (control) => `${control.classList[0] ?? ""} ${control.dataset.request4k ?? ""}`;
+  function holdFocus(modal) {
+    const held = document.activeElement;
+    if (!(held instanceof HTMLElement) || held === modal || !modal.contains(held)) return () => false;
+    const kind = kindOf(held);
+    const alike = () => Array.from(modal.querySelectorAll(FOCUSABLE)).filter((control) => kindOf(control) === kind);
+    const nth = alike().indexOf(held);
+    return () => {
+      if (document.activeElement === held) return true;
+      const again = alike()[nth];
+      if (again) again.focus({ preventScroll: true });
+      else leaveFocus(modal);
+      return true;
+    };
   }
 
   // client/src/features/seerr/details/moreinfo/actions-entry.ts
@@ -650,7 +679,9 @@
     return button;
   }
   function buildSingle4kButton(rawDetails, context = detachedContext()) {
-    return movieRequestButton(record(rawDetails) ?? {}, t("jellyseerr_btn_request_4k", FOUR_K_LABEL), true, context);
+    const button = movieRequestButton(record(rawDetails) ?? {}, t("jellyseerr_btn_request_4k", FOUR_K_LABEL), true, context);
+    button.dataset.request4k = "true";
+    return button;
   }
   function fillMovie4kOption(option, details, context, close) {
     const seerrStatus = JE.seerrStatus;
@@ -816,11 +847,6 @@
       append(sibling(internal, "buildTvActions")(details, false, context));
       return;
     }
-    const deleted = seerrStatus.MEDIA.DELETED;
-    if ((effective === deleted || effective4k === deleted) && mount) {
-      append(sibling(internal, "buildTvRequestMoreButton")(details, show4k, canRequest4k, context));
-      return;
-    }
     if (!mount) return;
     const target = mount;
     let timer;
@@ -857,12 +883,11 @@
     }
     void checkSeasons(0);
   }
-  function renderActions(rawDetails, mediaType, modal = state.currentModal) {
+  function renderActions(rawDetails, mediaType, modal = state.currentModal, giveBack) {
     if (!isLive(state, modal) || !modal || !isRecord(rawDetails)) return;
-    const active = document.activeElement;
-    const ours = active === document.body || modal.contains(active);
+    const nowhere = !giveBack && document.activeElement === document.body, back = giveBack ?? holdFocus(modal);
     drawActions(rawDetails, mediaType, modal);
-    if (ours && JE.core?.ui?.isTvLayout?.() && !modal.contains(document.activeElement)) focusFirstAction(modal);
+    if (!back() && nowhere && JE.core?.ui?.isTvLayout?.()) leaveFocus(modal);
   }
   function showAsked(details, mediaType, modal) {
     renders.get(modal)?.dispose();
@@ -900,7 +925,7 @@
     renderChips(modal.querySelector('[data-mount="je-status-chip"]'), mediaState(details));
     const poster = modal.querySelector(".header-poster img");
     if (poster) {
-      poster.style.aspectRatio = "2 / 3";
+      [poster.width, poster.height, poster.style.height] = [2, 3, "auto"];
       poster.style.backgroundSize = "cover";
       poster.style.backgroundImage = `url("${tmdbImage("w400", details.posterPath)}")`;
     }

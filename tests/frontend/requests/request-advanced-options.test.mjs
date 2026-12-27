@@ -2,7 +2,9 @@
 // auto-approve note, through the emitted Seerr scripts (api, modal, request and season dialogs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHarness, plain } from '../helpers/harness.mjs';
+import { createHarness, deferred, plain } from '../helpers/harness.mjs';
+import { liveFixture } from '../helpers/live.mjs';
+import { pressEnter } from '../helpers/window-keys.mjs';
 
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const settle = h => new Promise(resolve => h.window.setTimeout(resolve, 150));
@@ -16,16 +18,16 @@ const USERS = [
 /**
  * The Seerr scripts over a Seerr answering like the lab's: one Radarr and one Sonarr server with tags, two users.
  * `status` is the user-status answer (autoApprove, the user's Seerr id); `admin` the Jellyfin administrator check; `signedIn` their account;
- * `answers` other answers by path; `post` answers a request (throw to refuse it).
+ * `answers` other answers by path (called with the whole address); `post` answers a request (throw to refuse it); `live` how the page hears of a save.
  */
-function setup(t, { status = {}, admin = false, config = {}, answers = {}, signedIn = USERS[0].jellyfinUserId, post = async () => ({ id: 7 }) } = {}) {
+function setup(t, { status = {}, admin = false, config = {}, answers = {}, signedIn = USERS[0].jellyfinUserId, post = async () => ({ id: 7 }), live } = {}) {
   const calls = [], gets = [], toasts = [];
   const servers = { radarr: [{ id: 0, name: 'Radarr', isDefault: true, is4k: false, activeProfileId: 4, activeDirectory: '/movies', activeTags: [] }],
     sonarr: [{ id: 0, name: 'Sonarr', isDefault: true, is4k: false, activeProfileId: 4, activeDirectory: '/tv', activeTags: [1] }] };
   const details = root => ({ profiles: [{ id: 3, name: 'HD-720p' }, { id: 4, name: 'HD-1080p' }], rootFolders: [{ path: root }], tags: TAGS });
   const get = async url => {
     const path = new URL(url, 'http://jf.test').pathname.replace(/^\/JellyfinEnhanced\/jellyseerr/, '');
-    if (path in answers) return answers[path]();
+    if (path in answers) return answers[path](url);
     if (path === '/user-status') return { active: true, userFound: true, jellyseerrUserId: '1', reason: 'linked', canRequestAdvanced: true, ...status };
     if (path === '/radarr' || path === '/sonarr') return servers[path.slice(1)];
     if (path === '/radarr/0') return details('/movies');
@@ -36,7 +38,7 @@ function setup(t, { status = {}, admin = false, config = {}, answers = {}, signe
     return {};
   };
   const h = createHarness({ JE: {
-    pluginConfig: { JellyseerrEnabled: true, JellyseerrShowAdvanced: true, ...config },
+    ...(live ? { live } : {}), pluginConfig: { JellyseerrEnabled: true, JellyseerrShowAdvanced: true, ...config },
     t: (key, args) => key + (args ? JSON.stringify(args) : ''), escapeHtml,
     toast: (...args) => toasts.push(args), helpers: { trackUsage() {}, isAdmin: () => admin },
     session: { getEpoch: () => 0, isCurrent: value => value === 0, onUserChange() {} },
@@ -160,6 +162,23 @@ test('a TV remote\'s Back closes only the open tag or user list, and is spent', 
   assert.equal(backs, 1, 'with no list open Back closes the dialog');
 });
 
+test('OK held too long on "Request as" neither chooses from the list it opened nor opens the list again', async t => {
+  const h = setup(t, { admin: true });
+  await h.api.checkUserStatus();
+  await h.JE.jellyseerrUI.showSeasonSelectionModal(42, 'tv', 'Show', null, false);
+  await settle(h);
+  const toggle = h.dialog().querySelector('.jellyseerr-user-toggle'), users = h.dialog().querySelector('.jellyseerr-user-list');
+  toggle.focus();
+  pressEnter(h);
+  pressEnter(h, true);
+  assert.equal(users.hidden, false, 'the list stays open');
+  users.children[1].focus();
+  pressEnter(h);
+  assert.deepEqual([h.dialog().querySelector('#tv-user').value, h.document.activeElement], ['2', toggle]);
+  pressEnter(h, true);
+  assert.equal(users.hidden, true, 'the list stays closed');
+});
+
 test('administrators choose who a request is for; the list shows names as text and pictures from Jellyfin only', async t => {
   const h = setup(t, { admin: true });
   await h.api.checkUserStatus();
@@ -174,6 +193,11 @@ test('administrators choose who a request is for; the list shows names as text a
   const pictures = h.urls.filter(path => /Image/.test(path));
   assert.deepEqual([...new Set(pictures)].sort(), USERS.map(u => `UserImage?userId=${u.jellyfinUserId}`).sort());
   assert.ok([...h.document.querySelectorAll('img')].every(img => !img.src || img.src.startsWith('http://jf.test/')), 'no picture from another host');
+  // There can be thousands: each waits until its row comes near the screen, which only a picture on the page can do.
+  const waiting = [...picker.querySelectorAll('.jellyseerr-user-item img')];
+  assert.deepEqual(waiting.map(img => img.getAttribute('loading') ?? img.loading), ['lazy', 'lazy']);
+  waiting[1].dispatchEvent(new h.window.Event('error'));
+  assert.equal(waiting[1].isConnected, false, 'who has none keeps the first letter alone');
   picker.querySelector('.jellyseerr-user-toggle').click();
   picker.querySelectorAll('.jellyseerr-user-item')[1].click();
   assert.equal(select.value, '2');
@@ -184,6 +208,120 @@ test('administrators choose who a request is for; the list shows names as text a
   assert.equal(h.posted()[0].userId, 2);
   assert.ok(h.gets.some(url => url.includes('/jellyseerr/user?take=1000')));
 });
+
+test('a request with chosen options says which Seerr they are of, as its status names it', async t => {
+  const h = setup(t, { status: { seerr: 'a' } });
+  await h.api.checkUserStatus();
+  await h.JE.jellyseerrUI.showMovieRequestModal(5, 'Film', null, false);
+  await settle(h);
+  h.request();
+  await settle(h);
+  assert.equal(h.posted()[0].seerr, 'a');
+});
+
+test('after another Seerr is saved an open window is filled in from that one, with its rights, and its request says so', async t => {
+  const { live, change } = liveFixture();
+  let seerr = 'a';
+  const h = setup(t, { live, admin: true, answers: { '/user-status': () => ({ active: true, userFound: true, jellyseerrUserId: '1', canRequestAdvanced: true, canSetRequestUser: seerr === 'a', seerr }) } });
+  await h.api.checkUserStatus();
+  await h.JE.jellyseerrUI.showMovieRequestModal(5, 'Film', null, false);
+  await settle(h);
+  h.dialog().querySelector('#movie-quality').value = '3';
+  h.dialog().querySelectorAll('.jellyseerr-user-item')[1].click();
+  seerr = 'b';
+  change({ answers: true });
+  await settle(h);
+  assert.equal(h.dialog().querySelector('#movie-quality').value, '4', 'the default one: profile 3 is another there');
+  assert.ok(!h.dialog().querySelector('#movie-user'), 'its account may not use "Request as"');
+  h.request();
+  await settle(h);
+  const { serverId, profileId, userId, seerr: chosenIn } = h.posted()[0];
+  assert.deepEqual([serverId, profileId, userId, chosenIn], [0, 4, undefined, 'b']);
+});
+
+test('a window opened right after another Seerr was saved offers only what this account may choose there', async t => {
+  for (const [rights, admin, options, people] of [[{ canRequestAdvanced: false }, false, false, false], [{ canSetRequestUser: false }, true, true, false], [{}, true, true, true]]) {
+    const { live, change } = liveFixture();
+    let now = {};
+    const h = setup(t, { live, admin, answers: { '/user-status': () => ({ active: true, userFound: true, jellyseerrUserId: '1', canRequestAdvanced: true, canSetRequestUser: true, ...now }) } });
+    await h.api.checkUserStatus();
+    now = rights;
+    change({ answers: true });
+    assert.equal(h.api.shouldShowAdvanced(), true, 'not read again yet');
+    await h.JE.jellyseerrUI.showMovieRequestModal(5, 'Film', null, false);
+    await settle(h);
+    assert.deepEqual(['server', 'user'].map(name => h.dialog().querySelector(`#movie-${name}`) !== null), [options, people]);
+    h.request();
+    await settle(h);
+    assert.deepEqual([h.posted().length, h.posted()[0].serverId], [1, options ? 0 : undefined]);
+  }
+});
+
+test('a Seerr whose address or key was emptied has not said that this account may not request for others', async t => {
+  const linked = { active: true, userFound: true, jellyseerrUserId: '1', canRequestAdvanced: true, canSetRequestUser: true };
+  for (const [now, options, said] of [[{ active: false, userFound: false, reason: 'disabled' }, true, 'yourself'], [{ ...linked, canRequestAdvanced: false }, false, 'not_allowed']]) {
+    const { live, change } = liveFixture();
+    let status = linked, down = false;
+    const h = setup(t, { live, admin: true, answers: { '/user-status': () => status, '/radarr': () => { if (down) throw new Error('down'); return [{ id: 0, name: 'Radarr', isDefault: true, is4k: false, activeProfileId: 4, activeDirectory: '/movies' }]; } } });
+    h.allowConsoleError(/advanced options|server/i);
+    await h.api.checkUserStatus();
+    await h.JE.jellyseerrUI.showMovieRequestModal(5, 'Film', null, false);
+    await settle(h);
+    h.dialog().querySelectorAll('.jellyseerr-user-item')[1].click();
+    status = now; down = true;
+    change({ answers: true });
+    await h.api.checkUserStatus();
+    await settle(h);
+    assert.deepEqual(h.toasts.map(([text]) => text.split('{')[0]).filter(text => text.includes('request_as')), [`jellyseerr_request_as_${said}`]);
+    assert.equal(!!h.dialog().querySelector('#movie-user'), options);
+    h.request();
+    await settle(h);
+    assert.deepEqual(h.posted().map(({ userId }) => userId), [undefined], 'your own');
+  }
+});
+
+const EVE = { id: 3, displayName: 'Eve', jellyfinUserId: '0b5b5bd3a1f04f0fb0b0d4a8e6a5c111' };
+/** A film's window at a Seerr that has more people than one part of its list: `rest` answers for all of them. */
+async function manyPeople(t, rest) {
+  const h = setup(t, { admin: true, answers: { '/user': url => url.endsWith('?take=1000') ? { pageInfo: { results: 3 }, results: USERS } : rest() } });
+  await h.api.checkUserStatus();
+  await h.JE.jellyseerrUI.showMovieRequestModal(5, 'Film', null, false);
+  await settle(h);
+  const find = part => h.dialog().querySelector(`.jellyseerr-user-${part}`);
+  return { ...h, find, names: () => [...find('list').children].map(row => row.lastElementChild.textContent), note: () => find('note')?.textContent,
+    chosen: () => ['server', 'quality', 'folder', 'user'].map(name => h.dialog().querySelector(`#movie-${name}`).value) };
+}
+
+test('"Request as" lists everybody: the first part comes with the servers, the others join it under the hand of who looks at it', async t => {
+  const rest = deferred(), h = await manyPeople(t, () => rest.promise);
+  assert.deepEqual(h.chosen(), ['0', '4', '/movies', '1'], 'nothing waits for the others');
+  assert.deepEqual([h.names(), h.note()], [['real-admin', '<b>viewer</b>'], 'discovery_filter_loading']);
+  h.find('toggle').click();
+  const row = h.find('list').children[1];
+  row.focus();
+  rest.resolve({ pageInfo: { results: 3 }, results: [...USERS, EVE] });
+  await settle(h);
+  assert.deepEqual([h.names(), h.note()], [['real-admin', '<b>viewer</b>', 'Eve'], '']);
+  assert.deepEqual([h.find('list').hidden, h.document.activeElement === row, h.chosen()[3]], [false, true, '1']);
+  h.find('list').children[2].click();
+  h.request();
+  await settle(h);
+  assert.equal(h.posted()[0].userId, 3);
+});
+
+for (const [what, people, rest] of [
+  ['breaks off', ['real-admin', '<b>viewer</b>', 'Eve'], () => ({ pageInfo: { results: 4 }, results: [...USERS, EVE] })],
+  ['does not come', ['real-admin', '<b>viewer</b>'], () => { throw new Error('No answer'); }]
+]) {
+  test(`"Request as" says that it is not complete when the rest of the people ${what}`, async t => {
+    const h = await manyPeople(t, rest);
+    assert.deepEqual([h.names(), h.note(), h.chosen()[3]], [people, 'jellyseerr_request_as_incomplete', '1']);
+    const inView = [];
+    h.window.HTMLElement.prototype.scrollIntoView = function () { inView.push(this); };
+    h.find('toggle').click();
+    assert.deepEqual(inView.map(element => element.className), ['jellyseerr-user-note'], 'it is not left below the open list, out of sight');
+  });
+}
 
 test('"Request as" never falls back to someone else when the signed-in user\'s Seerr account is not known', async t => {
   const h = setup(t, { admin: true, signedIn: 'user-a', status: { jellyseerrUserId: undefined } });
@@ -254,6 +392,23 @@ for (const [name, { path, open, chosen }] of Object.entries(DIALOGS)) {
     const { profileId, rootFolder, tags, ...server } = chosen;
     assert.deepEqual(h.posted(), [server]);
     assert.equal(h.toasts.some(([text]) => text === 'jellyseerr_modal_toast_options_missing'), false);
+  });
+}
+
+for (const [name, { open }] of Object.entries(DIALOGS)) {
+  test(`${name}: an administrator whose Seerr account may not request for others gets no "Request as"`, async t => {
+    // null: the server does not know what the account may do, so nothing is taken away.
+    for (const [canSetRequestUser, offered] of [[false, false], [true, true], [null, true]]) {
+      const h = setup(t, { admin: true, status: { canSetRequestUser }, answers: { '/collection/8': COLLECTION } });
+      await h.api.checkUserStatus();
+      await open(h);
+      await settle(h);
+      assert.equal(h.dialog().querySelector('.jellyseerr-user-toggle') !== null, offered, `canSetRequestUser: ${canSetRequestUser}`);
+      h.request();
+      await settle(h);
+      assert.equal(h.posted().length, 1, 'the request itself is made');
+      assert.equal('userId' in h.posted()[0], false, 'in their own name');
+    }
   });
 }
 

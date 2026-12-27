@@ -253,7 +253,7 @@ You can show scores in the web video player's controls and an age-classification
 
 1. Configure score chips on the Media Tags admin tab (**Groups** → **Rating**, which also holds **Show the rating in the video player**).
 2. Configure the playback-start classification badge under [**Playback** → **Player Behaviour**](../open-in-jellyfin.md?tab=playback&card=player-behaviour).
-3. Save the playback setting on the main page; Media Tags edits save automatically. Refresh the web client.
+3. Save the playback setting on the main page; Media Tags edits save automatically. Open pages follow both by themselves.
 
 | Setting | Default | What it does |
 |---|---|---|

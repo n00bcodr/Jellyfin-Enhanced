@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createHarness, deferred, plain, jsRoot } from '../../../helpers/harness.mjs';
+import { pressEnter } from '../../../helpers/window-keys.mjs';
 import { LIBRARY, OTHER_LIBRARY, BASE, catalog, same, serverPatch, boot as ownBoot, sharedAdminPage, TWO_PAGES, signedIn } from '../../../helpers/admin-tags-page.mjs';
 
 const { boot, setup } = sharedAdminPage();
@@ -1082,4 +1083,15 @@ test('Custom rules: rules changed elsewhere redraw the table with keyboard focus
   assert.equal(h.$('#customTagRuleRows .je-ct-row[data-index="0"] .je-ct-label input').value, 'Remastered', 'redrawn');
   assert.equal(h.document.activeElement, label(), 'focus on the same row\'s label');
   assert.deepEqual([label().selectionStart, label().selectionEnd], [1, 2]);
+});
+
+test('Custom rules: one press removes one rule, however long the key is held', async t => {
+  const rules = ['Kids', 'Classic', 'Anime'].map((name) => ({ Match: 'tag', Value: name, Label: name, Icon: null }));
+  const h = setup(t, { sections: ['group-custom'], config: { CustomTagsEnabled: true, CustomTagRules: rules } });
+  await settleMany(h, 4);
+  h.ctx.openTab('groups');
+  h.$('#customTagRuleRows .je-ct-remove').focus();
+  pressEnter(h); pressEnter(h, true);
+  await h.save();
+  assert.deepEqual(h.server.CustomTagRules.map((rule) => rule.Label), ['Classic', 'Anime']);
 });

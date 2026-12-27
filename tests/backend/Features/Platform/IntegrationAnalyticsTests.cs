@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
@@ -101,6 +102,78 @@ public class IntegrationAnalyticsTests
         if (status == 200) Assert.True(c.AnalyticsLastReportedAt > 123);
         else Assert.Equal(123, c.AnalyticsLastReportedAt);
         Assert.Equal("server-id", c.AnalyticsInstallId);
+    }
+
+    private static string Day(int fromToday) => DateTime.UtcNow.AddDays(fromToday).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private static string CountersFile(string period) => "{\"SchemaVersion\":1,\"PeriodStart\":\"" + period + "\",\"Counters\":{\"seerr.request_submitted\":13}}";
+
+    // The backend refuses a period that began more than 90 days ago, and only a report it takes ends a period. Without a
+    // new start such a server never reports again. The counts go along, and the period after it has a start of its own:
+    // of two reports for one period the backend keeps the higher count.
+    [Theory]
+    [InlineData("-89", -89)]
+    [InlineData("-90", -1)] // refused from tomorrow on
+    [InlineData("-700", -1)]
+    [InlineData("1970-01-01", -1)] // begun before the server's clock was set
+    [InlineData("1", 0)] // begun while the clock was ahead
+    [InlineData("2569-12-06", 0)] // a year of the Buddhist calendar
+    [InlineData("not-a-date", 0)]
+    public async Task APeriodTheBackendWouldRefuseIsBegunAnewWithItsCounts(string stored, int begins)
+    {
+        string today;
+        List<string> reports = [];
+        do
+        {
+            today = Day(0);
+            reports.Clear();
+            using var f = new ApiPluginFixture();
+            var c = f.Plugin.Configuration;
+            c.AnalyticsEnabled = true; c.AnalyticsShareUsageCounts = true;
+            c.AnalyticsInstallId = "server-id"; c.AnalyticsInstallSecret = "server-secret";
+            var file = Path.Combine(f.Core.ConfigRoot, "usage-counters.json");
+            File.WriteAllText(file, CountersFile(int.TryParse(stored, out var days) ? Day(days) : stored));
+            using var transport = new IntegrationTransport(async (request, _) =>
+            {
+                using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+                var count = payload.RootElement.GetProperty("p_events").EnumerateArray().Single(e => e.GetProperty("key").GetString() == "seerr.request_submitted").GetProperty("count").GetInt32();
+                var period = payload.RootElement.GetProperty("p_period").GetString()!;
+                // A server that is stopped now has to repeat this very report when it is back.
+                var kept = reports.Count == 2 || File.ReadAllText(file) == CountersFile(period);
+                reports.Add($"{count} since {period}{(kept ? "" : ", not on disk")}");
+                return IntegrationTransport.Response("{}", reports.Count == 1 ? 500 : 200);
+            });
+            using (var counters = new UsageEventCounterService(f.Core.Paths.Object, f.Core.Logger))
+                await Service(f, counters, transport).ForceSendAsync(default);
+            using var restarted = new UsageEventCounterService(f.Core.Paths.Object, f.Core.Logger);
+            await Service(f, restarted, transport).ForceSendAsync(default);
+            restarted.Increment("seerr.request_submitted");
+            await Service(f, restarted, transport).ForceSendAsync(default);
+        }
+        while (today != Day(0)); // once more if the day ended meanwhile
+        Assert.Equal([$"13 since {Day(begins)}", $"13 since {Day(begins)}", $"1 since {today}"], reports);
+    }
+
+    // Looking at the preview is no report, and with reports off nothing about them moves.
+    [Fact]
+    public async Task ThePreviewShowsTheNewPeriodAndOnlyAReportStoresIt()
+    {
+        using var f = new ApiPluginFixture();
+        var c = f.Plugin.Configuration;
+        var file = Path.Combine(f.Core.ConfigRoot, "usage-counters.json");
+        File.WriteAllText(file, CountersFile("not-a-date"));
+        using var counters = new UsageEventCounterService(f.Core.Paths.Object, f.Core.Logger);
+        using var transport = new IntegrationTransport((_, _) => throw new InvalidOperationException("Neither a preview nor a server with reports off makes HTTP calls"));
+        var service = Service(f, counters, transport);
+        var before = Day(0);
+        var preview = service.BuildPayload(c, false, true, false);
+        Assert.Contains(preview.Period, new[] { before, Day(0) });
+        Assert.Equal(13, Assert.Single(preview.Events!, e => e.Key == "seerr.request_submitted").Count);
+        Assert.False(c.AnalyticsEnabled);
+        await service.ReportIfDueAsync(default);
+        await service.ForceSendAsync(default);
+        Assert.Equal(0, transport.Calls);
+        Assert.Equal(CountersFile("not-a-date"), File.ReadAllText(file));
     }
 
     [Theory]
@@ -234,8 +307,9 @@ public class IntegrationAnalyticsTests
         private readonly UsageEventCounterService _counters;
         private readonly IntegrationTransport _transport;
 
-        public OptOut()
+        public OptOut(string? countersFile = null)
         {
+            if (countersFile != null) File.WriteAllText(CountersPath, countersFile);
             _counters = new(Plugin.Core.Paths.Object, Plugin.Core.Logger);
             Reply = (_, _) => Task.FromResult(IntegrationTransport.Response("{}", Answer()));
             _transport = new(async (request, ct) =>
@@ -279,6 +353,11 @@ public class IntegrationAnalyticsTests
         public Task Marker => Service == null ? Task.CompletedTask : (Task)typeof(AnalyticsReportingService).GetField("_marker", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Service)!;
 
         public string MarkerPath => Path.Join(Plugin.Core.ConfigRoot, "analytics-optout-pending");
+
+        public string CountersPath => Path.Join(Plugin.Core.ConfigRoot, "usage-counters.json");
+
+        /// <summary>The start of the counting period in memory.</summary>
+        public string Period => (string)typeof(UsageEventCounterService).GetField("_periodStart", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_counters)!;
 
         /// <summary>A save that Jellyfin cannot write.</summary>
         public void SaveUnwritten(bool enabled)
@@ -724,7 +803,26 @@ public class IntegrationAnalyticsTests
             Assert.Equal(["report_stats", "set_opted_out", "report_stats"], lab.Calls);
         }
 
-        await Until.True(() => File.Exists(Path.Join(lab.Plugin.Core.ConfigRoot, "usage-counters.json")), "the counters of the new period");
+        await Until.True(() => File.Exists(lab.CountersPath), "the counters of the new period");
+    }
+
+    // A new start is on disk before the report leaves. That may take for good, and the switch-off ends it like any other wait.
+    [Fact]
+    public async Task TheSwitchOffDoesNotWaitForTheFileOfAPeriodThatIsBegunAnew()
+    {
+        using var lab = new OptOut(CountersFile("2025-01-01")) { Answer = () => 200 };
+        Task report;
+        using (await lab.HoldCounters())
+        {
+            report = Task.Run(() => lab.Service.ReportIfDueAsync(default));
+            await Until.True(() => report.IsCompleted || lab.Period != "2025-01-01", "the report has come to the counters");
+            await Task.Run(() => lab.Save(false)).WaitAsync(Until.Hang);
+            await report.WaitAsync(Until.Hang);
+            Assert.Equal(["set_opted_out"], lab.Calls);
+        }
+
+        await Until.True(() => File.ReadAllText(lab.CountersPath) == CountersFile(lab.Period), "the save that was held");
+        Assert.Equal(["set_opted_out"], lab.Calls);
     }
 
     // The settings and the lists of an account that is gone stay on disk; the report counts what the server's users have.

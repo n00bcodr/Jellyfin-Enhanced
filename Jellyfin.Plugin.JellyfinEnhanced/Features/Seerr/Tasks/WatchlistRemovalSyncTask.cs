@@ -221,12 +221,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                     {
                         var versions = byKey[key].ToList();
                         if (versions.Count == 0) { next.Add(key); continue; }
+                        var outcomes = new HashSet<MarkOutcome>();
                         foreach (var (id, data) in _userDataManager.StatesToSave(_libraryManager, user, versions.Select(title => title.Id)))
                         {
                             if (data.Likes != true || _libraryManager.FindItem(id) is not { } version) continue;
-                            _userDataManager.SaveLikes(user, version, data, null, _logger);
+                            outcomes.Add(_userDataManager.SaveLikes(_libraryManager, user, version, data, null, _logger));
                         }
 
+                        if (outcomes.Contains(MarkOutcome.LeftOut)) { next.Add(key); continue; } // retry next run
+                        if (outcomes.Contains(MarkOutcome.ChosenOtherwise)) continue;
                         removedFromJellyfin++;
                         _logger.Info($"{Tag} Removed from Jellyfin watchlist: {versions[0].Name} for {user.Username}");
                     }

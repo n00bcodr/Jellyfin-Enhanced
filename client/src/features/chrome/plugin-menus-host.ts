@@ -1,4 +1,4 @@
-/** The scripts of the two plugins that can show JE's pages, for client/src/bootstrap/loader/plugin-menus.ts. */
+/** The scripts of the two plugins that can show JE's pages, for plugin-menus.ts. */
 
 /** Plugin Pages (its inject.js): a classic script's `const`, so it is no property of window. */
 export interface PluginPagesScript {

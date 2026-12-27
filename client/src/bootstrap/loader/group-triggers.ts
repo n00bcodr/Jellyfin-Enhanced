@@ -34,7 +34,8 @@ export function createComponentGroups(JE: LoaderNamespace, pluginPagesInstalled:
     let retryTimer = 0;
     let retryDueAt = 0;
     let firstView: FirstView | null = null;
-    let starting: Promise<void> | null = null;
+    /** From the first module of a boot beside the first view until its last feature has started: frames come in between. */
+    let starting: Promise<void> | null = null, allStarted = (): void => {};
 
     const loader = createGroupLoader({
         companions: id => rules.companions(id),
@@ -75,10 +76,11 @@ export function createComponentGroups(JE: LoaderNamespace, pluginPagesInstalled:
      */
     async function startLoadedFeatures(view: FirstView | null): Promise<void> {
         const starts = takeFeatureStarts(loader.ready());
-        if (!view) { for (const start of starts) start(); return; }
+        if (!view) { allStarted(); for (const start of starts) start(); return; }
         firstView = view;
-        starting = runBesideView(starts, view).finally(() => { starting = null; });
-        await starting;
+        await runBesideView(starts, view).finally(allStarted);
+        // What they have added is laid out here, not in the next frame: that places the tags and lays the page out again, and a press would wait for all of it.
+        document.body.getBoundingClientRect();
     }
 
     /**
@@ -313,8 +315,10 @@ export function createComponentGroups(JE: LoaderNamespace, pluginPagesInstalled:
          * added since they were `planned` and downloaded follows once they have started (watchTriggers): Hidden Content and
          * Spoiler Guard never wait for a second download.
          */
-        loadBootGroups: (planned: readonly string[] | null, view: FirstView | null): Promise<void> =>
-            loader.ensure(neededGroups().filter(id => !planned || planned.includes(id)), { pace: 'boot', boot: true, view }),
+        loadBootGroups(planned: readonly string[] | null, view: FirstView | null): Promise<void> {
+            if (view) starting ??= new Promise(resolve => { allStarted = () => { starting = null; resolve(); }; });
+            return loader.ensure(neededGroups().filter(id => !planned || planned.includes(id)), { pace: 'boot', boot: true, view });
+        },
         startLoadedFeatures,
         installLazyExports, watchTriggers, loadNeeded: (): Promise<void> => loadNeeded(),
         /**

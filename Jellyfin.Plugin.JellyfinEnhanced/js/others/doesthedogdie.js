@@ -25,7 +25,7 @@
 
   // client/src/core/answer-first.ts
   var FAILURE_MS = 6e3;
-  function createAnswerFirst(say, report) {
+  function createAnswerFirst(say, report, stillSaving = () => void 0) {
     const lines = /* @__PURE__ */ new Map();
     let told = 0;
     function attempt(step) {
@@ -42,6 +42,10 @@
         attempt(earlier);
       };
     }
+    function forget() {
+      lines.clear();
+      told = 0;
+    }
     async function send(key, line) {
       while (lines.get(key) === line) {
         const [entry] = line;
@@ -49,7 +53,7 @@
           lines.delete(key);
           return;
         }
-        const { press } = entry;
+        const { press } = entry, saved = press.own ? stillSaving(forget) : void 0;
         try {
           const answer = await press.send();
           if (lines.get(key) !== line) return;
@@ -57,20 +61,24 @@
           attempt(() => {
             press.done?.(answer);
           });
+          saved?.();
         } catch (error) {
           if (lines.get(key) !== line) return;
           line.shift();
           const next = givesState(entry) && line.find(givesState);
           if (next) {
             next.takeBack = both(next, entry);
+            saved?.();
             continue;
           }
           told = Date.now() + FAILURE_MS;
           attempt(entry.takeBack);
           attempt(() => {
             const text = press.failed(error);
+            if (text !== "") saved?.(Object(error));
             if (text) say(text);
           });
+          saved?.();
         }
       }
     }
@@ -103,11 +111,7 @@
       },
       unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
       busy: () => lines.size > 0 || Date.now() < told,
-      /** Another user: nothing of the one before is sent, shown or said any more. */
-      forget() {
-        lines.clear();
-        told = 0;
-      }
+      forget
     };
   }
   function answerFirst(JE2) {
@@ -119,7 +123,8 @@
       },
       (error) => {
         console.error("🪼 Jellyfin Enhanced: after a press:", error);
-      }
+      },
+      (callOff) => JE2.stillSaving?.(callOff)
     );
     JE2.session?.onUserChange?.("answer-first", forget);
     return core.answerFirst = {
@@ -246,7 +251,7 @@
   }
 
   // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
   function pressOnce() {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", letGo, true);
@@ -302,7 +307,7 @@
     const onKey2 = (event) => {
       if ([...document.querySelectorAll(OPEN)].pop() !== dialog) return;
       if (isTvBackKey(event)) {
-        if (event.key === "Escape" && document.activeElement?.matches('[role="combobox"][aria-expanded="true"]')) return;
+        if (document.activeElement?.matches('[role="combobox"][aria-expanded="true"]')) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         close();
@@ -346,8 +351,30 @@
   // client/src/features/shared/date-locale.ts
   var dateLocale = () => bridge().core?.mediaLanguage?.dateLocale?.();
 
+  // client/src/features/shared/saved-answer.ts
+  var isWhole = (answer) => !!answer && typeof answer === "object" && "headers" in answer && "json" in answer && typeof answer.json === "function";
+  async function readSaved(answer) {
+    return isWhole(answer) ? { body: await answer.json(), stamp: answer.headers.get("X-JE-Live") } : { body: answer, stamp: null };
+  }
+  var CONFLICT_LIMIT = 4;
+  async function saveOnStored(save) {
+    for (let refused = 0; ; refused++) {
+      try {
+        return await save(refused);
+      } catch (error) {
+        if (Object(error).status !== 409 || refused === CONFLICT_LIMIT) throw error;
+      }
+    }
+  }
+  var sameList = (a, b) => a.length === b.length && a.every((entry, index) => entry === b[index]);
+  function withChanges(stored, before, now) {
+    return sameList(before, now) ? [...stored] : [...now.filter((entry) => stored.includes(entry) || !before.includes(entry)), ...stored.filter((entry) => !before.includes(entry) && !now.includes(entry))];
+  }
+  var choice = (earlier, change) => ({ saved: false, on: (stored) => change(earlier && !earlier.saved ? earlier.on(stored) : stored) });
+
   // client/src/features/details-providers/doesthedogdie.ts
   var JE = export1("DoesTheDogDie");
+  var listed = (ids) => [...ids].sort((a, b) => a - b).join();
   function initializeDoesTheDogDieScript(undo) {
     const logPrefix = "🪼 Jellyfin Enhanced: DoesTheDogDie:";
     const SECTION_CLASS = "je-ddd-section";
@@ -392,18 +419,21 @@
       reading = mine;
       return mine.ids;
     }
+    async function readStored() {
+      const client = export0();
+      const userId = client.getCurrentUserId();
+      const { body, stamp } = await readSaved(await client.ajax({
+        type: "GET",
+        url: client.getUrl(`/JellyfinEnhanced/user-settings/${userId}/ddd-triggers.json?_=${Date.now()}`)
+      }));
+      const ids = decodeDddTriggers(body);
+      if (!ids) throw new Error("Invalid trigger document");
+      return { ids, stamp };
+    }
     async function readPicked(key) {
       const asked = revision;
       try {
-        const client = export0();
-        const userId = client.getCurrentUserId();
-        const doc = await client.ajax({
-          type: "GET",
-          url: client.getUrl(`/JellyfinEnhanced/user-settings/${userId}/ddd-triggers.json?_=${Date.now()}`),
-          dataType: "json"
-        });
-        const ids = decodeDddTriggers(doc);
-        if (!ids) throw new Error("Invalid trigger document");
+        const { ids } = await readStored();
         if (owner() !== key) return null;
         const read = new Set(ids);
         if (asked === revision) picked ?? (picked = { owner: key, ids: read });
@@ -551,7 +581,7 @@
         list.textContent = JE.t("ddd_picker_failed");
         return;
       }
-      const draft = new Set(refused ?? pressed ?? current);
+      const earlier = refused ?? pressed, shown = earlier?.on([...current]) ?? [...current], draft = new Set(shown);
       const rows = [];
       let lastGroup = null, heading = el("div");
       for (const topic of filterCatalog(topics, "")) {
@@ -583,33 +613,41 @@
       save.disabled = false;
       save.addEventListener("click", () => {
         if (!modal.isConnected || owner() !== key) return;
-        savePicks(draft, key);
+        savePicks({ ids: draft, ...choice(earlier, (stored) => withChanges(stored, shown, [...draft])) }, key);
         close();
       });
     }
-    function savePicks(ids, key) {
-      const presses = answerFirst(JE), Triggers = [...ids];
+    function savePicks(picks, key) {
+      const presses = answerFirst(JE), chosen = listed(picks.ids);
       presses.press({
         key: "content-warnings",
-        state: [...ids].sort((a, b) => a - b).join(),
+        own: true,
+        state: chosen,
         show() {
           refused = null;
-          pressed = ids;
+          pressed = picks;
           redraw?.();
           return () => {
             pressed = null;
             redraw?.();
           };
         },
-        async send() {
-          await JE.saveUserSettings("ddd-triggers.json", { Triggers }, { throwOnError: true, isCurrent: () => owner() === key });
-        },
-        done() {
+        send: () => saveOnStored(async () => {
+          const { ids, stamp } = await readStored();
+          if (owner() !== key) throw new Error("Another user has signed in");
+          const Triggers = picks.on(ids);
+          await JE.saveUserSettings("ddd-triggers.json", { Triggers }, { throwOnError: true, isCurrent: () => owner() === key, madeFrom: stamp });
+          return new Set(Triggers);
+        }),
+        done(ids) {
+          picks.saved = true;
           picked = { owner: key, ids };
-          if (presses.unconfirmed("content-warnings") === void 0) pressed = null;
+          if (presses.unconfirmed("content-warnings") !== void 0) return;
+          pressed = null;
+          if (listed(ids) !== chosen) redraw?.();
         },
         failed() {
-          refused = ids;
+          refused = picks;
           const text = JE.t("ddd_picker_save_failed");
           return text && text !== "ddd_picker_save_failed" ? text : "Could not save your choices. Try again.";
         }
@@ -675,7 +713,7 @@
         const picks = await reading2 ?? /* @__PURE__ */ new Set();
         if (!lease.current()) return;
         const isExpanded = () => !!page.querySelector(".je-ddd-label");
-        const now = () => pressed ?? (picked?.owner === owner() ? picked.ids : picks);
+        const now = () => pressed?.ids ?? (picked?.owner === owner() ? picked.ids : picks);
         redraw = () => {
           if (lease.current()) insertSection(page, buildSection(entry, now(), isExpanded()));
           else if (visit.current()) void processPage(page);
@@ -721,6 +759,7 @@
                 .je-ddd-section { display: flex !important; flex-direction: column; width: 100%; min-width: 0; margin: 1.5em 0; }
                 .layout-tv .je-ddd-section:not([open]) > :not(summary) { display: none; } /* as .tmdb-reviews-section: a TV remote */
                 .je-ddd-section > summary { cursor: pointer; display: flex; align-items: center; gap: .5em; }
+                .je-ddd-section > summary::-webkit-details-marker { display: none; }
                 .je-ddd-gear { margin-left: auto; opacity: .75; cursor: pointer; font-size: 1.2em; padding: .2em; border-radius: 50%; }
                 .je-ddd-gear:hover { opacity: 1; background: rgba(255,255,255,.1); }
                 .je-ddd-section .expand-icon { transition: transform .2s ease-in-out; }

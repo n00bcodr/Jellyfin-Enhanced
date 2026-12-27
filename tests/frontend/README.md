@@ -26,12 +26,14 @@ what never changes (sources, parsed pages), never state a test depends on. What 
 is reported with the test it belongs to; a file that ends its process fails, and the others go on. Two comments near
 the top of a test file change where it runs:
 
-- `// je-test: own-process`: a process of its own, for a file that changes something the pool cannot put back.
+- `// je-test: own-process`: a process of its own, for a file that changes something the pool cannot put back, or that
+  takes most of the memory a process may have.
 - `// je-test: with <word>`: one after another in one process with the other files that have the same word, because
   they share something costly that a helper caches (`client-sources`: the parsed TypeScript sources).
 
 Run some files with `node tests/frontend/run.mjs <files>`; the reporter and filter options of `node --test` work
-(`--test-name-pattern`, `--test-reporter`, ...). `node --test <file>` works too, in a cold process.
+(`--test-name-pattern`, `--test-reporter`, ...). `node --test <file>` works too, in a cold process (before Node 22.18
+with `--experimental-strip-types`, as some tests import the client's TypeScript).
 
 | Variable | Effect |
 | --- | --- |

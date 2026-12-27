@@ -7,6 +7,7 @@ import type { DetailsItem, MediaStream } from './wire';
 import { BITRATE_MODES, formatBitrate, formatSize, nextWatchProgressMode, progressIconSvg, resolveWatchProgressMode, watchProgressText } from './media-info-domain';
 import type { BitrateMode, ItemStats, WatchProgress } from './media-info-domain';
 import { navigateRoute, tagListRoute } from './links';
+import { onUserData } from '../shared/user-data';
 
 const JE = bridge<MediaInfoBridge>('Media info chips');
 const ctx = detailsContext(JE);
@@ -68,7 +69,7 @@ function watchUserData(): void {
     if (!client.subscribe || userData?.client === client) return;
     stopUserData();
     try {
-        userData = { client, stop: client.subscribe(['UserDataChanged'], forgetWatchProgress) };
+        userData = { client, stop: onUserData('progress', client, forgetWatchProgress) };
     } catch (error) {
         console.warn('🪼 Jellyfin Enhanced: no user data messages; watch progress is read again after the player closes:', error);
         userData = { client, stop: null };
@@ -555,7 +556,7 @@ async function displayAudioLanguages(itemId: string, container: HTMLElement, med
     };
     const renderUnavailable = () => {
         applyLangStyles(placeholder);
-        placeholder.innerHTML = `<span class="material-icons" aria-hidden="true" style="font-size: inherit; margin-right: 0.3em;">translate</span> -`;
+        placeholder.innerHTML = `<span class="material-icons" aria-hidden="true" style="font-size: inherit; padding-right: 0.3em;">translate</span> -`;
     };
     const renderLanguages = (languages: Language[], tagMap: Map<string, string> = new Map()) => {
         placeholder.innerHTML = '';
@@ -644,7 +645,7 @@ async function displayAudioLanguages(itemId: string, container: HTMLElement, med
 
             if (index < languages.length - 1) {
                 const separator = document.createElement('span');
-                separator.style.margin = '0 0.25em';
+                separator.style.padding = '0 0.25em'; // (No margin: on old TVs the gap of the row stands in its place, see old-styles.ts.)
                 separator.textContent = ', ';
                 separator.style.whiteSpace = 'nowrap';
                 scrollContainer.appendChild(separator);

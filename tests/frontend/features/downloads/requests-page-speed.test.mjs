@@ -77,6 +77,14 @@ test('every control of the page has a name, with the search open too', async t =
   assert.deepEqual(nameless(h.box), []);
 });
 
+test('the buttons for the pages of the three lists say where they lead', async t => {
+  const h = start(t, { answers: { requests: listOf([film(1)], { totalPages: 3 }), issues: { results: [], pageInfo: { pages: 3 } }, history: { items: [], totalPages: 3, visible: true } } });
+  await h.P.loadAllData(); await settle();
+  assert.deepEqual([...h.box.querySelectorAll('.je-pagination button')].map(button => [button.dataset.action, button.getAttribute('aria-label')]),
+    ['requests', 'issues', 'history'].flatMap(list => [[`${list}-prev`, 'header_previous_page'], [`${list}-next`, 'header_next_page']]));
+  assert.deepEqual(nameless(h.box), []);
+});
+
 test('each section is drawn when its own answer arrives, whatever the others take', async t => {
   const queue = deferred(), issues = deferred();
   const h = start(t, { answers: { queue: queue.promise, issues: issues.promise } });
@@ -396,6 +404,19 @@ test('what was read more than half an hour ago is not shown before it is read ag
   now += 31 * 60_000; h.page.renderForCustomTab(h.box);
   assert.doesNotMatch(h.text('requests'), /Film 1/); assert.equal(h.placeholders('requests'), 6);
   await settle(); assert.match(h.text('requests'), /Film 1/);
+});
+
+test('a list that could not be read again for more than half an hour is not shown when the page is opened again', async t => {
+  const h = start(t, { answers: { issues: { results: [{ id: 1, media: { mediaType: 'movie', tmdbId: 7 } }], pageInfo: { pages: 1 } } } }); let now = Date.now(); h.window.Date.now = () => now;
+  h.page.renderForCustomTab(h.box); await settle();
+  h.answers.requests = () => { throw Object.assign(new Error('away'), { status: 503 }); };
+  h.expectConsoleError('Failed to fetch requests');
+  now += 31 * 60_000; await h.page.refresh(); await settle();
+  assert.match(h.text('requests'), /Film 1/, 'whoever has the page open keeps it, with the notice');
+  now += 60_000; h.page.renderForCustomTab(h.box);
+  assert.doesNotMatch(h.text('requests'), /Film 1/); assert.equal(h.placeholders('requests'), 6);
+  assert.match(h.text('issues'), /Named film/, 'what was read a minute ago is there at once');
+  await settle();
 });
 
 test('a page left open in the background for more than half an hour goes on where it was', async t => {

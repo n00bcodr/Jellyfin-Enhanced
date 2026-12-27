@@ -3,6 +3,7 @@ import { lines } from '../domain/config-values';
 import type { PageModules } from './modules';
 import type { FormControl } from './dom';
 import { asControl, asHtml, asInput, needControl, needInput, setClass, setDisabled, setStyle } from './dom';
+import { settingDescriptions } from '../setting-descriptions';
 import { updateLockedList } from './locked-list';
 import { anyArrInstance } from './arr-cards';
 import type { CustomTabsV12Hint, SectionDep, IndividualDep, ParentDep } from './types';
@@ -69,6 +70,8 @@ export function createDependencies(m: DependenciesDeps) {
             return anyArrInstance(true);
         }
 
+        const NEEDS_ARR = 'Add a URL and API key to a Sonarr or Radarr instance to use these features.';
+
         // Setup fieldsets that hold the connection inputs are tagged with
         // `data-dep-setup` directly in the HTML — `updateSectionDep` walks
         // every fieldset and gates only the ones WITHOUT that marker, so
@@ -90,9 +93,12 @@ export function createDependencies(m: DependenciesDeps) {
                 checkFn: hasAnyArrService,
                 bannerIcon: 'link_off',
                 bannerTitle: 'Enable a *arr service to configure',
-                bannerHint: 'Add a URL and API key to a Sonarr or Radarr instance to use these features.',
+                bannerHint: NEEDS_ARR,
                 lockHint: 'Needs a *arr service',
-                bannerId: 'dep-banner-arr'
+                bannerId: 'dep-banner-arr',
+                // Tags of an earlier sync are still shown as links, and the next sync takes them away; a link to Bazarr needs only its address.
+                opens: card => !!card.querySelector('#arrTagsSyncEnabled')
+                    || !!card.querySelector('#arrLinksEnabled') && !!asControl(document.querySelector('#bazarrUrl'))?.value.trim()
             }
         ];
 
@@ -125,6 +131,8 @@ export function createDependencies(m: DependenciesDeps) {
             { id: 'activityFeedUseCustomTabs',     checkFn: function() { return m.plugins.hasCustomTabs !== false; }, hint: 'Install Custom Tabs plugin to enable', icon: 'extension' },
             { id: 'leavingSoonPageUseCustomTabs',     checkFn: function() { return m.plugins.hasCustomTabs !== false; }, hint: 'Install Custom Tabs plugin to enable', icon: 'extension' },
             { id: 'catchUpUseCustomTabs',          checkFn: function() { return m.plugins.hasCustomTabs !== false; }, hint: 'Install Custom Tabs plugin to enable', icon: 'extension' },
+            { id: 'arrLinksShowStatusSingle', checkFn: hasAnyArrService, hint: NEEDS_ARR, icon: 'link' },
+            { id: 'arrTagsSyncFilter',        checkFn: hasAnyArrService, hint: NEEDS_ARR, icon: 'link' },
             { id: 'showLetterboxdLinkAsText', checkFn: function() { return !isMetadataIconsEnabled(); }, hint: 'Forced to icon mode while Metadata Icons (Druidblack) is enabled', icon: 'block' },
             { id: 'showArrLinksAsText',       checkFn: function() { return !isMetadataIconsEnabled(); }, hint: 'Forced to icon mode while Metadata Icons (Druidblack) is enabled', icon: 'block' },
             { id: 'jellyseerrShowDetailPageLinkAsText', checkFn: function() { return !isMetadataIconsEnabled(); }, hint: 'Shown as an icon while Metadata Icons (Druidblack) is enabled', icon: 'block' }
@@ -264,14 +272,15 @@ export function createDependencies(m: DependenciesDeps) {
             if (dep.lockedList) updateLockedList(m.context.JEAdmin, dep.lockedList, tab, targets, isMet);
 
             targets.forEach(function(fieldset) {
-                setClass(fieldset, 'jea-locked', !isMet);
+                const isOpen = isMet || !!dep.opens?.(fieldset);
+                setClass(fieldset, 'jea-locked', !isOpen);
                 var legend = asHtml(fieldset.querySelector(':scope > legend'));
                 if (legend) {
                     const lock = dep.lockHint || 'Not set up';
-                    if (isMet) legend.removeAttribute('data-lock');
+                    if (isOpen) legend.removeAttribute('data-lock');
                     else if (legend.getAttribute('data-lock') !== lock) legend.setAttribute('data-lock', lock);
                 }
-                if (!isMet) {
+                if (!isOpen) {
                     fieldset.querySelectorAll<FormControl>('input, select, textarea, button').forEach(function(el) {
                         setDisabled(el, true);
                         addDepTag(el, dep.bannerId);
@@ -295,7 +304,8 @@ export function createDependencies(m: DependenciesDeps) {
         function updateIndividualDep(dep: IndividualDep) : void {
             var checkbox = asControl(document.getElementById(dep.id));
             if (!checkbox) return;
-            var label = checkbox.closest('label');
+            // A switch lies in its label, a text box beside it.
+            var label = checkbox.closest('label') ?? checkbox.labels?.[0];
             if (!label) return;
             var isMet = dep.checkFn();
             var tag = 'ind-' + dep.id;
@@ -306,8 +316,8 @@ export function createDependencies(m: DependenciesDeps) {
                 setDimmed(label, true);
                 if (label.title !== dep.hint) label.title = dep.hint;
                 addDepTag(label, tag);
-                var span = asHtml(label.querySelector('span'));
-                if (span && !asHtml(label.querySelector('.dep-required-icon'))) {
+                var span = asHtml(label.querySelector('span')) ?? label;
+                if (!asHtml(label.querySelector('.dep-required-icon'))) {
                     var icon = document.createElement('i');
                     icon.className = 'material-icons dep-required-icon';
                     icon.setAttribute('aria-hidden', 'true');
@@ -316,7 +326,7 @@ export function createDependencies(m: DependenciesDeps) {
                     icon.title = dep.hint;
                     span.appendChild(icon);
                 }
-                if (span && !asHtml(label.querySelector('.dep-hint-text'))) {
+                if (!asHtml(label.querySelector('.dep-hint-text'))) {
                     var hintEl = document.createElement('span');
                     hintEl.className = 'dep-hint-text';
                     hintEl.textContent = dep.hint;
@@ -338,45 +348,60 @@ export function createDependencies(m: DependenciesDeps) {
             }
         }
 
+        // A setting is held only while it does nothing at all: one that also acts without the switch above it is not listed under it,
+        // or names every switch it acts under (anyOf). The settings search shows a folded card too, so its settings are listed as well.
         var PARENT_DEPS: readonly ParentDep[] = [
-            { parent: 'elsewhereEnabled', label: 'Enable Elsewhere', children: ['DEFAULT_PROVIDERS', 'IGNORE_PROVIDERS', 'ElsewhereUseSeerrRegion', 'ElsewhereSeasonProviders', 'ElsewhereCustomBrandingText', 'ElsewhereCustomBrandingImageUrl', 'showReviews'] },
+            { parent: 'elsewhereEnabled', label: 'Enable Elsewhere', children: ['ElsewhereSeasonProviders', 'ElsewhereCustomBrandingText', 'ElsewhereCustomBrandingImageUrl', 'elsewhereIconInput', 'elsewhereIconDelete'] },
+            { parent: 'elsewhereEnabled', anyOf: ['elsewhereEnabled', 'showElsewhereOnJellyseerr'], label: 'Enable Elsewhere" / "Show Streaming Providers on Posters', children: ['DEFAULT_PROVIDERS', 'IGNORE_PROVIDERS'] },
             { parent: 'doesTheDogDieEnabled', label: 'Show Content Warnings', children: ['doesTheDogDieApiKey'] },
-            { parent: 'mdblistRatingsEnabled', label: 'Enable MDBList Ratings', children: ['mdblistApiKey', 'mdblistRatingsShowOnItemDetails', 'mdblistRatingsFetchEnabled', 'mdblistFetchReserve', 'mdblistRatingsAutoSyncEnabled', 'mdblistCommunityRatingSource', 'mdblistCommunityRatingFallbackSource', 'mdblistCriticRatingSource', 'mdblistCriticRatingFallbackSource', 'mdblistRatingsOverwriteExisting', 'mdblistRatingsShowPercentSymbol', 'mdblistRatingsScale', 'mdblistRatingsScaleOnPosters'] },
-            { parent: 'mdblistRatingsFetchEnabled', label: 'Fetch Ratings from MDBList', children: ['mdblistFetchReserve'] },
+            { parent: 'mdblistRatingsEnabled', label: 'Enable MDBList Ratings', children: ['mdblistRatingsShowOnItemDetails', 'mdblistRatingsFetchEnabled', 'mdblistRatingsAutoSyncEnabled'] },
+            { parent: 'mdblistRatingsShowOnItemDetails', anyOf: ['mdblistRatingsShowOnItemDetails', 'mdblistRatingsScaleOnPosters'], label: 'Show Ratings Row on Item Details" / "Use These Scales on Poster Tags', children: ['mdblistRatingsShowPercentSymbol', 'mdblistRatingsScale'] },
             { parent: 'mdblistRatingsAutoSyncEnabled', label: 'Sync Ratings from MDBList to Jellyfin', children: ['mdblistCommunityRatingSource', 'mdblistCommunityRatingFallbackSource', 'mdblistCriticRatingSource', 'mdblistCriticRatingFallbackSource', 'mdblistRatingsOverwriteExisting'] },
             { parent: 'showReviews', anyOf: ['showReviews', 'showUserReviews', 'showAnilistReviews'], label: 'Show TMDB Reviews" / "Enable User Written Reviews" / "Show AniList Reviews', children: ['reviewsExpandedByDefault'] },
             { parent: 'reviewTranslationEnabled', label: 'Enable Review Translation', children: ['reviewTranslationUrl', 'reviewTranslationApiKey'] },
-            { parent: 'showUserReviews', label: 'Enable User Reviews', children: ['hideReviewsFromHiddenUsers', 'hideReviewsFromDisabledUsers', 'mirrorReviewRatingsToJellyfin', 'showUserRatingDash', 'showUserRatingOnPosters'] },
-            { parent: 'randomButtonEnabled', label: 'Enable Random Button', children: ['randomUnwatchedOnly', 'randomIncludeMovies', 'randomIncludeShows', 'randomScopeCurrentContainer'] },
-            { parent: 'showWatchProgress', label: 'Show watch progress', children: ['watchProgressDefaultMode', 'watchProgressTimeFormat'] },
+            { parent: 'showUserReviews', label: 'Enable User Reviews', children: ['mirrorReviewRatingsToJellyfin', 'showUserRatingDash', 'showUserRatingOnPosters'] },
+            { parent: 'showUserReviews', anyOf: ['showUserReviews', 'activityFeedEnabled'], label: 'Enable User Reviews" / "Enable Activity Feed', children: ['hideReviewsFromHiddenUsers', 'hideReviewsFromDisabledUsers'] },
             { parent: 'useIcons', label: 'Use Icons', children: ['iconStyle'] },
             { parent: 'letterboxdEnabled', label: 'Enable Letterboxd', children: ['showLetterboxdLinkAsText'] },
             { parent: 'enableCustomSplashScreen', label: 'Enable Custom Splash Screen', children: ['splashScreenImageUrl'] },
             { parent: 'jellyseerrShowSearchResults', label: 'Show Seerr Results in Search', children: ['showCollectionsInSearch'] },
             { parent: 'jellyseerrShowReportButton', label: 'Show Report Issue button', children: ['jellyseerrShowIssueIndicator'] },
             { parent: 'jellyseerrShowDetailPageLink', label: 'Show Seerr link on item detail pages', children: ['jellyseerrShowDetailPageLinkAsText'] },
-            { parent: 'downloadsPageEnabled', label: 'Enable Requests Page', children: ['showDownloadsInRequests', 'downloadsPageShowIssues', 'downloadsShowHistory', 'downloadsUsePluginPages', 'downloadsUseNativeTab', 'downloadsUseCustomTabs', 'downloadsTabBadgeEnabled', 'downloadsStatusBadgeEnabled', 'downloadsPagePollingEnabled'] },
+            { parent: 'downloadsPageEnabled', label: 'Enable Requests Page', children: ['showDownloadsInRequests', 'downloadsFilterByUserRequests', 'downloadsPageShowIssues', 'downloadsUsePluginPages', 'downloadsUseNativeTab', 'downloadsUseCustomTabs', 'downloadsTabBadgeEnabled', 'downloadsStatusBadgeEnabled', 'downloadsPagePollingEnabled', 'downloadsAutoCreateCustomTab'] },
+            { parent: 'downloadsPageEnabled', anyOf: ['downloadsPageEnabled', 'arrStatusArtworkProgressEnabled', 'arrArrivalEnabled'], label: 'Enable Requests Page" / "Show download progress on artwork" / "Pick up Sonarr/Radarr imports right away and refresh open pages', children: ['downloadsPollIntervalSeconds'] },
             { parent: 'downloadsTabBadgeEnabled', label: 'Show Pending Count on the Requests Tab', children: ['downloadsTabBadgeAccent'] },
             { parent: 'downloadsStatusBadgeEnabled', label: 'Show Request Updates on the Requests Tab', children: ['downloadsStatusBadgeAccent'] },
-            { parent: 'showDownloadsInRequests', label: 'Show Downloads in Requests Page', children: ['downloadsFilterByUserRequests'] },
+            { parent: 'showDownloadsInRequests', label: 'Show Downloads in Requests Page', children: ['downloadsShowHistory'] },
             { parent: 'downloadsShowHistory', label: 'Show Download History Section', children: ['downloadsHistoryAdminOnly'] },
             { parent: 'arrLinksEnabled', label: 'Enable *arr Links', children: ['showArrLinksAsText', 'arrLinksShowStatusSingle'] },
             { parent: 'arrSearchEnabled', label: 'Enable Search in the item menu', children: ['arrSearchManageEnabled', 'arrStatusArtworkProgressEnabled', 'arrArrivalEnabled'] },
-            { parent: 'arrTagsSyncEnabled', label: 'Enable *arr Tags Sync', children: ['arrTagsPrefix', 'arrTagsClearOldTags', 'arrTagsShowAsLinks', 'arrTagsSyncFilter'] },
+            { parent: 'arrArrivalEnabled', label: 'Pick up Sonarr/Radarr imports right away and refresh open pages', children: ['arrBridgeStableSeconds', 'arrBridgeMetadataWaitMinutes'] },
+            { parent: 'LeavingSoonMaintainerrEnabled', label: 'Use Maintainerr', children: ['LeavingSoonMaintainerrUrl', 'LeavingSoonMaintainerrApiKey'] },
+            { parent: 'ReclaimerrEnabled', label: 'Use Reclaimerr', children: ['ReclaimerrUrl', 'ReclaimerrApiKey', 'ReclaimerrUserRequests'] },
+            { parent: 'ReclaimerrUserRequests', label: 'Let users request removals', children: ['ReclaimerrUserHeader'] },
+            { parent: 'arrTagsSyncEnabled', label: 'Enable *arr Tags Sync', children: ['arrTagsClearOldTags', 'arrTagsSyncFilter'] },
+            { parent: 'arrTagsSyncEnabled', anyOf: ['arrTagsSyncEnabled', 'arrTagsShowAsLinks'], label: 'Enable *arr Tags Sync" / "Show synced tags as links', children: ['arrTagsPrefix'] },
             { parent: 'arrTagsShowAsLinks', label: 'Show synced tags as links', children: ['arrTagsLinksFilter', 'arrTagsLinksHideFilter'] },
             { parent: 'audioLanguageTagSyncEnabled', label: 'Enable Audio Language Tags Sync', children: ['audioLanguageTagPrefix', 'audioLanguageTagShowAsLinks'] },
-            { parent: 'calendarPageEnabled', label: 'Enable Calendar Page', children: ['calendarUsePluginPages', 'calendarUseNativeTab', 'calendarUseCustomTabs', 'calendarFirstDayOfWeek', 'calendarTimeFormat', 'calendarHighlightFavorites', 'calendarHighlightWatchedSeries', 'calendarFilterByLibraryAccess', 'calendarShowOnlyRequested', 'calendarForceOnlyRequested'] },
+            { parent: 'calendarPageEnabled', label: 'Enable Calendar Page', children: ['calendarUsePluginPages', 'calendarUseNativeTab', 'calendarUseCustomTabs', 'calendarFirstDayOfWeek', 'calendarTimeFormat', 'calendarHighlightFavorites', 'calendarHighlightWatchedSeries', 'calendarFilterByLibraryAccess', 'calendarShowOnlyRequested', 'calendarForceOnlyRequested', 'calendarAutoCreateCustomTab'] },
             { parent: 'recommendationsPageEnabled', label: 'Enable Recommendations Page', children: ['recommendationsUseNativeTab', 'recommendationsUsePluginPages', 'recommendationsUseCustomTabs', 'recommendationsAutoCreateCustomTab'] },
             { parent: 'activityFeedEnabled', label: 'Enable Activity Feed', children: ['activityFeedShowWatched', 'activityFeedShowFavorited', 'activityFeedShowReviewed', 'activityFeedOwnOnlyForNonAdmins', 'activityFeedShowActiveStreams', 'activityFeedUseNativeTab', 'activityFeedUsePluginPages', 'activityFeedUseCustomTabs', 'activityFeedAutoCreateCustomTab'] },
             { parent: 'leavingSoonPageEnabled', label: 'Enable the Leaving Soon page', children: ['leavingSoonPageUseNativeTab', 'leavingSoonPageUsePluginPages', 'leavingSoonPageUseCustomTabs', 'leavingSoonPageAutoCreateCustomTab'] },
             { parent: 'catchUpEnabled', label: 'Enable Catch Up', children: ['catchUpLogEnabled', 'catchUpUseNativeTab', 'catchUpUsePluginPages', 'catchUpUseCustomTabs', 'catchUpAutoCreateCustomTab'] },
-            { parent: 'autoMovieRequestEnabled', label: 'Enable Automatic Movie Requests', children: ['autoMovieRequestTriggerOnStart', 'autoMovieRequestTriggerOnMinutesWatched', 'autoMovieRequestMinutesWatched', 'autoMovieRequestCheckReleaseDate', 'autoMovieRequestQualityMode', 'autoMovieRequestFallbackOn4k'] },
+            { parent: 'jellyseerrEnabled', label: 'Enable Seerr integration', children: ['jellyseerrUrls', 'JellyseerrApiKey', 'testJellyseerrBtn', 'jellyseerrUrlMappings', 'validateSeerrMappingsBtn'] },
+            { parent: 'autoMovieRequestEnabled', label: 'Enable Automatic Movie Requests', children: ['autoMovieRequestTriggerOnStart', 'autoMovieRequestTriggerOnMinutesWatched', 'autoMovieRequestMinutesWatched', 'autoMovieRequestCheckReleaseDate', 'autoMovieRequestQualityMode', 'autoMovieRequestFallbackOn4k', 'autoMovieRequestSkipIf4k', 'autoMovieRequestServer', 'autoMovieRequestProfile', 'autoMovieRequestRootFolder'] },
             { parent: 'autoSeasonRequestEnabled', label: 'Enable Automatic Season Requests', children: ['autoSeasonRequestRequireAllWatched', 'autoSeasonRequestThresholdValue'] },
             { parent: 'preventWatchlistReAddition', label: 'Don\'t re-add items a user removed from Jellyfin', children: ['watchlistMemoryRetentionDays'] },
             { parent: 'triggerSeerrScanOnItemAdded', label: 'Trigger Seerr scan on item added', children: ['seerrScanDebounceSeconds'] },
-            { parent: 'bookmarksEnabled', label: 'Enable Bookmarks', children: ['bookmarksUsePluginPages', 'bookmarksUseNativeTab', 'bookmarksUseCustomTabs'] },
-            { parent: 'hiddenContentEnabled', label: 'Enable Hidden Content', children: ['hiddenContentUsePluginPages', 'hiddenContentUseNativeTab', 'hiddenContentUseCustomTabs'] },
-            { parent: 'spoilerBlurEnabled', label: 'Enable Spoiler Guard', children: ['spoilerBlurIntensity', 'spoilerBlurArtwork', 'spoilerStripSeriesOverview', 'spoilerStripOverview', 'spoilerOverviewPlaceholder', 'spoilerStripTags', 'spoilerStripChapters', 'spoilerStripTaglines', 'spoilerStripRatings', 'spoilerStripPremiereDate', 'spoilerReplaceTitle', 'spoilerStripCast', 'spoilerAutoEnableOnFirstPlay', 'spoilerAutoEnableOnSeerrRequest', 'spoilerAutoEnableOnLibraryAdd', 'spoilerAutoEnableSeries', 'spoilerAutoEnableMovies', 'spoilerKeepMoviePosters', 'spoilerKeepSeasonPosters', 'spoilerKeepEpisodeThumbnails', 'spoilerBlurTrickplay', 'spoilerAdvancedMode'] },
+            { parent: 'bookmarksEnabled', label: 'Enable Bookmarks', children: ['bookmarksUsePluginPages', 'bookmarksUseNativeTab', 'bookmarksUseCustomTabs', 'bookmarksAutoCreateCustomTab'] },
+            { parent: 'hiddenContentEnabled', label: 'Enable Hidden Content', children: ['hiddenContentUsePluginPages', 'hiddenContentUseNativeTab', 'hiddenContentUseCustomTabs', 'hiddenContentAutoCreateCustomTab', 'hiddenContentAdmin'] },
+            { parent: 'hiddenContentEnabled', anyOf: ['hiddenContentEnabled', 'removeContinueWatchingEnabled'], label: 'Enable Hidden Content" / "Remove from Continue Watching', children: ['hiddenContentDefaultEnabled', 'hiddenContentDefaultFilterContinueWatching', 'hiddenContentDefaultFilterNextUp', 'hiddenContentDefaultShowHideButtons', 'hiddenContentDefaultShowHideConfirmation', 'hiddenContentDefaultShowButtonJellyseerr', 'hiddenContentDefaultShowButtonDetails', 'hiddenContentDefaultShowButtonLibrary', 'hiddenContentDefaultShowButtonCast', 'hiddenContentDefaultFilterLibrary', 'hiddenContentDefaultFilterSearch', 'hiddenContentDefaultFilterUpcoming', 'hiddenContentDefaultFilterRecommendations', 'hiddenContentDefaultFilterDiscovery', 'hiddenContentDefaultFilterCalendar', 'hiddenContentDefaultFilterRequests', 'hiddenContentDefaultExperimentalHideCollections'] },
+            { parent: 'activeStreamsEnabled', label: 'Active Streams Header Widget', children: ['activeStreamsAllUsers'] },
+            { parent: 'analyticsEnabled', label: 'Share Anonymous Usage Statistics', children: ['analyticsReportIntervalDays'] },
+            { parent: 'maintenanceModeEnabled', label: 'Enable Maintenance Mode', children: ['maintenanceModeDurationMinutes', 'maintenanceModeNotificationMessage', 'mmAction_accounts', 'mmAction_remote'] },
+            { parent: 'maintenanceModeEnabled', anyOf: ['maintenanceModeEnabled', 'maintenanceScheduleEnabled'], label: 'Enable Maintenance Mode" / "Enable daily maintenance window', children: ['maintenanceModeMessage', 'maintenanceModeRemindOnPlayback'] },
+            { parent: 'maintenanceScheduleEnabled', label: 'Enable daily maintenance window', children: ['maintenanceScheduleStart', 'maintenanceScheduleEnd', 'maintenanceScheduleMessage', 'maintenanceScheduleNotificationMessage', 'mmSchedAction_accounts', 'mmSchedAction_remote'] },
+            { parent: 'spoilerBlurEnabled', label: 'Enable Spoiler Guard', children: ['spoilerBlurMode', 'spoilerBlurIntensity', 'spoilerBlurArtwork', 'spoilerStripSeriesOverview', 'spoilerStripOverview', 'spoilerOverviewPlaceholder', 'spoilerStripTags', 'spoilerStripChapters', 'spoilerStripTaglines', 'spoilerStripRatings', 'spoilerStripPremiereDate', 'spoilerReplaceTitle', 'spoilerStripCast', 'spoilerStripReviews', 'spoilerAutoEnableOnFirstPlay', 'spoilerAutoEnableOnSeerrRequest', 'spoilerAutoEnableOnLibraryAdd', 'spoilerAutoEnableSeries', 'spoilerAutoEnableMovies', '.spoilerAutoEnableLibrary', 'spoilerApplyExistingSkipStarted', 'spoilerApplyExistingBtn', 'spoilerKeepMoviePosters', 'spoilerKeepSeasonPosters', 'spoilerKeepEpisodeThumbnails', 'spoilerBlurTrickplay', 'spoilerAdvancedMode'] },
             { parent: 'spoilerStripCast',     label: 'Hide cast on unwatched episodes', children: ['spoilerStripCastMode'] },
             { parent: 'spoilerAdvancedMode',  label: 'Enable advanced per-category reveals', children: ['spoilerNextEpisodeStripTitle', 'spoilerNextEpisodeStripOverview', 'spoilerNextEpisodeStripRatings', 'spoilerNextEpisodeStripImage', 'spoilerCurrentSeasonStripTitle', 'spoilerCurrentSeasonStripOverview', 'spoilerCurrentSeasonStripRatings'] }
         ];
@@ -413,23 +438,43 @@ export function createDependencies(m: DependenciesDeps) {
             }
         }
 
+        /** What the switch `id` lacks although it is on: its own key, or the service its locked card waits for. */
+        function lacks(id: string) : string | undefined {
+            const own = INDIVIDUAL_DEPS.find(rule => rule.id === id);
+            if (own && !own.checkFn()) return own.hint;
+            const card = document.getElementById(id)?.closest('.jea-locked');
+            return card ? SECTION_DEPS.find(tab => card.closest(tab.tabSelector))?.bannerHint : undefined;
+        }
+
+        /**
+         * What the settings under `dep` ask for: its switches while none of them is on, or else what one that is on lacks
+         * itself, or the switch further up that holds it. Nothing when a switch is on and works.
+         */
+        function askedFor(dep: ParentDep) : string | undefined {
+            let above: string | undefined;
+            for (const id of dep.anyOf ?? [dep.parent]) {
+                if (!asInput(document.getElementById(id))?.checked) continue;
+                const asked = PARENT_DEPS.filter(rule => rule.children.includes(id)).map(askedFor).find(Boolean) ?? lacks(id);
+                if (!asked) return undefined;
+                above ??= asked;
+            }
+            return above ?? 'Enable "' + dep.label + '" to configure';
+        }
+
         function updateParentDep(dep: ParentDep, descriptions: ReadonlyMap<string, HTMLElement>) : void {
             var parent = asHtml(document.getElementById(dep.parent));
             if (!parent) return;
-            var isEnabled = (dep.anyOf || [dep.parent]).some(function(id) {
-                var el = asInput(document.getElementById(id));
-                return !!(el && el.checked);
-            });
+            const wanted = askedFor(dep);
             var tag = 'parent-' + dep.parent;
             var hintClass = 'parent-hint-' + dep.parent;
 
-            dep.children.forEach(function(childId) {
-                var child = asControl(document.getElementById(childId));
+            const held = dep.children.flatMap(id => (id.startsWith('.') ? Array.from(document.querySelectorAll(id)) : [document.getElementById(id)]).map(element => [id, asControl(element)] as const));
+            held.forEach(function([childId, child]) {
                 if (!child) return;
-                var container = asHtml(child.closest('.checkboxContainer, .inputContainer, .selectContainer'))
+                var container = asHtml(child.closest('.checkboxContainer, .inputContainer, .selectContainer, .je-branding-card, .jea-actions'))
                              || child.closest('label');
 
-                if (!isEnabled) {
+                if (wanted) {
                     setDisabled(child, true);
                     addDepTag(child, tag);
                     if (container) {
@@ -439,16 +484,21 @@ export function createDependencies(m: DependenciesDeps) {
                         // Add hint unless the dependency opted out (e.g. tag-position
                         // dropdowns, where the disabled styling next to the parent
                         // checkbox already makes the relationship obvious).
-                        if (!dep.noHint && !asHtml(container.querySelector('.' + hintClass))) {
-                            var hint = document.createElement('div');
-                            hint.className = 'dep-hint-text ' + hintClass;
-                            hint.textContent = 'Enable "' + dep.label + '" to configure';
-                            container.appendChild(hint);
+                        if (!dep.noHint) {
+                            var hint = asHtml(container.querySelector('.' + hintClass));
+                            if (!hint) {
+                                hint = document.createElement('div');
+                                hint.className = 'dep-hint-text ' + hintClass;
+                                container.appendChild(hint);
+                            }
+                            if (hint.textContent !== wanted) hint.textContent = wanted;
                         }
                     }
                 } else {
+                    // A button that is busy is not held by a rule, and stays as it is.
+                    const wasHeld = child.hasAttribute('data-dep-disabled');
                     var allClear = removeDepTag(child, tag);
-                    if (allClear) setDisabled(child, false);
+                    if (allClear && wasHeld) setDisabled(child, false);
                     if (container) {
                         var cc = removeDepTag(container, tag);
                         if (cc) { setDimmed(container, false); jeaSetDepHidden(container, descriptions.get(childId), false); }
@@ -458,6 +508,12 @@ export function createDependencies(m: DependenciesDeps) {
                     }
                 }
             });
+        }
+
+        /** Holds the settings of a list that is drawn when the server has answered: `list` is their class, as a rule names it. */
+        function holdDrawn(list: string) : void {
+            const descriptions = settingDescriptions();
+            PARENT_DEPS.filter(dep => dep.children.includes(list)).forEach(dep => updateParentDep(dep, descriptions));
         }
 
         /**
@@ -475,6 +531,7 @@ export function createDependencies(m: DependenciesDeps) {
         PARENT_DEPS,
         SECTION_DEPS,
         hasJellyseerrConfigured,
+        holdDrawn,
         updateCustomTabsV12Hint,
         updateIndividualDep,
         updateParentDep,

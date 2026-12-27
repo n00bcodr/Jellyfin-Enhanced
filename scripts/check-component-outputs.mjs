@@ -3,14 +3,17 @@
 // additions scripts/component-outputs-approved.json lists. Nothing restructure-base has may be removed, renamed or
 // reordered; a module it lacks must be on the list, sit right after the entry the list names, and be keyed in the
 // manifest the list names. An approved addition that is not (yet) present is fine: the check only refuses what is
-// there and not approved.
+// there and not approved. A clone without the tag is compared with the copy of its lists in
+// scripts/component-outputs-base.json, which has to be the tag's where the tag is.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 export const MANIFEST = 'Jellyfin.Plugin.JellyfinEnhanced/js/component-scripts.json';
 export const APPROVED = 'scripts/component-outputs-approved.json';
+export const KEPT = 'scripts/component-outputs-base.json';
 const SHA = /^[0-9a-f]{40}$/;
 
 /** The approved additions, checked for shape. Throws on a malformed list. */
@@ -78,38 +81,46 @@ export function componentOutputProblems({ baseScripts, scripts, baseEntries, ent
 }
 
 function git(root, ...args) {
-  return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: 'pipe' });
+}
+const keys = text => Object.keys(JSON.parse(text)).sort();
+
+/** The lists of the commit `base`, or null when this clone does not have it. */
+function listsOf(root, base) {
+  try { git(root, 'rev-parse', '--verify', '--quiet', `${base}^{commit}`); } catch { return null; }
+  const files = git(root, 'ls-tree', '--name-only', `${base}:client/entries`).split('\n').filter(name => name.endsWith('.json')).map(name => `client/entries/${name}`);
+  return { scripts: JSON.parse(git(root, 'show', `${base}:${MANIFEST}`)), entries: Object.fromEntries(files.map(file => [file, keys(git(root, 'show', `${base}:${file}`))])) };
 }
 
-/** Read both sides from a checkout (restructure-base from git) and check them. */
+/** Read both sides from a checkout (restructure-base from git, else from the copy of its lists) and check them. */
 export function checkCheckout(root, base = 'restructure-base') {
   const approved = readApproved(JSON.parse(readFileSync(join(root, APPROVED), 'utf8')));
   const entryFiles = dir => readdirSync(join(root, dir)).filter(name => name.endsWith('.json')).map(name => `${dir}/${name}`);
-  const baseFiles = git(root, 'ls-tree', '--name-only', `${base}:client/entries`).split('\n').filter(name => name.endsWith('.json')).map(name => `client/entries/${name}`);
-  const keys = text => Object.keys(JSON.parse(text)).sort();
+  const { scripts, entries } = JSON.parse(readFileSync(join(root, KEPT), 'utf8')), kept = { scripts, entries }, tagged = listsOf(root, base);
   const problems = componentOutputProblems({
-    baseScripts: JSON.parse(git(root, 'show', `${base}:${MANIFEST}`)),
+    baseScripts: (tagged ?? kept).scripts,
     scripts: JSON.parse(readFileSync(join(root, MANIFEST), 'utf8')),
-    baseEntries: Object.fromEntries(baseFiles.map(file => [file, keys(git(root, 'show', `${base}:${file}`))])),
+    baseEntries: (tagged ?? kept).entries,
     entries: Object.fromEntries(entryFiles('client/entries').map(file => [file, keys(readFileSync(join(root, file), 'utf8'))])),
     approved,
   });
-  const notes = [];
+  if (tagged && !isDeepStrictEqual(tagged, kept)) problems.push(`${KEPT} is not what ${base} holds`);
+  const notes = tagged ? [] : [`note: this clone has no tag ${base}; compared with the copy of its lists in ${KEPT}`], unfetched = [];
   for (const entry of approved) {
     // The upstream commit must add the module; checked where the commit has been fetched.
     let added;
     try { added = git(root, 'show', '--diff-filter=A', '--name-only', '--format=', entry.upstream); } catch { added = null; }
-    if (added === null) notes.push(`note: upstream ${entry.upstream.slice(0, 8)} is not fetched here; not checked that it adds ${entry.module}`);
+    if (added === null) unfetched.push(`note: upstream ${entry.upstream.slice(0, 8)} is not fetched here; not checked that it adds ${entry.module}`);
     else if (!added.split('\n').includes(`Jellyfin.Plugin.JellyfinEnhanced/js/${entry.module}`)) problems.push(`${APPROVED}: upstream ${entry.upstream.slice(0, 8)} does not add js/${entry.module}`);
   }
-  return { problems, notes };
+  return { problems, notes, unfetched };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
   if (!existsSync(join(root, MANIFEST))) { console.error(`missing ${MANIFEST}`); process.exit(2); }
-  const { problems, notes } = checkCheckout(root);
-  for (const note of notes) console.log(note);
+  const { problems, notes, unfetched } = checkCheckout(root);
+  for (const note of [...notes, ...unfetched]) console.log(note);
   if (problems.length) {
     for (const problem of problems) console.error(problem);
     process.exit(1);

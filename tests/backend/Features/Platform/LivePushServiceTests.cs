@@ -79,6 +79,37 @@ public sealed class LivePushServiceTests : IDisposable
     }
 
     [Fact]
+    public void APageThatBeginsWhileSomethingElseIsSavedHearsOfTheNextChange()
+    {
+        // It has asked for what it shows; its session begins with its socket, a moment later.
+        _live.Opened("alice-phone");
+        _live.EverybodyChanged();
+        _clock.Advance(LivePushService.Settle);
+        _sent.Clear();
+        _sessions.SetupGet(s => s.Sessions).Returns(new[] { Session("alice-phone", Alice) });
+
+        _live.EverybodyChanged();
+        _clock.Advance(LivePushService.Settle);
+
+        Assert.Equal("alice-phone", Assert.Single(_sent).Device);
+    }
+
+    [Theory]
+    [InlineData("alice-phone", true)]
+    [InlineData("alice-app", false)] // Not a page of JE.
+    public void WhatIsSavedBetweenAPagesFirstAnswerAndItsConnectionIsToldAsThatOpens(string device, bool told)
+    {
+        _live.Opened("alice-phone");
+        _live.EverybodyChanged();
+        _clock.Advance(LivePushService.Settle);
+        _sent.Clear();
+
+        _sessions.Raise(s => s.SessionControllerConnected += null, new SessionEventArgs { SessionInfo = Session(device, Alice) });
+
+        Assert.Equal(told ? [(device, SessionMessageType.KeepAlive, _live.For(Alice.ToString("N")))] : [], _sent);
+    }
+
+    [Fact]
     public void ADeviceThatCannotBeReachedKeepsNobodyElseFromHearing()
     {
         _sessions.Setup(s => s.SendMessageToUserDeviceSessions("alice-pc", It.IsAny<SessionMessageType>(), It.IsAny<LiveMessage>(), It.IsAny<CancellationToken>()))

@@ -7,10 +7,11 @@ import { resolve } from 'node:path';
 import vm from 'node:vm';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { createHarness, deferred, englishT, jsRoot, jsonResponse, plain } from '../../helpers/harness.mjs';
-import { checkWindow } from '../../helpers/window-keys.mjs';
+import { checkWindow, pressEnter } from '../../helpers/window-keys.mjs';
 import { liveFixture } from '../../helpers/live.mjs';
 import { ignoredProviders } from '../../../../client/src/features/shared/ignored-providers.ts';
 import { everyPageCore } from '../../helpers/every-page-core.mjs';
+import { withoutIs } from '../../helpers/old-selectors.mjs';
 import sharedRuntime from '../../helpers/feature-context.cjs';
 const { provideSharedRuntime } = sharedRuntime;
 
@@ -191,11 +192,11 @@ test('MDBList unconfirmed failure placeholders are dropped from the response cac
 });
 
 // ── DoesTheDogDie trigger picks ─────────────────────────────────────────────
-function dddHarness(t, { triggers, withSession = true }) {
+function dddHarness(t, { triggers, withSession = true, live }) {
   const stub = sessionStub(); const session = withSession ? stub.session : undefined; const switchUser = stub.switchUser; const saved = []; let user = 'user-a';
   const h = detailsHarness(t, { getItem: async () => movie('one'),
     apiClient: { getCurrentUserId: () => user, ajax: async ({ url }) => triggers(url) },
-    JE: { session, pluginConfig: { DoesTheDogDieEnabled: true }, saveUserSettings: async (file, doc) => { saved.push([file, doc]); },
+    JE: { session, live, pluginConfig: { DoesTheDogDieEnabled: true }, saveUserSettings: async (file, doc) => { saved.push([file, doc]); },
       core: { ui: { skeletonGridHtml: () => '<div class="je-skeleton-grid"></div>' }, api: { manager: { clearCacheMatching() {} },
         plugin: async path => path === '/ddd/topics'
           ? { Topics: [{ Id: 1, Name: 'dog dies', Category: 'Animals', Group: 'Violence' }, { Id: 2, Name: 'spiders', Category: 'Animals', Group: 'Phobia' }] }
@@ -203,6 +204,8 @@ function dddHarness(t, { triggers, withSession = true }) {
   h.load('others/doesthedogdie.js'); h.JE.initializeDoesTheDogDieScript();
   return { ...h, saved, switchUser(next) { user = next; switchUser(); },
     async openPicker() { h.document.querySelector('.je-ddd-gear').click(); await flush(); },
+    pick(id) { const box = h.document.querySelectorAll('.je-ddd-row input')[id === 2 ? 0 : 1]; box.checked = !box.checked; box.dispatchEvent(new h.window.Event('change')); },
+    async save() { h.document.querySelector('.je-ddd-save').click(); await flush(); await flush(); },
     checked: () => [...h.document.querySelectorAll('.je-ddd-row input')].map(box => box.checked) };
 }
 test('DETAILS-PROVIDERS-009 trigger picks follow the signed-in account and are saved for that account only', async t => {
@@ -716,6 +719,12 @@ test('arr links: one Radarr match is a plain link, several are a dropdown; non-a
   await user.JE.initializeArrLinksScript();
   assert.equal(user.document.querySelector('.arr-link'), null);
 });
+test('arr links: a browser before Chrome 88 has them too, once', async t => {
+  const h = arrHarness(t, { config: { RadarrInstances: [{ Name: 'Main', Url: 'http://radarr.lan/', Enabled: true }] }, plugin: async () => ({ matches: [{ instanceName: 'Main', instanceUrl: 'http://radarr.lan/', hasFile: true }] }) });
+  withoutIs(t, h);
+  await h.JE.initializeArrLinksScript(); await h.scan(); await h.scan();
+  assert.deepEqual([...h.document.querySelectorAll('.arr-link')].map(link => link.href), ['http://radarr.lan/movie/603']);
+});
 test('DETAILS-PROVIDERS-016 an admin lookup in flight across an account switch appends no links', async t => {
   const pending = deferred(); const { session, switchUser } = sessionStub();
   const h = arrHarness(t, { session, config: { RadarrInstances: [{ Name: 'Main', Url: 'http://radarr.lan' }] }, plugin: () => pending.promise });
@@ -1066,12 +1075,116 @@ test('Elsewhere: a choice saved earlier is sent again when another device change
  assert.equal(posts.length,2);assert.equal(stored.Region,'US');assert.equal(h.JE.userConfig.elsewhere.Region,'US');
 });
 test('content warnings: picks saved earlier are sent again when another device changed them meanwhile',async t=>{
- const h=dddHarness(t,{triggers:()=>({Triggers:[1]})});await h.show();await flush();
- h.load('enhanced/config.js');h.JE.userConfig={settings:{},shortcuts:{Shortcuts:[]}};h.JE.currentSettings=h.JE.loadSettings();
- let stored={Triggers:[1]};h.window.ApiClient.ajax=async req=>{if(req.type!=='POST')return {...stored};stored=JSON.parse(req.data);return {};};
- const save=async change=>{await h.openPicker();if(change)for(const box of h.document.querySelectorAll('.je-ddd-row input')){box.checked=!box.checked;box.dispatchEvent(new h.window.Event('change'));}h.document.querySelector('.je-ddd-save').click();await flush();};
- await save(true);assert.deepEqual(stored.Triggers,[2]);
- stored={Triggers:[1]};await save(false);assert.deepEqual(stored.Triggers,[2],'saving the picks shown stores them');
+ const {live,change}=liveFixture(),h=dddHarness(t,{triggers:()=>({Triggers:[1]}),live});await h.show();await flush();
+ const server=countingServer(h,{Triggers:[1]}),swap=async()=>{await h.openPicker();h.pick(1);h.pick(2);await h.save();};
+ await swap();assert.deepEqual(server.stored.Triggers,[2]);
+ server.other(stored=>{stored.Triggers=[1];});await change({answers:true});await flush();
+ await swap();assert.deepEqual(server.stored.Triggers,[2],'the same content as in the last save of this page');
+});
+/**
+ * The server of the real save path: it counts the saves of this user, says with each answer how far it was, and refuses what a page made from an older
+ * document. `other`: what another tab or device saves; `between`: right before the page's next save arrives. `down`: a save fails; `held`: it is on its
+ * way until this is resolved; `stamps`: off, a proxy drops the header it says so in.
+ */
+function countingServer(h,stored){
+ const server={stored,count:0,kinds:[],between:null,down:false,held:null,stamps:true,other(change){change(server.stored);server.count++;}},stamp=()=>`b,c.0,u.${server.count}`,whole=body=>({headers:new Headers(server.stamps?{'X-JE-Live':stamp()}:{}),json:async()=>structuredClone(body)});
+ h.load('enhanced/config.js');h.JE.userConfig={settings:{},shortcuts:{Shortcuts:[]},...h.JE.userConfig};h.JE.currentSettings=h.JE.loadSettings();
+ h.window.ApiClient.ajax=async req=>{
+  if(req.type!=='POST'){server.kinds.push('read');return req.dataType?structuredClone(server.stored):whole(server.stored);}
+  await server.held?.promise;if(server.down)throw Error('offline');
+  const between=server.between;server.between=null;if(between)server.other(between);
+  const from=req.headers?.['X-JE-Live'];if(from&&from!==stamp()){server.kinds.push('refused');throw{status:409};}
+  server.kinds.push('saved');server.stored=JSON.parse(req.data);server.count++;return whole({success:true});
+ };
+ return server;
+}
+const DOCUMENT={Region:'GB',Regions:['DE'],Services:['Netflix'],SeasonProviders:true};
+async function elsewhereForm(t,document=DOCUMENT){
+ const h=elsewhereHarness(t,{elsewhere:{...document}});h.JE.helpers.debounce=fn=>fn;await h.runIdle();
+ const server=countingServer(h,{...document}),find=selector=>h.document.querySelector(selector);
+ return {...h,server,async open(){find('.elsewhere-settings-button').click();await flush();},async save(){find('#save-settings').click();await flush();await flush();},
+  region:()=>find('#region-select').value,choose(region){find('#region-select').value=region;},tags:()=>[...h.document.querySelectorAll('#services-autocomplete .selected-tag')].map(tag=>tag.dataset.value),
+  async add(name){const input=find('#services-autocomplete input');input.value=name;input.dispatchEvent(new h.window.Event('input'));await flush();[...h.document.querySelectorAll('#services-autocomplete [role=option]')].find(option=>option.textContent===name).click();},
+  remove(name){[...h.document.querySelectorAll('#services-autocomplete .selected-tag')].find(tag=>tag.dataset.value===name).querySelector('button').click();}};
+}
+for(const [when,put] of [['while its settings are open here',(server,change)=>{server.other(change);}],['in the moment they are saved here',(server,change)=>{server.between=change;}]]){
+ test(`Elsewhere: what another tab or device chose ${when} is not lost`,async t=>{
+  const h=await elsewhereForm(t);await h.open();
+  put(h.server,stored=>{stored.Region='US';stored.Services=['Netflix','Disney Plus'];});
+  await h.add('Hulu');await h.save();
+  assert.deepEqual(h.server.stored,{...DOCUMENT,Region:'US',Services:['Netflix','Hulu','Disney Plus']});
+  assert.deepEqual(h.server.kinds,['read','refused','read','saved']);
+  assert.deepEqual(plain(h.JE.userConfig.elsewhere),h.server.stored,'and this page shows both');assert.deepEqual(h.toasts,[]);
+ });
+ test(`content warnings: a trigger picked in another tab or on another device ${when.replace('its settings are','the list is')} is not lost`,async t=>{
+  const h=dddHarness(t,{triggers:()=>({Triggers:[]})});await h.show();await flush();const server=countingServer(h,{Triggers:[]});
+  await h.openPicker();put(server,stored=>{stored.Triggers=[1];});
+  h.pick(2);await h.save();
+  assert.deepEqual([...server.stored.Triggers].sort(),[1,2]);
+  assert.match(h.document.querySelector('.je-ddd-sum').textContent,/"total":2/,'and this page counts it');
+ });
+}
+test('Elsewhere: a service taken away here goes, and one taken away on another device does not come back',async t=>{
+ const h=await elsewhereForm(t);h.server.stored.Services=['Netflix','Disney Plus','Max'];await h.open();
+ assert.deepEqual(h.tags(),['Netflix','Disney Plus','Max']);
+ h.server.other(stored=>{stored.Services=['Netflix','Disney Plus'];});
+ h.remove('Netflix');await h.save();
+ assert.deepEqual(h.server.stored.Services,['Disney Plus']);
+});
+test('Elsewhere: a service added here before the server had said what another device added is saved with it',async t=>{
+ const h=await elsewhereForm(t);h.server.other(stored=>{stored.Services=['Netflix','Disney Plus'];});
+ const read=deferred(),{ajax}=h.window.ApiClient;let asked=0;h.window.ApiClient.ajax=async req=>{if(!asked++)await read.promise;return ajax(req);};
+ await h.open();await h.add('Hulu');read.resolve();await flush();
+ assert.deepEqual(h.tags(),['Netflix','Hulu','Disney Plus'],'the form says what will be saved');
+ await h.save();assert.deepEqual(h.server.stored.Services,['Netflix','Hulu','Disney Plus']);
+});
+// What the server answers for somebody who never saved anything: the form shows the administrator's country.
+const NOTHING={Region:'',Regions:[],Services:[],SeasonProviders:true};
+test('Elsewhere: the country chosen on another device stays when the one shown here is only the default',async t=>{
+ const h=await elsewhereForm(t,NOTHING);await h.open();assert.equal(h.region(),'US');
+ h.server.other(stored=>{stored.Region='DE';});
+ await h.add('Hulu');await h.save();
+ assert.deepEqual(h.server.stored,{...NOTHING,Region:'DE',Services:['Hulu']});
+ await h.open();assert.equal(h.region(),'DE');
+});
+test('Elsewhere: who never chose a country has chosen none after saving something else',async t=>{
+ const h=await elsewhereForm(t,NOTHING);await h.open();await h.add('Hulu');await h.save();
+ assert.deepEqual(h.server.stored,{...NOTHING,Services:['Hulu']});
+});
+test('Elsewhere: what another device chose after a save here failed is shown and stays when it is saved again',async t=>{
+ const h=await elsewhereForm(t);await h.open();h.choose('US');await h.add('Hulu');h.server.down=true;await h.save();
+ assert.match(h.toasts.join(),/Could not save/);h.server.down=false;
+ h.server.other(stored=>{stored.Regions=['DE','FR'];stored.Services=['Netflix','Disney Plus'];});
+ await h.open();assert.deepEqual(h.tags(),['Netflix','Hulu','Disney Plus']);assert.equal(h.region(),'US');
+ await h.save();assert.deepEqual(h.server.stored,{...DOCUMENT,Region:'US',Regions:['DE','FR'],Services:['Netflix','Hulu','Disney Plus']});
+});
+test('Elsewhere: what a save brought along from another device stays when the window was opened again before it had ended',async t=>{
+ const h=await elsewhereForm(t);await h.open();h.server.other(stored=>{stored.Services=['Netflix','Disney Plus'];});
+ await h.add('Hulu');const held=h.server.held=deferred();await h.save();
+ await h.open();held.resolve();await flush();h.choose('US');await h.save();
+ assert.deepEqual(h.server.stored,{...DOCUMENT,Region:'US',Services:['Netflix','Hulu','Disney Plus']});
+});
+// The window was opened while the first save was on its way. That one has ended, and what it said is not said again by the next.
+test('Elsewhere: a choice that is saved is not made again by the next save when another device took it back since',async t=>{
+ const h=await elsewhereForm(t);await h.open();h.choose('US');const held=h.server.held=deferred();await h.save();
+ await h.open();held.resolve();await flush();assert.equal(h.server.stored.Region,'US');
+ h.server.other(stored=>{stored.Region='DE';});
+ await h.add('Hulu');await h.save();
+ assert.deepEqual(h.server.stored,{...DOCUMENT,Region:'DE',Services:['Netflix','Hulu']});
+});
+test('content warnings: a pick that is saved is not made again by the next save when another device took it back since',async t=>{
+ const h=dddHarness(t,{triggers:()=>({Triggers:[]})});await h.show();await flush();const server=countingServer(h,{Triggers:[]});
+ await h.openPicker();h.pick(2);const held=server.held=deferred();await h.save();
+ await h.openPicker();held.resolve();await flush();assert.deepEqual(server.stored.Triggers,[2]);
+ server.other(stored=>{stored.Triggers=[];});
+ h.pick(1);await h.save();
+ assert.deepEqual(server.stored.Triggers,[1]);
+});
+test('Elsewhere: what another device chose while the window was open stays also when no answer says how current it is',async t=>{
+ const h=await elsewhereForm(t);h.server.stamps=false;await h.open();
+ h.server.other(stored=>{stored.Region='US';});
+ await h.add('Hulu');await h.save();
+ assert.deepEqual(h.server.stored,{...DOCUMENT,Region:'US',Services:['Netflix','Hulu']});
 });
 for(const [first,then] of [['season','show'],['show','season']])test(`Elsewhere: the ${first} page still shows its own providers when their answer comes after the ${then} was opened`,async t=>{
  const badge=name=>({provider_id:name.length,provider_name:name,logo_path:'/x.png'}),answer=(...names)=>({results:{GB:{link:'https://www.justwatch.com/gb',flatrate:names.map(badge)}}});
@@ -1123,7 +1236,7 @@ test('the focus is on the button for Elsewhere\'s settings after they are saved,
   await open(); modal().querySelector('#cancel-settings').click(); elsewhere.focus(); await flush();
   assert.equal(h.document.activeElement, elsewhere);
 });
-test('the suggestions of Elsewhere are a list for a screen reader, take the first Escape, and a pick can be removed with a key', async t => {
+test('the suggestions of Elsewhere are a list for a screen reader, take the first Escape or Back of a remote, and a pick can be removed with a key', async t => {
   const h = elsewhereHarness(t); await h.runIdle();
   h.window.ApiClient.ajax = async () => ({ Region: 'GB', Regions: [], Services: ['Netflix', 'Hulu'], SeasonProviders: true });
   h.window.Element.prototype.scrollIntoView = () => {}; // jsdom has none
@@ -1132,10 +1245,12 @@ test('the suggestions of Elsewhere are a list for a screen reader, take the firs
   const key = init => input.dispatchEvent(new h.window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
   const remove = modal.querySelector('#services-autocomplete .selected-tag button');
   assert.equal(remove.getAttribute('aria-label'), 'remove_button_text: Netflix');
-  remove.focus(); remove.click();
+  remove.focus(); pressEnter(h);
   const next = modal.querySelector('#services-autocomplete .selected-tag button');
   assert.equal(next.getAttribute('aria-label'), 'remove_button_text: Hulu');
   assert.equal(h.document.activeElement, next, 'the focus goes to the next pick');
+  pressEnter(h, true);
+  assert.equal(next.isConnected, true, 'the key of that press, held down, does not remove it too');
   next.click();
   assert.equal(h.document.activeElement, input);
   assert.equal(input.getAttribute('role'), 'combobox');
@@ -1146,11 +1261,15 @@ test('the suggestions of Elsewhere are a list for a screen reader, take the firs
   assert.equal(option.getAttribute('role'), 'option');
   // jellyfin-web's keyboardNavigation.js on a TV: an Escape that nobody took is Back, and the page with the form is left.
   let back = 0;
-  h.window.addEventListener('keydown', event => { if (event.key === 'Escape' && !event.defaultPrevented) back++; });
-  key({ key: 'Escape' });
-  assert.equal(back, 0, 'Jellyfin goes back a page as well');
-  assert.equal(input.getAttribute('aria-expanded'), 'false');
-  assert.notEqual(modal.style.display, 'none', 'the form stays');
+  h.window.addEventListener('keydown', event => { if (!event.defaultPrevented) back++; });
+  for (const pressed of [{ key: 'Escape' }, { key: 'GoBack', keyCode: 461 }, { key: 'Unidentified', keyCode: 10009 }]) {
+    input.value = 'l'; input.oninput(); await new Promise(resolve => setTimeout(resolve, 350));
+    assert.equal(input.getAttribute('aria-expanded'), 'true');
+    key(pressed);
+    assert.notEqual(modal.style.display, 'none', `the form stays: ${pressed.key}`);
+    assert.equal(input.getAttribute('aria-expanded'), 'false');
+    assert.equal(back, 0, 'Jellyfin goes back a page as well');
+  }
 });
 
 test('a service to ignore is left out by its exact name too, whatever its signs mean in an expression', () => {

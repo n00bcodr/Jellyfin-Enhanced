@@ -10,6 +10,5 @@
     "target": "jf12",
     "passed": 2727,
     "failed": 0
-  },
-  "status": "rewrite-in-progress"
+  }
 }

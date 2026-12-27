@@ -47,8 +47,8 @@
     "name": "history519-primary-locale",
     "layer": "frontend",
     "file": "client/src/features/shared/translations.ts",
-    "before": "        if (normalizedLang) {\n            langCodes.push(normalizedLang);\n        }\n",
-    "after": "",
+    "before": "[...filesFor(normalizeLangCode(language)), 'en']",
+    "after": "[...filesFor(normalizeLangCode(language)).slice(1), 'en']",
     "test": "translations normalize per-user language and cache the bundled Unicode response",
     "test_file": "tests/frontend/core/core-translations.test.mjs",
     "assertion": "ERR_ASSERTION",
@@ -56,6 +56,6 @@
       "https://github.com/n00bcodr/Jellyfin-Enhanced/pull/519",
       "https://github.com/n00bcodr/Jellyfin-Enhanced/issues/513"
     ],
-    "evidence": "exact-reversal of primary-language insertion in 7bb7f540; existing test"
+    "evidence": "reversal of primary-language insertion in 7bb7f540: the person's own language is left out of the list; the list is one expression since 4dd227254; existing test"
   }
 ]

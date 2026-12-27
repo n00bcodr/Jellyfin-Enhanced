@@ -145,6 +145,40 @@ test('require-complete passes only when no legacy script remains, and baseline p
   assert.equal(complete.status, 0, complete.stderr);
 });
 
+test('a copy without the baseline commit makes the same inventory of what the repository keeps of it, and says so', async t => {
+  const f = repository(t);
+  await typePage(f);
+  const inventory = await f.inventory();
+  rmSync(join(f.root, '.git'), { recursive: true });
+  const checked = await f.run('--check');
+  assert.equal(checked.status, 0, checked.stderr);
+  assert.match(checked.stdout, /baseline commit [0-9a-f]{40} is not in this clone/);
+  assert.deepEqual(await f.inventory(), inventory);
+
+  rmSync(join(f.root, plugin, 'js/kept.js'));
+  rmSync(join(f.root, plugin, legacyPage));
+  const lost = await f.run('--check');
+  assert.notEqual(lost.status, 0);
+  assert.match(lost.stderr, new RegExp(`missing production scripts: js/kept\\.js, ${legacyPage}`));
+
+  rmSync(join(f.root, 'docs/rewrite/migration-baseline.json'));
+  const nothing = await f.run('--check');
+  assert.notEqual(nothing.status, 0);
+  assert.match(nothing.stderr, /migration-baseline\.json/);
+});
+
+test('where the baseline commit is, what the repository keeps of it must be what it holds', async t => {
+  const f = repository(t);
+  await f.inventory();
+  const kept = join(f.root, 'docs/rewrite/migration-baseline.json');
+  writeFileSync(kept, readFileSync(kept, 'utf8').replace('"js/kept.js"', ''));
+  const checked = await f.run('--check');
+  assert.notEqual(checked.status, 0);
+  assert.match(checked.stderr, /migration-baseline\.json/);
+  await f.run();
+  assert.equal((await f.run('--check')).status, 0);
+});
+
 test('scripts hidden from a plain query still count', async t => {
   const f = repository(t);
   f.put(`${plugin}/${legacyPage}`, '<template><script>window.inTemplate = 1;</script></template><!--<script>window.commented = 1;</script>-->\n<div data-role="page"></div>\n');

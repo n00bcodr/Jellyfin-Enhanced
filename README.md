@@ -619,7 +619,7 @@ Yes. It's open source under [GPL-3.0](LICENSE). If you'd like to say thanks, the
 <details>
 <summary><b>Is it in my language?</b></summary>
 
-Community translations cover more than 30 locales; completeness varies and missing strings fall back to English. **Display Language** in personal **Language Settings** can override automatic selection; save and refresh after changing it. Missing yours? [Help translate on Weblate](https://hosted.weblate.org/engage/jellyfinenhanced/). No coding needed.
+Community translations cover more than 30 locales; completeness varies and missing strings fall back to English. **Display Language** in personal **Language Settings** can override automatic selection; it saves at once, and open pages follow. Missing yours? [Help translate on Weblate](https://hosted.weblate.org/engage/jellyfinenhanced/). No coding needed.
 
 </details>
 

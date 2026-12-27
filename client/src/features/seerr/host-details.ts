@@ -42,8 +42,6 @@ export interface SeerrStatusFacade {
         readonly UNKNOWN: number; readonly PENDING: number; readonly PROCESSING: number; readonly PARTIALLY_AVAILABLE: number;
         readonly AVAILABLE: number; readonly BLOCKED: number; readonly DELETED: number;
     };
-    /** What a season of a request can be; the values are the whole set. */
-    readonly REQUEST: Readonly<Record<string, number>>;
     readonly DISPLAY: {
         readonly AVAILABLE: string; readonly PENDING: string; readonly PROCESSING: string;
         readonly REQUESTED: string; readonly BLOCKED: string;
@@ -80,8 +78,8 @@ export interface SeerrApiFacade {
     fetchRecommendedTvShows(id: number, options: { signal: AbortSignal; throwOnError?: boolean }): Promise<unknown>;
     fetchIssuesForMedia(id: TmdbId, type: MediaType, query: IssueQuery): Promise<unknown>;
     fetchIssueById(id: unknown): Promise<unknown>;
-    replyToIssue(id: number, message: string): Promise<unknown>;
-    setIssueStatus(id: number, status: 'open' | 'resolved'): Promise<unknown>;
+    replyToIssue(id: number, message: string, database?: string): Promise<unknown>;
+    setIssueStatus(id: number, status: 'open' | 'resolved', database?: string): Promise<unknown>;
     reportIssue(id: TmdbId, type: MediaType, issueType: string, message: string, season: number, episode: number): Promise<unknown>;
     search?(query: string): Promise<unknown>;
     /** The user's Seerr streaming region once read (core contract `SeerrApiFacade.streamingRegion`). */
@@ -151,10 +149,10 @@ export interface CoreFacade {
     };
     api?: {
         plugin(path: string, options: { skipRetry: boolean; signal?: AbortSignal }): Promise<unknown>;
-        fetch(url: string, options: { skipRetry: boolean; signal?: AbortSignal; timeoutMs?: number }): Promise<unknown>;
+        fetch(url: string, options: { skipRetry: boolean; signal?: AbortSignal }): Promise<unknown>;
     };
     lifecycle?: { register(name: string): LifecycleHandleFacade };
-    mediaLanguage?: { dateLocale?(): string | undefined };
+    mediaLanguage?: { dateLocale?(): string | undefined; uiLocale?(): string | undefined; localName?(code: string): string };
     navigation?: {
         onNavigate(callback: () => void): unknown;
         onViewPage(callback: (view: unknown, element: unknown, hash: unknown, item: unknown, event: Event | null) => void,
@@ -178,7 +176,13 @@ export interface MoreInfoFacade {
     checkForUnrequestedSeasons?: UnrequestedSeasonsCheck;
 }
 /** (`throwOnError`: a list that could not be read is an error, not "no season is left".) */
-export type UnrequestedSeasonsCheck = (details: unknown, signal?: AbortSignal, options?: { throwOnError?: boolean }) => Promise<boolean>;
+export type UnrequestedSeasonsCheck = (details: unknown, signal?: AbortSignal, options?: UnrequestedSeasonsOptions) => Promise<boolean>;
+
+/** `anew` reads the show's details again: for a caller with kept ones, asked unless the library has every season, and then it decides. */
+export interface UnrequestedSeasonsOptions {
+    throwOnError?: boolean;
+    anew?: () => Promise<unknown>;
+}
 
 /** What More Info uses of the component loader (`JE.loader`): its own modules are a group of their own. */
 export interface GroupLoaderFacade {
@@ -303,7 +307,7 @@ export interface MoreInfoSurface {
     buildDownloadBars(downloads?: readonly unknown[], downloads4k?: readonly unknown[]): HTMLElement | null;
 
     buildModalContent(details: unknown, mediaType: MediaType, opening?: boolean): string;
-    buildRightPanel(details: unknown, mediaType: MediaType, parts: { budget: string | null; revenue: string | null; releaseDate: string | undefined; tmdbId: TmdbId }): string;
+    buildRightPanel(details: unknown, mediaType: MediaType, parts: { budget: string | null; revenue: string | null; tmdbId: TmdbId }): string;
     buildStreamingProviders(details: unknown): string;
     buildCollectionCard(collection: unknown): string;
     buildKeywordsSection(details: unknown): string;
@@ -311,6 +315,7 @@ export interface MoreInfoSurface {
     buildTrailersSection(details: unknown): string;
     buildCastSection(details: unknown): string;
     buildPersonPlaceholder(): string;
+    toggleStudios(button: HTMLElement): void;
 
     buildTvActions(details: unknown, show4k?: boolean, context?: ActionContext): HTMLElement | null;
     buildSingleTv4kButton(details: unknown, context?: ActionContext): HTMLElement;
@@ -320,7 +325,7 @@ export interface MoreInfoSurface {
     buildMovieActions(details: unknown, show4k: boolean, context?: ActionContext): HTMLElement | null;
     showAsked(details: Record<string, unknown>, mediaType: MediaType, modal: MoreInfoModalElement): void;
     maybeRenderMoreInfoQuotaChip(mount: HTMLElement | null, mediaType: MediaType, context?: ActionContext): Promise<void>;
-    renderActions(details: unknown, mediaType: MediaType, modal?: MoreInfoModalElement | null): void;
+    renderActions(details: unknown, mediaType: MediaType, modal?: MoreInfoModalElement | null, giveBack?: () => boolean): void;
     renderOpening(details: Record<string, unknown>, modal: MoreInfoModalElement): void;
 }
 

@@ -227,8 +227,8 @@ import { cardsShown, hideCard } from './hide-card';
     /** Whether the hidden list covers a card's item where the card is, or will once a removal or a hide just made is through. */
     function isHiddenCard(card: HTMLElement, itemId: string) {
         const row = getCardSurface(card);
-        return hiddenIdSet.has(itemId) || (row !== null && (isHiddenOnSurface(itemId, row)
-            || [removalKey, hidingKey].some(key => JE.core?.answerFirst?.unconfirmed(key(row, itemId)) !== undefined)));
+        return hiddenIdSet.has(itemId) || (row !== null && isHiddenOnSurface(itemId, row))
+            || [removalKey, hidingKey].some(key => JE.core?.answerFirst?.unconfirmed(key(row ?? 'library', itemId)) !== undefined);
     }
 
     /**

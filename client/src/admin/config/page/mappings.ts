@@ -1,6 +1,6 @@
 import { parseHttpUrl } from '../../../core/http-url';
 import type { PageModules } from './modules';
-import { asControl, asHtml, needControl, needHtml } from './dom';
+import { asControl, asHtml, needControl, needHtml, release } from './dom';
 import type { ArrType, MappingDef } from './types';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
@@ -89,14 +89,14 @@ export function createMappings(m: MappingsDeps) {
                 resultDiv.style.backgroundColor = 'rgba(220, 53, 69, 0.15)';
                 resultDiv.style.borderLeft = '4px solid #dc3545';
                 formatIssues.forEach(function(i) { addIssue(resultDiv, i); });
-                btn.disabled = false;
+                release(btn);
                 setBtnLabel('Validate Mappings');
                 return;
             }
 
             if (pairs.length === 0 && formatIssues.length === 0) {
                 resultDiv.style.display = 'none';
-                btn.disabled = false;
+                release(btn);
                 setBtnLabel('Validate Mappings');
                 return;
             }
@@ -154,7 +154,7 @@ export function createMappings(m: MappingsDeps) {
                 }
             }
 
-            btn.disabled = false;
+            release(btn);
             setBtnLabel('Validate Mappings');
         }
 
@@ -209,7 +209,7 @@ export function createMappings(m: MappingsDeps) {
                     console.error('[JE] mapping validation crashed:', err);
                     var btn = asControl(document.getElementById(btnId));
                     if (btn) {
-                        btn.disabled = false;
+                        release(btn);
                         var span = asHtml(btn.querySelector('span'));
                         if (span) span.textContent = 'Validate Mappings';
                         else btn.textContent = 'Validate Mappings';
@@ -237,7 +237,7 @@ export function createMappings(m: MappingsDeps) {
                 console.error('[JE] mapping validation crashed:', err);
                 var b = asControl(document.getElementById(btnId));
                 if (b) {
-                    b.disabled = false;
+                    release(b);
                     var span = asHtml(b.querySelector('span'));
                     if (span) span.textContent = 'Validate Mappings';
                     else b.textContent = 'Validate Mappings';

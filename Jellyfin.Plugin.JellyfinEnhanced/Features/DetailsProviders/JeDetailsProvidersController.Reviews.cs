@@ -56,6 +56,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             var store = ReadReviews();
             if (store == null) return ReviewsUnreadable();
             var results = new List<object>();
+            // Their own the caller knows, and a save replaces it: without it the page would offer to write a first one.
+            var ownOnly = _spoilerSeerrRedactor.HidesReviews(mediaType, tmdbId.Split(':')[0], ctx.ViewerUserIdN, HttpContext, _requestUsers);
 
             foreach (var kvp in store.Reviews)
             {
@@ -69,6 +71,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 try
                 {
                     var review = kvp.Value;
+                    if (ownOnly && !string.Equals(review.UserId, ctx.ViewerUserIdN, StringComparison.OrdinalIgnoreCase)) continue;
                     if (!IsReviewVisibleToViewer(review, ctx, itemLabel, out var jellyfinUser)) continue;
 
                     results.Add(new
@@ -106,8 +109,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         /// <returns>
         /// <c>{ "ratings": { "movie:603": { "average": 4.5, "count": 2 }, "tv:1399:s1": null } }</c>
         /// — one entry per valid requested key; null when no review visible to
-        /// this viewer carries a rating. Computed from exactly the reviews
-        /// <see cref="GetItemReviews"/> would return to the same viewer.
+        /// this viewer carries a rating. Computed from the reviews
+        /// <see cref="GetItemReviews"/> would return to the same viewer if Spoiler Guard hid none:
+        /// the average stays on a guarded title, only the texts go.
         /// </returns>
         [HttpGet("reviews/ratings")]
         [Authorize]
@@ -339,6 +343,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                     return;
                 }
 
+                // The reviews of one person and title take turns, each with the stars that are stored by then: a browser sends the changed
+                // review while the first one still waits for the database, and the two would take each other for somebody else's mark.
+                using var turn = SavedMarks.Turn(user, item);
+                newRating = _userConfigurationManager.GetReview(userIdN, mediaType, tmdbId, onlyThisSpelling: !newRating.HasValue)?.Rating;
+                if (!newRating.HasValue && !previousRating.HasValue) return;
+
                 if (!_userDataManager.StatesToSave(_libraryManager, user, item.Id).TryGetValue(item.Id, out var userData)) return;
 
                 if (newRating.HasValue)
@@ -346,8 +356,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                     var jellyfinRating = Math.Round(newRating.Value * 2, 1);
                     if (userData.Rating.HasValue && Math.Abs(userData.Rating.Value - jellyfinRating) < 0.01) return;
 
-                    userData.Rating = jellyfinRating;
-                    _userDataManager.SaveUserData(user, item, userData, UserDataSaveReason.UpdateUserRating, default);
+                    if (_userDataManager.SaveRating(_libraryManager, user, item, userData, jellyfinRating, _logger) != MarkOutcome.Saved) return;
                     _logger.Info($"[ReviewRatingMirror] Set Jellyfin rating {jellyfinRating} on '{item.Name}' for {_userDisplayResolver.ResolveUserDisplay(userIdN)} from their review.");
                     return;
                 }
@@ -360,8 +369,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                     return;
                 }
 
-                userData.Rating = null;
-                _userDataManager.SaveUserData(user, item, userData, UserDataSaveReason.UpdateUserRating, default);
+                if (_userDataManager.SaveRating(_libraryManager, user, item, userData, null, _logger) != MarkOutcome.Saved) return;
                 _logger.Info($"[ReviewRatingMirror] Cleared Jellyfin rating {mirroredRating} on '{item.Name}' for {_userDisplayResolver.ResolveUserDisplay(userIdN)} after their review rating was removed.");
             }
             catch (Exception ex)

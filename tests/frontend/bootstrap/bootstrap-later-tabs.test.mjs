@@ -19,9 +19,14 @@ function tabBar(window) {
     document.querySelectorAll('.tabContent').forEach((panel, i) => panel.classList.toggle('is-active', i === index));
     return undefined;
   };
-  const upgrade = root => { root.querySelectorAll('[is="emby-tabs"]').forEach(bar => Object.setPrototypeOf(bar, shared)); };
+  // webcomponents.js makes what stands inside an element with it, and says whether that is on the page: a list hears its cards only then.
+  const menus = [], openMenu = ({ target }) => menus.push(target.closest('.card').dataset.id);
+  const upgrade = (root, attached) => {
+    root.querySelectorAll('[is="emby-tabs"]').forEach(bar => Object.setPrototypeOf(bar, shared));
+    if (attached) root.querySelectorAll('[is="emby-itemscontainer"]').forEach(list => list.addEventListener('click', openMenu));
+  };
   window.CustomElements = { upgradeSubtree: upgrade };
-  return { selected, upgrade, makeBar(index) {
+  return { selected, menus, upgrade, makeBar(index) {
     const header = document.querySelector('header');
     header.innerHTML = `<div is="emby-tabs"><div class="emby-tabs-slider"><button class="emby-tab-button" data-index="0"></button><button class="emby-tab-button" data-index="1"></button></div></div>`;
     window.CustomElements.upgradeSubtree(header);
@@ -56,6 +61,16 @@ test("Home opened at one of JE's tabs: Jellyfin does not fail over a tab that is
   // Home made anew: another bar of the same kind.
   assert.doesNotThrow(() => page.makeBar(2));
 });
+
+for (const [where, onPage, menus] of [['on the page', true, ['film']], ['not on the page yet', false, []]]) {
+  test(`JE opened at a title's page, not at Home: the ⋮ of a card in a list that Jellyfin makes ${where} opens ${menus.length ? 'its menu' : 'nothing'}`, t => {
+    const page = open(t, '#/details?id=film'), main = page.document.querySelector('main');
+    main.innerHTML = '<div is="emby-scroller"><div is="emby-itemscontainer"><div class="card" data-id="film"><button data-action="menu"></button></div></div></div>';
+    page.window.CustomElements.upgradeSubtree(main.firstElementChild, onPage);
+    main.querySelector('button').click();
+    assert.deepEqual(page.menus, menus);
+  });
+}
 
 test("Jellyfin's own tabs are selected as before", t => {
   const page = open(t, '#/home?tab=1');

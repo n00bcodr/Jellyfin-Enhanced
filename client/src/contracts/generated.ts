@@ -997,6 +997,7 @@ export interface UserBookmark {
 export interface UserHiddenContent {
   "Items": Record<string, HiddenContentItem>;
   "Settings": HiddenContentSettings;
+  "StartAnew"?: boolean;
 }
 
 export interface UserShortcuts {
@@ -1009,4 +1010,5 @@ export interface UserSpoilerBlur {
   "PendingTmdb": Record<string, SpoilerBlurPendingEntry>;
   "Prefs": SpoilerBlurUserPrefs;
   "Series": Record<string, SpoilerBlurSeriesEntry>;
+  "StartAnew"?: boolean;
 }

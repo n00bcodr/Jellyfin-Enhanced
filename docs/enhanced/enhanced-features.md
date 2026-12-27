@@ -123,6 +123,8 @@ An already-hidden item shows a crossed-out eye; use it to **Unhide**. After a hi
 - **Unhide** restores an entry; **Add back to Continue Watching** restores a Continue Watching-only entry. **Unhide All for This Show** clears a series group.
 - **Unhide All** clears every entry on the page, even if search or **Scoped only** currently shows a subset. Entries hidden elsewhere since the page last loaded or saved your list stay.
 
+If your list is damaged, for example after a full disk, JE says so when a page opens and on the Hidden Content page. What can still be read of it stays hidden, and nothing can be changed until the file is repaired. **Start anew** keeps what can still be read, puts a copy of the damaged file beside it on the server and lets you hide and unhide again. Removing a title from **Continue Watching** or **Next Up** uses the same list and offers **Start anew** on the spot, also while Hidden Content is off.
+
 Personal settings in the Enhanced panel's **Hidden Content** section start from admin [**Pages → Hidden Content**](../open-in-jellyfin.md?tab=pages&card=hidden-content) defaults. Button visibility and filtering are separate settings. Every option, default and matching admin label is in [Enhanced settings → Hidden Content](enhanced-settings.md#hidden-content).
 
 Admin settings in [**Pages → Hidden Content**](../open-in-jellyfin.md?tab=pages&card=hidden-content); every option and default is in [Enhanced settings → Hidden Content administration](enhanced-settings.md#hidden-content-administration).
@@ -164,8 +166,8 @@ For multiple removable items, confirm the list of titles and rows. A single remo
 
 | Setting | Default | What it does |
 |---|---|---|
-| **Enable "Remove from Continue Watching"** — admin [**Display**](../open-in-jellyfin.md?tab=display&card=ui-preferences) | Off | Enables server row filtering and supplies the initial personal removal-button default. |
-| **Add Remove from Continue Watching & Next Up Buttons** — personal **UI Settings** | Off | Adds the menu actions. Turning it off retains earlier hides. |
+| **Enable "Remove from Continue Watching"** — admin [**Display**](../open-in-jellyfin.md?tab=display&card=ui-preferences) | Off | Enables server row filtering for everybody and supplies the initial personal removal-button default. |
+| **Add Remove from Continue Watching & Next Up Buttons** — personal **UI Settings** | Off | Adds the menu actions and keeps what you remove off these rows. Turning it off retains earlier hides, but they only count again once it, the administrator's switch above or Hidden Content is on. |
 
 To restore entries manually, enable the full Hidden Content feature and use its management page: **Add back to Continue Watching** for Continue Watching-only entries, **Unhide** for Next Up or combined entries. Confirm with **Unhide** in the dialog.
 
@@ -178,11 +180,11 @@ To restore entries manually, enable the full Hidden Content feature and use its 
 
 !!! note "Keep removed items out of the row"
 
-    Lasting filtering needs the server's removal setting or **Enable Hidden Content**, plus personal **Enable Content Hiding** and the relevant **Filter Continue Watching** / **Filter Next Up** setting.
+    Lasting filtering needs the server's removal setting, the personal one or **Enable Hidden Content**, plus personal **Enable Content Hiding** and the relevant **Filter Continue Watching** / **Filter Next Up** setting.
 
 ??? info "Row removal and restoration"
 
-    With both server features off, a personal button can save the hide and remove the current card, but later server responses are not filtered. First-time removal enables personal filtering; existing Hidden Content preferences are retained.
+    With both server features off, removal still works, and lasts, for a user who turned it on personally. First-time removal enables personal filtering of both rows; existing Hidden Content preferences are retained.
 
     Items outside removable rows are ignored, although a card carrying a playback position can be recognized as Continue Watching. Requests run separately, so a batch can partly succeed. Canceling or total failure preserves the selection. Successful removals also hide empty home sections. Home Screen Sections rows, including its combined Continue Watching/Next Up row, are supported.
 
@@ -339,7 +341,7 @@ After you pause and stop interacting, JE can display artwork and media informati
 | **Custom Pause Screen** — personal **Playback Settings** | On | Enables the overlay. |
 | **Delay before showing (seconds):** — personal **Playback Settings** | 5 | Idle delay while paused; accepts integers from 1–60 and updates the running delay. |
 
-The overlay shows the year, official age rating, runtime, description, elapsed/total time, watched percentage, and estimated **Ends at** time. See [CSS Customization](../advanced/css-customization.md) for styling.
+The overlay shows the year, official age rating, runtime, description, elapsed/total time, watched percentage, and estimated **Ends at** time. See [CSS Customization](../advanced/css-customization.md) for styling. Other plugins can [add a section](../advanced/pause-screen-extensions.md) in the disc's place.
 
 ![Custom pause screen in a phone viewport](../images/enhanced/phone-pause.webp)
 
@@ -475,7 +477,7 @@ Sync the subtitles to what you hear: open the list of the playing subtitles' lin
 | A line | Syncs the subtitles so this line shows at **Heard at**, then closes the list. |
 | Arrow button | Jumps to where this line shows, then closes the list. |
 
-Search ignores case, accents and punctuation; a line must contain every word you type. ++down++ moves from the search box into the list, ++up++ and ++down++ move between lines, ++enter++ chooses one, and ++esc++ (or a TV remote's Back) or ++shift+s++ closes the list. Remote D-pads and gamepads move and choose the same way. Playback resumes on close only if the list paused it, and JE's [pause screen](#custom-pause-screen) stays away while the list is open.
+Search ignores case, accents and punctuation; a line must contain every word you type. ++down++ moves from the search box into the list, ++up++ and ++down++ move between lines, ++enter++ chooses one, and ++esc++ (or a TV remote's Back) or ++shift+s++ closes the list. ++left++ and ++right++ go between a line and its arrow button, and ++up++ from the search box goes to **Reset offset** and the close button. Remote D-pads and gamepads move and choose the same way. Playback resumes on close only if the list paused it, and JE's [pause screen](#custom-pause-screen) stays away while the list is open.
 
 | Setting | Default | What it does |
 |---|---|---|

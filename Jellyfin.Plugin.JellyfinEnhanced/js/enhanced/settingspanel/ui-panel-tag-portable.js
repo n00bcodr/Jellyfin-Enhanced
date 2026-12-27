@@ -23,6 +23,33 @@
     return JE.internals.enhancedUi = JE.internals.enhancedUi || {};
   }
 
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  // client/src/core/ui/tv-back.ts
+  function isTvBackKey(event) {
+    const key = "key" in event ? event.key : void 0;
+    const code = "keyCode" in event ? event.keyCode : void 0;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+  }
+
   // client/src/features/shared/dom.ts
   function targetElement(event) {
     return event.target instanceof Element ? event.target : null;
@@ -252,9 +279,9 @@
       return text.length > MAX_VALUE_TEXT ? `${text.slice(0, MAX_VALUE_TEXT - 1)}…` : text;
     }
     function previewHtml(preview, opts = {}) {
-      const { changes, skipped } = decodePreview(preview);
-      const rows = changes.map((c) => `<li class="je-pt-change"><span class="je-pt-field" data-je-field="${esc(c.field)}">${esc(fieldName(c.field))}</span><span class="je-pt-values"><span class="je-pt-sr">${tx("tag_portable_was")} </span><span class="je-pt-from">${esc(valueText(c.from, String(c.field)))}</span><span class="je-pt-arrow" aria-hidden="true">→</span><span class="je-pt-sr"> ${tx("tag_portable_becomes")} </span><span class="je-pt-to">${esc(valueText(c.to, String(c.field)))}</span></span></li>`).join("");
-      const skips = skipped.map((s) => `<li class="je-pt-skip"><span class="je-pt-field" data-je-field="${esc(s.field)}">${esc(fieldName(s.field))}</span><span class="je-pt-reason">${tx(`tag_portable_skip_${typeof s.reason === "string" && SKIP_REASONS.includes(s.reason) ? s.reason : "unknown"}`)}${s.detail ? ` <span class="je-pt-detail">(${esc(s.detail)})</span>` : ""}</span></li>`).join("");
+      const { changes, skipped } = decodePreview(preview), nameOf = (field) => opts.nameOf?.(field) ?? fieldName(field);
+      const rows = changes.map((c) => `<li class="je-pt-change"><span class="je-pt-field" data-je-field="${esc(c.field)}">${esc(nameOf(String(c.field)))}</span><span class="je-pt-values"><span class="je-pt-sr">${tx("tag_portable_was")} </span><span class="je-pt-from">${esc(valueText(c.from, String(c.field)))}</span><span class="je-pt-arrow" aria-hidden="true">→</span><span class="je-pt-sr"> ${tx("tag_portable_becomes")} </span><span class="je-pt-to">${esc(valueText(c.to, String(c.field)))}</span></span></li>`).join("");
+      const skips = skipped.map((s) => `<li class="je-pt-skip"><span class="je-pt-field" data-je-field="${esc(s.field)}">${esc(nameOf(String(s.field)))}</span><span class="je-pt-reason">${tx(`tag_portable_skip_${typeof s.reason === "string" && SKIP_REASONS.includes(s.reason) ? s.reason : "unknown"}`)}${s.detail ? ` <span class="je-pt-detail">(${esc(s.detail)})</span>` : ""}</span></li>`).join("");
       return (opts.summary === false ? "" : `<p class="je-pt-summary" data-je-summary>${tx(changes.length ? "tag_portable_changes_count" : "tag_portable_no_changes", { count: changes.length })}</p>`) + (changes.length ? `<ul class="je-pt-changes" aria-label="${tx("tag_portable_changes")}">${rows}</ul>` : "") + (skipped.length ? `<h4 class="je-pt-subtitle">${tx("tag_portable_skipped_count", { count: skipped.length })}</h4><p class="je-pt-hint">${tx("tag_portable_skipped_desc")}</p><ul class="je-pt-skips">${skips}</ul>` : "");
     }
     const errorText = (code, params) => JE.t(`tag_portable_error_${ERROR_CODES.includes(code) ? code : "save"}`.replace(/-/g, "_"), params);
@@ -277,12 +304,12 @@
       }
     }
     function openDialog({ host, title, className = "", onClose }) {
-      const active = window.document.activeElement;
-      const opener = active instanceof HTMLElement ? active : null;
+      const active = window.document.activeElement, opener = active instanceof HTMLElement ? active : null;
+      pressOnce();
       const id = `jePt${Math.random().toString(36).slice(2, 8)}`;
       const backdrop = window.document.createElement("div");
       backdrop.className = `je-pt-backdrop ${className}`.trim();
-      backdrop.innerHTML = `<div class="je-pt-dialog" role="dialog" aria-modal="true" aria-labelledby="${id}Title" tabindex="-1"><div class="je-pt-head"><h3 class="je-pt-title" id="${id}Title">${esc(title)}</h3><button type="button" class="je-pt-close" data-pt-close aria-label="${tx("awards_close")}"><span class="material-icons" aria-hidden="true">close</span></button></div><div class="je-pt-body"></div><p class="je-pt-status" role="status" aria-live="polite"></p><div class="je-pt-foot"></div></div>`;
+      backdrop.innerHTML = `<div class="je-pt-dialog focuscontainer" role="dialog" aria-modal="true" aria-labelledby="${id}Title" tabindex="-1"><div class="je-pt-head"><h3 class="je-pt-title" id="${id}Title">${esc(title)}</h3><button type="button" class="je-pt-close" data-pt-close aria-label="${tx("awards_close")}"><span class="material-icons" aria-hidden="true">close</span></button></div><div class="je-pt-body"></div><p class="je-pt-status" role="status" aria-live="polite"></p><div class="je-pt-foot"></div></div>`;
       host.appendChild(backdrop);
       const dialog = backdrop.firstElementChild;
       const statusEl = dialog?.querySelector(".je-pt-status");
@@ -301,16 +328,15 @@
         if (opener?.isConnected) opener.focus({ preventScroll: true });
       };
       dialog.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") {
+        if (isTvBackKey(e)) {
           e.preventDefault();
           e.stopPropagation();
           close();
+          JE.core?.ui?.swallowTvBack?.();
           return;
         }
         if (e.key !== "Tab") return;
-        const items = focusables();
-        const first = items[0];
-        const last = items[items.length - 1];
+        const items = focusables(), first = items[0], last = items[items.length - 1];
         if (!first || !last) return;
         e.stopPropagation();
         const at = items.findIndex((el) => el === window.document.activeElement);
@@ -323,6 +349,7 @@
         }
       });
       backdrop.addEventListener("click", (e) => {
+        pressOnce();
         if (closestTarget(e, "[data-pt-close]")) close();
       });
       const focusFirst = () => {
@@ -1046,6 +1073,7 @@
         if (!button || button instanceof HTMLButtonElement && button.disabled || !live()) return;
         const action = button.dataset.tp;
         touch();
+        pressOnce();
         if (action === "export") openExport();
         else if (action === "import") openSource({ titleKey: "tag_portable_import_title", hintKey: "tag_portable_import_desc", onDocument: (d, doc, back) => showPreview(d, doc, back) });
         else if (action === "undo") undo();

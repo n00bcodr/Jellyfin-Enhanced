@@ -71,7 +71,7 @@
 
   // client/generated-shared/stub/client/src/features/seerr/core/decode.ts
   var shared = /* @__PURE__ */ sharedModule("features/seerr/core/decode");
-  var export23 = /* @__PURE__ */ sharedExport(shared, "isUserQuota");
+  var export25 = /* @__PURE__ */ sharedExport(shared, "isUserQuota");
 
   // client/generated-shared/stub/client/src/features/seerr/core/display.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/seerr/core/display");
@@ -158,7 +158,7 @@
     const nextReset = (resetAt) => export3(resetAt, Date.now(), t);
     const quotaLine = (quota, type) => export4(quota, type, Date.now(), t);
     function buildQuotaChip(value, mediaType) {
-      if (!export23(value)) return null;
+      if (!export25(value)) return null;
       const side = mediaType === "tv" ? value.tv : value.movie;
       const line = quotaLine(side, mediaType === "tv" ? "tv" : "movie");
       if (!line.text || line.unlimited) return null;

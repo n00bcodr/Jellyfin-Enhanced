@@ -1,6 +1,26 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
   // client/src/features/shared/panel-host.ts
   function panelHost() {
     const host = window;
@@ -1104,7 +1124,7 @@
         /* Corners: the nine positions as a small poster-shaped grid, like the single-corner picker the panel always had:
            a tile per position, the chosen one filled with the accent (each tile's name is its tooltip and accessible
            name); Hidden is a plain button beside it. */
-        #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); gap: 3px; box-sizing: border-box; width: 84px; aspect-ratio: 2 / 3; margin-right: 56px; padding: 4px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.3); }
+        #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); gap: 3px; box-sizing: border-box; width: 84px; height: 126px; aspect-ratio: 2 / 3; margin-right: 56px; padding: 4px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.3); }
         #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] > .je-tge-pill:not([data-slot="off"]) { display: block; width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 3px; background: rgba(255,255,255,0.1); font-size: 0; line-height: 0; color: transparent; transition: background 0.2s; }
         #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] > .je-tge-pill:not([data-slot="off"]):hover { background: rgba(255,255,255,0.22); }
         #jellyfin-enhanced-panel .je-tge-pills[data-layout="corners"] > .je-tge-pill:not([data-slot="off"])[aria-pressed="true"] { background: var(--je-tge-sel); }
@@ -1311,11 +1331,10 @@
             own2.splice(i, 1);
           } else {
             const to = i + (action === "up" ? -1 : 1);
-            const here = own2[i], there = own2[to];
-            if (i < 0 || to < 0 || to >= own2.length || here === void 0 || there === void 0) return;
-            own2[i] = there;
-            own2[to] = here;
+            if (i < 0 || to < 0 || to >= own2.length) return;
+            own2.splice(to, 0, ...own2.splice(i, 1));
           }
+          if (action === "add" || action === "remove") pressOnce();
           savePriority({ languageTagsPriority: own2 }, { code: action === "remove" ? own2[Math.min(i, own2.length - 1)] : code, action });
         });
         (followLanguages = syncPriority)();

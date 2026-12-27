@@ -44,7 +44,7 @@ export function liveFixture() {
   }
   const redrawn = [], saved = [];
   return {
-    live: { feature: features.feature, switched: features.switched, wrote: save => { waited.push(save); return save; }, changed: async settings => { change({ settings }); }, seen() {}, unchanged: async () => false, saved: save => { saved.push(save); }, savedSettings: stamp => { saved.push({ settings: stamp }); return false; }, redrawDetails: concerned => { redrawn.push(concerned ?? true); }, kept },
+    live: { feature: features.feature, switched: features.switched, wrote: save => { waited.push(save); return save; }, changed: async settings => { change({ settings }); }, seen() {}, unchanged: async () => false, stamp: () => null, saved: save => { saved.push(save); }, savedSettings: stamp => { saved.push({ settings: stamp }); return false; }, redrawDetails: concerned => { redrawn.push(concerned ?? true); }, kept },
     /** One entry for each time a feature had details pages drawn again: true for the open one, or what picks them. */
     redrawn,
     /** What the feature said it stored itself. */

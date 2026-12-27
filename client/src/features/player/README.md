@@ -16,13 +16,14 @@ Sources are relative to this folder; outputs are relative to `Jellyfin.Plugin.Je
 | `pausescreen.ts` | `js/enhanced/player/pausescreen.js` | 92 |
 | `playback-rating-badge.ts` | `js/enhanced/player/playback-rating-badge.js` | 93 |
 | `playback.ts` | `js/enhanced/player/playback.js` | 39 |
-| `subtitles.ts` | `js/enhanced/player/subtitles.js` | 65 |
+| `subtitles-entry.ts` | `js/enhanced/player/subtitles.js` | 65 |
 
 ## Public API and global slots
 
 `public-api.ts` is the only module another feature may import, and only with `import type` (feature-boundaries rule 1). It holds types only, no runtime code.
 
 - Facades this feature publishes on `window.JellyfinEnhanced`: none.
+- Contract with other plugins: the element `#pause-screen-extensions` and the events `je:pause-screen-shown` and `je:pause-screen-hidden` (`pause-extensions.ts`, documented in [pause-screen-extensions.md](../../../../docs/advanced/pause-screen-extensions.md)). Do not rename or change them.
 - `JE.internals` slots it owns (`tests/frontend/architecture/internals-owners.json`): `autoSkip`, `nowPlaying`, `osdPlayback`, `player`, `subtitleSync`.
 
 ## Settings / admin UI

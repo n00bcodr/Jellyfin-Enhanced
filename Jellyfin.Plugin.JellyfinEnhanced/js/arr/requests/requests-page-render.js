@@ -58,7 +58,7 @@
   }
 
   // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
   function pressOnce() {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", letGo, true);
@@ -157,6 +157,14 @@
     ensurePageChromeCss();
     const button = retryLabel ? `<div><button type="button" ${retryAttrs}>${escapeHtml(retryLabel)}</button></div>` : "";
     return `<div class="je-page-state" role="alert">${escapeHtml(text)}${button}</div>`;
+  }
+
+  // client/src/features/shared/open-title.ts
+  function openItem(id) {
+    const host = window, router = host.Emby?.Page, at = router?.lastPath ?? "";
+    const still = at.startsWith("/details?") && new URLSearchParams(at.slice(9)).get("id") === id && at !== window.location.hash.slice(1);
+    if (still) window.location.hash = `#!${at}`;
+    else void router?.showItem?.(id);
   }
 
   // client/src/features/shared/keyed-rows.ts
@@ -329,12 +337,12 @@
     }
     function pagerHtml(list, page, totalPages) {
       if (totalPages <= 1) return "";
-      const button = (action, icon, disabled) => `<button is="emby-button" type="button" class="emby-button" data-action="${list}-${action}" ${disabled ? "disabled" : ""}><span class="material-icons" aria-hidden="true">${icon}</span></button>`;
+      const button = (action, name, icon, disabled) => `<button is="emby-button" type="button" class="emby-button" data-action="${list}-${action}" aria-label="${JE.escapeHtml(name)}" ${disabled ? "disabled" : ""}><span class="material-icons" aria-hidden="true">${icon}</span></button>`;
       return `
           <div class="je-pagination">
-            ${button("prev", "chevron_left", page <= 1)}
+            ${button("prev", JE.t?.("header_previous_page") || "Previous page", "chevron_left", page <= 1)}
             <span>${Number(page)} / ${Number(totalPages)}</span>
-            ${button("next", "chevron_right", page >= totalPages)}
+            ${button("next", JE.t?.("header_next_page") || "Next page", "chevron_right", page >= totalPages)}
           </div>
         `;
     }
@@ -620,7 +628,7 @@
         if (card) {
           const mediaId = card.getAttribute("data-media-id");
           if (mediaId && host.Emby?.Page?.showItem) {
-            host.Emby.Page.showItem(mediaId);
+            openItem(mediaId);
           }
         }
       });

@@ -12,7 +12,7 @@ const whatsNew = {
     pluginVersion: '12.19.0.0',
     newSettings: { randomButtonEnabled: '12.19.0.0', spoilerBlurEnabled: '12.19.0.0', jellyseerrShowSearchResults: '12.19.0.0' },
 };
-const boot = (t) => openPage(t, { ...defaults, JellyseerrEnabled: false }, { respond: (url) => (url.includes('whats-new') ? Promise.resolve(whatsNew) : undefined) });
+const boot = (t, answer = whatsNew) => openPage(t, { ...defaults, JellyseerrEnabled: false }, { respond: (url) => (url.includes('whats-new') ? Promise.resolve(answer) : undefined) });
 
 test('a long description shows its first sentence, and More shows the rest of the same text', async (t) => {
     const { document } = await boot(t);
@@ -74,6 +74,55 @@ test("What's New groups the new settings by tab and stays collapsed once hidden"
     assert.ok(banner.querySelector('.je-whats-new-list').hidden);
     assert.equal(banner.querySelector('.je-whats-new-summary').textContent, '3 areas have new settings');
     assert.equal(window.localStorage.getItem('je-whats-new-collapsed'), '12.19.0.0');
+});
+
+test("What's New has a dropdown per release, newest first, and says what is not released yet", async (t) => {
+    const { document } = await boot(t, {
+        pluginVersion: '12.20.0.0',
+        newSettings: { randomButtonEnabled: '12.9.0.0', randomIncludeMovies: '12.20.0.0', spoilerBlurEnabled: '12.20.0.0', jellyseerrShowSearchResults: '', tagKindLooks: '' },
+        releaseDates: { '12.9.0.0': '2026-09-26', '12.20.0.0': '2026-12-26' },
+        mediaTags: { tagKindLooks: { tab: 'layout', group: null } },
+    });
+    const banner = document.getElementById('je-whats-new-banner');
+    assert.equal(banner.querySelector('.je-whats-new-heading-row strong').textContent, 'New since you last checked');
+    const releases = [...banner.querySelectorAll('.je-whats-new-release')];
+    assert.deepEqual(releases.map((release) => release.querySelector('strong').textContent), ['Not released yet', 'v12.20.0.0', 'v12.9.0.0']);
+    assert.deepEqual(releases.map((release) => release.querySelector('.je-whats-new-date')?.textContent), [undefined, '26-Dec-2026', '26-Sep-2026']);
+    assert.deepEqual(releases.map((release) => release.open), [true, false, false]);
+    assert.deepEqual(releases.map((release) => release.querySelector('a')?.href.split('/').pop()), [undefined, '12.20.0.0', '12.9.0.0']);
+    const chips = (release) => [...release.querySelectorAll('.je-whats-new-chip')].map((chip) => chip.getAttribute('aria-label'));
+    assert.deepEqual(releases.map(chips), [['Seerr: Search & Requests', 'Media Tags: Layout defaults'], ['Display: Random Button', 'Display: Spoiler Guard'], ['Display: Random Button']]);
+    // A card two releases added settings to is one area.
+    assert.equal(banner.querySelector('.je-whats-new-summary').textContent, '4 areas have new settings');
+    const badge = (id) => document.getElementById(id).closest('fieldset').querySelector('.je-new-badge').lastChild.textContent;
+    assert.equal(badge('jellyseerrShowSearchResults'), 'New, not released yet');
+    assert.equal(badge('randomButtonEnabled'), 'New in v12.9.0.0');
+});
+
+for (const [name, version, date, heading, day, link] of [
+    ['one release', '12.20.0.0', '2026-12-26', 'New in v12.20.0.0', '26-Dec-2026', ['https://github.com/n00bcodr/Jellyfin-Enhanced/releases/tag/12.20.0.0']],
+    ['no release yet', '', undefined, 'New, not released yet', undefined, []],
+]) test(`What's New from ${name} is named in the heading, without a dropdown`, async (t) => {
+    const { document } = await boot(t, { pluginVersion: '12.20.0.0', newSettings: { randomButtonEnabled: version }, releaseDates: date ? { [version]: date } : {} });
+    const banner = document.getElementById('je-whats-new-banner');
+    assert.equal(banner.querySelector('.je-whats-new-heading-row strong').textContent, heading);
+    assert.equal(banner.querySelector('.je-whats-new-heading-row .je-whats-new-date')?.textContent, day);
+    assert.deepEqual([...banner.querySelectorAll('a')].map((a) => a.href), link);
+    assert.equal(banner.querySelector('details'), null);
+    assert.equal(banner.querySelectorAll('.je-whats-new-list > .je-whats-new-row .je-whats-new-chip').length, 1);
+});
+
+test('a card whose settings came with two releases is badged setting by setting, each with its own', async (t) => {
+    const { document } = await boot(t);
+    const ids = [...document.getElementById('spoilerBlurEnabled').closest('fieldset').querySelectorAll('input[id], select[id], textarea[id], button[id]')].map((el) => el.id);
+    const badges = async (versionOf) => {
+        const page = await boot(t, { pluginVersion: '12.20.0.0', newSettings: Object.fromEntries(ids.map((id, i) => [id, versionOf(i)])) });
+        return [...page.document.getElementById('spoilerBlurEnabled').closest('fieldset').querySelectorAll('.je-new-badge')].map((badge) => [badge.parentElement.tagName, badge.lastChild.textContent]);
+    };
+    assert.deepEqual(await badges(() => '12.20.0.0'), [['LEGEND', 'New in v12.20.0.0']]);
+    const apart = await badges((i) => (i ? '12.20.0.0' : '12.19.0.0'));
+    assert.ok(!apart.some(([host]) => host === 'LEGEND'), 'the card is not called new in one of them');
+    assert.deepEqual([...new Set(apart.map(([, text]) => text))].sort(), ['New in v12.19.0.0', 'New in v12.20.0.0']);
 });
 
 test('a card or setting that is new is called by its own name, without the badge it has got', async (t) => {

@@ -7,7 +7,7 @@ import { asSelect } from './dom';
 export type LocalesDeps = Pick<PageModules, 'context'>;
 
 export function createLocales(m: LocalesDeps) {
-    const { ApiClient } = m.context;
+    const { ApiClient, lifecycle } = m.context;
 
         // Jellyfin's culture list feeds both the UI language and the sound-tag audio language dropdowns.
         const culturesPromise = ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl('/Localization/Cultures'), dataType: 'json' });
@@ -44,6 +44,7 @@ export function createLocales(m: LocalesDeps) {
                     ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl('/JellyfinEnhanced/locales'), dataType: 'json' }),
                     culturesPromise
                 ]);
+                if (lifecycle.disposed) return;
                 // The choices are the plugin's embedded locales only (BUG-014): the list never
                 // waits on, or asks, a third-party host.
                 const localeCodes = stringList(localeList);

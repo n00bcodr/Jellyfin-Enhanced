@@ -42,7 +42,7 @@ async function open(t, { publicConfig = {}, settings = {}, documents = {}, modul
       throw new Error(`Unexpected endpoint ${path}`);
     }
   });
-  opened?.(page, server);
+  opened?.(page, server, socket);
   await page.booted();
   await wait(2000);
   server.asked.length = 0;
@@ -169,11 +169,10 @@ test('a stamp meant for the user before, with higher counts, costs one answer an
 });
 
 test('the tabs of a browser tell each other what Jellyfin told one of them; the own data of another user is not this one\'s', async t => {
-  let channel, page;
-  const start = open(t, { publicConfig: { ShowAwards: false }, afterModule() {
-    page.window.BroadcastChannel ??= class { constructor(name) { channel = this; this.name = name; this.sent = []; } postMessage(message) { this.sent.push(plain(message)); } };
-  }, opened(value) { page = value; } });
-  page = await start;
+  let channel;
+  const page = await open(t, { publicConfig: { ShowAwards: false }, beforeLoader: window => {
+    window.BroadcastChannel = class { constructor(name) { channel = this; this.name = name; this.sent = []; } postMessage(message) { this.sent.push(plain(message)); } };
+  } });
   page.admin({ ShowAwards: true });
   page.push();
   await wait(2000);
@@ -410,6 +409,7 @@ test('what the page saved itself is not asked for: its own answer says that noth
   await wait(2000);
   assert.deepEqual(page.server.asked.splice(0), ['live', 'bootstrap']);
   assert.equal(await page.plugin.live.unchanged('hiddenContent'), true);
+  assert.equal(page.plugin.live.stamp(), page.stamp(), 'what the next save says it was made from');
   page.server.asked.length = 0;
 
   await saveHidden(page, { others: 1 });
@@ -643,6 +643,46 @@ test('a change of the user who comes, during the switch, is not lost when the us
   await wait(4000);
   assert.equal(page.plugin.currentSettings.randomButtonEnabled, false);
   assert.equal(page.server.asked.filter(name => name === 'bootstrap').length, 2, 'the switch, and once more after it');
+});
+
+test('what Jellyfin says while the page starts is taken over once it has started, not in the middle of it', async t => {
+  let release, asked;
+  const held = new Promise(resolve => { release = resolve; });
+  const page = await open(t, {
+    publicConfig: { ShowAwards: false }, bundle: (ids, index) => (index === 0 ? { hold: held } : undefined),
+    opened(boot, server, socket) {
+      void until(() => boot.requests.length, 'the code was never asked for').then(async () => {
+        Object.assign(server.publicConfig, { ShowAwards: true });
+        server.config++;
+        socket.say('KeepAlive', { JeLive: '1.2.3-build123,start.1,start.0' });
+        await wait(1000);
+        asked = [...server.asked];
+        release();
+      });
+    }
+  });
+  assert.deepEqual(asked, ['bootstrap'], 'only what it starts with');
+  assert.equal(page.plugin.pluginConfig.ShowAwards, true);
+});
+
+test('what another tab was told while this page starts is taken over once it has started', async t => {
+  let release, channel;
+  const held = new Promise(resolve => { release = resolve; });
+  const page = await open(t, {
+    publicConfig: { ShowAwards: false }, bundle: (ids, index) => (index === 0 ? { hold: held } : undefined),
+    beforeLoader: window => { window.BroadcastChannel = class { constructor() { channel = this; } postMessage() {} }; },
+    opened(boot, server) {
+      void until(() => boot.requests.length, 'the code was never asked for').then(() => {
+        Object.assign(server.publicConfig, { ShowAwards: true });
+        server.config++;
+        // Jellyfin tells one tab only, and it was the other one.
+        channel?.onmessage({ data: { session: `http://jellyfin.test/|${USER_A}`, stamp: '1.2.3-build123,start.1,start.0' } });
+        release();
+      });
+    }
+  });
+  assert.ok(channel, 'the page hears the other tabs');
+  assert.equal(page.plugin.pluginConfig.ShowAwards, true);
 });
 
 test('a page that another user got while its code was loading follows that user\'s changes', async t => {

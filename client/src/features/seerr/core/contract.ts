@@ -2,7 +2,7 @@ import type { createMovieRequests } from './movie-requests';
 import type { createStatusFacade } from './status';
 import type {
     AdvancedPreset, AdvancedRequestData, MediaIssuePage, MovieCollection, OverrideRule, QuotaSide, RelatedPage, RequestSettings,
-    RequestSettingsOverride, RequestedFor, SearchPage, SeerrDetails, SeerrMediaItem, SonarrCandidate, UserQuota, UserStatus
+    RequestSettingsOverride, RequestableUser, RequestedFor, SearchPage, SeerrDetails, SeerrMediaItem, SonarrCandidate, UserQuota, UserStatus
 } from './types';
 
 /**
@@ -36,13 +36,16 @@ export interface SeerrApiFacade {
     checkUserStatus(options?: { again?: boolean }): Promise<UserStatus>;
     surfaceUserStatusBanner(status: unknown): void;
     shouldShowAdvanced(): boolean;
+    /** Whether "Request as" is offered: to administrators, who alone may list Seerr's users, unless Seerr would refuse it. */
+    canSetRequestUser?(): boolean;
     /** Whether Seerr approves this user's request of that type on its own, by their permissions; false while unknown. */
     willAutoApprove(mediaType: string, is4k?: boolean): boolean;
     clearUserStatusCache(): void;
     search(query: string, page?: number, options?: SearchOptions): Promise<SearchPage>;
     fetchMovieCollection(tmdbId: number | string, options?: { signal?: AbortSignal | null }): Promise<MovieCollection | null>;
-    replyToIssue(issueId: number | string, message: string): Promise<void>;
-    setIssueStatus(issueId: number | string, status: 'open' | 'resolved'): Promise<void>;
+    /** `database`: the `seerrDatabase` the issue was read with. */
+    replyToIssue(issueId: number | string, message: string, database?: string): Promise<void>;
+    setIssueStatus(issueId: number | string, status: 'open' | 'resolved', database?: string): Promise<void>;
     addCollections(results: SeerrMediaItem[], options?: { signal?: AbortSignal | null }): Promise<SeerrMediaItem[]>;
     fetchTvShowDetails(tmdbId: number | string, options?: DetailsOptions): Promise<SeerrDetails | null>;
     fetchSonarrLookup(tmdbId: number | string): Promise<SonarrCandidate[]>;
@@ -52,7 +55,8 @@ export interface SeerrApiFacade {
     getCurrentJellyseerrUserId(): Promise<string | null>;
     /** Reads ahead what a request without chosen options waits for, so that the press sends it. */
     readRequestDefaults?(mediaType: string): void;
-    evaluateOverrideRules(mediaData: unknown, mediaType: string, is4k?: boolean): Promise<RequestSettingsOverride | null>;
+    /** `userId`: who the request is for, when it is somebody else, and `seerr` the one they have that number in (RequestedFor). */
+    evaluateOverrideRules(mediaData: unknown, mediaType: string, is4k?: boolean, userId?: number, seerr?: string): Promise<RequestSettingsOverride | null>;
     requestMedia(tmdbId: number | string, mediaType: string, advancedSettings?: object, is4k?: boolean,
         mediaData?: unknown, tvdbId?: number | null): Promise<unknown>;
     /** For an answer that may be from before a request (core/movie-requests.ts). */
@@ -63,6 +67,8 @@ export interface SeerrApiFacade {
     fetchIssuesForMedia(tmdbId: number | string, mediaType: string, options?: IssueQuery): Promise<MediaIssuePage>;
     fetchIssueById(issueId: number | string): Promise<SeerrDetails | null>;
     fetchAdvancedRequestData(mediaType: string): Promise<AdvancedRequestData>;
+    /** All the people of "Request as"; those that were read when not `whole`. */
+    fetchRequestableUsers?(): Promise<{ users: RequestableUser[]; whole: boolean }>;
     fetchUserQuota(options?: ReadOptions): Promise<UserQuota | null>;
     fetchRequestSettings(): Promise<RequestSettings>;
     /** The settings as they were last read, for this user and this Seerr; null before that. */
@@ -213,18 +219,23 @@ export interface ModalInstance { modalElement: HTMLElement; show(standIn?: Modal
 /** JE.jellyseerrModal. */
 export interface SeerrModalFacade {
     create(options: ModalOptions): ModalInstance;
-    /** `showUser` adds "Request as" (administrators), `isAnime` the note that the series is an anime. */
+    /** `showUser` adds "Request as" (canSetRequestUser), `isAnime` the note that the series is an anime. */
     createAdvancedOptionsHTML(idPrefix: string, options?: { showUser?: boolean; isAnime?: boolean }): string;
-    /** `preset` starts from an existing request's values instead of the server defaults, `isAnime` from Sonarr's anime ones. */
+    /**
+     * `preset` starts from an existing request's values instead of the server defaults, `isAnime` from Sonarr's anime ones.
+     * `data` null: Seerr's options could not be read. Who the request is for stays all the same.
+     */
     populateAdvancedOptions(modalElement: HTMLElement, data: unknown, idPrefix: string, is4k?: boolean, preset?: AdvancedPreset | null,
         options?: { isAnime?: boolean }): void;
+    /** Tells that the request is not for `name` any more, where no options are offered: their setting is off, or this account may not use them. */
+    sayOwnRequest?(name: string): void;
     /** Whether Seerr's details of a title carry TMDB's anime keyword. */
     isAnimeMedia(details: unknown): boolean;
-    /** The chosen options, or null while the server, quality profile or root folder is unset. Of a server that could not be read: only the server. */
+    /** The chosen options, or null while the server, quality profile or root folder is unset. Of what could not be read, a server or all of them: only the rest. Nothing in a window without options. */
     readAdvancedOptions(root: ParentNode, idPrefix: string): ChosenAdvancedOptions | null;
     /** The request dialogs' note that Seerr will approve the request on its own; empty otherwise. */
     autoApproveNoticeHTML(mediaType: string, is4k?: boolean): string;
     /** Callers outside the Seerr pages await this first: until the group loads it is a stand-in that loads it. */
     ensureLoaded(): Promise<void>;
 }
-export interface ChosenAdvancedOptions { serverId: number; profileId?: number; rootFolder?: string; tags?: number[]; userId?: number; requestedFor?: RequestedFor }
+export interface ChosenAdvancedOptions { serverId?: number; profileId?: number; rootFolder?: string; tags?: number[]; userId?: number; requestedFor?: RequestedFor; seerr?: string }

@@ -4,6 +4,7 @@
 // menu's first group lists them: choosing one applies it at once on the page it narrows (which takes the filters it
 // offers), the bin beside one deletes it (with Undo), and a field saves what is set now under a name.
 import type { DiscoveryApiClient, SeerrDiscoveryHost } from '../host-discovery';
+import { pressOnce } from '../../../core/ui/held-key';
 import { filterTokens } from './filter-groups';
 import { fieldsStartLocked } from './menu-remote';
 import type { FilterId, FilterScope, GroupHandle, MenuGroup, ProfilesHost, Say } from './types';
@@ -270,6 +271,7 @@ export function createProfiles(JE: SeerrDiscoveryHost, api: () => DiscoveryApiCl
                                 draw();
                                 // (Deleted with the keys on it, they go to the next one's delete, the one before, or the name field.)
                                 if (keyed) {
+                                    pressOnce();
                                     const deletes = rows.querySelectorAll<HTMLElement>('.jellyseerr-menu-profile-delete');
                                     const head = body.previousElementSibling instanceof HTMLElement ? body.previousElementSibling : null;
                                     (deletes[Math.min(at, deletes.length - 1)] ?? (field.disabled ? head : field))?.focus();

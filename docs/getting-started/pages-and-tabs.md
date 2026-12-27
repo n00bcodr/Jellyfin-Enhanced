@@ -7,8 +7,7 @@ JE adds seven pages for bookmarks, upcoming releases, requests, and more. Choose
 Native Home tabs need no companion plugin and work on Jellyfin 12.
 
 1. Open admin **Dashboard → Plugins → Jellyfin Enhanced →** [**Pages**](../open-in-jellyfin.md?tab=pages).
-2. Enable the feature and its **Add … as a native Home tab** option.
-3. Refresh the user's web client.
+2. Enable the feature and its **Add … as a native Home tab** option. The tab appears by itself, on open pages too.
 
 Other placements are listed below.
 
@@ -247,8 +246,7 @@ Plugin Pages adds registered page entries through its companion plugin. Use it w
 
 1. Install and activate Plugin Pages with its prerequisites.
 2. Enable the JE feature and its Plugin Pages option above.
-3. The change saves on its own.
-4. Refresh users' web clients.
+3. The change saves on its own. With Plugin Pages 3.0 or newer, open pages follow by themselves.
 
 !!! note "Some registration changes need a restart"
 

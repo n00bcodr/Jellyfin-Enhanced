@@ -1,13 +1,13 @@
 import type { PageModules } from './modules';
-import { humanizeSettingId, mediaTagsLocations, mediaTagsWhatsNewEntries } from '../domain/whats-new';
+import { compareReleases, humanizeSettingId, mediaTagsLocations, mediaTagsWhatsNewEntries, releaseDay } from '../domain/whats-new';
 import { asObject, shown, text } from '../domain/config';
 import { asHtml, materialIcon, needHtml, plainLabel } from './dom';
-import { whatsNewList } from './whats-new-list';
+import { releaseDate, releaseNotesLink, whatsNewList } from './whats-new-list';
 import { ROOM, rememberRoom } from '../whats-new-room';
-import type { WhatsNewEntry, WhatsNewSetting } from './types';
+import type { WhatsNewEntry, WhatsNewRelease, WhatsNewSetting } from './types';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
-export type WhatsNewDeps = Pick<PageModules, 'context' | 'mediaTagsTab' | 'serviceStatus' | 'tabs'>;
+export type WhatsNewDeps = Pick<PageModules, 'context' | 'mediaTagsTab' | 'misc' | 'serviceStatus' | 'tabs'>;
 
 export function createWhatsNew(m: WhatsNewDeps) {
     const { ApiClient, lifecycle, page } = m.context;
@@ -109,13 +109,23 @@ export function createWhatsNew(m: WhatsNewDeps) {
                 const mediaTags = mediaTagsLocations(data.mediaTags);
                 var onMain = new Set(perSetting.map(function(f) { return f.id; }));
                 var moved = Object.keys(newSettings).filter(function(id) { return !onMain.has(id) && mediaTags[id]; });
-                var movedEntries = mediaTagsWhatsNewEntries(moved, mediaTags);
 
-                var versions = perSetting.map(function(f) { return f.version; }).concat(moved.map(function(id) { return shown(newSettings[id]); }));
-                var distinctVersions = new Set(versions);
-                var singleVersion = distinctVersions.size === 1 ? versions[0] ?? null : null;
+                // One group per release, newest first; '' is not released yet (a development build).
+                const versions = [...new Set([...perSetting.map(f => f.version), ...moved.map(id => shown(newSettings[id]))])].sort(compareReleases);
+                const dates = asObject(data.releaseDates);
+                const releases = versions.map((version): WhatsNewRelease => {
+                    const day = releaseDay(dates[version]);
+                    return {
+                        version,
+                        date: day ? m.misc.formatDateDMY(day) : '',
+                        entries: [
+                            ...groupWhatsNewByFieldset(perSetting.filter(f => f.version === version)),
+                            ...mediaTagsWhatsNewEntries(moved.filter(id => shown(newSettings[id]) === version), mediaTags),
+                        ],
+                    };
+                });
 
-                renderWhatsNewBanner((perSetting.length ? groupWhatsNewByFieldset(perSetting) : []).concat(movedEntries), pluginVersion, singleVersion);
+                renderWhatsNewBanner(releases, pluginVersion);
                 renderWhatsNewBadges(perSetting);
                 jeWatchMediaTagsBadges(new Map(Object.keys(newSettings).map(function(id) { return [id, shown(newSettings[id])]; })));
             }).catch(function(err) {
@@ -186,7 +196,7 @@ export function createWhatsNew(m: WhatsNewDeps) {
         }
 
         function showNoNews() : void {
-            renderWhatsNewBanner([], '', null);
+            renderWhatsNewBanner([], '');
             // Acknowledged: the Media Tags tab's badges go with the form's, and a later redraw does not bring them back.
             _jeMtNewSettings = new Map();
             renderWhatsNewBadges([]);
@@ -197,7 +207,9 @@ export function createWhatsNew(m: WhatsNewDeps) {
             page.querySelector(ROOM)?.remove();
         }
 
-        function renderWhatsNewBanner(unseen: readonly WhatsNewEntry[], pluginVersion: string, singleVersion: string | null) : void {
+        /** Draws the What's New notice on Overview: the releases newest first. Without a running version it is only removed. */
+        function renderWhatsNewBanner(releases: readonly WhatsNewRelease[], pluginVersion: string) : void {
+            const single = releases.length === 1 ? releases[0] : undefined;
             var existing = asHtml(document.getElementById('je-whats-new-banner'));
             if (existing) existing.remove();
             dropRoom();
@@ -226,33 +238,19 @@ export function createWhatsNew(m: WhatsNewDeps) {
 
             var headingRow = document.createElement('div');
             headingRow.className = 'je-whats-new-heading-row';
-            // Every pending setting comes from the same version (the common
-            // case, and always true for the first release with this feature)
-            // -> name it and deep-link that tag. Spanning several undismissed
-            // releases falls back to a version-neutral heading and the full
-            // release list, since each badge states its own version anyway.
+            // One release: name it here. Several: each gets its own dropdown below.
             var heading = document.createElement('strong');
-            heading.textContent = unseen.length === 0
-                ? ("No new settings in v" + pluginVersion + '.')
-                : (singleVersion ? ('New in v' + singleVersion) : 'New since you last checked');
+            heading.textContent = !single
+                ? (releases.length ? 'New since you last checked' : 'No new settings in v' + pluginVersion + '.')
+                : (single.version ? 'New in v' + single.version : 'New, not released yet');
             headingRow.appendChild(heading);
-            if (pluginVersion) {
-                var releaseLink = document.createElement('a');
-                releaseLink.href = unseen.length === 0
-                    ? 'https://github.com/n00bcodr/Jellyfin-Enhanced/releases/tag/' + encodeURIComponent(pluginVersion)
-                    : (singleVersion
-                        ? 'https://github.com/n00bcodr/Jellyfin-Enhanced/releases/tag/' + encodeURIComponent(singleVersion)
-                        : 'https://github.com/n00bcodr/Jellyfin-Enhanced/releases');
-                releaseLink.target = '_blank';
-                releaseLink.rel = 'noopener noreferrer';
-                releaseLink.className = 'je-whats-new-release-link';
-                releaseLink.append(materialIcon('open_in_new'), 'Release notes');
-                headingRow.appendChild(releaseLink);
-            }
+            if (single?.date) headingRow.appendChild(releaseDate(single.date));
+            const notes = single ? single.version : (releases.length ? '' : pluginVersion);
+            if (notes) headingRow.appendChild(releaseNotesLink(notes));
             body.appendChild(headingRow);
 
-            if (unseen.length > 0) {
-                const { list, summary, toggle } = whatsNewList(unseen, pluginVersion, entry => {
+            if (releases.length) {
+                const { list, summary, toggle } = whatsNewList(releases, pluginVersion, entry => {
                     // Settings on the Media Tags tab: open it at their section, in place.
                     if (entry.mediaTags) m.mediaTagsTab.jeOpenMediaTags(entry.mediaTags.section, entry.mediaTags.group, true);
                     else m.tabs.jeJumpToTab(entry.tab, entry.selector, entry.flashSelectors);
@@ -268,7 +266,7 @@ export function createWhatsNew(m: WhatsNewDeps) {
             cardShown(banner);
         }
 
-        /** New settings (id -> the version they arrived in); the ones drawn on the Media Tags tab are badged from it. */
+        /** New settings (id -> the release that added them, '' for none yet); the ones drawn on the Media Tags tab are badged from it. */
         var _jeMtNewSettings: ReadonlyMap<string, string> = new Map();
 
         var _jeMtBadgeObserver: MutationObserver | null = null;
@@ -312,15 +310,14 @@ export function createWhatsNew(m: WhatsNewDeps) {
             var badge = document.createElement('span');
             badge.className = 'je-new-badge';
             badge.appendChild(materialIcon('auto_awesome'));
-            badge.appendChild(document.createTextNode(version ? ('New in v' + version) : 'New'));
+            badge.appendChild(document.createTextNode(version ? ('New in v' + version) : 'New, not released yet'));
             container.appendChild(badge);
         }
 
-        /** When a whole fieldset (or expander) is new, badge just its legend (or summary) instead of every control inside it. Each badge uses its own setting's first-detected version. */
+        /** When a whole fieldset (or expander) is new, badge just its legend (or summary) instead of every control inside it. Each badge names the release that added its own setting. */
         function renderWhatsNewBadges(perSetting: readonly WhatsNewSetting[]) : void {
             document.querySelectorAll<HTMLElement>('.je-new-badge').forEach(function(b) { b.remove(); });
             jeBadgeMediaTags();
-            var newIdSet = new Set(perSetting.map(function(f) { return f.id; }));
             var versionById = new Map(perSetting.map(function(f) { return [f.id, f.version]; }));
 
             var byFieldset = new Map<HTMLElement, HTMLElement[]>();
@@ -341,7 +338,7 @@ export function createWhatsNew(m: WhatsNewDeps) {
             });
 
             byFieldset.forEach(function(newEls, fieldset) {
-                if (jeAllControlsNew(fieldset, newIdSet)) {
+                if (jeAllControlsNew(fieldset, versionById)) {
                     const legend = fieldset.querySelector(':scope > legend.sectionTitle');
                     const first = newEls[0];
                     if (legend && first) jeAppendNewBadge(legend, versionById.get(first.id) ?? '');
@@ -350,7 +347,7 @@ export function createWhatsNew(m: WhatsNewDeps) {
                         // Same rule one level down: an expander whose controls are all new gets
                         // one badge on its summary, and a tag row (Enable + Position) one on its label.
                         var details = el.closest('details');
-                        var host = (details && jeAllControlsNew(details, newIdSet))
+                        var host = (details && jeAllControlsNew(details, versionById))
                             ? asHtml(details.querySelector(':scope > summary'))
                             : (el.closest('.je-tag-row') ? asHtml(el.closest('.je-tag-row')?.querySelector('label') ?? null) : (el.closest('label') || el.parentElement));
                         if (!host || asHtml(host.querySelector(':scope > .je-new-badge'))) return;
@@ -360,10 +357,10 @@ export function createWhatsNew(m: WhatsNewDeps) {
             });
         }
 
-        /** True when every control inside container is a newly added setting. */
-        function jeAllControlsNew(container: Element, newIdSet: ReadonlySet<string>) : boolean {
+        /** True when every control inside container is a setting the same release added. */
+        function jeAllControlsNew(container: Element, versionById: ReadonlyMap<string, string>) : boolean {
             var ids = Array.from(container.querySelectorAll<HTMLElement>('input[id], select[id], textarea[id], button[id]')).map(function(el) { return el.id; });
-            return ids.length > 0 && ids.every(function(id) { return newIdSet.has(id); });
+            return ids.length > 0 && ids.every(function(id) { return versionById.has(id) && versionById.get(id) === versionById.get(ids[0] ?? ''); });
         }
 
     return {

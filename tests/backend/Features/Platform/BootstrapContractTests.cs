@@ -92,9 +92,12 @@ public class BootstrapContractTests
     private const string KeptBookmark = "{\"Bookmarks\":{\"kept\":{\"ItemId\":\"\",\"TmdbId\":\"\",\"TvdbId\":\"\",\"MediaType\":\"\",\"Name\":\"\",\"Timestamp\":3,\"Label\":\"\",\"CreatedAt\":\"\",\"UpdatedAt\":\"\",\"SyncedFrom\":\"\",\"SeasonNumber\":null,\"EpisodeNumber\":null}}}";
 
     // The browser takes this answer whole or refuses it whole, so one odd value in one file would cost the person all of it.
-    // "NaN" is a number for the reader of the bookmarks, and no answer can carry it: only that bookmark is left out.
+    // "NaN" is a number for the reader of the bookmarks, and no answer can carry it: it counts as none, like any other word.
     [Theory]
-    [InlineData("bookmark.json", "{\"Bookmarks\":{\"kept\":{\"Timestamp\":3},\"broken\":{\"Timestamp\":\"NaN\"}}}", "Bookmark", KeptBookmark)]
+    [InlineData("bookmark.json", "{\"Bookmarks\":{\"broken\":{\"Name\":\"n\",\"Timestamp\":\"NaN\"}}}", "Bookmark", "\"Name\":\"n\",\"Timestamp\":0,")]
+    [InlineData("bookmark.json", "{\"Bookmarks\":{\"broken\":{\"Name\":\"n\",\"Timestamp\":\"abc\"}}}", "Bookmark", "\"Name\":\"n\",\"Timestamp\":0,")]
+    [InlineData("shortcuts.json", "{\"Shortcuts\":[{\"Name\":\"GoToHome\",\"Key\":\"Q\",\"Label\":[]}]}", "Shortcuts", "\"Shortcuts\":[{\"Name\":\"GoToHome\",\"Key\":\"Q\",\"Label\":\"\",\"Category\":\"\"}]")]
+    [InlineData("elsewhere.json", "{\"Region\":\"DE\",\"SeasonProviders\":\"abc\"}", "Elsewhere", "{\"Region\":\"DE\",\"Regions\":[],\"Services\":[],\"SeasonProviders\":true}")]
     [InlineData("bookmark.json", "{\"Bookmarks\":{\"kept\":{\"Timestamp\":\"3\",\"TvdbId\":null,\"Label\":null}}}", "Bookmark", KeptBookmark)]
     [InlineData("bookmark.json", "{\"Bookmarks\":{\"kept\":{\"Timestamp\":3},\"nothing\":null}}", "Bookmark", KeptBookmark)]
     [InlineData("elsewhere.json", "{\"Region\":null,\"Regions\":[null,\"DE\"],\"Services\":[null]}", "Elsewhere", "{\"Region\":\"\",\"Regions\":[\"DE\"],\"Services\":[],\"SeasonProviders\":true}")]
@@ -135,8 +138,9 @@ public class BootstrapContractTests
 
     // Both are saved whole, so an empty stand-in for a stored file that cannot be read becomes the
     // next save. The bootstrap and the fallback endpoints report content that does not parse as failed,
-    // and set it aside once, as a save does, so the next read starts from the defaults instead of
-    // failing on every page load. The bytes are kept beside the file.
+    // and set the shortcuts aside once, as a save does, so the next read starts from the defaults instead of
+    // failing on every page load. The bytes are kept beside the file. A hidden list stays where it is and is
+    // reported every time: without its file everything the person hid would be shown (#5697).
     [Fact]
     public void UnreadableHiddenListAndShortcutsAreReportedAsFailedNotEmpty()
     {
@@ -145,19 +149,18 @@ public class BootstrapContractTests
         var directory = Path.Combine(fixture.Core.ConfigRoot, user.ToString("N"));
         Directory.CreateDirectory(directory);
         const string Stored = "{\"Items\":{\"kept\":";
-        var files = new[] { "hidden-content.json", "shortcuts.json" };
-        void Store() { foreach (var file in files) File.WriteAllText(Path.Combine(directory, file), Stored); }
+        void Store(string file) => File.WriteAllText(Path.Combine(directory, file), Stored);
         void AssertSetAside(int times)
         {
-            foreach (var file in files)
-            {
-                Assert.False(File.Exists(Path.Combine(directory, file)));
-                var copies = Directory.GetFiles(directory, file + ".corrupt-*");
-                Assert.Equal(times, copies.Length);
-                Assert.All(copies, copy => Assert.Equal(Stored, File.ReadAllText(copy)));
-            }
+            Assert.False(File.Exists(Path.Combine(directory, "shortcuts.json")));
+            var copies = Directory.GetFiles(directory, "shortcuts.json.corrupt-*");
+            Assert.Equal(times, copies.Length);
+            Assert.All(copies, copy => Assert.Equal(Stored, File.ReadAllText(copy)));
+            Assert.Equal(Stored, File.ReadAllText(Path.Combine(directory, "hidden-content.json")));
+            Assert.Empty(Directory.GetFiles(directory, "hidden-content.json.corrupt-*"));
         }
-        Store();
+        Store("hidden-content.json");
+        Store("shortcuts.json");
         var controller = Controller(fixture, user, false);
 
         var body = Assert.IsType<BootstrapResponse>(Assert.IsType<JsonResult>(controller.GetBootstrap()).Value);
@@ -165,14 +168,14 @@ public class BootstrapContractTests
         Assert.Null(body.UserSettings.Shortcuts);
         AssertSetAside(1);
 
-        Store();
+        Store("shortcuts.json");
         var hidden = ApiAssetTests.Sibling<Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent.JeHiddenContentController>(controller, fixture.Core, fixture.Core.Manager, Mock.Of<IUserManager>());
         Assert.Equal(500, Assert.IsAssignableFrom<ObjectResult>(hidden.GetUserHiddenContent(user.ToString("N"))).StatusCode);
         var settings = ApiAssetTests.Sibling<JeSettingsController>(controller, fixture.Core, fixture.Core.Manager);
         Assert.Equal(500, Assert.IsAssignableFrom<ObjectResult>(settings.GetUserSettingsShortcuts(user.ToString("N"))).StatusCode);
         AssertSetAside(2);
 
-        Assert.IsType<OkObjectResult>(hidden.GetUserHiddenContent(user.ToString("N")));
+        Assert.Equal(500, Assert.IsAssignableFrom<ObjectResult>(hidden.GetUserHiddenContent(user.ToString("N"))).StatusCode);
         Assert.IsType<OkObjectResult>(settings.GetUserSettingsShortcuts(user.ToString("N")));
     }
 
@@ -258,6 +261,17 @@ public class BootstrapContractTests
 
         File.WriteAllText(Path.Combine(fixture.Core.ConfigRoot, user.ToString("N"), SpoilerBlurImageFilter.SpoilerBlurFileName), "{ damaged");
         Assert.Empty(Kept());
+    }
+
+    // An API key has the empty id. Jellyfin throws when asked for that user, and each call left a long trace in its log.
+    [Fact]
+    public void AnApiKeyIsNoPersonSoItIsRefusedAndNoFilesAreMadeForIt()
+    {
+        using var fixture = new ApiPluginFixture();
+        var users = new Mock<IUserManager>();
+        users.Setup(u => u.GetUserById(Guid.Empty)).Throws(new ArgumentException("Guid can't be empty"));
+        Assert.IsType<ForbidResult>(Controller(fixture, Guid.Empty, true, true, users.Object, Mock.Of<ILibraryManager>()).GetBootstrap());
+        Assert.False(Directory.Exists(Path.Combine(fixture.Core.ConfigRoot, Guid.Empty.ToString("N"))));
     }
 
     [Fact]

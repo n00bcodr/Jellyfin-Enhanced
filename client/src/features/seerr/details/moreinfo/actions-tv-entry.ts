@@ -24,6 +24,7 @@ function openSeasonPicker(details: unknown, context: ActionContext, is4k = false
 function plainButton(labelText: string, details: unknown, context: ActionContext, is4k?: boolean): HTMLButtonElement {
     const button = document.createElement('button');
     button.className = 'jellyseerr-request-button jellyseerr-button-request';
+    if (is4k) button.dataset.request4k = 'true';
     button.innerHTML = `${requestIcon()}<span>${escapeHtml(labelText)}</span>`;
     button.addEventListener('click', event => {
         silent(event);

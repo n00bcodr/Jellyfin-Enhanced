@@ -218,6 +218,14 @@ test("the Android app's Back selects Home from our tabs, closes our windows, and
   let backs = 0; h.window.history.back = () => backs++;
   h.window.NavigationHelper.goBack();
   assert.equal(backs, 1); assert.deepEqual(h.clicks, []);
+  // JE's settings have a step in the history as well.
+  for (const layout of ['tv', 'mobile']) {
+    h = await backSetup(t, { nav: nav(), open: '<div id="jellyfin-enhanced-panel"></div>' });
+    h.document.documentElement.classList.add(`layout-${layout}`);
+    backs = 0; h.window.history.back = () => backs++;
+    h.window.NavigationHelper.goBack();
+    assert.equal(backs, 1, layout); assert.deepEqual(h.clicks, []);
+  }
   assert.equal(calls, 0);
   h = await backSetup(t, { nav: nav(), ownTab: false });
   h.window.NavigationHelper.goBack();

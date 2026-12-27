@@ -45,6 +45,9 @@ export interface WhatsNewEntry {
     ids?: string[];
 }
 
+/** What one release added. `version` '' is not released yet (a development build); `date` is as shown, '' when unknown. */
+export interface WhatsNewRelease { version: string; date: string; entries: readonly WhatsNewEntry[] }
+
 export interface CustomTabsV12Hint { customId: string; nativeId: string; bannerId: string }
 export interface SectionDep {
     tabSelector: string;
@@ -56,8 +59,11 @@ export interface SectionDep {
     /** Title of the card that lists the locked cards by name; without it each locked card shows its own title. */
     lockedList?: string;
     bannerId: string;
+    /** Whether a card already acts while the rest of its tab waits. */
+    opens?: (card: HTMLElement) => boolean;
 }
 export interface IndividualDep { id: string; checkFn: () => boolean; hint: string; icon: string; label?: string; noHint?: boolean }
+/** `children`: the ids of the settings, or the class of a list that the page draws later ('.name'). */
 export interface ParentDep { parent: string; label: string; children: readonly string[]; anyOf?: readonly string[]; noHint?: boolean }
 export interface MappingDef { id: string; service: string }
 

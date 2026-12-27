@@ -14,7 +14,14 @@ public sealed class SettingsDocumentService(UserConfigurationManager store)
 {
     public RevisionedSettingsResponse Read(string userId, Func<JellyfinEnhancedUserSettings> defaults, bool isAdmin)
     {
-        var snapshot = store.ReadUserConfigurationDocument(userId, "settings.json");
+        UserConfigurationDocument snapshot;
+        try { snapshot = store.ReadUserConfigurationDocument(userId, "settings.json"); }
+        catch (InvalidDataException)
+        {
+            // The store has put the damaged file aside, and its owner gets settings at once. If it could not, this read fails too.
+            snapshot = store.ReadUserConfigurationDocument(userId, "settings.json");
+        }
+
         if (!snapshot.Exists)
             store.TryUpdateUserConfigurationDocument(userId, "settings.json", snapshot.Revision,
                 _ => JObject.Parse(JsonSerializer.Serialize(defaults())), out snapshot);
@@ -25,9 +32,10 @@ public sealed class SettingsDocumentService(UserConfigurationManager store)
     {
         var saved = store.TryUpdateUserConfigurationDocument(userId, "settings.json", request.Revision, snapshot =>
         {
-            if (snapshot.Document is not JObject document) throw new InvalidDataException("Settings must be an object.");
-            // Validate existing known fields before touching the document; corruption is not a reset.
+            if (!snapshot.Exists) throw new InvalidDataException("Settings must be there to be changed.");
+            // A stored value that does not fit is replaced here. Reading it tells the store to keep the file first.
             Project(snapshot, isAdmin);
+            var document = snapshot.Document as JObject ?? new JObject();
             var merged = SettingsDocumentPatch.Apply(document, request.Settings);
             foreach (var field in merged.Properties().Where(p => string.Equals(p.Name, "IsAdmin", StringComparison.OrdinalIgnoreCase)).ToArray()) field.Remove();
             return merged;
@@ -38,10 +46,7 @@ public sealed class SettingsDocumentService(UserConfigurationManager store)
 
     private static RevisionedSettingsResponse Project(UserConfigurationDocument snapshot, bool isAdmin)
     {
-        if (snapshot.Document is not JObject) throw new InvalidDataException("Settings must be an object.");
         var settings = snapshot.Read<BootstrapSettings>();
-        // "NaN" is a number for the reader, and no answer can carry it: the whole page load would fail.
-        if (!double.IsFinite(settings.RatingTagsMinScore)) throw new InvalidDataException("Invalid settings document.");
         settings.IsAdmin = isAdmin;
         // Expose stable repaired rule IDs before clients reorder/edit them. The raw snapshot
         // and revision remain unchanged until an explicit CAS save.

@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { CSS_80 } from '../helpers/chromium-80.mjs';
 import { createHarness } from '../helpers/harness.mjs';
 
 // Exercise the deployed IIFEs with actual DOM/MutationObserver behavior. Only time is controlled.
@@ -429,4 +431,163 @@ test('the page counts as scrolling until nothing has scrolled for a quarter of a
     assert.equal(h.ui.isScrolling(), false);
     scroll(); now += 200; assert.equal(h.ui.isScrolling(), true); scroll(); now += 249; assert.equal(h.ui.isScrolling(), true);
     now += 1; assert.equal(h.ui.isScrolling(), false); assert.equal(h.timers.size, 0);
+});
+
+// Chromium 80 to 87 (older Tizen and webOS TVs) drops `inset`, the gap of a flex row, a rule with `:is()` in its list and more:
+// Home's tags lay on top of each other in one corner. client/src/core/dom/old-styles.ts says JE's styles there in older words, from
+// a group of files that the core asks the loader for in such a browser alone.
+const { groups: GROUPS } = JSON.parse(readFileSync(new URL('../../../Jellyfin.Plugin.JellyfinEnhanced/js/component-groups.json', import.meta.url), 'utf8'));
+async function oldPage(t, { html = '<i class="je-a je-tag-host"></i>', dir = '', css = CSS_80, answers = true } = {}) {
+    const asked = [], views = [], loaded = new Set();
+    const h = createHarness({ html, JE: { t: String, currentSettings: {}, core: { navigation: { onNavigate(view) { views.push(view); } } }, loader: {
+        async ensure(ids) {
+            asked.push(ids.join());
+            await Promise.resolve(); // (What is asked for runs after the core.)
+            for (const id of ids) if (page.answers && !loaded.has(id) && loaded.add(id)) GROUPS.find(group => group.id === id).modules.forEach(module => h.load(module));
+        }
+    } } });
+    t.after(() => h.close());
+    h.window.CSS = css; h.document.documentElement.dir = dir;
+    const page = { ...h, answers, asked, view: () => views.forEach(view => view()), async add(text, parent = h.document.head, id = 'je-styles') {
+        const style = h.document.createElement('style');
+        style.id = id; style.textContent = text; parent.append(style); await Promise.resolve();
+        return style;
+    } };
+    h.load('core/dom-observer.js'); await Promise.resolve();
+    return page;
+}
+const close = rule => rule.replace(/\s+/g, ' ').replace(/ ?([{}:;,>!]) ?/g, '$1').replace(/;}/g, '}');
+const said = style => [...style.sheet.cssRules].map(rule => close(rule.cssText));
+const space = (side, size) => `--je-gap-${side}:${size};margin-${side}:var(--je-${side},${size})!important`;
+const end = (selector, size, side = 'right', before) => `${selector}>:not(:last-child),${selector}>[data-je-text]{${space(side, size)}${before ? `;${space(before, '0px')}` : ''}}`;
+const lines = (selector, size) => `${selector}{${['top', 'bottom'].map(side => space(side, size)).join(';')}}`;
+
+for (const [name, css, rules, dir] of [
+    ['a tag stack keeps to its own corner', '.je-tag-host > :is([data-je-slot="tl"], [data-je-slot="tr"]) { inset: var(--je-edge); }',
+        ['.je-tag-host>[data-je-slot="tl"],.je-tag-host>[data-je-slot="tr"]{top:var(--je-edge);right:var(--je-edge);bottom:var(--je-edge);left:var(--je-edge)}']],
+    ['distances and paddings by reading direction', '.je-a { inset-inline-start: 1px; inset-block: 2px 3px; padding-inline: 4px 5px; padding: 6px; }',
+        ['.je-a{right:1px;top:2px;bottom:3px;padding-right:4px;padding-left:5px;padding:6px}'], 'rtl'],
+    ['selectors written out', '.je-a:where(b, .c) .d:not(.e, :is(.f, .g)), .je-h:focus-visible { color: red; }',
+        [`${['b.je-a', '.je-a.c'].map(one => `:-webkit-any(${one}) .d:-webkit-any(:not(.e):not(.f):not(.g)),`).join('')}.je-h:focus{color:red}`]],
+    ['a rule written out weighs what it did, and gives way to the same ones', '.je-a[b]>.c > :where(.d), .je-a:is(.c.d, e, #f) { color: red; } :where(.je-a) { color: red; }',
+        [':-webkit-any(.je-a[b])>.c>.d,:-webkit-any(.je-a.c.d):not(#je-none),:-webkit-any(e.je-a):not(#je-none),.je-a#f{color:red}']],
+    ['a path among several, inside and outside of what is around it', '.je-a :is(.m .t, .b > .u) { color: red; }', ['.je-a .m .t,.m .je-a .t,.je-a .b>.u{color:red}']],
+    ['a path in a :not() is no word of theirs, and what only looks for one has the rule for all', '.je-a:where(:not([x] *)), .je-a:not([y] .z, .b) { color: red; }', ['.je-a,.je-a:not(.b):not(.je-none){color:red}']],
+    ['one selector that nobody knows does not take the others along', '.je-a:has(b), .je-c { color: red; }', ['.je-a:has(b){color:red}', '.je-c{color:red}']],
+    ['the space of a row, and none of its own where there is none', '.je-a { display: flex; gap: 8px; } .je-b { display: grid; gap: 8px; }',
+        ['.je-a{display:flex;gap:8px}', end('.je-a', '8px'), '.je-b{display:grid;gap:8px}']],
+    ['the space of a column, also when only a screen turns the row into one', '.je-a { display: flex; gap: 1px 2px; } @media (max-width: 9px) { .je-p .je-a { flex-direction: column; } }',
+        ['.je-a{display:flex;gap:1px 2px}', end('.je-a', '2px'), `@media (max-width:9px){.je-p .je-a{flex-direction:column}${end('.je-p .je-a', '1px', 'bottom', 'right')}}`]],
+    ['the space between lines', '.je-a { display: flex; flex-wrap: wrap; gap: 4px; }',
+        ['.je-a{display:flex;flex-wrap:wrap;gap:4px}', end('.je-a', '4px'), lines('.je-a>*', 'calc(4px/2)'), '.je-a{column-gap:calc(2*(4px))}']],
+    ['the space of a box that a condition turns, whatever the first rule was called', '.je-tag-host > .je-a { display: flex; gap: 4px; } .je-tag-host > .je-a[data-je="x"] { flex-direction: column; } .je-a[data-je="x"].je-c { flex-direction: column-reverse; }',
+        ['.je-tag-host>.je-a{display:flex;gap:4px}', end('.je-tag-host>.je-a', '4px'), '.je-tag-host>.je-a[data-je="x"]{flex-direction:column}', end('.je-tag-host>.je-a[data-je="x"]', '4px', 'bottom', 'right'),
+            '.je-a[data-je="x"].je-c{flex-direction:column-reverse}', end('.je-a[data-je="x"].je-c', '4px', 'top', 'bottom')]],
+    ['what a rule for a state says of a box is not true of it always', '.je-a { display: flex; gap: 3px; } .je-a:empty { display: none; } .je-p .je-a { gap: 2px; }',
+        ['.je-a{display:flex;gap:3px}', end('.je-a', '3px'), '.je-a:empty{display:none}', '.je-p .je-a{gap:2px}', end('.je-p .je-a', '2px')]],
+    ['the space of a row whose groups are no boxes of their own, also when the sheet says that before it says of the row', '.je-a > .je-g { display: contents; } .je-a { display: flex; flex-wrap: wrap; gap: 2px 3px; } .je-z > .je-g { display: contents; }',
+        ['.je-a>.je-g{display:contents}', '.je-a{display:flex;flex-wrap:wrap;gap:2px 3px}', end('.je-a', '3px'), lines('.je-a>*', 'calc(2px/2)'), '.je-a{column-gap:calc(2*(3px))}', '.je-z>.je-g{display:contents}',
+            `.je-a>.je-g>:nth-child(n){${['top', 'bottom'].map(side => space(side, 'calc(2px/2)')).join(';')};${['right', 'left'].map(side => space(side, '0px')).join(';')}}`,
+            `.je-a>.je-g>:not(:last-child),.je-a>.je-g:not(:last-child)>*{${space('right', '3px')}}`]],
+    ['a margin of its own beside the space', '.je-a { margin: 0 40px 0 auto; gap: 0; }',
+        ['.je-a{--je-top:calc(0px + var(--je-gap-top,0px));margin-top:var(--je-top);--je-right:calc(40px + var(--je-gap-right,0px));margin-right:var(--je-right);--je-bottom:calc(0px + var(--je-gap-bottom,0px));margin-bottom:var(--je-bottom);--je-left:auto;margin-left:var(--je-left);gap:0}']],
+    ['a margin that takes the free room, also when only a variable says so', '.je-a { margin-left: var(--x, auto); gap: 0; }', ['.je-a{--je-left:var(--x,auto);margin-left:var(--je-left);gap:0}']],
+    ['a mixed colour', '.je-a { color: color-mix(in srgb, var(--x, #00a4dc) 60%, currentColor); background: color-mix(in srgb, currentColor 8%, transparent); border-color: red; border-color: color-mix(in srgb, blue, red); }',
+        ['.je-a{color:var(--x,#00a4dc);background:rgba(128,128,128,0.08);border-color:red}']],
+    ['parts of a card and of the screen', '.je-a { top: clamp(6px, 4cqw, 10px); max-height: calc(100dvh - var(--x)); }',
+        ['.je-a{top:clamp(6px,calc(4*1.7px),10px);max-height:calc(100vh - var(--x))}']],
+    ['a box as high as its ratio, where it does not say how high', '.je-a { aspect-ratio: 2 / 3; } .je-b { aspect-ratio: auto 4 / 3; } .je-c { height: 126px; aspect-ratio: 2 / 3; }',
+        ['.je-a{aspect-ratio:2 / 3}', '.je-a::before{content:"";float:left;padding-top:150%}', '.je-b{aspect-ratio:auto 4 / 3}', '.je-c{height:126px;aspect-ratio:2 / 3}']],
+    ['what stands in quotes is no rule', String.raw`.je-a::after { content: "\"} .je-z { top: 1px; } /*"; inset: 0; }`,
+        [String.raw`.je-a::after{content:"\"} .je-z { top: 1px; } /*";top:0;right:0;bottom:0;left:0}`]],
+]) test(`in Chromium 80: ${name}`, async t => {
+    const h = await oldPage(t, { dir });
+    assert.deepEqual(said(await h.add(css)), rules.map(close));
+});
+
+test('in Chromium 80 a style that was there first, one that changes, one in the panel and one in the markup are translated too', async t => {
+    const h = await oldPage(t, { html: '<style id="je-first">.je-a { inset: 0; }</style><div id="jellyfin-enhanced-panel" class="je-a je-b je-c"></div>' }), { document } = h;
+    const left = '{top:0;right:0;bottom:0;left:0}', first = document.getElementById('je-first'), panel = document.getElementById('jellyfin-enhanced-panel');
+    assert.deepEqual(said(first), [`.je-a${left}`]);
+    first.textContent = '.je-b { inset: 0; }'; await Promise.resolve();
+    assert.deepEqual(said(first), [`.je-b${left}`]);
+    assert.equal(first.textContent, '.je-b { inset: 0; }');
+    assert.deepEqual(said(await h.add('.je-c { inset: 0; }', panel)), [`.je-c${left}`]);
+    const box = document.createElement('div');
+    box.innerHTML = '<p style="color: red; display: flex; gap: 8px"><i></i> Text</p>'; panel.append(box); await Promise.resolve();
+    const row = box.querySelector('p'), name = `[data-je-old="${row.getAttribute('data-je-old')}"]`;
+    const extra = [...document.querySelectorAll('style')].find(style => !style.textContent);
+    assert.deepEqual(said(extra), [`${name}{display:flex;gap:8px}`, end(name, '8px')]);
+    assert.ok(row.firstElementChild.matches('[data-je-text]'), 'an icon with only text after it has the space too');
+    row.style.gap = ''; row.append('.'); await Promise.resolve();
+    assert.equal(row.hasAttribute('data-je-old'), false, 'a box is looked at again when something is put into it');
+    box.innerHTML = '<p style="display: flex; gap: 8px} .je-z { color: red"></p>'; await Promise.resolve();
+    assert.doesNotMatch(said(extra).join(), /je-z/, 'what stands in the markup of one element is no rule for others');
+});
+
+test('in Chromium 80 what is not of JE stays as it was written, whatever it names', async t => {
+    const h = await oldPage(t, { html: '<div class="je-header-actions-host"></div><div class="je-dialog"></div><div id="pause-screen-overlay"></div>' }), { document } = h, { body } = document, css = '.je-tag-host, .je-dialog { inset: 0; }';
+    const [header, dialog] = body.children, kept = ['.je-tag-host,.je-dialog{inset:0}'], told = ['.je-tag-host,.je-dialog{top:0;right:0;bottom:0;left:0}'];
+    body.classList.add('je-tags-hide-on-hover');
+    assert.deepEqual(said(await h.add(css, body, '')), kept, "the server's Custom CSS");
+    assert.deepEqual(said(await h.add(css, document.head, 'other-plugin-styles')), kept, "another plugin's");
+    assert.deepEqual(said(await h.add(css, dialog, '')), told, 'one in a dialog of JE');
+    assert.deepEqual(said(await h.add('#pause-screen-overlay { inset: 0; }', document.head, 'pause-screen-style')), ['#pause-screen-overlay{top:0;right:0;bottom:0;left:0}'], 'one of JE with another name');
+    for (const box of [body, header, dialog]) box.insertAdjacentHTML('beforeend', '<p style="display: flex; gap: 8px"><i></i></p>');
+    await Promise.resolve();
+    assert.deepEqual([...body.querySelectorAll('p')].map(one => one.parentElement.className + ' ' + one.hasAttribute('data-je-old')), ['je-header-actions-host false', 'je-dialog true', 'je-tags-hide-on-hover false']);
+    // JE's chips under the title stand in a row of Jellyfin's, beside those of Jellyfin.
+    body.insertAdjacentHTML('beforeend', ['', ' mediaInfoItem-audioLanguage', ' mediaInfoItem-fileSize', ' je-release-date'].map(name => `<div class="mediaInfoItem${name}" style="display: flex; gap: 8px"><i></i></div>`).join(''));
+    await Promise.resolve();
+    assert.deepEqual([...body.querySelectorAll('.mediaInfoItem')].map(one => one.hasAttribute('data-je-old')), [false, true, true, true]);
+});
+
+test('in Chromium 80 the file with the older words is asked for again by the next view when it did not come', async t => {
+    const h = await oldPage(t, { answers: false }), style = await h.add('.je-a { inset: 0; }');
+    assert.deepEqual([h.asked.length, said(style)], [1, ['.je-a{inset:0}']]);
+    h.answers = true; h.view(); await Promise.resolve();
+    assert.deepEqual([h.asked.length, said(style)], [2, ['.je-a{top:0;right:0;bottom:0;left:0}']]);
+});
+
+test('in Chromium 80 what stands before text has the space of the row, whatever the row is called', async t => {
+    const h = await oldPage(t, { html: '<div class="je-a"><button class="first"><i></i> Text</button></div>' }), { body } = h.document;
+    const spaced = name => body.querySelector(`.${name}`).firstElementChild.matches('[data-je-text]');
+    body.firstElementChild.insertAdjacentHTML('beforeend', '<p><button class="tab"><i></i> Text</button><button class="blank"><i></i> </button><button class="last">Text <i></i></button><button class="later"><i></i></button></p>');
+    await Promise.resolve(); body.querySelector('.later').append('Text'); await Promise.resolve();
+    assert.deepEqual(['first', 'tab', 'later', 'blank', 'last'].map(spaced), [true, true, true, false, false]);
+});
+
+test('in Chromium 80 a style for what is not open is left alone until that comes', async t => {
+    const h = await oldPage(t, { html: '<div class="card je-here"></div>' }), { document } = h, { body } = document, [here, theirs, any, dialog, inside, later] = await Promise.all([
+        '/* .no */ .no, .card .je-here { inset: 0; }', '.je-no .card, b .card { inset: 0; }', '.je-no { top: 0; } html[dir] { inset: 0; }',
+        ':root { --je-x: 1px; } .card:not(.je-here) .je-window:is(.card, p) { inset: 0; }', ':is(.a, .je-q) > [data-je-p] { inset: 0; }', '.je-here.je-later { inset: 0; }'].map(css => h.add(css)));
+    const done = () => [here, theirs, any, dialog, inside, later].map(style => said(style).some(rule => rule.endsWith('{top:0;right:0;bottom:0;left:0}')));
+    assert.deepEqual(done(), [true, true, true, false, false, false]);
+    body.insertAdjacentHTML('beforeend', '<div><p id="x" class="b je-window"></p></div>'); await Promise.resolve();
+    assert.deepEqual(done(), [true, true, true, true, false, false], 'before anybody sees it');
+    body.insertAdjacentHTML('beforeend', '<p class="a"><i data-je-p></i></p>'); await Promise.resolve();
+    assert.deepEqual(done(), [true, true, true, true, true, false]);
+    body.firstElementChild.classList.add('je-later'); await Promise.resolve();
+    assert.deepEqual(done(), [true, true, true, true, true, true], 'also when an element that is there becomes one');
+});
+
+test('in Chromium 80 a row that scrolls and the bar of the player give the translation nothing to do', async t => {
+    const h = await oldPage(t, { html: '<div class="je-row"></div>' }), row = h.document.querySelector('.je-row'); let seen = 0;
+    row.getAttribute = () => { seen++; return null; };
+    for (let i = 0; i < 9; i++) { row.style.transform = `translateX(${i}px)`; await Promise.resolve(); }
+    assert.equal(seen, 0);
+    row.append(h.document.createElement('i')); await Promise.resolve();
+    assert.equal(seen, 1);
+});
+
+test('a current browser loads nothing for it and keeps every style as it is, and Chromium 80 those of others', async t => {
+    const css = '.je-a { inset: 0; gap: 8px; }', now = await oldPage(t, { css: { escape: String, supports: () => true } }), bare = await oldPage(t, { css: { escape: String } }), old = await oldPage(t);
+    for (const h of [now, bare]) {
+        assert.deepEqual(said(await h.add(css)), ['.je-a{inset:0;gap:8px}']);
+        assert.equal(h.document.querySelectorAll('style').length, 1);
+        assert.deepEqual(h.asked, []);
+        h.load('enhanced/player/subtitles.js'); // With the player or the settings it comes in every browser.
+        assert.deepEqual(said(await h.add(css)), ['.je-a{inset:0;gap:8px}']);
+    }
+    assert.deepEqual(said(await old.add('.theirs { inset: 0; gap: 8px; }')), ['.theirs{inset:0;gap:8px}']);
 });

@@ -159,6 +159,7 @@
         adminHideForUser
       };
       console.log(`🪼 Jellyfin Enhanced: Hidden Content initialized (${getHiddenCount()} items hidden)`);
+      internal.askIfMissing();
     }
     JE.initializeHiddenContent = liveFeature(JE, {
       name: "hidden-content",

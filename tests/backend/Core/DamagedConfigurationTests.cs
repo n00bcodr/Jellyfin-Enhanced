@@ -102,6 +102,21 @@ public class DamagedConfigurationTests
         Assert.All(Directory.GetFiles(started.Core.Root, "*.log"), log => Assert.DoesNotContain("Normalized shortcut list", File.ReadAllText(log), StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// The settings page then knows which Seerr it was when the administrator goes back to that choice after another one was
+    /// saved. A key changed in the file itself says the same as one changed on the page.
+    /// </summary>
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("<AutoMovieRequestCustomSeerr>of-another</AutoMovieRequestCustomSeerr>", false)]
+    public void AChoiceForAutomaticFilmsCountsAsMadeInTheSeerrOfItsFileUnlessThatSaysOtherwise(string noted, bool isOfTheSeerrOfNow)
+    {
+        using var started = new Started($"<?xml version=\"1.0\"?>\n<PluginConfiguration>\n  <JellyseerrApiKey>seerr-key</JellyseerrApiKey><AutoMovieRequestCustomServerId>1</AutoMovieRequestCustomServerId>{noted}\n</PluginConfiguration>");
+
+        Assert.NotEmpty(started.Plugin.Configuration.AutoMovieRequestCustomSeerr);
+        Assert.Equal(isOfTheSeerrOfNow, !Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr.AutoMovieChoice.IsOfAnotherSeerr(started.Plugin.Configuration));
+    }
+
     [Fact]
     public void AStoredListWithoutOneOfTheShortcutsGetsItBack()
     {

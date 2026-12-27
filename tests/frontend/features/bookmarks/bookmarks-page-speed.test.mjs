@@ -3,8 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, deferred } from '../../helpers/harness.mjs';
 import { keptFixture, liveFixture, unreadYet } from '../../helpers/live.mjs';
+import { nameless } from '../../helpers/names.mjs';
 import { people, scrolling } from '../../helpers/on-screen.mjs';
 import { advance, settle } from '../../helpers/runtime/clock.mjs';
+import { pressEnter } from '../../helpers/window-keys.mjs';
 import { installBookmarkPersistenceFixture } from '../../helpers/bookmark-persistence.mjs';
 
 async function bookmarks(t, count, { items = {}, kind = 'movie', save = async () => {}, browser = keptFixture() } = {}) {
@@ -34,6 +36,14 @@ test('Bookmarks: a thousand are listed by drawing and reading only those on scre
   assert.equal(h.reads.length, 1, 'one request for the first screen, not one for each card');
   h.screen.scroll(); await settle();
   assert.deepEqual([h.cards().length, h.asked.length, new Set(h.asked).size, h.reads.length], [48, 48, 48, 2]);
+});
+test('Bookmarks: every control of the page has a name, and the small buttons of a bookmark say what they do', async t => {
+  const h = await bookmarks(t, 2, { items: { item1: 404 } });
+  assert.deepEqual(nameless(h.page), []);
+  const names = row => [...h.page.querySelectorAll(`[data-row="${row}"] button`)].map(button => [button.title, button.getAttribute('aria-label')]);
+  const play = ['tv_clip_play', 'tv_clip_play'], edit = ['bookmark_edit_title', 'bookmark_edit_title'], remove = ['reviews_delete', 'reviews_delete'];
+  assert.deepEqual(names('b0'), [play, edit, remove]);
+  assert.deepEqual(names('b1'), [remove], 'a bookmark whose film is gone can only be deleted');
 });
 test('Bookmarks: a search looks through all of them and asks for no film it can tell from the bookmark', async t => {
   const h = await bookmarks(t, 1000), search = h.page.querySelector('.je-bookmark-search'), before = h.asked.length;
@@ -169,6 +179,14 @@ test('Bookmarks: one that another device saved is on the page, and can be edited
   assert.equal(row('phone'), null, 'in the task of the press');
   await settle();
   assert.deepEqual(Object.keys(h.saves.at(-1).bookmarks), ['b0']);
+});
+test('Bookmarks: one press deletes one bookmark, however long the key is held', async t => {
+  const h = await bookmarks(t, 3), deletes = () => [...h.page.querySelectorAll('.btnDeleteBookmark')];
+  deletes()[0].focus(); pressEnter(h); await settle();
+  assert.equal(h.document.activeElement, deletes()[0], 'the focus is on the next one');
+  // A keyboard waits half a second before it sends the key again, a double click never that long.
+  await advance(500); pressEnter(h, true); await settle();
+  assert.equal(deletes().length, 2);
 });
 test('Bookmarks: what is on its way from here stays on the page when another device has saved, also when it fails then', async t => {
   let details = deferred();

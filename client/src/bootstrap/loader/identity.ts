@@ -1,11 +1,10 @@
-import type { JsonRecord, LoaderClient } from '../../host/bootstrap-pages-host';
-import { isRecord } from './keys';
+import type { LoaderClient } from '../../host/bootstrap-pages-host';
+import { isRecord, plainId } from './keys';
 
 /** Jellyfin ids appear dashed and undashed by source, so only the hex digits compare. */
 export function sameUser(left: unknown, right: unknown): boolean {
-    const normalize = (id: unknown) => String(id || '').replace(/-/g, '').toLowerCase();
-    const expected = normalize(left);
-    return !!expected && expected === normalize(right);
+    const expected = plainId(left);
+    return !!expected && expected === plainId(right);
 }
 
 /** The signed-in user id as a usable string, else null. */
@@ -47,5 +46,3 @@ export function createIdentityScope(target: Pick<Document, 'addEventListener'>):
         ])
     };
 }
-
-export const requireObject = (value: unknown): JsonRecord | null => isRecord(value) ? value : null;

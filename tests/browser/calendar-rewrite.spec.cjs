@@ -72,8 +72,10 @@ test('in the agenda the date that is read keeps its place when a filter takes ot
  await page.setViewportSize({width:1600,height:900});
  const row=page.locator('.je-calendar-agenda-row').filter({hasText:'Mar 21'}),top=()=>row.evaluate(el=>Math.round(el.getBoundingClientRect().top));
  await expect(async()=>{await page.evaluate(()=>scrollBy(0,600));expect(await row.count()).toBe(1);}).toPass();
- // The first one on the screen: that is the one a browser holds on to.
- await row.evaluate(el=>scrollBy(0,el.getBoundingClientRect().top+10));await still(page);
+ // The first one on the screen: that is the one a browser holds on to. The height of days that were never near the screen is a
+ // guess (calendar-page.css), so a scroll over them can end at another date. It is made again until this one is the first.
+ const first=()=>page.locator('.je-calendar-agenda-row').evaluateAll(days=>days.find(day=>day.getBoundingClientRect().bottom>0).textContent);
+ await expect(async()=>{await row.evaluate(el=>scrollBy(0,el.getBoundingClientRect().top+10));await still(page);expect(await first()).toContain('Mar 21');}).toPass();
  const before=await top();
  await press(page,"toggleFilter('Episode')");await still(page);
  await expect(page.locator('.je-calendar-agenda-row').filter({hasText:'Mar 20'})).toHaveCount(0);

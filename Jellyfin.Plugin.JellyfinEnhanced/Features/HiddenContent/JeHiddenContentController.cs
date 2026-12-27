@@ -47,15 +47,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
             => _spoilerSeerrRedactor.LoadRowsForRequest(HttpContext, _requestUsers);
 
         /// <summary>
-        /// Who may read or replace a user's list: the user, and an administrator only while HiddenContentAdmin lets
-        /// administrators see other users' lists, as on the admin routes below.
+        /// Whether administrators may see and manage other users' lists. The settings page holds HiddenContentAdmin while
+        /// Hidden Content is off, so what is stored in it opens nothing then.
+        /// </summary>
+        private static bool AdminsManageLists
+            => JellyfinEnhanced.Instance?.Configuration is { HiddenContentEnabled: true, HiddenContentAdmin: true };
+
+        /// <summary>
+        /// Who may read or replace a user's list: the user, and an administrator only while administrators may see other
+        /// users' lists, as on the admin routes below.
         /// </summary>
         private IActionResult? AuthorizeListAccess(string userId, out string authorizedUserId)
         {
             var refused = AuthorizeUserConfigAccess(userId, out authorizedUserId);
             if (refused != null) return refused;
             var own = string.Equals(authorizedUserId, UserHelper.GetCurrentUserId(User)?.ToString("N"), StringComparison.Ordinal);
-            return own || JellyfinEnhanced.Instance?.Configuration?.HiddenContentAdmin == true ? null : Forbid();
+            return own || AdminsManageLists ? null : Forbid();
         }
 
         [HttpGet("user-settings/{userId}/hidden-content.json")]
@@ -70,16 +77,26 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                 return authorizationResult;
             }
 
+            SayStampBeforeRead(authorizedUserId);
             try
             {
                 return Ok(_hiddenContentDocumentService.LoadUserHiddenContentDocument(authorizedUserId, CallerGuards));
             }
+            // The strict read has logged why.
+            catch (Exception ex) when (UserConfigurationManager.IsDamage(ex))
+            {
+                return StatusCode(500, new { success = false, damaged = true, message = ListIsDamaged, readable = _hiddenContentDocumentService.LoadReadable(authorizedUserId, CallerGuards) });
+            }
             catch (Exception)
             {
-                // The strict read has logged why.
                 return StatusCode(500, new { success = false, message = "Hidden content could not be read. Please retry." });
             }
         }
+
+        private const string ListIsDamaged = "The list of hidden titles is damaged and was left as it is. It can be repaired on the server, or its owner can start it anew.";
+
+        /// <summary>Nothing is saved over a damaged list, and it stays where it is: what it still hides stays hidden. The strict read has logged why.</summary>
+        private ObjectResult RefuseDamagedList() => StatusCode(503, new { success = false, damaged = true, message = ListIsDamaged });
 
         [HttpPost("user-settings/{userId}/hidden-content.json")]
         [Authorize]
@@ -100,25 +117,36 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
 
             try
             {
+                if (userConfiguration.StartAnew)
+                {
+                    if (_hiddenContentDocumentService.StartAnew(authorizedUserId))
+                    {
+                        HiddenContentResponseFilter.InvalidateUser(authorizedUserId);
+                        _logger.Info($"Started the damaged hidden-content.json of {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} anew with what could still be read");
+                    }
+
+                    return Ok(new { success = true, file = "hidden-content.json" });
+                }
+
                 lock (_userConfigurationManager.GetUserFileLock(authorizedUserId, "hidden-content.json"))
                 {
-                    // Pre-write strict read so a corrupt existing file 503s + backs up instead of being overwritten.
+                    // Pre-write strict read so a corrupt existing file 503s instead of being overwritten.
                     try
                     {
                         HiddenContentNames.KeepStored(userConfiguration, _userConfigurationManager.GetUserConfigurationStrict<UserHiddenContent>(
                             authorizedUserId, "hidden-content.json"));
                     }
-                    catch (Exception strictEx) when (strictEx is InvalidDataException
-                                                  || strictEx is Newtonsoft.Json.JsonException)
+                    catch (Exception strictEx) when (UserConfigurationManager.IsDamage(strictEx))
                     {
-                        _logger.Warning($"hidden-content.json corrupt for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} (backed up): {strictEx.Message}");
-                        return StatusCode(503, new { success = false, message = "Hidden-content store is corrupt; backed up. Please retry." });
+                        return RefuseDamagedList();
                     }
                     catch (IOException ioEx)
                     {
                         _logger.Warning($"hidden-content.json temporarily unreadable for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ioEx.Message}");
                         return StatusCode(500, new { success = false, message = "Hidden-content store is temporarily unavailable. Please retry." });
                     }
+
+                    if (RefuseOlder(authorizedUserId) is { } refused) return refused;
 
                     _userConfigurationManager.SaveUserConfiguration(authorizedUserId, "hidden-content.json", userConfiguration);
                 }
@@ -158,7 +186,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                 return Forbid();
 
             // Honour the admin config toggle: the whole cross-user feature can be disabled.
-            if (JellyfinEnhanced.Instance?.Configuration?.HiddenContentAdmin != true)
+            if (!AdminsManageLists)
                 return Forbid();
 
             // The caller's own list is reachable through the default "My hidden content" option,
@@ -229,7 +257,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                 return Forbid();
 
             // Honour the admin config toggle.
-            if (JellyfinEnhanced.Instance?.Configuration?.HiddenContentAdmin != true)
+            if (!AdminsManageLists)
                 return Forbid();
 
             // Match the AdminUpsertReview contract: expect a 32-char hex (N-format) id. This also
@@ -274,7 +302,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                 return Forbid();
 
             // Honour the admin config toggle: cross-user management can be disabled.
-            if (JellyfinEnhanced.Instance?.Configuration?.HiddenContentAdmin != true)
+            if (!AdminsManageLists)
                 return Forbid();
 
             if (string.IsNullOrWhiteSpace(userId) || !Guid.TryParseExact(userId, "N", out var userGuid) || userGuid == Guid.Empty)
@@ -293,7 +321,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
             try
             {
                 var removed = 0;
-                // RMW holds the per-user file lock, strict-reads (corruption → backup + throw), applies
+                // RMW holds the per-user file lock, strict-reads (corruption → throw), applies
                 // the mutation, and persists only when it reports a change (returns > 0).
                 _userConfigurationManager.RmwUserConfiguration<UserHiddenContent>(userIdN, "hidden-content.json", cfg =>
                 {
@@ -313,10 +341,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                 _logger.Info($"Admin unhid {removed} item(s) for {_userDisplayResolver.ResolveUserDisplay(userIdN)}.");
                 return Ok(new { success = true, removed });
             }
-            catch (Exception ex) when (ex is InvalidDataException || ex is Newtonsoft.Json.JsonException)
+            catch (Exception ex) when (UserConfigurationManager.IsDamage(ex))
             {
-                _logger.Warning($"hidden-content.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userIdN)} during admin unhide (backed up): {ex.Message}");
-                return StatusCode(503, new { success = false, message = "Hidden-content store is corrupt; backed up. Please retry." });
+                return RefuseDamagedList();
             }
             catch (IOException ioEx)
             {
@@ -347,7 +374,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                 return Forbid();
 
             // Adding is a management operation: gated by the admin config toggle.
-            if (JellyfinEnhanced.Instance?.Configuration?.HiddenContentAdmin != true)
+            if (!AdminsManageLists)
                 return Forbid();
 
             if (string.IsNullOrWhiteSpace(userId) || !Guid.TryParseExact(userId, "N", out var userGuid) || userGuid == Guid.Empty)
@@ -417,10 +444,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                 _logger.Info($"Admin hid {added} item(s) for {_userDisplayResolver.ResolveUserDisplay(userIdN)}.");
                 return Ok(new { success = true, added });
             }
-            catch (Exception ex) when (ex is InvalidDataException || ex is Newtonsoft.Json.JsonException)
+            catch (Exception ex) when (UserConfigurationManager.IsDamage(ex))
             {
-                _logger.Warning($"hidden-content.json corrupt for {_userDisplayResolver.ResolveUserDisplay(userIdN)} during admin hide (backed up): {ex.Message}");
-                return StatusCode(503, new { success = false, message = "Hidden-content store is corrupt; backed up. Please retry." });
+                return RefuseDamagedList();
             }
             catch (IOException ioEx) when (ioEx is not UserDocumentTooLargeException)
             {
@@ -566,9 +592,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                         if (_hiddenContentDocumentService.StartFromDefaults(authorizedUserId, h))
                         {
                             // The user just performed a hide via the Remove feature, so filtering
-                            // must be active for it to take effect — even if the admin's HC default
-                            // is disabled. (Existing files keep whatever the user chose.)
-                            h.Settings.Enabled = true;
+                            // must be active for it to take effect, in both rows that have it — even if the
+                            // admin's HC defaults are off. (Existing files keep whatever the user chose.)
+                            h.Settings.Enabled = h.Settings.FilterContinueWatching = h.Settings.FilterNextUp = true;
                         }
 
                         // Merge with existing entries (under either hyphenated or N-format key) — pick the wider scope.
@@ -609,9 +635,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                 HiddenContentNames.HideGuarded([entry], CallerGuards);
                 return Ok(new { success = true, key, entry });
             }
-            catch (Exception ex) when (ex is InvalidDataException || ex is Newtonsoft.Json.JsonException)
+            catch (Exception ex) when (UserConfigurationManager.IsDamage(ex))
             {
-                return StatusCode(503, new { success = false, message = "Hidden-content store is corrupt; backed up. Please retry." });
+                return RefuseDamagedList();
             }
             catch (Exception ex) when (ex is not UserDocumentTooLargeException)
             {
@@ -675,9 +701,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                 HiddenContentResponseFilter.InvalidateUser(authorizedUserId);
                 return Ok(new { success = true });
             }
-            catch (Exception ex) when (ex is InvalidDataException || ex is Newtonsoft.Json.JsonException)
+            catch (Exception ex) when (UserConfigurationManager.IsDamage(ex))
             {
-                return StatusCode(503, new { success = false, message = "Hidden-content store is corrupt; backed up. Please retry." });
+                return RefuseDamagedList();
             }
             catch (Exception ex)
             {

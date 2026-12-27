@@ -176,6 +176,7 @@ nav:
 
   - Advanced:
     - CSS Customization: advanced/css-customization.md
+    - Pause Screen for Plugin Authors: advanced/pause-screen-extensions.md
     - API: advanced/api.md
     - Project Structure: advanced/project-structure.md
     - Admin Media Tags Tab: advanced/admin-media-tags.md

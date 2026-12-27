@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BOOT_MODULES, bootLoader, until } from '../helpers/loader-harness.mjs';
 
-// Until the first posters are on the screen JE asks for its configuration and for nothing else, and runs nothing of its own: its strings and its
-// code come after them (client/src/bootstrap/loader/first-view.ts `posters`). Users with hidden or guarded titles get JE before the posters.
+// Until the first posters are on the screen JE runs nothing of its own (client/src/bootstrap/loader/first-view.ts `posters`). Its strings and its code
+// come meanwhile: the scripts only define functions. Users with hidden or guarded titles get JE before the posters.
 
 const START = 'fake/start.js', DETAILS = 'fake/details-1.js';
 /** jsdom has none. */
@@ -29,21 +29,53 @@ function open(t, { address = '#/home', ...options } = {}) {
   });
 }
 
-test('before the first posters of Home JE asks only for its configuration and runs nothing; its strings and its code come once they are drawn', async t => {
+test('while Jellyfin builds the first posters of Home JE\'s strings and code come, and nothing of it runs before they are drawn', async t => {
   const page = open(t);
   await turns(20);
-  assert.deepEqual(page.came(), [], 'before the sign-in');
+  assert.deepEqual(page.came().sort(), ['bundle.js', 'translations.js'], 'before the sign-in');
   page.signIn();
   await turns(40);
   assert.ok(page.waited() < 900, 'within the second JE waits for');
-  assert.deepEqual([page.came(), page.log], [[], []], 'after it');
+  assert.deepEqual(page.log, [], 'after it');
   assert.equal(page.early.filter(request => request.path.endsWith('/bootstrap')).length, 1, 'the configuration is there');
   page.showPoster();
   await page.frame();
-  assert.deepEqual(page.came(), [], 'nor in the frame that shows them');
+  assert.deepEqual(page.log, [], 'nor in the frame that shows them');
   await page.booted();
-  assert.deepEqual(page.came().sort(), ['bundle.js', 'translations.js']);
+  assert.deepEqual(page.came().sort(), ['bundle.js', 'translations.js'], 'asked for once');
   assert.equal(page.log.at(-1), START);
+});
+
+for (const comes of ['before the posters', 'after them', 'after JE has asked for it itself']) test(`on a first visit JE's code comes behind everything of Jellyfin's, and is taken in once: ${comes}`, async t => {
+  const page = open(t, { scriptTiming: { transferSize: 26300, encodedBodySize: 26000 } });
+  await turns(20);
+  page.signIn();
+  await turns(20);
+  const links = [...page.document.head.querySelectorAll('link[rel="prefetch"]')], came = () => links[0].dispatchEvent(new page.window.Event('load'));
+  assert.deepEqual([links.length, page.asked, page.log], [1, [], []]);
+  if (comes === 'before the posters') {
+    came();
+    await turns(5);
+    assert.deepEqual([page.asked, page.log], [['core'], []], 'taken in, and nothing of it runs');
+  }
+  page.showPoster();
+  if (comes === 'after them') { await page.frame(); came(); }
+  await page.booted();
+  if (comes === 'after JE has asked for it itself') { came(); await turns(5); }
+  assert.deepEqual(page.requests.map(request => request.url), [links[0].href], 'at the same address');
+  assert.equal(page.log.filter(name => name === START).length, 1);
+});
+
+test('somebody who goes on to a title while a first visit still fetches JE\'s code: only what the title adds is asked for besides', async t => {
+  const page = open(t, { scriptTiming: { transferSize: 26300, encodedBodySize: 26000 } });
+  await turns(20);
+  page.signIn();
+  await turns(20);
+  page.window.location.hash = '#/details?id=a';
+  page.showPoster('itemName');
+  await page.booted();
+  assert.deepEqual(page.asked, ['core', 'details']);
+  assert.equal(page.requests[0].url, page.document.head.querySelector('link[rel="prefetch"]').href);
 });
 
 test('where no poster comes JE waits for a second, and then takes the time the browser has left over', async t => {
@@ -73,7 +105,7 @@ test('Home\'s Favorites have posters of Jellyfin\'s own', async t => {
   const page = open(t, { address: '#/home?tab=1' });
   page.signIn();
   await turns(40);
-  assert.deepEqual(page.came(), []);
+  assert.deepEqual(page.log, []);
   page.showPoster();
   await page.booted();
 });

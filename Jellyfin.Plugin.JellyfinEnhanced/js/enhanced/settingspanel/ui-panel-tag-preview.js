@@ -27,6 +27,69 @@
     return found instanceof HTMLElement ? found : null;
   }
 
+  // client/src/features/media-tags/settings/tag-preview-interaction.ts
+  function previewInteraction(JE) {
+    return function bindTagPreviewInteraction(cards, view, options = {}) {
+      let pinned = false;
+      const pointed = /* @__PURE__ */ new Set();
+      const focused = /* @__PURE__ */ new Set();
+      const listeners = [];
+      const onlyHides = (card) => {
+        const layout = queryElement(card, ".je-tag-host")?.dataset.jeLayout;
+        return !!layout && layout !== "summary" && layout !== "minimal" && !!options.hides?.();
+      };
+      const sync = () => {
+        let active = pinned;
+        for (const card of cards) {
+          const reveal = pinned || (pointed.has(card) || focused.has(card)) && !onlyHides(card);
+          active || (active = reveal);
+          card.classList.toggle("je-tag-reveal", reveal);
+          if (reveal) JE.core?.tagLayout?.fitReveal?.(queryElement(card, ".je-tag-host"));
+        }
+        options.change?.(active);
+      };
+      const listen = (el, type, fn) => {
+        el.addEventListener(type, fn);
+        listeners.push(() => el.removeEventListener(type, fn));
+      };
+      for (const card of cards) {
+        listen(card, "pointerenter", (event) => {
+          if (event.pointerType === "touch") return;
+          pointed.add(card);
+          sync();
+        });
+        listen(card, "pointerleave", () => {
+          pointed.delete(card);
+          sync();
+        });
+        listen(card, "focusin", () => {
+          focused.add(card);
+          sync();
+        });
+        listen(card, "focusout", (event) => {
+          if (event.relatedTarget instanceof Node && card.contains(event.relatedTarget)) return;
+          focused.delete(card);
+          sync();
+        });
+      }
+      listen(view, "click", (event) => {
+        const button = closestTarget(event, "[data-view]");
+        if (!button) return;
+        pinned = button.dataset.view === "hover";
+        view.querySelectorAll("[data-view]").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+        sync();
+        options.touch?.();
+      });
+      return { sync, dispose() {
+        for (const remove of listeners) remove();
+        pointed.clear();
+        focused.clear();
+        pinned = false;
+        sync();
+      } };
+    };
+  }
+
   // client/src/features/media-tags/settings/ui-panel-tag-preview.ts
   var ENABLED = {
     status: "statusTagsEnabled",
@@ -408,59 +471,7 @@
     function spotlightCss() {
       return GROUP_IDS.map((g) => `#jellyfin-enhanced-panel .je-mtp[data-spot="${g}"] .je-mtp-card .${containerClass(g)} { opacity: 1; outline: 1px solid rgba(255,255,255,0.8); outline-offset: 1px; border-radius: 4px; }`).join("\n");
     }
-    function bindTagPreviewInteraction(cards, view, options = {}) {
-      let pinned = false;
-      const pointed = /* @__PURE__ */ new Set();
-      const focused = /* @__PURE__ */ new Set();
-      const listeners = [];
-      const sync = () => {
-        for (const card of cards) {
-          const reveal = pinned || pointed.has(card) || focused.has(card);
-          card.classList.toggle("je-tag-reveal", reveal);
-          if (reveal) JE.core?.tagLayout?.fitReveal?.(queryElement(card, ".je-tag-host"));
-        }
-        options.change?.(pinned || pointed.size > 0 || focused.size > 0);
-      };
-      const listen = (el, type, fn) => {
-        el.addEventListener(type, fn);
-        listeners.push(() => el.removeEventListener(type, fn));
-      };
-      for (const card of cards) {
-        listen(card, "pointerenter", (event) => {
-          if (event.pointerType === "touch") return;
-          pointed.add(card);
-          sync();
-        });
-        listen(card, "pointerleave", () => {
-          pointed.delete(card);
-          sync();
-        });
-        listen(card, "focusin", () => {
-          focused.add(card);
-          sync();
-        });
-        listen(card, "focusout", (event) => {
-          if (event.relatedTarget instanceof Node && card.contains(event.relatedTarget)) return;
-          focused.delete(card);
-          sync();
-        });
-      }
-      listen(view, "click", (event) => {
-        const button = closestTarget(event, "[data-view]");
-        if (!button) return;
-        pinned = button.dataset.view === "hover";
-        view.querySelectorAll("[data-view]").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
-        sync();
-        options.touch?.();
-      });
-      return { sync, dispose() {
-        for (const remove of listeners) remove();
-        pointed.clear();
-        focused.clear();
-        pinned = false;
-        sync();
-      } };
-    }
+    const bindTagPreviewInteraction = previewInteraction(JE);
     internal.bindTagPreviewInteraction = bindTagPreviewInteraction;
     internal.createTagPreview = function(mount, options = {}) {
       const L = layoutApi();
@@ -524,7 +535,8 @@
         change: (active) => withSource(() => {
           note.hidden = !(active && JE.currentSettings?.tagsHideOnHover);
         }),
-        touch: options.touch
+        touch: options.touch,
+        hides: () => root.dataset.jeHideOnHover === "true"
       });
       const drawn = /* @__PURE__ */ new Map();
       let unfolding = null;

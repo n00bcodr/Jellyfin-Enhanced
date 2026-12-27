@@ -333,17 +333,24 @@ public class PrivacyArrivingTitlesTests
         Assert.True(server.Guards(server.Alice, title));
     }
 
-    // Every user's file is read when the server starts, and Jellyfin's start does not wait for that. A title somebody waits
-    // for may arrive meanwhile: a page that asks for it is not told that it is open, and it gets its guard.
+    // Every user's file is read when the server starts, and Jellyfin's start does not wait for that, nor for the thread it
+    // takes. A title somebody waits for may arrive meanwhile: a page that asks for it is not told that it is open, and it
+    // gets its guard.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task ATitleThatArrivesWhileTheServerStillReadsWhoWaitsIsNotOpenAndIsPromoted(bool series)
     {
         using var mayRead = new ManualResetEventSlim();
+        var onPoolThread = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var tmdb = Server.NewTmdb();
-        using var server = new Server(before: start => start.WaitedBeforeTheStart(start.Alice, series ? "tv" : "movie", tmdb), readsWhoWaits: () => mayRead.Wait(Until.Hang));
+        using var server = new Server(before: start => start.WaitedBeforeTheStart(start.Alice, series ? "tv" : "movie", tmdb), readsWhoWaits: () =>
+        {
+            onPoolThread.TrySetResult(Thread.CurrentThread.IsThreadPoolThread);
+            mayRead.Wait(Until.Hang);
+        });
         Assert.True(server.StartedAtOnce);
+        Assert.False(await onPoolThread.Task.WaitAsync(Until.Hang), "it holds a thread that Jellyfin's start may need");
 
         var title = Title(series);
         title.ProviderIds = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Tmdb"] = tmdb };

@@ -4,7 +4,7 @@
 // version bump (an exact pin) before landing the bump.
 //
 //   node scripts/typecheck-selftest.mjs [--jobs 6] [--checker /path/to/tsc-rs] [--live] [--alone]
-//   (--live applies the cases to the current tree, as a clone without the recorded commit would;
+//   (--live applies the cases to the current tree;
 //    --alone checks every case in a run of its own, never in batches.)
 //
 // 1. The current client/ tree plus the fixtures (tests/typecheck/fixtures, one per strictness option client/tsconfig.json
@@ -12,11 +12,15 @@
 //    and every fixture is a module, so the tree must have no diagnostic at all, and each fixture exactly its recorded
 //    ones (tests/typecheck/planted.json "fixtures": line and code, as TypeScript 6.0.3 reported them).
 // 2. Cases (planted.json "cases": 129 single-site mutations of client/src, 22 kinds), applied to the client/ tree of the
-//    commit they were recorded at (git archive, so they never go stale) and checked; the diagnostics must be exactly the
+//    commit they were recorded at (so they never go stale) and checked; the diagnostics must be exactly the
 //    recorded ones (file, line, code; "alsoAccept" names the code tsc-rs reports instead at the same place where
-//    TypeScript 7 changed it on purpose). Without that commit in the clone (a shallow one), the cases whose source
-//    text is unchanged are applied to the current tree instead, and fewer than 100 such cases fail the test. The rest of
-//    such a file may have changed since, so away from the mutated line only the files and codes must be the recorded ones.
+//    TypeScript 7 changed it on purpose). That tree lies packed in tests/typecheck/planted-tree.tar.br, because a shallow
+//    clone and one of the public branch lack the commit; where the commit is, a packed tree that is not its fails the test.
+//    To make it again for another commit, in a clone that has it: git -c tar.umask=0002 archive --format=tar COMMIT client/src client/tsconfig.json
+//    | brotli -o tests/typecheck/planted-tree.tar.br
+//    With --live, the cases whose source text is unchanged are applied to the current tree instead, and fewer than 100 such
+//    cases fail the test. The rest of such a file may have changed since, so away from the mutated line only the files and
+//    codes must be the recorded ones.
 //    Cases that cannot influence each other share one run (see `independent` below), and
 //    a run covers every file its mutations can reach: the mutated files and everything that imports them. Any
 //    disagreement in a shared run is decided by checking the cases concerned again, each alone on the whole tree.
@@ -27,6 +31,7 @@ import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { brotliDecompressSync } from 'node:zlib';
 import { tscRs } from './typecheck-tool.mjs';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -120,17 +125,21 @@ const currentDone = currentTree();
 currentDone.catch(() => {});   // reported where it is awaited
 
 // 2. the planted cases
-const hasCommit = !args.includes('--live') && spawnSync('git', ['cat-file', '-e', `${planted.recordedAt}^{commit}`], { cwd: root }).status === 0;
+const live = args.includes('--live'), packed = 'tests/typecheck/planted-tree.tar.br';
 const base = scratch('base');
 let cases = planted.cases, mode;
-if (hasCommit) {
+if (!live) {
   mode = `the recorded commit ${planted.recordedAt.slice(0, 8)}`;
-  const archive = spawnSync('git', ['archive', '--format=tar', planted.recordedAt, 'client/src', 'client/tsconfig.json'], { cwd: root, maxBuffer: 1 << 30 });
-  if (archive.status !== 0) throw new Error(`git archive failed: ${archive.stderr}`);
-  const untar = spawnSync('tar', ['-x', '-C', base], { input: archive.stdout });
+  const tree = brotliDecompressSync(readFileSync(join(root, packed)));
+  if (spawnSync('git', ['cat-file', '-e', `${planted.recordedAt}^{commit}`], { cwd: root }).status === 0) {
+    const archive = spawnSync('git', ['-c', 'tar.umask=0002', 'archive', '--format=tar', planted.recordedAt, 'client/src', 'client/tsconfig.json'], { cwd: root, maxBuffer: 1 << 30 });
+    if (archive.status !== 0) throw new Error(`git archive failed: ${archive.stderr}`);
+    if (!archive.stdout.equals(tree)) fail(`${packed} is not the tree of ${planted.recordedAt}`);
+  } else mode += ' as it is packed (this clone does not have the commit)';
+  const untar = spawnSync('tar', ['-x', '-C', base], { input: tree });
   if (untar.status !== 0) throw new Error(`tar failed: ${untar.stderr}`);
 } else {
-  mode = 'the current tree (the recorded commit is not in this clone)';
+  mode = 'the current tree';
   copyClient(root, base);
   // The cases were recorded without noUnusedLocals: a mutation that drops the last use of a name would report that too.
   const config = join(base, 'client/tsconfig.json'), { compilerOptions, ...rest } = JSON.parse(readFileSync(config, 'utf8'));
@@ -149,7 +158,7 @@ if (hasCommit) {
     return [{ ...c, line: c.line + shift, start, end: start + c.original.length, expect: c.expect.map(e => e.file === c.file ? { ...e, line: e.line + shift } : e),
       alsoAccept: c.alsoAccept.map(e => e.file === c.file ? { ...e, line: e.line + shift } : e) }];
   });
-  if (cases.length < 100) fail(`only ${cases.length} of ${planted.cases.length} planted cases still apply to the current tree; fetch ${planted.recordedAt} (git fetch --unshallow)`);
+  if (cases.length < 100) fail(`only ${cases.length} of ${planted.cases.length} planted cases still apply to the current tree`);
 }
 const sources = new Map();
 const sourceOf = file => { let text = sources.get(file); if (text === undefined) sources.set(file, text = readFileSync(join(base, 'client', file), 'utf8')); return text; };
@@ -277,7 +286,7 @@ await inCopies(batches, async (batch, tree) => {
 });
 await inCopies([...again].sort((a, b) => a.id - b.id), async (c, tree) => {
   const diags = await checkWith(tree, [c], null);
-  const { missed, extra } = hasCommit ? compare(c.expect, diags, c.alsoAccept) : compareChanged(c, diags);
+  const { missed, extra } = live ? compareChanged(c, diags) : compare(c.expect, diags, c.alsoAccept);
   checked++;
   for (const d of missed) fail(`case ${c.id} (${c.kind}) ${c.file}:${c.line}: missed ${key(d)}`);
   for (const d of extra) fail(`case ${c.id} (${c.kind}) ${c.file}:${c.line}: extra ${key(d)} ${d.message}`);

@@ -221,7 +221,8 @@ test('Undo that makes an entry one that is refused says so: MDBList Ratings on a
 });
 
 test('Undo leaves automatic movie requests without a trigger as they were refused', async (t) => {
-    const page = await openPage(t, { ...filled, AutoMovieRequestEnabled: true, AutoMovieRequestTriggerType: 'OnStart' });
+    // With Seerr and a TMDB key: without them nobody can switch the triggers.
+    const page = await openPage(t, { ...filled, JellyseerrEnabled: true, JellyseerrUrls: 'http://seerr.test:5055', JellyseerrApiKey: 'key', TMDB_API_KEY: 'key', AutoMovieRequestEnabled: true, AutoMovieRequestTriggerType: 'OnStart' });
     const { document } = page;
     const said = () => document.getElementById('jeChangesText').textContent;
     flip(page, 'showFileSizes');

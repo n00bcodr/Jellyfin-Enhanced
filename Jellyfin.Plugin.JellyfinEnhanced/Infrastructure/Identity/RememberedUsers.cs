@@ -7,6 +7,8 @@ using System.Threading;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Persistence;
 using MediaBrowser.Controller.Library;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -14,12 +16,17 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity
 {
     /// <summary>
-    /// Jellyfin's user manager with a memory. Jellyfin reads the user two or three times for every request of somebody
-    /// signed in, each time over 300 rows for some 40 facts (5 to 15 ms and half a megabyte). This stands in front of it for
-    /// the whole server and answers <see cref="IUserManager.GetUserById"/> and <see cref="IUserManager.GetUsers"/> from
-    /// memory while nothing was written to the database since the user was read (<see cref="DatabaseStamp"/>). Rights and
+    /// Jellyfin's user manager with a memory for the requests to JE. Jellyfin reads the user two or three times for every
+    /// request of somebody signed in, each time over 300 rows for some 40 facts (5 to 15 ms and half a megabyte). During a
+    /// request to an address of JE this answers <see cref="IUserManager.GetUserById"/> and <see cref="IUserManager.GetUsers"/>
+    /// from memory while nothing was written to the database since the user was read (<see cref="DatabaseStamp"/>). Rights and
     /// limits are therefore never older than what Jellyfin itself would read at that moment: there is no time after which
     /// something is forgotten and no event that could be missed. Every other call goes to Jellyfin unchanged.
+    /// <para>
+    /// Jellyfin has one user manager for everybody, and its own sign-in and rights checks, which run for a request to JE too,
+    /// ask that one. So this has to stand in front of it, and looks at each call: whatever is not a request to JE (Jellyfin's
+    /// own pages, the apps, other plugins, work in the background) gets Jellyfin's own answer, as if JE were not there.
+    /// </para>
     /// <para>
     /// It is a proxy and not a class with Jellyfin's interface, because Jellyfin switches a plugin off as a whole when one
     /// of its classes lacks a method that a newer server added to the interface.
@@ -30,11 +37,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity
         // More accounts than any server has: ids nobody has are remembered too.
         private const int MostUsers = 4096;
 
+        // Every route of JE lies below it (JeControllerBase), and no route of anybody else.
+        private const string OwnAddresses = "/JellyfinEnhanced/";
+
         private readonly ConcurrentDictionary<Guid, Known<JUser?>> _users = new();
         private Known<JUser[]>? _all;
         private IUserManager _jellyfin = null!;
         private IDbContextFactory<JellyfinDbContext> _databases = null!;
         private DatabaseStamp _stamp = null!;
+        private IHttpContextAccessor _requests = null!;
 
         /// <summary>Puts the memory in front of the user manager Jellyfin has registered.</summary>
         /// <param name="services">The services of the server, Jellyfin's own already among them.</param>
@@ -47,10 +58,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity
             // Jellyfin's own under its own name, so that the server still makes it and disposes of it.
             services.TryAddSingleton(type);
             services.TryAddSingleton<DatabaseStamp>();
+            services.AddHttpContextAccessor(); // Jellyfin does so as well; there is one either way
             services.Replace(ServiceDescriptor.Singleton(typeof(IUserManager), provider => InFrontOf(
                 (IUserManager)provider.GetRequiredService(type),
                 provider.GetRequiredService<IDbContextFactory<JellyfinDbContext>>(),
-                provider.GetRequiredService<DatabaseStamp>())));
+                provider.GetRequiredService<DatabaseStamp>(),
+                provider.GetRequiredService<IHttpContextAccessor>())));
             return services;
         }
 
@@ -58,12 +71,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity
         /// <param name="jellyfin">Jellyfin's user manager.</param>
         /// <param name="databases">Jellyfin's database.</param>
         /// <param name="stamp">Says whether the database changed.</param>
+        /// <param name="requests">Says which request a call belongs to.</param>
         /// <returns>The user manager to use in its place.</returns>
-        internal static IUserManager InFrontOf(IUserManager jellyfin, IDbContextFactory<JellyfinDbContext> databases, DatabaseStamp stamp)
+        internal static IUserManager InFrontOf(IUserManager jellyfin, IDbContextFactory<JellyfinDbContext> databases, DatabaseStamp stamp, IHttpContextAccessor requests)
         {
             var proxy = Create<IUserManager, RememberedUsers>();
             var memory = (RememberedUsers)proxy;
-            (memory._jellyfin, memory._databases, memory._stamp) = (jellyfin, databases, stamp);
+            (memory._jellyfin, memory._databases, memory._stamp, memory._requests) = (jellyfin, databases, stamp, requests);
             return proxy;
         }
 
@@ -71,10 +85,26 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
             => targetMethod!.Name switch
             {
-                nameof(IUserManager.GetUserById) when args is [Guid id] && id != Guid.Empty => UserById(id),
-                nameof(IUserManager.GetUsers) when args is null or [] => Everybody(),
+                nameof(IUserManager.GetUserById) when args is [Guid id] && id != Guid.Empty && IsForJe() => UserById(id),
+                nameof(IUserManager.GetUsers) when args is null or [] && IsForJe() => Everybody(),
                 _ => targetMethod.Invoke(_jellyfin, BindingFlags.DoNotWrapExceptions, null, args, null),
             };
+
+        /// <summary>Whether this call belongs to a request to JE that is still running.</summary>
+        private bool IsForJe()
+        {
+            try
+            {
+                // The web server's own record of the request, below the address Jellyfin itself answers at. HttpRequest.Path
+                // says the same, but writes into the request to do so, and work beside the request can ask here too.
+                return _requests.HttpContext?.Features.Get<IHttpRequestFeature>()?.Path?.StartsWith(OwnAddresses, StringComparison.OrdinalIgnoreCase) == true; // (null once the web server has it ready for the next)
+            }
+            catch (ObjectDisposedException)
+            {
+                // It ended between the two questions.
+                return false;
+            }
+        }
 
         private JUser? UserById(Guid id)
         {

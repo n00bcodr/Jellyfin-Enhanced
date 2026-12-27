@@ -46,22 +46,16 @@ public class CoreShortcutBackfillTests
         return stored;
     }
 
-    // Upstream 5530abd7: Audio Menu ships without a key. That is its normal state, not damage
-    // to repair (which rewrote the configuration on every restart).
-    [Fact]
-    public void A_shortcut_that_ships_without_a_key_is_kept_as_stored_and_nothing_is_saved()
+    // An empty key is a shortcut that is off for everybody: Audio Menu ships like that (upstream 5530abd7), and "Disable for
+    // every user" on the settings page stores it. Each start took it for damage and put the default key back.
+    [Theory]
+    [InlineData("AudioMenu")]
+    [InlineData("SubtitleMenu")]
+    public void A_shortcut_that_is_off_for_everybody_stays_off_and_nothing_is_saved(string name)
     {
-        using var started = new Started(StoredWith("AudioMenu", ""));
+        using var started = new Started(StoredWith(name, ""));
+        Assert.Equal("", Assert.Single(started.Plugin.Configuration.Shortcuts, s => s.Name == name).Key);
         Assert.Equal(0, started.Saves);
-        Assert.Equal("", Assert.Single(started.Plugin.Configuration.Shortcuts, s => s.Name == "AudioMenu").Key);
-    }
-
-    [Fact]
-    public void A_shortcut_that_ships_with_a_key_and_is_stored_without_one_gets_its_default_back()
-    {
-        using var started = new Started(StoredWith("SubtitleMenu", ""));
-        Assert.True(started.Saves > 0);
-        Assert.Equal("S", Assert.Single(started.Plugin.Configuration.Shortcuts, s => s.Name == "SubtitleMenu").Key);
     }
 
     /// <summary>What .NET makes of a settings file: it adds the stored rows to the list a new configuration starts with.</summary>
@@ -83,22 +77,27 @@ public class CoreShortcutBackfillTests
         Assert.Equal(rows, started.Plugin.Configuration.Shortcuts);
     }
 
-    [Fact]
-    public void A_file_that_does_hold_a_row_twice_is_still_put_right()
+    [Theory]
+    [InlineData("Ctrl+9")]
+    [InlineData("")]
+    public void A_file_that_does_hold_a_row_twice_is_still_put_right(string key)
     {
         Shortcut[] rows = [.. new PluginConfiguration().Shortcuts];
-        var newer = new Shortcut { Name = rows[0].Name, Key = "Ctrl+9", Label = rows[0].Label, Category = rows[0].Category };
+        var newer = new Shortcut { Name = rows[0].Name, Key = key, Label = rows[0].Label, Category = rows[0].Category };
         using var started = new Started(ReadFrom([.. rows, newer]));
         Assert.True(started.Saves > 0);
         Assert.Equal([.. rows[1..], newer], started.Plugin.Configuration.Shortcuts);
     }
 
+    // As after an update that brings a new shortcut: the others stay as they are, one that is off too, whose key another has.
     [Fact]
     public void A_default_the_file_lacks_is_still_added_to_it()
     {
         Shortcut[] rows = [.. new PluginConfiguration().Shortcuts];
+        rows.Single(s => s.Name == "SubtitleMenu").Key = "";
+        rows.Single(s => s.Name == "CycleAudioTracks").Key = "S";
         using var started = new Started(ReadFrom(rows[1..]));
         Assert.True(started.Saves > 0);
-        Assert.Contains(started.Plugin.Configuration.Shortcuts, s => s.Name == rows[0].Name && s.Key == rows[0].Key);
+        Assert.Equal(rows.Select(s => s.Name + "=" + s.Key).Order(), started.Plugin.Configuration.Shortcuts.Select(s => s.Name + "=" + s.Key).Order());
     }
 }

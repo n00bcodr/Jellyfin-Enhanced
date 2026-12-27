@@ -79,10 +79,14 @@ export interface UserStatus {
     message?: string;
     jellyseerrUserId?: string | number;
     canRequestAdvanced?: boolean;
+    /** Whether Seerr takes the user's requests for somebody else ("Request as"); null when the server does not know. */
+    canSetRequestUser?: boolean | null;
     /** Whether the server answers the user's reads of issues; null when it does not know. */
     canViewIssues?: boolean | null;
     /** Which of the user's requests Seerr approves on its own; null when the server does not know. */
     autoApprove?: AutoApprove | null;
+    /** Which Seerr this is, without saying anything about its address: it changes when another address or key is saved. */
+    seerr?: string;
 }
 export interface AutoApprove { movie?: boolean; tv?: boolean; movie4k?: boolean; tv4k?: boolean }
 export interface QuotaSide {
@@ -109,9 +113,9 @@ export interface OverrideRule {
 }
 /**
  * Who was chosen under "Request as", beside their number: that is somebody else's in another Seerr. The server looks this
- * person up in the Seerr the request goes to.
+ * person up in the Seerr the request goes to. `seerr` says in which one they have the number (UserStatus.seerr); it is not sent.
  */
-export interface RequestedFor { jellyfinUserId: string | null; name: string }
+export interface RequestedFor { jellyfinUserId: string | null; name: string; seerr?: string }
 /** Explicit settings a request carries; empty means "let override rules decide". */
 export interface RequestSettingsOverride {
     serverId?: number;
@@ -121,6 +125,8 @@ export interface RequestSettingsOverride {
     /** The Seerr user the request is for ("Request as", administrators). */
     userId?: number;
     requestedFor?: RequestedFor;
+    /** The Seerr these were chosen in (UserStatus.seerr): the server sends them to no other one. */
+    seerr?: string;
 }
 export interface QualityProfile { id: number; name?: string | null }
 export interface RootFolder { path: string; freeSpace?: number | null }
@@ -158,8 +164,12 @@ export interface AdvancedRequestData {
     tags: number[];
     /** "Request as" choices: administrators only, else empty. */
     users: RequestableUser[];
+    /** They are only the first of them: all are read by themselves (fetchRequestableUsers). */
+    moreUsers?: boolean;
     /** The signed-in user's Seerr id, the "Request as" default. */
     currentUserId: number | null;
+    /** The Seerr all of this is from (UserStatus.seerr). */
+    seerr?: string;
 }
 /** Values the advanced options start from instead of the server defaults (an existing request). */
 export interface AdvancedPreset {
@@ -169,6 +179,8 @@ export interface AdvancedPreset {
     tags?: readonly number[] | undefined;
     userId?: number | undefined;
     requestedFor?: RequestedFor | undefined;
+    /** Of a choice made before: the server it was made for (whichServer). Where that is not there any more, only the person counts. */
+    server?: string | undefined;
 }
 export interface SonarrCandidate {
     tvdbId: number;

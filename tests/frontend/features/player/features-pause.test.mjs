@@ -1,7 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {createHarness,deferred} from '../../helpers/harness.mjs';
 import {advance,until} from '../../helpers/runtime/clock.mjs';
+import {pressEnter} from '../../helpers/window-keys.mjs';
 function setup(t,enabled=true){
  let subscriptions=0,releases=0;const handlers=[];const h=createHarness({JE:{session:{onUserChange:(key,fn)=>handlers.push(fn)},currentSettings:{pauseScreenEnabled:enabled,pauseScreenDelaySeconds:0},t:key=>key,helpers:{onBodyMutation:()=>{subscriptions++;return {unsubscribe:()=>releases++};}}}});
  h.window.localStorage.setItem('jellyfin_credentials',JSON.stringify({Servers:[{Id:'wrong',UserId:'other',AccessToken:'wrong'},{Id:'server-a',UserId:'user-a',AccessToken:'test'}]}));
@@ -17,6 +19,11 @@ test('pause overlay restores focus and destroy removes keyboard capture',t=>{
  const h=setup(t);h.document.body.innerHTML='<button id="prior">Prior</button>';h.JE.initializePauseScreen();const p=h.JE.pauseScreenInstance;const prior=h.document.getElementById('prior');prior.focus();p.showOverlay();
  assert.equal(p.overlay.getAttribute('aria-hidden'),'false');assert.equal(h.document.activeElement,p.overlayContent);p.hideOverlay();assert.equal(h.document.activeElement,prior);
  p.showOverlay();p.destroy();p.overlay.setAttribute('aria-hidden','false');const event=new h.window.KeyboardEvent('keydown',{code:'Space',bubbles:true,cancelable:true});h.document.dispatchEvent(event);assert.equal(event.defaultPrevented,false);
+});
+test('Enter held too long on the pause screen does not press what had the focus before it',t=>{
+ const h=setup(t);h.document.body.innerHTML='<button id="prior">Pause</button>';h.JE.initializePauseScreen();const p=h.JE.pauseScreenInstance,prior=h.document.getElementById('prior');let pressed=0;prior.addEventListener('click',()=>pressed++);
+ prior.focus();p.showOverlay();pressEnter(h);assert.deepEqual([p.overlay.getAttribute('aria-hidden'),h.document.activeElement],['true',prior]);
+ pressEnter(h,true);assert.equal(pressed,0);
 });
 test('pause metadata renders untrusted rating and overview as text',async t=>{
  const h=setup(t);h.JE.initializePauseScreen();const p=h.JE.pauseScreenInstance;
@@ -66,7 +73,7 @@ function playing(t,{current=src(A),sessions=null}={}){
  p.firstAvailableBlobURL=async()=>null;p.fetchWithRetry=async url=>({Overview:'overview '+(url.includes(A)?'A':url.includes(B)?'B':'?')});
  h.document.body.innerHTML=`<div class="videoOsdBottom"><button class="btnUserRating" data-id="${A}"></button></div><div class="videoPlayerContainer"><video></video></div>`;
  const video=h.document.querySelector('video');let currentSrc=current,paused=false;
- Object.defineProperty(video,'currentSrc',{get:()=>currentSrc});Object.defineProperty(video,'paused',{get:()=>paused});Object.defineProperty(video,'duration',{get:()=>2700});
+ Object.defineProperty(video,'currentSrc',{get:()=>currentSrc});Object.defineProperty(video,'paused',{get:()=>paused});Object.defineProperty(video,'duration',{get:()=>2700});video.play=async()=>{paused=false;};
  return {h,p,video,setSource:value=>{currentSrc=value;},pause:async()=>{paused=true;video.dispatchEvent(new h.window.Event('pause'));await flush();},overlay:()=>p.overlay.getAttribute('aria-hidden'),plot:()=>p.overlayPlot.textContent};
 }
 test('the pause screen listens for interaction only while there is a video',async t=>{
@@ -326,4 +333,141 @@ test('a picture that did not come in time is asked for again at the next pause',
  answer={...answer,Logo:200};await x.pause();
  assert.ok(asked.includes('Logo'));assert.ok(!asked.includes('Backdrop'),'kept');assert.match(p.overlayLogo.src,/blob:made/);
  asked.length=0;x.video.dispatchEvent(new h.window.Event('play'));await x.pause();assert.deepEqual(asked,[],'nothing is missing any more');
+});
+
+// docs/enhanced/enhanced-settings.md: "× dismisses the overlay for the rest of that pause without resuming".
+const onCross=init=>({h,p})=>{p.closeButton.focus();p.closeButton.dispatchEvent(new h.window.KeyboardEvent('keydown',{bubbles:true,cancelable:true,...init}));};
+for(const [way,close,tv] of [
+ ['a click on the cross',({h,p})=>{p.closeButton.dispatchEvent(new h.window.Event('mousedown',{bubbles:true}));p.closeButton.click();}],
+ ['Enter on the cross',onCross({key:'Enter',code:'Enter',keyCode:13})],
+ ['the space bar on the cross',onCross({key:' ',code:'Space',keyCode:32})],
+ ['OK on the cross, on a TV',onCross({key:'Enter',code:'Enter',keyCode:13}),true],
+ ['the space bar on the cross, on a TV',onCross({key:' ',code:'Space',keyCode:32}),true],
+ ["a remote's Back",({h})=>h.document.body.dispatchEvent(new h.window.KeyboardEvent('keydown',{key:'Escape',keyCode:27,bubbles:true,cancelable:true})),true],
+])test(`${way} closes the pause screen for the rest of this pause, and the film stays paused`,async t=>{
+ const x=starting(t);const {h,p,video}=x;let plays=0;video.play=async()=>{plays++;};h.document.body.append(p.overlay);if(tv)h.document.documentElement.classList.add('layout-tv');
+ await x.navigate('#/video');p.checkForVideoChanges();await flush();await x.pause();await advance(1000);assert.equal(x.overlay(),'false');
+ h.document.body.dispatchEvent(new h.window.Event('wheel',{bubbles:true})); // a pointer that moved, the Tab that led to the cross: the delay counts from there
+ close(x);assert.deepEqual([x.overlay(),plays],['true',0]);
+ await advance(5000);assert.deepEqual([x.overlay(),plays],['true',0],'it stays away');
+ video.dispatchEvent(new h.window.Event('play'));await x.pause();await advance(1000);assert.equal(x.overlay(),'false','the next pause has one again');
+});
+test('the cross of the pause screen has a name, in the language of now',async t=>{
+ const h=setup(t);let language='en';h.JE.t=key=>`${key} ${language}`;h.JE.initializePauseScreen();const p=h.JE.pauseScreenInstance,name=()=>p.closeButton.getAttribute('aria-label');
+ language='de';p.showOverlay();assert.equal(name(),'awards_close de');
+ language='fr';p.sayAgain();assert.equal(name(),'awards_close fr','it was open meanwhile');
+});
+
+// Every Enter there is: with a code of its own, with none, and with the number only.
+for(const [device,init] of [
+ ['the numeric keypad',{key:'Enter',code:'NumpadEnter',keyCode:13}],
+ ['a remote or an on-screen keyboard that sends no code',{key:'Enter',code:'',keyCode:13}],
+ ["a gamepad, as Jellyfin's gamepadtokey.js passes its A on",{key:'GamepadA',keyCode:13}],
+])test(`Enter of ${device} plays on from the pause screen, closes it on the cross, and is left to a button of another plugin`,t=>{
+ const h=setup(t);h.JE.initializePauseScreen();const p=h.JE.pauseScreenInstance,player=[];let plays=0;p.currentVideo={paused:true,play:async()=>{plays++;}};
+ h.document.addEventListener('keydown',e=>player.push(e.key));
+ const press=target=>{target.focus();const e=new h.window.KeyboardEvent('keydown',{bubbles:true,cancelable:true,...init});target.dispatchEvent(e);return [e.defaultPrevented,p.overlay.getAttribute('aria-hidden'),plays];};
+ p.showOverlay();const button=h.document.createElement('button');h.document.getElementById('pause-screen-extensions').append(button);
+ assert.deepEqual(press(button),[false,'false',0],'the button gets its click');
+ assert.deepEqual(press(p.closeButton),[true,'true',0]);p.showOverlay();
+ assert.deepEqual(press(p.overlayContent),[true,'true',1]);
+ assert.deepEqual(player,[],'the player behind hears of none');
+});
+
+// Upstream 6145c47cc (#1189): the slot and the two events for other plugins, as docs/advanced/pause-screen-extensions.md promises them.
+const slotOf=h=>h.document.getElementById('pause-screen-extensions');
+/** A film that plays, and what a plugin is told: the event, the item, whether the pause screen shows, and how much is in the slot. */
+async function heard(t){
+ const x=starting(t);const {h,p,video}=x,told=[];h.document.body.append(p.overlay);
+ for(const name of ['shown','hidden'])h.document.addEventListener(`je:pause-screen-${name}`,e=>{
+  assert.equal(e.detail.container,slotOf(h));told.push([name,e.detail.itemId,p.overlay.getAttribute('aria-hidden')==='false',e.detail.container.childNodes.length].join(' '));
+ });
+ await x.navigate('#/video');p.checkForVideoChanges();await flush();assert.deepEqual(told,[],'a film that begins closes nothing');
+ const open=async()=>{await x.pause();await advance(1000);assert.equal(x.overlay(),'false');};
+ return {...x,told,open,play:()=>video.dispatchEvent(new h.window.Event('play')),change:id=>{x.setSource(src(id));video.dispatchEvent(new h.window.Event('loadstart'));}};
+}
+const keydown=(h,init)=>new h.window.KeyboardEvent('keydown',{bubbles:true,composed:true,cancelable:true,...init});
+for(const [way,close] of [
+ ['playing on',x=>x.play()],
+ ['the cross',({p})=>p.closeButton.click()],
+ ['a click on the background',({p})=>p.overlayContent.click()],
+ ['the space bar',({h})=>h.document.body.dispatchEvent(keydown(h,{code:'Space',key:' '}))],
+ ["a remote's Back",({h})=>{h.document.documentElement.classList.add('layout-tv');h.document.body.dispatchEvent(keydown(h,{key:'Escape'}));}],
+ ['the next title',x=>x.change(B)],
+ ['the player closing',({h,p})=>{h.document.querySelector('.videoPlayerContainer').remove();p.checkForVideoChanges();}],
+ ['another page',({navigate})=>navigate('#/home')],
+ ['signing out',({h})=>h.switchUser()],
+ ['the setting switched off',({h})=>{h.JE.currentSettings.pauseScreenEnabled=false;h.JE.initializePauseScreen();}],
+])test(`other plugins hear once that the pause screen opened and once that it closed: ${way}`,async t=>{
+ const x=await heard(t);await x.open();assert.deepEqual(x.told,[`shown ${A} true 0`]);
+ // Whoever touches something starts the delay again, and the pause screen is there already: a control of a section keeps the focus.
+ const button=x.h.document.createElement('button');slotOf(x.h).append(button);button.focus();
+ x.h.document.body.dispatchEvent(new x.h.window.Event('wheel',{bubbles:true}));await advance(1000);
+ assert.equal(x.told.length,1);assert.equal(x.h.document.activeElement,button);
+ await close(x);await advance(1000);x.p.hideOverlay();
+ assert.equal(x.overlay(),'true');assert.deepEqual(x.told.slice(1),[`hidden ${A} false 1`],'the title it was open for, the section still there');
+});
+test('the slot is empty at each opening, whatever the title before left in it',async t=>{
+ const x=await heard(t);const {h}=x,section=()=>h.document.createElement('section');
+ await x.open();const slot=slotOf(h);slot.append(section(),section());x.play();slot.append(section(),'late');
+ await x.open();slot.append(section());x.change(B);await x.open();
+ assert.deepEqual(x.told,[`shown ${A} true 0`,`hidden ${A} false 2`,`shown ${A} true 0`,`hidden ${A} false 1`,`shown ${B} true 0`]);
+ assert.equal(slotOf(h),slot,'a plugin may keep the element');assert.equal(slot.parentNode,x.p.overlay);
+});
+test('a pause screen that turns out to describe another title says so to other plugins',async t=>{
+ let id=A;const x=playing(t,{current:'blob:http://jellyfin.test/1',sessions:()=>[{DeviceId:'device-1',NowPlayingItem:{Id:id,RunTimeTicks:27000000000}}]}),told=[];x.h.document.body.append(x.p.overlay);
+ for(const name of ['shown','hidden'])x.h.document.addEventListener(`je:pause-screen-${name}`,e=>told.push(`${name} ${e.detail.itemId} ${e.detail.container.textContent}`));
+ x.p.checkForVideoChanges();await x.pause();slotOf(x.h).append('A');
+ x.p.sayAgain();await flush();assert.deepEqual(told,[`shown ${A} `],'another language is no other title');assert.equal(slotOf(x.h).textContent,'A');
+ id=B;x.p.sayAgain();await flush();assert.deepEqual(told.slice(1),[`hidden ${A} A`,`shown ${B} `]);assert.equal(x.plot(),'overview B');
+});
+test("another plugin's error, or a slot it took away, breaks neither the pause screen nor what the others hear",async t=>{
+ const x=starting(t);const {h,p}=x,told=[],inPlace=[];h.document.body.append(p.overlay);let plays=0;x.video.play=async()=>{plays++;};
+ h.document.addEventListener('je:pause-screen-shown',e=>inPlace.push(e.detail.container.parentNode===p.overlay));
+ for(const name of ['shown','hidden'])h.document.addEventListener(`je:pause-screen-${name}`,e=>{e.detail.container.remove();throw new Error(`plugin ${name}`);});
+ for(const name of ['shown','hidden'])h.document.addEventListener(`je:pause-screen-${name}`,()=>told.push(name));
+ await x.navigate('#/video');p.checkForVideoChanges();await flush();
+ for(const round of [1,2]){
+  await x.pause();await advance(1000);assert.equal(x.overlay(),'false');assert.equal(h.document.activeElement,p.overlayContent);assert.equal(x.plot(),'overview A');
+  p.overlayContent.click();assert.equal(x.overlay(),'true');assert.equal(plays,round);assert.equal(h.document.documentElement.classList.contains('pause-screen-active'),false);
+ }
+ assert.deepEqual(told,['shown','hidden','shown','hidden']);assert.deepEqual(inPlace,[true,true],'each opening has a slot');
+ assert.deepEqual([...new Set(h.errors.splice(0).map(error=>/plugin \w+/.exec(String(error.stack??error))?.[0]))],['plugin shown','plugin hidden'],'the browser reports them');
+});
+test('a plugin that closes the pause screen as it opens leaves the others with the right order',async t=>{
+ const x=starting(t);const {h,p}=x,told=[];h.document.body.append(p.overlay);
+ h.document.addEventListener('je:pause-screen-shown',()=>p.closeButton.click());
+ for(const name of ['shown','hidden'])h.document.addEventListener(`je:pause-screen-${name}`,()=>told.push(name));
+ await x.navigate('#/video');p.checkForVideoChanges();await flush();await x.pause();await advance(1000);
+ assert.equal(x.overlay(),'true');assert.deepEqual(told,['shown','hidden']);
+});
+test('keys and scrolling in the slot reach its controls and never the player',t=>{
+ const h=setup(t);h.JE.initializePauseScreen();const p=h.JE.pauseScreenInstance,player=[],own=[],pressed=[];
+ h.document.addEventListener('keydown',e=>player.push(e.code));h.document.addEventListener('wheel',()=>player.push('wheel'));
+ h.window.addEventListener('pointerdown',e=>pressed.push(e.target.id),true);
+ const press=(target,code)=>{const event=keydown(h,{code,key:code});target.dispatchEvent(event);return event.defaultPrevented;};
+ p.showOverlay();const slot=slotOf(h),at=id=>slot.querySelector(`#${id}`);
+ slot.innerHTML='<button id="b"><b>More</b></button><div id="r" role="button" tabindex="0"></div><input id="i"><select id="s"></select><div id="e" contenteditable></div><a id="a" href="#x">x</a><p>Text</p><div id="host"></div>';
+ const shadow=at('host').attachShadow({mode:'open'});shadow.innerHTML='<button></button>';
+ const controls=[slot.querySelector('b'),...['r','i','s','e','a'].map(at),shadow.firstChild];
+ slot.addEventListener('pointerdown',()=>own.push('press'));for(const id of ['b','r','i'])at(id).addEventListener('keydown',e=>own.push(id+e.code));
+ for(const code of ['Space','Enter'])for(const control of controls)assert.equal(press(control,code),false,`${code} on ${control.outerHTML}`);
+ for(const id of ['i','s','e'])press(at(id),'KeyK');slot.querySelector('p').dispatchEvent(new h.window.Event('wheel',{bubbles:true}));
+ assert.deepEqual(own,['bSpace','rSpace','iSpace','bEnter','rEnter','iEnter','iKeyK']);assert.deepEqual(player,[]);
+ // In Firefox, Jellyfin's player drops a click unless it saw a press on its target first; a key, a label and a form make none.
+ let last=null,clicks=0;h.window.addEventListener('pointerdown',e=>{last=e.target;},true);
+ h.document.addEventListener('click',e=>{if(!e.target.contains(last))e.stopPropagation();},true);slot.addEventListener('click',()=>clicks++);
+ at('b').click();at('r').click();shadow.firstChild.dispatchEvent(new h.window.MouseEvent('click',{bubbles:true,composed:true}));
+ assert.equal(clicks,3);assert.deepEqual(pressed,['b','r','host']);assert.equal(own.includes('press'),false,'a section never gets that press');
+ press(at('b'),'KeyF');assert.deepEqual(player,['KeyF'],'other keys on a button stay shortcuts of the player');
+ assert.equal(p.overlay.getAttribute('aria-hidden'),'false');
+ assert.equal(press(slot.querySelector('p'),'Space'),true,'on anything else Space plays on');assert.equal(p.overlay.getAttribute('aria-hidden'),'true');
+ p.destroy();h.document.body.append(slot);at('b').click();assert.equal(pressed.length,3,'nothing is left behind');
+});
+test('the documented example shows its section, and an answer that comes too late under no other title',async t=>{
+ const page=readFileSync(new URL('../../../../docs/advanced/pause-screen-extensions.md',import.meta.url),'utf8');
+ const x=await heard(t);const {h}=x,answers=[];h.window.loadSomething=id=>new Promise(resolve=>answers.push(()=>resolve(`about ${id[0]} <b>`)));
+ h.window.eval(/^```js\r?\n([\s\S]*?)^```/m.exec(page)[1]);
+ await x.open();x.change(B);await x.open();answers.shift()();await flush();assert.equal(slotOf(h).textContent,'','the answer for the title before');
+ answers.shift()();await flush();assert.equal(slotOf(h).innerHTML,'<section>about b &lt;b&gt;</section>');
 });

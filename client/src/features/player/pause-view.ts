@@ -68,6 +68,12 @@ const WINDOWS = '[data-je-own-keys], #jellyfin-enhanced-panel, .je-bm-player-mod
 /** Whether an element belongs to such a window: its keys are the window's, not the pause screen's. */
 export const inWindow = (target: EventTarget | null): boolean => target instanceof Element && !!target.closest(WINDOWS);
 
+/**
+ * Whether a key is Enter or the space bar, on whatever keyboard: the numeric keypad's Enter has a code of its own, a remote's may
+ * have none, and a gamepad's A comes with Enter's number only (Jellyfin's gamepadtokey.js).
+ */
+export const isPress = (event: KeyboardEvent): boolean => event.key === 'Enter' || event.key === ' ' || event.code === 'Space' || event.keyCode === 13;
+
 /** Whether such a window is open. The pause screen waits for it: it would take the focus out of what is being typed or chosen. */
 export const windowOpen = (): boolean => [...document.querySelectorAll(WINDOWS)].some(element => {
     const { display, visibility } = getComputedStyle(element);

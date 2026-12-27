@@ -97,7 +97,7 @@ test('Elsewhere icon: a picked icon is uploaded to the elsewhere-icon.png slot',
 });
 
 test('Elsewhere icon: a dropped file of a type the slot does not take is refused before any request; other slots are unchanged', async t => {
-  const { $, uploads, h } = await boot(t);
+  const { $, uploads, h } = await boot(t, { saved: { ...elsewhereOn, TMDB_API_KEY: 'k' } });
   drop(h, $('elsewhereIconDropZone'), file(h, 'logo.bmp', 'image/bmp'));
   await settle(h.window);
   assert.equal(uploads().length, 0);
@@ -105,6 +105,14 @@ test('Elsewhere icon: a dropped file of a type the slot does not take is refused
   drop(h, $('faviconDropZone'), file(h, 'favicon.bmp', 'image/bmp'));
   await settle(h.window);
   assert.equal(uploads().length, 1, 'a slot that takes any image still does');
+});
+
+test('Branding uploads: each bin says whose image it removes', async t => {
+  const { h } = await boot(t);
+  assert.deepEqual(Object.fromEntries([...h.document.querySelectorAll('.je-branding-delete')].map(bin => [bin.id, bin.getAttribute('aria-label')])), {
+    elsewhereIconDelete: 'Remove the Elsewhere icon image', iconTransparentDelete: 'Remove the Icon Transparent image', faviconDelete: 'Remove the Favicon image',
+    bannerDarkDelete: 'Remove the Banner Dark image', bannerLightDelete: 'Remove the Banner Light image', touchiconDelete: 'Remove the Apple Touch Icon image'
+  });
 });
 
 test('Branding uploads: a refused upload shows the server\'s reason without its JSON quoting, then what is stored', async t => {

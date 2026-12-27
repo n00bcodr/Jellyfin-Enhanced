@@ -374,6 +374,303 @@
       JE.applySavedStylesWhenReady();
     }
   });
+
+  // client/src/core/dom/old-styles.ts
+  var QUOTED = /"(?:\\[^]|[^"\\\n])*"|'(?:\\[^]|[^'\\\n])*'|\\[^]/.source;
+  var marks = (separator) => new RegExp(`${QUOTED}|[()[\\]${separator}]`, "g");
+  var MARKS = { ",": marks(","), ";": marks(";"), " ": marks(" ") };
+  function cut(text, separator) {
+    const parts = [], plain = !/[\\"'()[\]]/.test(text);
+    let depth = 0, from = 0;
+    for (const { 0: mark, index } of plain ? [] : text.matchAll(MARKS[separator])) {
+      if (mark === "(" || mark === "[") depth++;
+      else if (mark === ")" || mark === "]") depth--;
+      else if (mark === separator && !depth) {
+        parts.push(text.slice(from, index));
+        from = index + 1;
+      }
+    }
+    return (plain ? text.split(separator) : [...parts, text.slice(from)]).map((part) => part.trim()).filter(Boolean);
+  }
+  function opened(text, open, write) {
+    const found = open.exec(text);
+    if (!found) return null;
+    const from = found.index + found[0].length;
+    let to = from;
+    for (let depth = 1; depth && to < text.length; to++) depth += text[to] === "(" ? 1 : text[to] === ")" ? -1 : 0;
+    return write(cut(text.slice(from, to - 1), ","), text.slice(0, found.index), text.slice(to), found[1]);
+  }
+  function isSafeRule(rule) {
+    const open = [];
+    for (const [mark] of rule.matchAll(new RegExp(`${QUOTED}|["'(){}]`, "g"))) {
+      if (mark === "(" || mark === "{") open.push(mark);
+      else if (mark.length === 1 && open.pop() !== (mark === ")" ? "(" : mark === "}" ? "{" : mark)) return false;
+    }
+    return !open.length;
+  }
+  var lastPart = (selector) => Math.max(...[" ", ">", "+", "~"].map((mark) => selector.lastIndexOf(mark))) + 1;
+  function writtenOut(selector) {
+    return opened(selector, /:(is|where|not(?=\((?:"[^"]*"|'[^']*'|[^)"',\s])*[,\s]))\(/, (inside, before, after, name) => {
+      const each = inside.flatMap(writtenOut);
+      if (name === "not") {
+        const written = before + each.filter((one) => cut(one, " ").length < 2).map((one) => `:not(${one})`).join("") + after;
+        return written === selector ? [selector] : writtenOut(written);
+      }
+      const place = lastPart(before), around = before.slice(0, place), own = before.slice(place);
+      return each.flatMap((one) => {
+        const last = lastPart(one), path = one.slice(0, last), found = one.slice(last);
+        const ways = /* @__PURE__ */ new Set([...!path || /(^|[^>+~] )$/.test(around) ? [around + path] : [], ...path && !/[>+~] $/.test(path) ? [path + around] : []]);
+        return [...ways].flatMap((way) => writtenOut(way + (/^[a-z*]/i.test(found) ? found + own : own + found) + after));
+      });
+    }) ?? [selector];
+  }
+  function weight(selector) {
+    return opened(selector, /:(is|where|not|has|-webkit-any)\(/, (inside, before, after, name) => weight(before + after) + (name === "where" ? 0 : name === "-webkit-any" ? 1e3 : Math.max(0, ...inside.map(weight)))) ?? (selector.replace(/\([^)]*\)/g, "").match(/\[[^\]]*\]|(?:::?|[.#])?[\w-]+/g) ?? []).reduce((all, one) => all + (one.startsWith("#") ? 1e6 : /^(?:::|\w)/.test(one) ? 1 : 1e3), 0);
+  }
+  function evened(selector, heavy) {
+    if (!heavy) return null;
+    let now = weight(selector);
+    if (now === heavy) return selector;
+    const [, text = "", end = ""] = /^(.*?)(::.*)?$/.exec(selector) ?? [], parts = cut(text, " "), at = parts.length - 1, last = parts[at] ?? "";
+    const of = (sum, unit) => Math.floor(sum / unit) % 1e3, over = (unit) => of(now, unit) - of(heavy, unit);
+    for (const [i, first] of [...parts.slice(0, -1).map((_, i2) => [i2, ""]), [at, /^(?:[.#]?[\w-]+|\[[^\]]*\])?/.exec(last)?.[0] ?? ""], [at, ""]]) {
+      const all = i === at ? last : parts[i] ?? "", rest = all.slice(first.length);
+      if (!(over(1) > 0 ? weight(rest) % 1e3 : over(1e3) > 0 && weight(rest) > 1e3)) continue;
+      parts[i] = `${first}:-webkit-any(${rest})`;
+      now = weight(parts.join(" ") + end);
+    }
+    parts[0] += [":not(#je-none)", ":not(.je-none)", ":not(je-none)"].map((not, i) => not.repeat(Math.max(0, -over(1e3 ** (2 - i))))).join("");
+    return parts.join(" ") + end;
+  }
+  function unmixed(line) {
+    return opened(line, /color-mix\(/, ([, first = "", second], before, after) => {
+      const [, colour = first, share = 50] = /^(.*\S) ([\d.]+)%$/.exec(first) ?? [];
+      return unmixed(before + (second === "transparent" && +share < 50 ? `rgba(128,128,128,${+share / 100})` : colour) + after);
+    }) ?? line;
+  }
+  var SIDES = ["top", "right", "bottom", "left"];
+  var length = (size) => size === "0" ? "0px" : size;
+  function sides(line, rtl) {
+    const [, kind, at = "", end, value = "", important = ""] = /^(margin|padding|inset)(?:-(top|right|bottom|left|block|inline))?(?:-(start|end))?\s*:([^!]*)(!.*)?$/.exec(line) ?? [];
+    if (!kind || kind === "padding" && !/block|inline/.test(at)) return line;
+    const values = cut(value, " "), both = at === "block" ? ["top", "bottom"] : at === "inline" ? rtl ? ["right", "left"] : ["left", "right"] : at ? [at] : SIDES;
+    return both.map((side, i) => {
+      const size = values[i] ?? values[i - 2] ?? values[0] ?? "";
+      if (end && end === "end" !== (i === 1)) return "";
+      return kind === "margin" ? `--je-${side}:${/\bauto\b/.test(size) ? size : `calc(${length(size)} + var(--je-gap-${side},0px))`}${important};margin-${side}:var(--je-${side})${important}` : `${kind === "inset" ? "" : "padding-"}${side}:${size}${important}`;
+    }).filter(Boolean).join(";");
+  }
+  var space = (side, size) => `--je-gap-${side}:${size};margin-${side}:var(--je-${side},${size})!important;`;
+  function createTranslation({ supports, rtl }) {
+    const focusVisible = supports("selector(:focus-visible)"), ratio = supports("(aspect-ratio:1)");
+    const flexGap = supports("(inset:0)") || supports("(appearance:none)");
+    const boxes = /* @__PURE__ */ new Map();
+    let late = [];
+    const conditions = (selector) => [...new Set(selector.slice(lastPart(selector)).replace(/:[\w-]+\([^)]*\)/g, "").match(/[.#:][\w-]+|\[[^\]]*\]/g) ?? [selector])].sort();
+    function known(selector) {
+      const some = conditions(selector).slice(0, 6).reduce((names, one) => [...names, ...names.map((name) => name + one)], [""]);
+      return Object.assign({}, ...some.map((name) => boxes.get(name)).sort((a, b) => (a?.many ?? 0) - (b?.many ?? 0)));
+    }
+    function gapOf({ direction = "row", row = "0", column = "0" }) {
+      const down = direction.startsWith("column"), back = direction.endsWith("reverse");
+      return { side: down ? back ? "top" : "bottom" : back === rtl() ? "right" : "left", size: length(down ? row : column) };
+    }
+    const lines = ({ direction, wrap, row = "0" }) => ["top", "bottom"].map((side) => space(side, wrap && !direction?.startsWith("column") ? `calc(${length(row)}/2)` : "0px")).join("");
+    function gapRules(selector, heavy, said, everywhere) {
+      const own = {};
+      for (const line of said) {
+        const [, name = "", text = ""] = /^(display|flex-\w+|(?:row-|column-)?gap)\s*:\s*([^!]*[^!\s])/.exec(line) ?? [];
+        if (!name || !supports(`(${name}:${text})`)) continue;
+        const [row = "0", column = row] = cut(text, " ");
+        if (name === "display") own.display = text;
+        if (/direction|flow/.test(name)) own.direction = /(row|column)(-reverse)?/.exec(text)?.[0] ?? "row";
+        if (/wrap|flow/.test(name)) own.wrap = /\bwrap/.test(text) ? "wrap" : "";
+        if (/^(row-)?gap/.test(name)) own.row = row;
+        if (/^(column-)?gap/.test(name)) own.column = column;
+      }
+      if (!Object.keys(own).length || selector.includes("::")) return [];
+      const before = known(selector), had = !!(before.row || before.column), names = conditions(selector);
+      if (own.display === "contents") {
+        late.push(() => {
+          const around = known(selector.slice(0, lastPart(selector)).replace(/[\s>]+$/, "")), { side: side2, size: size2 } = gapOf(around);
+          return size2 === "0px" ? [] : [`${heavy}>:nth-child(n){${lines(around)}${space("right", "0px")}${space("left", "0px")}}`, `${heavy}>:not(:last-child),${heavy}:not(:last-child)>*{${space(side2, size2)}}`];
+        });
+        return [];
+      }
+      const box = { ...before, ...own, many: names.length };
+      if (boxes.size > 5e3) boxes.clear();
+      if (everywhere) boxes.set(names.join(""), box);
+      if (!/flex/.test(box.display ?? "flex")) return [];
+      const { side, size } = gapOf(box), was = gapOf(before).side;
+      const rules = size !== "0px" || had ? [`${heavy}>:not(:last-child),${heavy}>[data-je-text]{${space(side, size)}${had && was !== side ? space(was, "0px") : ""}}`] : [];
+      if (box.wrap && !box.direction?.startsWith("column") && length(box.row ?? "0") !== "0px") rules.push(`${heavy}>*{${lines(box)}}`);
+      if (own.wrap && size !== "0px") rules.push(`${heavy}{column-gap:calc(2*(${size}))}`);
+      return rules;
+    }
+    function rule(selector, body, everywhere) {
+      const older = focusVisible ? selector : selector.replace(/:focus-visible/g, ":focus");
+      const meant = cut(older, ",").flatMap((one) => {
+        if (!one.includes("(")) return [{ text: one, heavy: one }];
+        const spaced = one.replace(/\[[^\]]*\]|\([-+\dn\s]*\)|\s*([>+~])\s*/g, (all, between) => between ? ` ${between} ` : all);
+        return writtenOut(spaced).flatMap((text) => {
+          const heavy = text === spaced ? text : evened(text, weight(spaced));
+          return heavy === null ? [] : [{ text, heavy }];
+        });
+      }), selectors = meant.map(({ heavy }) => heavy);
+      const lines2 = cut(body, ";").filter((line, i, all) => !/color-mix\(|\dcq/.test(line) || !all.slice(0, i).some((one) => one.split(":")[0] === line.split(":")[0]));
+      const declarations = lines2.map((line) => sides(unmixed(line), rtl())).join(";").replace(/(\d)[dsl](v[hw])\b/g, "$1$2").replace(/([\d.]+)cq[iw]\b/g, "calc($1*1.7px)");
+      const [, wide, high = 1] = /(?:^|;)aspect-ratio:\s*([\d.]+)(?:\s*\/\s*([\d.]+))?/.exec(declarations) ?? [];
+      return [
+        ...(/:has\(|::/.test(selector) || !selectors.length ? selectors : [selectors.join()]).map((one) => `${one}{${declarations}}`),
+        // (Nor has it a use for one that says how high it is.)
+        ...wide && !ratio && !/(?:^|;)height:\s*\d/.test(declarations) ? selectors.map((one) => `${one}::before{content:"";float:left;padding-top:${100 * +high / +wide}%}`) : [],
+        ...flexGap ? [] : meant.flatMap((one) => gapRules(one.text, one.heavy, lines2, everywhere))
+      ];
+    }
+    function sheet(css, everywhere = true) {
+      const rules = [], around = late;
+      let depth = 0, from = 0, open = 0;
+      late = [];
+      const text = `${css}}}}`;
+      for (const { 0: mark, index } of text.matchAll(new RegExp(`${QUOTED}|[{}]`, "g"))) {
+        if (mark === "{" && !depth++) open = index;
+        if (mark !== "}" || !depth || --depth) continue;
+        const heads = cut(text.slice(from, open), ";"), head = heads.pop() ?? "", body = text.slice(open + 1, index);
+        from = index + 1;
+        rules.push(...heads.map((one) => `${one};`));
+        if (/^@(media|supports|container|layer)/.test(head)) rules.push(`${head}{${sheet(body, false).join("")}}`);
+        else if (head.startsWith("@")) rules.push(`${head}{${body}}`);
+        else rules.push(...rule(head, body, everywhere));
+      }
+      rules.push(...late.flatMap((last) => last()));
+      late = around;
+      return rules;
+    }
+    const plain = new RegExp(`(${QUOTED})|(?:/\\*[^]*?\\*/|\\s){2,}|/\\*[^]*?\\*/|[^\\S ]`, "g");
+    return (css, everywhere = true) => sheet(css.replace(plain, (_, quoted) => quoted ?? " "), everywhere);
+  }
+  var OURS = /\bje-(?!header-actions-host|search-)|jellyseerr|jellyfin-?enhanced|jellyfin-release-notes|(?:genre|language)-tags-styles|quality-tag-enhanced|tmdb-review|pause-screen-|(?:arr|letterboxd)-links?-|theme-selector|seerr-detail-|(?:plugin|activity)-icons-|streaming-(?:lookup|settings|result)|mediaInfoItem-/i;
+  var isOurs = (element) => !!element && !element.matches("html,head,body") && (OURS.test(`${element.id} ${element.getAttribute("class") ?? ""}`) || element.matches("[data-je-playback-info]") || isOurs(element.parentElement));
+  var NEWER = /inset|gap|aspect-ratio|color-mix|\d([dsl]v[hw]|cq[iw])|:(is|where|has|focus-visible)|:not\([^)]*[,\s]|(margin|padding)-(block|inline)\s*:/;
+  var LOOKED_AT = ["style", ...["gap", "inset", "aspect-ratio", "color-mix", "dv", "sv", "lv", "cqw", "cqi", "-block", "-inline"].map((word) => `[style*="${word}"]`)].join();
+  function namesIn(css) {
+    const names = [], said = (text) => (text.match(/[.#][\w-]+/g) ?? []).map((name) => name.slice(1));
+    for (const [, head = "", body = ""] of css.replace(/\/\*[^]*?\*\/|:not\([^()]*\)/g, "").matchAll(/(?:^|[{};])([^{};]+)(?=\{([^{}]*))/g)) {
+      if (!/^\s*@/.test(head)) for (const one of cut(head, ",")) {
+        const outside = said(one.replace(/\([^]*\)/, "")), each = outside.length ? [outside] : said(one).map((name) => [name]);
+        if (!each.length && NEWER.test(body)) return [];
+        names.push(...each);
+      }
+    }
+    return names;
+  }
+  function followStyles(dom2, document2, engine2) {
+    const translate = createTranslation(engine2);
+    const done = /* @__PURE__ */ new WeakSet(), inline = /* @__PURE__ */ new Map();
+    const there = /* @__PURE__ */ new Set(), waiting = /* @__PURE__ */ new Map();
+    let news = true;
+    const put = (sheet, rules) => {
+      for (const rule of rules) try {
+        sheet.insertRule(isSafeRule(rule) ? rule : "", sheet.cssRules.length);
+      } catch {
+      }
+    };
+    const extra = document2.head.appendChild(document2.createElement("style"));
+    function sheetOf(style) {
+      const css = style.textContent ?? "";
+      if (style.sheet && !done.has(style.sheet) && NEWER.test(css) && isOurs(style)) {
+        news = true;
+        waiting.set(style, namesIn(css));
+      }
+    }
+    function translated(style) {
+      const css = style.textContent ?? "", { sheet } = style;
+      waiting.delete(style);
+      if (!sheet || done.has(sheet)) return;
+      done.add(sheet);
+      const rules = translate(css);
+      while (sheet.cssRules.length) sheet.deleteRule(0);
+      put(sheet, rules);
+    }
+    function attributeOf(box) {
+      let css = box.getAttribute("style");
+      if (!css || !NEWER.test(css) || !isOurs(box)) return box.removeAttribute("data-je-old");
+      css = cut(css, ";").filter((line) => (/^(display|flex|margin)/.test(line) || NEWER.test(line)) && !/[{}]/.test(line)).join(";");
+      let name = inline.get(css);
+      if (!name && extra.sheet && inline.size < 1e3) {
+        inline.set(css, name = String(inline.size));
+        put(extra.sheet, translate(`[data-je-old="${name}"]{${css}}`, false));
+      }
+      if (name && box.getAttribute("data-je-old") !== name) box.setAttribute("data-je-old", name);
+    }
+    function textAfter(last) {
+      for (let next = last?.nextSibling; next; next = next.nextSibling) {
+        if (next instanceof Element) return;
+        if (next instanceof Text && next.data.trim()) last?.setAttribute("data-je-text", "");
+      }
+    }
+    function look(element) {
+      if (element instanceof HTMLStyleElement) sheetOf(element);
+      else attributeOf(element);
+    }
+    const note = ({ id, classList }) => [id, ...classList].forEach((name) => {
+      news = news || !there.has(name);
+      there.add(name);
+    });
+    const lookIn = (root) => {
+      look(root);
+      root.querySelectorAll(LOOKED_AT).forEach(look);
+      textAfter(root);
+      root.querySelectorAll(":last-child").forEach(textAfter);
+      [root, ...root.querySelectorAll("[class],[id]")].forEach(note);
+    };
+    function settle() {
+      if (news) {
+        for (const [style, names] of waiting) if (!style.sheet || !names.length || names.some((all) => all.every((name) => there.has(name)))) translated(style);
+      }
+      news = false;
+    }
+    lookIn(document2.documentElement);
+    settle();
+    dom2.createObserver("je-old-styles", (records) => {
+      const boxes = /* @__PURE__ */ new Set();
+      for (const { target, addedNodes, attributeName } of records) {
+        if (!(target instanceof Element)) continue;
+        if (attributeName) note(target);
+        if (addedNodes.length) boxes.add(target);
+        addedNodes.forEach((node) => {
+          if (node instanceof Element) lookIn(node);
+        });
+      }
+      for (const box of boxes) {
+        look(box);
+        textAfter(box.lastElementChild);
+      }
+      settle();
+    }, document2.documentElement, { childList: true, subtree: true, attributeFilter: ["class"] });
+  }
+
+  // client/src/host/dom-host.ts
+  function domBridge() {
+    const host = window;
+    if (!host.JellyfinEnhanced) throw new Error("Jellyfin Enhanced must be initialized before DOM core");
+    return host.JellyfinEnhanced;
+  }
+
+  // client/src/host/old-engine.ts
+  var isOldEngine = () => !!window.CSS?.supports && !CSS.supports("selector(:is(a))");
+  function oldEngine() {
+    if (!isOldEngine()) return null;
+    for (const side of ["top", "right", "bottom", "left"]) {
+      for (const name of [`--je-${side}`, `--je-gap-${side}`]) CSS.registerProperty?.({ name, syntax: "*", inherits: false });
+    }
+    return { supports: (condition) => CSS.supports(condition), rtl: () => document.documentElement.dir === "rtl" };
+  }
+
+  // client/src/core/dom/old-styles-entry.ts
+  var dom = domBridge().core?.dom;
+  var engine = oldEngine();
+  if (dom && engine) followStyles(dom, document, engine);
 })();
 })();
 //# sourceMappingURL=subtitles.js.map

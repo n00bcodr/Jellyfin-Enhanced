@@ -6,6 +6,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Jellyfin.Extensions.Json;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Live;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -113,9 +114,10 @@ public class ElsewhereDocumentTests
             return await client.GetAsync($"/JellyfinEnhanced/user-settings/{target}/{FileName}");
         }
 
-        public async Task<HttpResponseMessage> Post(string body, string target = User, string? caller = User, bool admin = false, string mediaType = "application/json")
+        public async Task<HttpResponseMessage> Post(string body, string target = User, string? caller = User, bool admin = false, string mediaType = "application/json", string? madeFrom = null)
         {
             using var client = Client(caller, admin);
+            if (madeFrom != null) client.DefaultRequestHeaders.Add(LiveState.Header, madeFrom);
             return await client.PostAsync($"/JellyfinEnhanced/user-settings/{target}/{FileName}", new StringContent(body, Encoding.UTF8, mediaType));
         }
 
@@ -136,27 +138,6 @@ public class ElsewhereDocumentTests
             Assert.Equal(Compact(expected.RootElement.GetProperty(name)), Compact(root.GetProperty(name)));
         Assert.Equal(JsonValueKind.String, root.GetProperty("When").ValueKind);
     }
-
-    public static TheoryData<string> InvalidStoredDocuments() => new()
-    {
-        "",
-        "   ",
-        "{",
-        "broken",
-        "null",
-        "[]",
-        "5",
-        "\"text\"",
-        "{\"Region\":\"GB\",\"Regions\":[\"DE\"],\"Services\":[\"Netflix\"],\"SeasonProviders\":\"invalid-bool\"}",
-        "{\"Region\":{}}",
-        "{\"Regions\":\"DE\"}",
-        "{\"Regions\":{}}",
-        "{\"Services\":\"Netflix\"}",
-        "{\"Services\":[[\"Netflix\"]]}",
-        "{\"SeasonProviders\":[]}",
-        "{\"seasonproviders\":\"invalid-bool\"}",
-        "{\"Future\":\"\\ud800\"}"
-    };
 
     public static TheoryData<string> InvalidBodies() => new()
     {
@@ -206,41 +187,63 @@ public class ElsewhereDocumentTests
         Assert.Empty(host.Saved);
     }
 
+    // Whole JSON with something in it that does not fit. It refused every read and every save of its owner.
     [Theory]
-    [MemberData(nameof(InvalidStoredDocuments))]
-    public async Task InvalidExistingDocumentIsRejectedAndPreservedByReadAndSave(string stored)
+    [InlineData("[]", "{\"Region\":\"\",\"Regions\":[],\"Services\":[],\"SeasonProviders\":true}")]
+    [InlineData("5", "{\"Region\":\"\",\"Regions\":[],\"Services\":[],\"SeasonProviders\":true}")]
+    [InlineData("\"text\"", "{\"Region\":\"\",\"Regions\":[],\"Services\":[],\"SeasonProviders\":true}")]
+    [InlineData("{\"Region\":\"GB\",\"Regions\":[\"DE\"],\"Services\":[\"Netflix\"],\"SeasonProviders\":\"invalid-bool\",\"Future\":1e400}", "{\"Region\":\"GB\",\"Regions\":[\"DE\"],\"Services\":[\"Netflix\"],\"SeasonProviders\":true,\"Future\":1e400}")]
+    [InlineData("{\"Region\":{}}", "{\"Region\":\"\"}")]
+    [InlineData("{\"Regions\":\"DE\"}", "{\"Regions\":[]}")]
+    [InlineData("{\"Regions\":{}}", "{\"Regions\":[]}")]
+    [InlineData("{\"Services\":[\"Hulu\",[\"Netflix\"]]}", "{\"Services\":[\"Hulu\"]}")]
+    [InlineData("{\"SeasonProviders\":[]}", "{\"SeasonProviders\":true}")]
+    [InlineData("{\"seasonproviders\":\"invalid-bool\"}", "{\"SeasonProviders\":true}")]
+    public async Task AValueThatDoesNotFitReadsAsItsDefaultAndTheFileIsKeptBeforeASave(string stored, string read)
     {
         using var host = new Host();
         host.Store(User, stored);
-        var bytes = host.Stored(User);
+        using (var response = await host.Get())
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(read, await response.Content.ReadAsStringAsync());
+        }
 
-        using var read = await host.Get();
-        Assert.Equal(HttpStatusCode.InternalServerError, read.StatusCode);
-        Assert.True(read.Headers.CacheControl!.NoStore);
-        var body = await read.Content.ReadAsStringAsync();
-        Assert.DoesNotContain("SeasonProviders", body);
-        Assert.DoesNotContain("Regions", body);
-
-        using var save = await host.Post(FourFields);
-        Assert.Equal(HttpStatusCode.InternalServerError, save.StatusCode);
-
-        Assert.Equal(bytes, host.Stored(User));
+        Assert.Equal(stored, Encoding.UTF8.GetString(host.Stored(User)));
         Assert.Equal([FileName], host.Entries(User));
-        Assert.Empty(host.Saved);
+
+        using (var save = await host.Post("{\"Region\":\"AU\"}")) Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        var expected = JsonDocument.Parse(read).RootElement.EnumerateObject().Where(field => field.Name != "Region").ToDictionary(field => field.Name, field => field.Value.GetRawText());
+        using var saved = JsonDocument.Parse(host.Stored(User));
+        Assert.Equal("AU", saved.RootElement.GetProperty("Region").GetString());
+        Assert.Equal(expected, saved.RootElement.EnumerateObject().Where(field => field.Name != "Region").ToDictionary(field => field.Name, field => Compact(field.Value)));
+        Assert.Equal(stored, File.ReadAllText(Path.Combine(host.Root, User, Assert.Single(host.Entries(User), entry => entry != FileName))));
+        Assert.Equal([(User, FileName)], host.Saved);
     }
 
-    [Fact]
-    public async Task InvalidUtf8BytesAreRejectedAndPreserved()
+    public static TheoryData<byte[]> DamagedStoredDocuments() => new()
+    {
+        "{"u8.ToArray(),
+        "broken"u8.ToArray(),
+        "null"u8.ToArray(),
+        (byte[])[.. "{\"Region\":\""u8, 0xc3, 0x28]
+    };
+
+    // It cannot be read by anybody: the choices are gone, and left where it was it refused every new one.
+    [Theory]
+    [MemberData(nameof(DamagedStoredDocuments))]
+    public async Task ADamagedDocumentIsReportedOnceAndKeptAside(byte[] stored)
     {
         using var host = new Host();
-        byte[] bytes = [.. "{\"Region\":\""u8, 0xc3, 0x28, .. "\"}"u8];
-        host.Store(User, bytes);
-        using var read = await host.Get();
-        using var save = await host.Post(FourFields);
-        Assert.Equal(HttpStatusCode.InternalServerError, read.StatusCode);
-        Assert.Equal(HttpStatusCode.InternalServerError, save.StatusCode);
-        Assert.Equal(bytes, host.Stored(User));
-        Assert.Empty(host.Saved);
+        host.Store(User, stored);
+        using (var read = await host.Get()) Assert.Equal(HttpStatusCode.InternalServerError, read.StatusCode);
+        var kept = Assert.Single(host.Entries(User));
+        Assert.StartsWith(FileName + ".corrupt-", kept);
+        Assert.Equal(stored, File.ReadAllBytes(Path.Combine(host.Root, User, kept)));
+
+        using (var save = await host.Post(FourFields)) Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        using (var again = await host.Get()) Assert.Equal(FourFields, await again.Content.ReadAsStringAsync());
+        Assert.Equal([FileName, kept], host.Entries(User));
     }
 
     [Fact]
@@ -260,6 +263,19 @@ public class ElsewhereDocumentTests
         using (var save = await host.Post("{\"Region\":\"AU\"}", OtherUser, OtherUser)) Assert.Equal(HttpStatusCode.InternalServerError, save.StatusCode);
         Assert.Equal(FourFields, File.ReadAllText(target));
         Assert.Empty(host.Saved);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task AnEmptyDocumentCountsAsNone(string stored)
+    {
+        using var host = new Host();
+        host.Store(User, stored);
+        using (var read = await host.Get()) Assert.Contains("\"SeasonProviders\":true", await read.Content.ReadAsStringAsync());
+        using (var save = await host.Post(FourFields)) Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        using (var again = await host.Get()) Assert.Equal(FourFields, await again.Content.ReadAsStringAsync());
+        Assert.Equal([FileName], host.Entries(User));
     }
 
     [Fact]
@@ -400,6 +416,7 @@ public class ElsewhereDocumentTests
     [Theory]
     [InlineData("{\"SeasonProviders\":\"false\",\"Keep\":\"1\"}", "{\"SeasonProviders\":false,\"Keep\":\"1\"}")]
     [InlineData("{\"SeasonProviders\":0}", "{\"SeasonProviders\":false}")]
+    [InlineData("{\"Future\":\"\\ud83d\"}", "{\"Future\":\"\\ud83d\"}")]
     [InlineData("{\"SeasonProviders\":\"\"}", "{\"SeasonProviders\":true}")]
     [InlineData("{\"Region\":5,\"Regions\":[1,\"DE\"]}", "{\"Region\":\"5\",\"Regions\":[\"1\",\"DE\"]}")]
     [InlineData("{\"Region\":\"GB\",\"Region\":\"DE\"}", "{\"Region\":\"DE\"}")]
@@ -651,19 +668,15 @@ public class ElsewhereDocumentTests
     public async Task SaveThatOutlastsItsRetriesReportsConflict()
     {
         using var host = new Host();
-        host.Store(User, "{\"Region\":\"GB\"}");
+        // An external edit changes the revision outside the store lock, which is the only way to lose every attempt in a
+        // route test. It counts between a save's two looks at the file, and with one processor for this process nobody else
+        // runs there while a short document is read. This one takes several turns of the processor to read, and an edit is
+        // one blank at its end, so the editor always has its turn in between.
+        host.Store(User, "{\"Region\":\"GB\",\"Future\":[" + string.Join(',', Enumerable.Range(0, 100_000)) + "]}");
         using var stop = new CancellationTokenSource();
-
-        // An external edit changes the revision outside the store lock, which is the
-        // only way to lose every attempt deterministically enough for a route test.
         var editor = Task.Run(() =>
         {
-            var temporary = host.PathFor(User) + ".edit";
-            for (var i = 0; !stop.IsCancellationRequested; i++)
-            {
-                File.WriteAllText(temporary, "{\"Region\":\"GB\",\"Edit\":" + i + "}");
-                File.Move(temporary, host.PathFor(User), overwrite: true);
-            }
+            while (!stop.IsCancellationRequested) File.AppendAllText(host.PathFor(User), " ");
         });
 
         try
@@ -689,6 +702,37 @@ public class ElsewhereDocumentTests
             await stop.CancelAsync();
             await editor;
         }
+    }
+
+    // Two tabs, or two devices: the page saves its lists whole, made from the ones it read a moment ago.
+    [Fact]
+    public async Task ChoicesMadeFromOlderOnesAreRefusedAndTakeNothingBack()
+    {
+        using var host = new Host();
+        host.Manager.UserConfigurationSaved += LiveState.Current.UserFileSaved; // as LivePushService does on a server
+        host.Store(User, FourFields);
+        async Task<string> Read(string caller = User, bool admin = false)
+        {
+            using var answer = await host.Get(User, caller, admin);
+            return Assert.Single(answer.Headers.GetValues(LiveState.Header));
+        }
+        async Task<HttpStatusCode> Save(string service, string? madeFrom, string caller = User, bool admin = false)
+        {
+            using var answer = await host.Post("{\"Services\":[\"" + service + "\"]}", User, caller, admin, madeFrom: madeFrom);
+            return answer.StatusCode;
+        }
+        string? Stored() => (string?)JObject.Parse(Encoding.UTF8.GetString(host.Stored(User)))["Services"]![0];
+
+        var before = await Read();
+        Assert.Equal(HttpStatusCode.OK, await Save("Netflix", before));
+        Assert.Equal(HttpStatusCode.Conflict, await Save("Max", before));
+        Assert.Equal("Netflix", Stored());
+        Assert.Equal(HttpStatusCode.OK, await Save("Max", await Read()));
+        // A page from before an update and an app say nothing of it, and save as they always did.
+        Assert.Equal(HttpStatusCode.OK, await Save("Disney Plus", null));
+        // An administrator's page speaks of the administrator's own data, not of the choices of somebody else.
+        Assert.Equal(HttpStatusCode.OK, await Save("Hulu", await Read(OtherUser, admin: true), OtherUser, admin: true));
+        Assert.Equal("Hulu", Stored());
     }
 
     [Fact]

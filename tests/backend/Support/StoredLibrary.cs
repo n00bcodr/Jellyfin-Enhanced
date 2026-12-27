@@ -18,6 +18,7 @@ internal sealed class StoredLibrary
 {
     private readonly Dictionary<Guid, Movie> _stored = new();
     private readonly Dictionary<Guid, Movie> _lookedUp = new();
+    private readonly Dictionary<Guid, UserItemData> _kept = new();
     private readonly User? _viewer;
 
     public Mock<ILibraryManager> Manager { get; } = new();
@@ -29,6 +30,13 @@ internal sealed class StoredLibrary
 
     /// <summary>Runs when a page of films is read: what somebody else does to the library meanwhile.</summary>
     public Action? Meanwhile { get; set; }
+
+    /// <summary>Runs once, while the next save of a state waits for the database: what somebody else saves first. It gets the film that waits.</summary>
+    public Action<Guid>? WhileASaveWaits { get; set; }
+
+    /// <summary>Runs once, when the next save of a state is through and its caller has not gone on yet.</summary>
+    public Action? RightAfterASave { get; set; }
+    public int StatesSaved { get; private set; }
 
     public StoredLibrary(User? viewer = null)
     {
@@ -50,23 +58,37 @@ internal sealed class StoredLibrary
         Manager.Setup(l => l.UpdateItemAsync(It.IsAny<BaseItem>(), It.IsAny<BaseItem>(), It.IsAny<ItemUpdateType>(), It.IsAny<CancellationToken>()))
             .Callback((BaseItem film, BaseItem _, ItemUpdateType _, CancellationToken _) => { Saves++; _stored[film.Id] = Copy((Movie)film, new()); })
             .Returns(Task.CompletedTask);
-        // As Jellyfin's: one title's state is what was loaded with it; a batch reads the ones that were not. A save writes the
-        // whole state, and only the object it was made with hears of it.
+        // As Jellyfin 12's UserDataManager: one title's state is a new object each time, from what was loaded with the title. A batch
+        // answers with the object it keeps, and reads the ones it has none of. A save waits for the database, writes the whole
+        // state, and keeps the very object it was given; of the title's objects only the one it was made with hears of it.
         UserItemData StateOf(BaseItem film, IEnumerable<UserData>? rows)
         {
             var row = rows?.FirstOrDefault(row => row.UserId == _viewer?.Id);
             return new()
             {
-                Key = film.Id.ToString("N"), Rating = row?.Rating, IsFavorite = row?.IsFavorite == true,
+                Key = film.Id.ToString("N"), Rating = row?.Rating, IsFavorite = row?.IsFavorite == true, LastPlayedDate = row?.LastPlayedDate,
                 Played = row?.Played == true, PlayCount = row?.PlayCount ?? 0, PlaybackPositionTicks = row?.PlaybackPositionTicks ?? 0,
+                AudioStreamIndex = row?.AudioStreamIndex, SubtitleStreamIndex = row?.SubtitleStreamIndex,
             };
         }
         WatchStates.Setup(d => d.GetUserData(It.IsAny<User>(), It.IsAny<BaseItem>())).Returns((User _, BaseItem film) => StateOf(film, film.UserData));
         WatchStates.Setup(d => d.GetUserDataBatch(It.IsAny<IReadOnlyList<BaseItem>>(), It.IsAny<User>())).Returns((IReadOnlyList<BaseItem> films, User _) =>
-            films.ToDictionary(film => film.Id, film => StateOf(film, film.UserData is { Count: > 0 } loaded ? loaded : _stored[film.Id].UserData)));
+            films.ToDictionary(film => film.Id, film => _kept.TryGetValue(film.Id, out var kept) ? kept
+                : _kept[film.Id] = StateOf(film, film.UserData is { Count: > 0 } loaded ? loaded : _stored[film.Id].UserData)));
         WatchStates.Setup(d => d.SaveUserData(It.IsAny<User>(), It.IsAny<BaseItem>(), It.IsAny<UserItemData>(), It.IsAny<UserDataSaveReason>(), It.IsAny<CancellationToken>()))
-            .Callback((User _, BaseItem film, UserItemData state, UserDataSaveReason _, CancellationToken _) => film.UserData = _stored[film.Id].UserData =
-                state is { Rating: null, IsFavorite: false, Played: false, PlaybackPositionTicks: 0 } ? [] : [Row(film.Id, state)]);
+            .Callback((User user, BaseItem film, UserItemData state, UserDataSaveReason reason, CancellationToken _) =>
+            {
+                StatesSaved++;
+                var first = WhileASaveWaits;
+                WhileASaveWaits = null;
+                first?.Invoke(film.Id);
+                film.UserData = _stored[film.Id].UserData = state is { Rating: null, IsFavorite: false, Played: false, PlaybackPositionTicks: 0 } ? [] : [Row(film.Id, state)];
+                _kept[film.Id] = state;
+                WatchStates.Raise(d => d.UserDataSaved += null, new UserDataSaveEventArgs { UserId = user.Id, Item = film, UserData = state, SaveReason = reason, Keys = [state.Key] });
+                var then = RightAfterASave;
+                RightAfterASave = null;
+                then?.Invoke();
+            });
     }
 
     /// <summary>A film with an English audio track. Jellyfin reads an item's kind from the name of its class.</summary>
@@ -93,14 +115,39 @@ internal sealed class StoredLibrary
         return id;
     }
 
+    /// <summary>The day on which <see cref="Watch"/> says a film was seen.</summary>
+    public static readonly DateTime Seen = new(2026, 1, 2, 20, 15, 0, DateTimeKind.Utc);
+
     /// <summary>The viewer watches the film to its end. A player keeps an object of its own from when it started.</summary>
-    public void Watch(Guid film)
+    public void Watch(Guid film) => Ending(film)();
+
+    /// <summary>The film is over and Jellyfin has read its state. It saves it, with "watched", when this is called.</summary>
+    public Action Ending(Guid film) => Saving(film, UserDataSaveReason.PlaybackFinished, state => (state.Played, state.PlayCount, state.LastPlayedDate) = (true, state.PlayCount + 1, Seen));
+
+    /// <summary>The viewer gives the film a mark, or none, on its page or in another app.</summary>
+    public void Rate(Guid film, double? mark) => Saving(film, UserDataSaveReason.UpdateUserRating, state => state.Rating = mark)();
+
+    /// <summary>Somebody reads the viewer's state of the film now, changes it, and saves all of it when this is called.</summary>
+    public Action Saving(Guid film, UserDataSaveReason why, Action<UserItemData> change)
     {
-        var played = Copy(_stored[film], new());
-        var state = WatchStates.Object.GetUserData(_viewer!, played)!;
-        (state.Played, state.PlayCount) = (true, state.PlayCount + 1);
-        WatchStates.Object.SaveUserData(_viewer!, played, state, UserDataSaveReason.PlaybackFinished, default);
+        var own = Copy(_stored[film], new());
+        var state = WatchStates.Object.GetUserData(_viewer!, own)!;
+        change(state);
+        return () => WatchStates.Object.SaveUserData(_viewer!, own, state, why, default);
     }
+
+    /// <summary>Jellyfin forgets which track the viewer chose. It says so to nobody, and changes the object it keeps in place.</summary>
+    public void ForgetTracks(Guid film)
+    {
+        foreach (var row in _stored[film].UserData!) row.AudioStreamIndex = row.SubtitleStreamIndex = null;
+        if (_kept.TryGetValue(film, out var kept)) kept.AudioStreamIndex = kept.SubtitleStreamIndex = null;
+    }
+
+    /// <summary>The library scan reads the film anew: from now on a lookup by its id gives another object.</summary>
+    public void Scan(Guid film) => _lookedUp[film] = Copy(_stored[film], new());
+
+    /// <summary>The viewer's state of the film as Jellyfin keeps it for whoever asks next.</summary>
+    public UserItemData Kept(Guid film) => WatchStates.Object.GetUserDataBatch([_stored[film]], _viewer!)[film];
 
     /// <summary>A new object of the film, as Jellyfin's library scan makes it: it was read without anybody's state.</summary>
     public Movie WithoutStates(Guid film) => Copy(_stored[film], new() { EnableUserData = false });
@@ -114,6 +161,7 @@ internal sealed class StoredLibrary
     {
         ItemId = film, UserId = _viewer!.Id, CustomDataKey = film.ToString("N"), Item = null, User = null,
         Rating = state.Rating, IsFavorite = state.IsFavorite, Played = state.Played, PlayCount = state.PlayCount, PlaybackPositionTicks = state.PlaybackPositionTicks,
+        LastPlayedDate = state.LastPlayedDate, AudioStreamIndex = state.AudioStreamIndex, SubtitleStreamIndex = state.SubtitleStreamIndex,
     };
 
     private static Movie Copy(Movie film, MediaBrowser.Controller.Dto.DtoOptions asked) => new()

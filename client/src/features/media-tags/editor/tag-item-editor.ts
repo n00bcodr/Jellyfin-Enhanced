@@ -1,4 +1,5 @@
 import { apiClient, settingsUi, settingsUiLoaded, type TagRuntimeBridge } from '../host';
+import type { RenderExtras } from '../pipeline/contract';
 import { isRecord, own as tableEntry, record, text, type JsonRecord } from '../pipeline/dto';
 import { isMediaType } from '../pipeline/state';
 import { normalizeLayout, type Layout } from '../layout/layout-rules';
@@ -27,6 +28,8 @@ export interface ItemEditorOptions {
     /** Server mode: keep the look. */
     onSave?: (look: JsonRecord, target: string) => void;
 }
+/** What is known of an item: what its look goes by and, for its /tag-data answer, what its tags are drawn with besides that. */
+interface ItemData { readonly facts: JsonRecord; readonly extras: RenderExtras | null }
 /** Markup this module wrote a moment ago; a missing node is a defect here, not bad data. */
 function must<T extends Element>(value: T | null): T {
     if (!value) throw new Error('Item editor markup is incomplete');
@@ -49,8 +52,8 @@ function must<T extends Element>(value: T | null): T {
 // episode the look can be kept for the item only or for the series and its
 // seasons and episodes (one lock on the series, which they inherit).
 //
-// The sample card is drawn with the tag renderers from the item's tag data
-// (or copied from one of its cards on the page) and given the draft look
+// The sample card is drawn with the tag renderers from the item's tag data, as
+// its cards are (or copied from one of them), and given the draft look
 // through core/tag-layout.js setPreviewLook, so it uses the real layout code.
 //
 // Public surface: JE.tagItemEditor { open, close, isOpen }.
@@ -106,48 +109,70 @@ export function createItemEditor(JE: TagRuntimeBridge) {
         }
     }
 
+    /** Whether a card's tags are the item's. The poster on a title's own page has no id on it: its artwork names the title. */
+    function isOf(L: NonNullable<ReturnType<typeof layoutApi>>, host: HTMLElement, id: string): boolean {
+        const named = L.cardIdentity(host);
+        return named ? named === id : !!host.closest('.cardScalable')?.querySelector<HTMLElement>('.cardImageContainer')?.style.backgroundImage.includes(`/${id}/`);
+    }
+
     /**
-     * Draw the item's tags onto the sample card: copied from one of the
-     * item's cards on the page when there is one (what the user sees), else
-     * drawn by each enabled renderer from the server tag-cache entry, else
-     * from the browser's per-tag cache.
-     * @param target - The sample's render target.
-     * @param entry - The server tag-cache entry, or null.
-     * @param [item] - The item's /tag-data answer, drawn when there is no entry or card
-     *   (the admin page shows no cards of the item).
-     * @returns Whether any group was drawn.
+     * The tags of one of the item's cards, which are what the user sees. Null when none has any.
+     * @param card - The card the editor was opened from, which comes before the others on the page.
+     * @param anywhere - If there is no other, one on a page that Jellyfin keeps hidden will do.
      */
-    function drawTags(target: HTMLElement, id: string, entry: JsonRecord | null, item: JsonRecord | null = null): boolean {
-        const L = layoutApi();
-        if (!L) return false;
-        const pipeline = JE.tagPipeline;
-        L.ensureHost(target);
-        if (entry) L.setCardContext(target, entry, id);
-        // A card of the item on the page carries exactly the tags the user sees.
-        for (const host of document.querySelectorAll<HTMLElement>('.je-tag-host')) {
-            if (target.contains(host) || L.cardIdentity(host) !== id) continue;
-            let copied = 0;
-            for (const group of L.GROUPS) {
-                const master = L.getGroup(host, group);
-                const copy = master?.cloneNode(true);
-                if (copy instanceof HTMLElement) { L.commitGroup(target, group, copy); copied++; }
-            }
-            if (copied) return true;
+    function shownTags(L: NonNullable<ReturnType<typeof layoutApi>>, id: string, card: HTMLElement | null, anywhere: boolean) {
+        const all = [...document.querySelectorAll<HTMLElement>('.je-tag-host')], shown = all.filter((el) => !el.closest('.hide'));
+        for (const host of [...shown.filter((el) => card?.contains(el)), ...shown, ...anywhere ? all : []]) {
+            // Only previews say their shape themselves: this one, and the settings' samples, one of which has a locked item's id.
+            if (host.parentElement?.closest('[data-je-shape]') || !isOf(L, host, id)) continue;
+            const groups = L.describe(host).map(({ group }) => group); // (In the order they came to it, which is how the tags of one corner stand.)
+            if (groups.length) return { host, groups };
         }
-        if (!pipeline?.getRenderer) return false;
-        const names = ['status', 'quality', 'genre', 'rating', 'agerating', 'custom', 'userreview', 'language', 'awards', 'logos'];
-        for (const name of names) {
-            const renderer = pipeline.getRenderer(name);
+        return null;
+    }
+
+    /**
+     * Draw the item's tags onto the sample card, each enabled renderer from
+     * what it draws the item's cards from: the server tag-cache entry, else
+     * the /tag-data answer, else the browser's per-tag cache. Without an entry
+     * a card of the item on the page comes first.
+     * @param target - The sample's render target.
+     * @param card - The card the editor was opened from, when it was one.
+     * @param data - What is known of the item.
+     * @returns Whether any group was drawn, and whether the browser's cache lacks one.
+     */
+    function drawTags(target: HTMLElement, id: string, card: HTMLElement | null, data: ItemData | null): { drawn: boolean, missing: boolean } {
+        const L = layoutApi();
+        if (!L) return { drawn: false, missing: false };
+        const pipeline = JE.tagPipeline, entry = pipeline?.peekServerEntry?.(id) || null;
+        L.ensureHost(target);
+        const shown = shownTags(L, id, card, !entry);
+        if (entry) L.setCardContext(target, entry, id);
+        else if (shown) {
+            for (const group of shown.groups) {
+                const copy = L.getGroup(shown.host, group)?.cloneNode(true);
+                if (copy instanceof HTMLElement) L.commitGroup(target, group, copy);
+            }
+            return { drawn: true, missing: false };
+        }
+        /** A tag that came late to the card stands behind the others there. One the card does not have comes last. */
+        const place = (name: string): number => {
+            const at = shown?.groups.findIndex((group) => group === L.normalizeGroup(name)) ?? -1;
+            return at < 0 ? L.GROUPS.length : at;
+        };
+        let missing = false;
+        for (const name of (pipeline?.rendererNames?.() ?? []).sort((a, b) => place(a) - place(b))) {
+            const renderer = pipeline?.getRenderer?.(name);
             if (!renderer || !renderer.isEnabled?.()) continue;
             try {
-                if (entry && renderer.renderFromServerCache) renderer.renderFromServerCache(target, entry, id);
-                else if (item && renderer.render) renderer.render(target, item, { renderTarget: target, stripRevision: pipeline.tagStripRevision?.() ?? null });
-                else if (renderer.renderFromCache) renderer.renderFromCache(target, id);
+                if (entry) renderer.renderFromServerCache?.(target, entry, id);
+                else if (data?.extras) renderer.render(target, data.facts, { ...data.extras, renderTarget: target });
+                else if (!renderer.renderFromCache?.(target, id)) missing = true;
             } catch (err) {
                 console.warn(`${logPrefix} the item editor's sample could not draw ${name}:`, err);
             }
         }
-        return [...L.GROUPS].some((group) => L.hasGroup(target, group));
+        return { drawn: [...L.GROUPS].some((group) => L.hasGroup(target, group)), missing };
     }
 
     /**
@@ -173,15 +198,33 @@ export function createItemEditor(JE: TagRuntimeBridge) {
         }
     }
 
-    /** The item's data its look goes by, asked for; null when it did not come. */
-    async function lookFacts(id: string): Promise<JsonRecord | null> {
-        try { return await JE.tagPipeline?.itemLookFacts?.(id) ?? null; } catch { return null; }
+    /**
+     * The item's data, asked for where the page does not hold it; null when it did not come.
+     * @param whole - All that its tags are drawn from, not only what its look goes by.
+     */
+    async function itemData(id: string, whole = false): Promise<ItemData | null> {
+        try {
+            const pipeline = JE.tagPipeline, facts = await pipeline?.itemLookFacts?.(id, whole);
+            // (Only a /tag-data answer has the item's id in it.)
+            return pipeline && facts ? { facts, extras: facts.Id ? await pipeline.itemExtras(facts) : null } : null;
+        } catch { return null; }
     }
 
     /** The name on an item's card: what its picture is called, else its first line. */
     function cardName(card: HTMLElement | null): string | null {
         return text(card?.querySelector('.cardImageContainer[aria-label], .cardContent[aria-label]')?.getAttribute('aria-label'))
             ?? text(card?.querySelector('.cardText')?.textContent?.trim());
+    }
+
+    /** Whether the user has watched all of an item, as Jellyfin decides on the played check of its cards. */
+    function isWatched(item: JsonRecord): boolean {
+        const user = record(item.UserData);
+        return !user.UnplayedItemCount && (user.Played === true || Number(user.PlayedPercentage) >= 100);
+    }
+
+    /** Whether the card an element is in has tags of its own. (A small list row never gets any.) */
+    function hasTags(L: NonNullable<ReturnType<typeof layoutApi>>, el: HTMLElement): boolean {
+        return [...el.closest('[data-id], [data-itemid]')?.querySelectorAll<HTMLElement>('.je-tag-host') ?? []].some((host) => [...L.GROUPS].some((group) => L.hasGroup(host, group)));
     }
 
     /** What the page knows of an item with a card on it: enough to edit its look. Null when the item has to be read first. */
@@ -242,9 +285,11 @@ export function createItemEditor(JE: TagRuntimeBridge) {
         shell.onClose(() => { if (current === shell) { current = null; opening = false; } });
 
         const reading = options.item ? Promise.resolve(options.item) : fetchItem(id);
-        let item: JsonRecord | null, admin: boolean, facts: JsonRecord | null;
+        // The tags of the card it was opened from say what its entry says. Elsewhere one that Spoiler Guard may strip by now is asked for first.
+        const held = serverEntry && opener && L.cardIdentity(opener) === id && hasTags(L, opener) ? { facts: serverEntry, extras: null } : null;
+        let item: JsonRecord | null, admin: boolean, data: ItemData | null;
         try {
-            [item, admin, facts] = await Promise.all([known ?? reading, serverMode || isAdministrator(), serverEntry ?? lookFacts(id), settingsUiLoaded(JE)]);
+            [item, admin, data] = await Promise.all([known ?? reading, serverMode || isAdministrator(), held ?? itemData(id), settingsUiLoaded(JE)]);
         } catch (err) {
             shell.close();
             throw err;
@@ -258,7 +303,9 @@ export function createItemEditor(JE: TagRuntimeBridge) {
         }
         opening = false;
 
-        const type = String(item.Type);
+        const type = String(item.Type), facts = data?.facts ?? null;
+        // The status tag goes by it: the check on the card it was opened from, else what the item says, else another card of it.
+        const watched = item.UserData && !opener?.closest?.('.card') ? isWatched(item) : !!itemCard?.querySelector('.playedIndicator');
         /** What its card calls it, until the item itself has been read. */
         let name = String(item.Name || '');
         const seriesId = (type === 'Season' || type === 'Episode') ? look.normalizeId(String(item.SeriesId || '')) : null;
@@ -332,7 +379,7 @@ export function createItemEditor(JE: TagRuntimeBridge) {
         const typeName = JE.t(vocabularyKey('type', type.toLowerCase()));
         shell.body.innerHTML = `
                 <div class="je-tie-side">
-                    <div class="je-tie-card" data-je-shape="${esc(shape)}" data-id="${esc(id)}" data-type="${esc(type)}" tabindex="0" aria-label="${tx('panel_media_tags_preview')}: ${esc(name || typeName)}"><div class="cardBox"><div class="je-tie-scalable cardScalable"></div><div class="cardText je-tie-card-title">${esc(name)}</div></div></div>
+                    <div class="je-tie-card" data-je-shape="${esc(shape)}" data-id="${esc(id)}" data-type="${esc(type)}"${watched ? ' data-je-watched' : ''} tabindex="0" aria-label="${tx('panel_media_tags_preview')}: ${esc(name || typeName)}"><div class="cardBox"><div class="je-tie-scalable cardScalable"></div><div class="cardText je-tie-card-title">${esc(name)}</div></div></div>
                     <div><div class="je-tie-view je-tie-pills" role="group" aria-label="${tx('panel_media_tags_preview_view')}">
                         <button type="button" class="je-tie-pill" data-view="rest" aria-pressed="true">${tx('panel_settings_ui_tag_editor_preview_resting')}</button>
                         <button type="button" class="je-tie-pill" data-view="hover" aria-pressed="false">${tx('panel_settings_ui_tag_editor_preview_hover')}</button></div>
@@ -376,6 +423,7 @@ export function createItemEditor(JE: TagRuntimeBridge) {
                 previewSide.dataset.jeHideOnHover = String(hidden);
                 hoverNote.hidden = !(active && hidden);
             },
+            hides: () => !!JE.currentSettings?.tagsHideOnHover,
         });
 
         // The poster (the episode's still) under the tags: the card's picture until its own is there.
@@ -406,11 +454,21 @@ export function createItemEditor(JE: TagRuntimeBridge) {
             : null;
         const side = dialog.querySelector('.je-tie-side');
         if (sideWatch && side) sideWatch.observe(side);
-        const drawn = drawTags(target, id, serverEntry, serverEntry ? null : facts);
-        noteEl.hidden = drawn;
-        noteEl.textContent = drawn ? '' : JE.t('tag_item_editor_no_tags');
-        // Nothing to show at rest or on hover: the switch would only look useful.
-        if (!drawn) dialog.querySelectorAll<HTMLButtonElement>('.je-tie-view button').forEach((b) => { b.disabled = true; });
+        /** Draw the item's tags, or say that it has none. @returns Whether some are still to be asked for. */
+        const showTags = (from: ItemData | null): boolean => {
+            const { drawn, missing } = drawTags(target, id, opener?.closest?.<HTMLElement>('.card') ?? null, from), more = missing && !!from;
+            noteEl.hidden = drawn || more;
+            noteEl.textContent = noteEl.hidden ? '' : JE.t('tag_item_editor_no_tags');
+            // Nothing to show at rest or on hover: the switch would only look useful.
+            dialog.querySelectorAll<HTMLButtonElement>('.je-tie-view button').forEach((b) => { b.disabled = !drawn; });
+            return more;
+        };
+        if (showTags(data)) void itemData(id, true).then((rest) => {
+            if (shell.isClosed()) return;
+            // All of them from the one answer: what the browser kept can be from before Spoiler Guard covered the item.
+            if (rest) L.clearCard(target);
+            showTags(rest);
+        });
         let presentTimer: ReturnType<typeof setTimeout> | null = null;
         let dirty = false;
         /** Show the draft on the sample and say what will happen on Save. */

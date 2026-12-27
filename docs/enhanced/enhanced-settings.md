@@ -132,7 +132,7 @@ Open **Playback Settings** and turn on the behavior you want.
 | **Auto-resume** | Off | Resumes on return if JE paused the video when you left. |
 | **Auto Picture-in-Picture** | Off | Tries to open browser PiP when you leave the tab and closes PiP that JE opened when you return. |
 | **Long Press for 2x Speed (β)** | Off | Hold the video for 500 ms for temporary 2× playback; release or cancel to restore the previous rate. Mouse and touch are supported. |
-| **Custom Pause Screen** | On | Shows artwork and playback information after idle time while paused. Refresh after changing the toggle. |
+| **Custom Pause Screen** | On | Shows artwork and playback information after idle time while paused. |
 | **Delay before showing (seconds):** | 5 | Sets the pause-screen idle delay, from 1–60 whole seconds. Updates the running pause screen immediately. |
 
 On the pause screen, press ++space++/++enter++ or tap the background to resume. × dismisses the overlay for the rest of that pause without resuming. See [Enhanced features](enhanced-features.md) for the pause screen and playback controls.
@@ -187,7 +187,7 @@ Make text subtitles easier to read with your preferred colors, size, and positio
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| **Disable Custom Styles** | Off | Uses Jellyfin's subtitle styling instead of JE's overrides. Refresh after changing it. |
+| **Disable Custom Styles** | Off | Uses Jellyfin's subtitle styling instead of JE's overrides. |
 | **Subtitle Sync Button** | Off | Adds a button next to **Subtitles** in the player that syncs the subtitles to the line you just heard. Its list of lines can also be searched and jumped through. See [Subtitle Sync](enhanced-features.md#subtitle-sync). |
 | **Style** | **Clean White** | Chooses **Clean White**, **Classic Black Box**, **Netflix Style**, **Cinema Yellow**, **Soft Gray**, or **High Contrast**. Choosing a style replaces custom text/background colors. |
 | **Text** | Opaque white (`#FFFFFFFF`) | Sets text color and opacity; the opacity slider runs from 0–255. |
@@ -195,7 +195,7 @@ Make text subtitles easier to read with your preferred colors, size, and positio
 | **Size** | **Normal** | Chooses **Tiny**, **Small**, **Normal**, **Large**, **Extra Large**, or **Gigantic**. The text grows with the window and stays readable on a phone. |
 | **Font** | **Default** | Chooses **Default**, **Noto Sans**, **Sans Serif**, **Typewriter**, or **Roboto**. |
 | **Text Effect** | **Auto** | Chooses **Auto**, **None**, **Shadow**, **Outline**, or **Outline + Shadow**. **Auto** adds a shadow with the transparent preset or `#00000000`; a visible box, including a semi-transparent one, gets no Auto shadow. |
-| **Position** | Horizontal 50%, vertical 85% for newly created settings | Click or drag the grid to move the subtitle stack. Both axes are limited to 2–98%. |
+| **Position** | Horizontal 50%, vertical 85% for newly created settings | Click or drag the grid to move the subtitle stack, or go to it with Tab and use the arrow keys (Shift for bigger steps). With a TV remote, press OK on the grid first, then the arrows, and OK again when done. Both axes are limited to 2–98%. |
 
 !!! note "Subtitle formats"
 
@@ -258,7 +258,7 @@ Open **UI Settings** and turn on the options you want.
 
     The progress-display selector beneath **Show Watch Progress** has no separate label.
 
-    Row removal can work without the full Hidden Content feature when the administrator enables **Enable "Remove from Continue Watching"**. The relevant **Filter Continue Watching** / **Filter Next Up** preferences and **Enable Content Hiding** must also remain on for server filtering.
+    Row removal works without the full Hidden Content feature: for you with **Add Remove from Continue Watching & Next Up Buttons**, and for everybody when the administrator enables **Enable "Remove from Continue Watching"**. The relevant **Filter Continue Watching** / **Filter Next Up** preferences and **Enable Content Hiding** must also remain on for server filtering.
 
     To review or manually restore removed entries, the administrator must enable **Enable Hidden Content**. In its management page:
 
@@ -388,8 +388,7 @@ Use the admin configuration page to turn server features on and set starting pre
 
 1. Open **Dashboard** → **Plugins** → **Jellyfin Enhanced**.
 2. Select the appropriate tab, or use **Search settings...** to find controls across tabs. Clear the search to restore normal navigation.
-3. Change the controls. Each change [saves as you make it](../getting-started/settings-overview.md#saving-and-undo), except those that wait for **Apply**.
-4. Refresh affected web clients to load the new configuration.
+3. Change the controls. Each change [saves as you make it](../getting-started/settings-overview.md#saving-and-undo), except those that wait for **Apply**. Open pages follow each saved change by themselves.
 
 **Descriptions** shows or hides explanations. Section jumps, previews, and navigation do not save edits; the page asks before you leave while something is not saved or waits for **Apply**.
 
@@ -401,7 +400,7 @@ Use the admin configuration page to turn server features on and set starting pre
 
     **Overview** contains **Service Status**, **Optional Dependencies**, **Features**, and **Quick Actions**. Status/feature cards take you to their configuration. **Re-test all service connections** runs service checks. Connection and URL-mapping tests are also available in their integration sections. **Clear all client tag caches** is a cache action, described in [Tags & Badges](tags.md).
 
-    **New in v{version}** or **New since you last checked** lists newly detected settings by tab, with **New in v{version}** badges and a **Release notes** link. **Hide** collapses the list until the next plugin version. **Dismiss** acknowledges the shared server baseline; it does not enable features. Undismissed additions keep their first-detected version across releases.
+    **New in v{version}** or, across several releases, **New since you last checked** lists newly detected settings by tab, with the release date, **Release notes** links and **New in v{version}** badges. Several releases are listed as one dropdown each, newest first. **Hide** collapses the list until the next plugin version. **Dismiss** acknowledges the shared server baseline; it does not enable features. Each addition is labelled with the release that added it, also when you skipped releases. In a development build, settings no release has yet say **Not released yet**.
 
     A fresh installation establishes the current baseline. Existing plugin data can trigger the bundled 12.2.0.0 baseline when no acknowledgment exists. This is settings discovery rather than a complete release history.
 
@@ -554,7 +553,7 @@ Set the server's keyboard bindings, which users inherit until they choose person
 | --- | --- | --- |
 | **Disable Keyboard Shortcuts** | Off | Disables ordinary JE shortcuts and hides the personal **Shortcuts** section. You can still open the panel with ++question++. |
 
-The editable action labels and stock keys match the [Shortcuts table](#shortcuts), except **Jump to % of video**, which is not in the admin recorder.
+The editable action labels and stock keys match the [Shortcuts table](#shortcuts), except **Jump to % of video**, which is not in the admin recorder. While it is off for everyone, it is listed with a button that turns it on again.
 
 ??? note "Details"
 
@@ -614,7 +613,7 @@ Admin server settings:
 | **Add the Custom Tabs entry for me** | Off | Creates the matching managed Custom Tabs entry on save. |
 | **Let admins view and manage other users' hidden content** | On | Adds another-user selection to management. Viewing another account starts read-only; **Edit** enables changes on its behalf. Turning it off disables both viewing and editing. |
 
-Under **More Settings**, these admin values supply starting values for the matching [personal Hidden Content controls](#hidden-content). Saving new defaults leaves existing personal copies intact.
+Under **More Settings**, these admin values supply starting values for the matching [personal Hidden Content controls](#hidden-content). Saving new defaults leaves existing personal copies intact. With Hidden Content off, the defaults stay available as long as "Remove from Continue Watching" is on: a user's first removal stores them for that user, with Hidden Content turned on.
 
 | Setting | Default | What it does |
 | --- | --- | --- |

@@ -246,14 +246,14 @@ Identify what failed before treating it as a TMDB problem:
 It preserves playback progress and watched state.
 
 1. Enable your personal **Add Remove from Continue Watching & Next Up Buttons** preference.
-2. For lasting row filtering, a server admin must enable **Enable "Remove from Continue Watching"** or **Enable Hidden Content**.
+2. With that preference on, what you remove stays off the row. With it off, earlier removals only count while a server admin has **Enable "Remove from Continue Watching"** or **Enable Hidden Content** on.
 3. Enable your personal **Enable Content Hiding** and the filter for the affected row.
 
 Administrator settings:
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| **Enable "Remove from Continue Watching"** | Off | Turns on server row filtering and sets the starting value of the personal removal-button preference. |
+| **Enable "Remove from Continue Watching"** | Off | Turns on server row filtering for everybody and sets the starting value of the personal removal-button preference. |
 | **Enable Hidden Content** | Off | Enables the broader Hidden Content feature and its management page; row removal works without this switch. |
 
 Personal settings start with administrator defaults; you can change them for your account:

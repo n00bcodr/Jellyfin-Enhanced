@@ -238,7 +238,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
             var state = _whatsNewService.GetState();
             if (state == null)
             {
-                return Ok(new { pluginVersion = default(string), newSettings = new Dictionary<string, string>(), mediaTags = new Dictionary<string, object>() });
+                return Ok(new { pluginVersion = default(string), newSettings = new Dictionary<string, string>(), releaseDates = new Dictionary<string, string>(), mediaTags = new Dictionary<string, object>() });
             }
 
             // New settings that live on the Media Tags tab: where on it, so the banner can open it there.
@@ -246,7 +246,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
             var mediaTags = state.NewSettings.Keys
                 .Where(locations.ContainsKey)
                 .ToDictionary(id => id, id => (object)new { page = Services.WhatsNewService.MediaTagsPageName, tab = locations[id].Tab, group = locations[id].Group }, StringComparer.Ordinal);
-            return Ok(new { pluginVersion = state.PluginVersion, newSettings = state.NewSettings, mediaTags });
+            var releaseDates = _whatsNewService.GetReleases()
+                .Where(r => state.NewSettings.ContainsValue(r.Version))
+                .ToDictionary(r => r.Version, r => r.Date, StringComparer.Ordinal);
+            return Ok(new { pluginVersion = state.PluginVersion, newSettings = state.NewSettings, releaseDates, mediaTags });
         }
 
         [HttpPost("whats-new/dismiss")]

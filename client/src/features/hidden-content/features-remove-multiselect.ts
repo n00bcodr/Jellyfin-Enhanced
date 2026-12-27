@@ -15,7 +15,7 @@ import { isPressKey, pressOnce } from '../../core/ui/held-key';
     const internal = registry(JE, 'features');
 
     const { showNotification, REMOVE_SURFACES, buildNativeActionSheetItem,
-            fitRemoveItemToMenu, removeFromHomeSurface, closeOpenActionSheet,
+            fitRemoveItemToMenu, removeFromHomeSurface,
             getActiveActionSheetScroller } = internal;
 
     // ── Multi-select / long-press menu ───────────────────────────────────────────
@@ -72,7 +72,7 @@ import { isPressKey, pressOnce } from '../../core/ui/held-key';
             const overlay = document.createElement('div');
             overlay.className = 'je-remove-confirm-overlay';
             // Above Jellyfin's action sheet / dialog (z-index 999999) so it's never behind a closing menu.
-            overlay.style.cssText = 'position:fixed;inset:0;z-index:1000001;background:rgba(0,0,0,0.75);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:16px;';
+            overlay.style.cssText = 'position:fixed;top:0;right:0;bottom:0;left:0;z-index:1000001;background:rgba(0,0,0,0.75);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:16px;';
 
             const dialog = document.createElement('div');
             dialog.style.cssText = 'background:linear-gradient(135deg,rgba(30,30,35,0.98),rgba(20,20,25,0.98));border:1px solid rgba(255,255,255,0.12);border-radius:12px;padding:24px;max-width:460px;width:100%;color:#fff;max-height:80vh;display:flex;flex-direction:column;';
@@ -196,19 +196,17 @@ import { isPressKey, pressOnce } from '../../core/ui/held-key';
             text: multiSelectRemoveLabel(targets)
         });
 
-        button.addEventListener('click', async (e) => {
+        button.addEventListener('click', async () => {
             // Recollect the selection at click time, not from the build-time closure: if the
             // sheet was reused after the selection changed, act on the CURRENT selection.
             const current = collectSelectedRemovableCards();
             if (!current.length) { exitSelectionMode(); return; }
 
-            // Bulk removal (more than one item): intercept so jellyfin-web does not race the
-            // confirm, then close the menu and confirm first, listing each item and the surface
-            // it'll be removed from, so the action is never a surprise.
+            // Bulk removal (more than one item): confirm first, listing each item and the surface
+            // it'll be removed from, so the action is never a surprise. Not before jellyfin-web has
+            // closed its menu: that takes a step back in the history, which would close the question.
             if (current.length > 1) {
-                e.preventDefault();
-                e.stopPropagation();
-                closeOpenActionSheet();
+                await new Promise(closed => { button.closest('.actionSheet')?.addEventListener('close', closed, { once: true }); });
                 const confirmed = await confirmMultiRemove(current);
                 if (!confirmed) return; // selection kept so the user can adjust
                 await performMultiRemove(current);

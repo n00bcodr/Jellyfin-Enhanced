@@ -59,7 +59,8 @@ remove an output key, and never edit `js/component-scripts.json` except to add a
 module listed in `scripts/component-outputs-approved.json`: an addition comes only
 from an upstream commit that adds a module, with the maintainer's approval, at
 upstream's place. Gate FE G (`scripts/check-component-outputs.mjs`) compares both
-with the tag `restructure-base` plus that list, and fails on any removal, rename
+with the tag `restructure-base` (in a clone without it, with the copy of its lists in
+`scripts/component-outputs-base.json`) plus that list, and fails on any removal, rename
 or reordering of an entry that was there and on any addition that is not listed.
 A listed entry names the upstream commit, the entry it follows, its manifest, and
 why the module is not folded into an existing output. Every other module that

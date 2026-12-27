@@ -68,20 +68,28 @@ public class BookmarkDocumentTests
         var times = json.RootElement.GetProperty("bookmarks").EnumerateObject().ToDictionary(b => b.Name, b => Math.Round(b.Value.GetProperty("timestamp").GetDouble(), 6));
         Assert.Equal(new() { ["a"] = 1234.06, ["copy"] = 1234.56, ["moved"] = 5.25 }, times);
     }
+    // Something that is no list of bookmarks counts as an empty one. It refused every read and every save; now it stays in
+    // the file until a save replaces it, and the file as it was is kept then.
     [Theory]
-    [InlineData("null")]
-    [InlineData("[]")]
-    [InlineData("{\"bookmarks\":[]}")]
-    [InlineData("{\"Bookmarks\":[],\"Bookmarks\":{\"a\":{\"Timestamp\":1}}}")]
-    [InlineData("{\"Bookmarks\":\"bad\",\"Bookmarks\":{\"a\":{\"Timestamp\":1}}}")]
-    [InlineData("broken")]
-    public void CorruptionNeverBecomesMissingOrGetsOverwritten(string raw)
+    [InlineData("[]", "")]
+    [InlineData("{\"bookmarks\":[],\"future\":1e400}", "")]
+    [InlineData("{\"Bookmarks\":[],\"Bookmarks\":{\"a\":{\"Timestamp\":1}}}", "a ")]
+    [InlineData("{\"Bookmarks\":\"bad\",\"Bookmarks\":{\"a\":{\"Timestamp\":1}}}", "a ")]
+    public void AListThatIsNoneCountsAsEmptyAndTheFileIsKeptBeforeASave(string raw, string ids)
     {
         using var f = new CoreFixture(); Write(f, raw);
         var service = new BookmarkDocumentService(f.Manager);
-        Assert.Throws<InvalidDataException>(() => service.Read(User));
-        Assert.Throws<InvalidDataException>(() => { var revision = f.Manager.ReadUserConfigurationDocument(User, "bookmark.json").Revision; service.TryMutate(User, Request(revision, Op("delete-all")), out _); });
-        Assert.Equal(raw, File.ReadAllText(PathFor(f)));
+        string Ids(JsonElement root) => string.Concat(root.EnumerateObject().Single(p => p.Name.Equals("bookmarks", StringComparison.OrdinalIgnoreCase)).Value.EnumerateObject().Select(b => b.Name + " "));
+        var loaded = service.Read(User);
+        Assert.Equal(ids, Ids(JsonDocument.Parse(loaded.Document).RootElement));
+        Assert.NotEqual("missing", loaded.Revision);
+        Assert.Equal(raw, File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(PathFor(f))!))));
+
+        Assert.True(service.TryMutate(User, Request(loaded.Revision, Op("create", "new", "{\"itemId\":\"i\"}")), out _));
+        using var saved = JsonDocument.Parse(File.ReadAllText(PathFor(f)));
+        Assert.Equal(ids + "new ", Ids(saved.RootElement));
+        if (raw.Contains("future", StringComparison.Ordinal)) Assert.Equal("1e400", saved.RootElement.GetProperty("future").GetRawText());
+        Assert.Equal(raw, File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(PathFor(f))!, "*.corrupt-*"))));
     }
     // Up to 12.19 the server read each bookmark into its type, so the page got a number for a number written as text.
     [Theory]
@@ -106,6 +114,57 @@ public class BookmarkDocumentTests
         Assert.Equal(stored, File.ReadAllText(PathFor(f)));
         Assert.True(service.TryMutate(User, Request(loaded.Revision, Op("delete", "other")), out _));
         Assert.Equal("{\"ItemId\":\"i\"," + read + "}", Edited(File.ReadAllText(PathFor(f))));
+    }
+    // One label that is no text took the whole bookmark off JE's page, though the TV app still showed it (#5698).
+    [Theory]
+    [InlineData("\"Timestamp\":3,\"Label\":{}", "\"Timestamp\":3,\"Label\":\"\"")]
+    [InlineData("\"Timestamp\":\"12.5\",\"SeasonNumber\":\"abc\",\"EpisodeNumber\":\"4\"", "\"Timestamp\":12.5,\"SeasonNumber\":null,\"EpisodeNumber\":4")]
+    [InlineData("\"Timestamp\":3,\"Name\":[1],\"name\":\"n\"", "\"Timestamp\":3,\"Name\":\"n\"")]
+    public void OneFieldThatDoesNotFitGetsItsDefaultAndTheFileIsKeptBeforeASave(string edited, string read)
+    {
+        using var f = new CoreFixture();
+        var stored = "{\"Bookmarks\":{\"other\":{\"ItemId\":\"i\",\"Timestamp\":2},\"edited\":{\"ItemId\":\"i\"," + edited + "}}}";
+        Write(f, stored);
+        var service = new BookmarkDocumentService(f.Manager);
+        string Edited(string json) { using var document = JsonDocument.Parse(json); return JsonSerializer.Serialize(document.RootElement.GetProperty("Bookmarks").GetProperty("edited")); }
+        var loaded = service.Read(User);
+        Assert.Equal("{\"ItemId\":\"i\"," + read + "}", Edited(loaded.Document));
+        Assert.Equal(stored, File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(PathFor(f))!))));
+        Assert.True(service.TryMutate(User, Request(loaded.Revision, Op("delete", "other")), out _));
+        Assert.Equal("{\"ItemId\":\"i\"," + read + "}", Edited(File.ReadAllText(PathFor(f))));
+        Assert.Equal(stored, File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(PathFor(f))!, "*.corrupt-*"))));
+    }
+    // Once stored, the next change through the older address kept a copy of the whole list to put it right, again and again (#5698).
+    [Theory]
+    [InlineData("{\"seasonNumber\":\"abc\"}")]
+    [InlineData("{\"episodeNumber\":9.5}")]
+    [InlineData("{\"SEASONNUMBER\":99999999999}")]
+    [InlineData("{\"label\":{}}")]
+    [InlineData("{\"Name\":[\"n\"]}")]
+    public void AKnownFieldThatCannotBeReadIsNotStored(string fields)
+    {
+        using var f = new CoreFixture(); Write(f, "{\"bookmarks\":{\"a\":{\"itemId\":\"i\",\"timestamp\":2}}}");
+        var service = new BookmarkDocumentService(f.Manager); var bytes = File.ReadAllBytes(PathFor(f));
+        foreach (var operation in new[] { Op("edit", "a", fields), Op("create", "b", fields), Op("copy", "b", fields, "a"), Op("replace", "b", fields, "a"), Op("backfill", "a", fields) })
+            Assert.Throws<ArgumentException>(() => service.TryMutate(User, Request(service.Read(User).Revision, operation), out _));
+        Assert.Equal(bytes, File.ReadAllBytes(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(PathFor(f))!))));
+    }
+    // What the typed reader makes something of is still stored as it was sent, and so is every field JE does not know.
+    [Theory]
+    [InlineData("{\"seasonNumber\":\"2\"}")]
+    [InlineData("{\"tmdbId\":603}")]
+    [InlineData("{\"label\":null,\"seasonNumber\":null}")]
+    [InlineData("{\"episodeNumber\":\"\"}")]
+    [InlineData("{\"future\":{\"seasonNumber\":\"abc\"}}")]
+    public void AFieldThatCanBeReadIsStoredAsBefore(string fields)
+    {
+        using var f = new CoreFixture(); Write(f, "{\"bookmarks\":{\"a\":{\"itemId\":\"i\",\"timestamp\":2}}}");
+        var service = new BookmarkDocumentService(f.Manager);
+        Assert.True(service.TryMutate(User, Request(service.Read(User).Revision, Op("edit", "a", fields)), out _));
+        using var saved = JsonDocument.Parse(File.ReadAllText(PathFor(f)));
+        using var sent = JsonDocument.Parse(fields);
+        foreach (var field in sent.RootElement.EnumerateObject())
+            Assert.Equal(field.Value.GetRawText(), JsonSerializer.Serialize(saved.RootElement.GetProperty("bookmarks").GetProperty("a").GetProperty(field.Name)));
     }
     // The page changes a field by its name: with two of that name in the record it could change neither.
     [Fact]

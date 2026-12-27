@@ -189,7 +189,7 @@ test('a collection answers with the press on all its films, and none says that i
   assert.equal(window.closed(), true);
   assert.deepEqual(says(), [REQUESTED, WAITS, WAITS]);
   assert.ok(cards.every(card => h.button(card).disabled));
-  assert.deepEqual(h.toasts, ['jellyseerr_btn_requesting 3 jellyseerr_toast_movies']);
+  assert.deepEqual(h.toasts, ['jellyseerr_toast_collection_requesting']);
   await settle();
   const late = h.card(film(3));
   assert.deepEqual([h.button(late).textContent, h.asked(late)[0]], WAITS, 'a card drawn meanwhile too');
@@ -202,7 +202,7 @@ test('a collection answers with the press on all its films, and none says that i
   assert.deepEqual([h.sent.length, ...says().slice(1)], [3, IDLE, REQUESTED]);
   h.sent[2].resolve({ id: 3, status: 2 }); await settle();
   assert.deepEqual(cards.map(card => h.asked(card)[0]), [true, false, true]);
-  assert.equal(h.toasts.at(-1), 'jellyseerr_toast_collection_requested 2 of 3 jellyseerr_toast_movies jellyseerr_toast_collection_failed_count');
+  assert.equal(h.toasts.at(-1), 'jellyseerr_toast_collection_requested_count jellyseerr_toast_collection_failed_count');
 });
 
 test('an OK that is held down a moment too long presses nothing of what has the focus next', async t => {
@@ -287,6 +287,58 @@ test('one season taken and the next refused: the cards show what Seerr has, not 
   assert.deepEqual(h.sent.map(({ body }) => body.seasons), [[1], [2]]);
   assert.equal(card.querySelector('.jellyseerr-status-badge').style.display, 'flex');
   assert.equal(h.asked(card)[0], true);
+});
+
+test('once Seerr has the request of a show, its mark and its button say what Seerr says of the show', async t => {
+  const rows = (...status) => status.map((one, at) => ({ seasonNumber: at + 1, status: one })), specials = { seasonNumber: 0, status: 1 };
+  const asked = { status: 1, is4k: false, seasons: [{ seasonNumber: 1, status: 1 }] };
+  for (const [name, mediaInfo, mark, button] of [
+    ['no rows for its seasons yet', { status: 3, seasons: [] }, 'requested', 'jellyseerr_btn_request'],
+    ['no rows, and somebody has to say yes', { status: 2, seasons: [] }, 'pending', 'jellyseerr_btn_pending'],
+    ['rows from before the request', { status: 2, seasons: rows(1, 1) }, 'pending', 'jellyseerr_btn_pending'],
+    ['a row for the specials only', { status: 3, seasons: [specials] }, 'requested', 'jellyseerr_btn_request'],
+    ['every season asked for', { status: 3, seasons: rows(3, 3) }, 'requested', 'jellyseerr_btn_request'],
+    ['one season asked for', { status: 3, seasons: rows(3, 1) }, 'requested', 'jellyseerr_btn_request'],
+    ['one there, one asked for', { status: 4, seasons: rows(5, 3) }, 'partially-available', 'jellyseerr_btn_request_more'],
+    ['one there, one not asked for', { status: 4, seasons: rows(5, 1) }, 'partially-available', 'jellyseerr_btn_request_missing'],
+    ['all there but the specials', { status: 5, seasons: [specials, ...rows(5, 5)] }, 'available', 'jellyseerr_btn_request_more'],
+    ['deleted, and asked for again', { status: 7, seasons: rows(7, 7), requests: [asked] }, 'pending', 'jellyseerr_btn_pending'],
+  ]) {
+    const h = page(t), card = h.card({ id: 42, mediaType: 'tv', name: 'Show' });
+    h.api.fetchTvShowDetails = async () => ({ id: 42, name: 'Show', externalIds: { tvdbId: 1 }, seasons: [{ seasonNumber: 1, episodeCount: 8, airDate: '2020-01-01' }] });
+    (await open(h, 'season')).press(); await settle();
+    h.api.fetchTvShowDetails = async () => ({ id: 42, name: 'Show', mediaInfo: { requests: [], ...mediaInfo }, seasons: [] });
+    h.sent[0].resolve({ id: 1, status: mediaInfo.status === 3 ? 2 : 1 }); await settle();
+    const badge = card.querySelector('.jellyseerr-status-badge');
+    assert.deepEqual([badge.style.display, badge.classList[1], h.button(card).querySelector('span').textContent], ['flex', `status-${mark}`, button], name);
+  }
+});
+
+test('a show that Seerr calls deleted has the bin, and one of which a season is asked for in 4K keeps its mark', async t => {
+  const h = page(t), mark = card => card.querySelector('.jellyseerr-status-badge').classList[1];
+  const deleted = seasons => h.card({ id: 1, mediaType: 'tv', name: 'Gone', mediaInfo: { status: 7, ...seasons } });
+  for (const card of [deleted(), deleted({ seasons: [{ seasonNumber: 1, status: 7 }] })]) assert.deepEqual([mark(card), h.button(card).disabled], ['status-deleted', false]);
+  const item = { id: 42, mediaType: 'tv', name: 'Show', mediaInfo: { status: 3 } }, card = h.card(item);
+  const details = status4k => async () => ({ id: 42, name: 'Show', mediaInfo: { status: 3, status4k, requests: [], seasons: [{ seasonNumber: 1, status: 3, status4k }] }, externalIds: { tvdbId: 1 }, seasons: [{ seasonNumber: 1, episodeCount: 8, airDate: '2020-01-01' }] });
+  h.api.fetchTvShowDetails = details(1);
+  h.open.season = () => h.ui.showSeasonSelectionModal(42, 'tv', 'Show', null, true);
+  (await open(h, 'season')).press(); await settle();
+  h.api.fetchTvShowDetails = details(3);
+  h.sent[0].resolve({ id: 1, status: 2 }); await settle();
+  assert.equal(item.mediaInfo.status4k, 3);
+  assert.equal(mark(card), 'status-requested');
+});
+
+test('a show of the library stays linked to it when the rest of its seasons is asked for', async t => {
+  const h = page(t), seasons = [{ seasonNumber: 1, status: 5 }, { seasonNumber: 2, status: 3 }];
+  const card = h.card({ id: 42, mediaType: 'tv', name: 'Show', mediaInfo: { status: 4, jellyfinMediaId: 'lib', seasons } });
+  assert.equal(card.querySelector('.jellyseerr-more-info-link').getAttribute('href'), '#!/details?id=lib');
+});
+
+test('a show of which only the specials are in the library stays linked to it when a season is asked for, and one of which nothing is there has no link', async t => {
+  const h = page(t), link = (special, season) => h.card({ id: 42, mediaType: 'tv', name: 'Show', mediaInfo: { status: 4, jellyfinMediaId: 'lib', seasons: [{ seasonNumber: 0, status: special }, { seasonNumber: 1, status: season }] } })
+    .querySelector('.jellyseerr-more-info-link').getAttribute('href');
+  assert.deepEqual([link(5, 3), link(4, 1), link(1, 3)], ['#!/details?id=lib', '#!/details?id=lib', '#']);
 });
 
 test('a refused show opens again with its TVDB match too, also when another title was asked for since', async t => {

@@ -86,7 +86,7 @@
   }
 
   // client/src/core/ui/held-key.ts
-  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.keyCode === 195;
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
   function pressOnce() {
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", letGo, true);
@@ -127,7 +127,10 @@
       menu = null;
       document.removeEventListener("click", onDocumentClick, true);
       document.removeEventListener("keydown", onBack, true);
-      if (focused) arrow.focus();
+      if (focused) {
+        pressOnce();
+        arrow.focus();
+      }
     };
     const onBack = (event) => {
       if (!isTvBackKey(event)) return;
@@ -220,6 +223,7 @@
   function plainButton(labelText, details, context, is4k) {
     const button = document.createElement("button");
     button.className = "jellyseerr-request-button jellyseerr-button-request";
+    if (is4k) button.dataset.request4k = "true";
     button.innerHTML = `${requestIcon()}<span>${escapeHtml(labelText)}</span>`;
     button.addEventListener("click", (event) => {
       silent(event);

@@ -2,7 +2,7 @@ import type { Translate } from '../host-core';
 import type { QuotaLine, SeasonAnalysis } from './contract';
 import { isNumber, isRecord, isString } from './decode';
 import { MEDIA } from './status';
-import type { QuotaSide, SeerrMediaItem } from './types';
+import type { QuotaSide, SeerrMediaInfo, SeerrMediaItem } from './types';
 
 /** Pure display rules shared by the Seerr UI entries. Time and translation are supplied by the caller. */
 
@@ -24,7 +24,7 @@ export function progressPercent(size: unknown, sizeLeft: unknown): number | null
 }
 export const capitalize = (value: string): string => value.replace(/^./, c => c.toUpperCase());
 
-/** Overall TV status and summary from a show's season statuses (Specials counted separately). */
+/** Overall TV status and summary from a show's season statuses (Specials counted separately). DELETED: nothing is left to ask for, and not all of it is there. */
 export function analyzeSeasonStatuses(seasons: unknown, t: Translate): SeasonAnalysis {
     if (!Array.isArray(seasons) || seasons.length === 0) return { overallStatus: MEDIA.UNKNOWN, statusSummary: null, total: 0 };
     const entries = seasons.filter(isRecord);
@@ -44,7 +44,7 @@ export function analyzeSeasonStatuses(seasons: unknown, t: Translate): SeasonAna
     let statusSummary: string | null = null;
     if (notRequested === 0) {
         overallStatus = availableCount === total ? MEDIA.AVAILABLE : MEDIA.DELETED;
-        if (overallStatus === MEDIA.DELETED) statusSummary = t('jellyseerr_seasons_accounted_for', { count: accountedForCount, total });
+        if (overallStatus === MEDIA.DELETED && accountedForCount > 0) statusSummary = t('jellyseerr_seasons_accounted_for', { count: accountedForCount, total });
     } else if (accountedForCount > 0) {
         overallStatus = availableCount > 0 ? MEDIA.PARTIALLY_AVAILABLE : MEDIA.PROCESSING;
         statusSummary = availableCount > 0
@@ -62,6 +62,15 @@ export function analyzeSeasonStatuses(seasons: unknown, t: Translate): SeasonAna
         }
     }
     return { overallStatus, statusSummary, total, availableCount };
+}
+
+/**
+ * What a show is, for its mark and its button alike: what its seasons say, and Seerr's own status where they do not. (Seerr has no
+ * rows for them before its scan of Sonarr, and those it has say nothing of a request; nor is a show deleted that is all asked for.)
+ */
+export function showStatus(info: SeerrMediaInfo | null | undefined, analysis: SeasonAnalysis | null): number {
+    const bySeasons = analysis?.overallStatus ?? MEDIA.UNKNOWN;
+    return bySeasons === MEDIA.UNKNOWN || bySeasons === MEDIA.DELETED ? info?.status || MEDIA.UNKNOWN : bySeasons;
 }
 
 export function hasDownloads(item: SeerrMediaItem): boolean {

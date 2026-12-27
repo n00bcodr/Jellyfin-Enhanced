@@ -8,6 +8,7 @@ import { headerButton, type HeaderButtons } from '../shared/header-button';
 import { isIdle, setIdle } from '../shared/idle-control';
 import { drawRows, setText, type DrawnRows, type KeyedRow } from '../shared/keyed-rows';
 import { focusWindow } from '../shared/modal-focus';
+import { openItem } from '../shared/open-title';
 import { DIALOGS } from '../../core/ui/keep-place';
 import { countTitle, counterState, sessionBadges, ticksToTime, type Translate } from './active-streams-text';
 import { isTyping } from './typing';
@@ -206,7 +207,7 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
 
     function showItem(id: string): void {
         try {
-            if (host.Emby?.Page?.showItem) host.Emby.Page.showItem(id);
+            if (host.Emby?.Page?.showItem) openItem(id);
             else window.location.hash = `#!/details?id=${id}`;
         } catch {
             window.location.hash = `#!/details?id=${id}`;

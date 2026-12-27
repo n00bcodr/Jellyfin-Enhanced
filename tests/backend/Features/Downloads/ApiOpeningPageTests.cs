@@ -14,8 +14,8 @@ public sealed class ApiOpeningPageTests : IDisposable
     private readonly VirtualClock clock = new(DateTimeOffset.UnixEpoch);
     private string title = "First";
 
-    public ApiOpeningPageTests() => SharedReads.Clock = clock;
-    public void Dispose() => SharedReads.Clock = TimeProvider.System;
+    public ApiOpeningPageTests() => SharedReads.Clock = SeerrDatabases.Clock = clock;
+    public void Dispose() => SharedReads.Clock = SeerrDatabases.Clock = TimeProvider.System;
 
     /// <summary>Radarr and Seerr, whose rows are named by <see cref="title"/>; the caller sees every request.</summary>
     private SeerrFixture Services()
@@ -81,6 +81,16 @@ public sealed class ApiOpeningPageTests : IDisposable
         Assert.Equal(("Second", false), await Open(f, list, last: true));
     }
 
+    // Without a kept list there is no last one to look for with a kept account.
+    [Fact]
+    public async Task WithNothingKeptAPageThatOpensReadsTheUsersOnce()
+    {
+        using var f = Services();
+        f.Plugin.Plugin.Configuration.JellyseerrDisableCache = true;
+        Assert.Equal(("First", false), await Open(f, "requests", last: true));
+        Assert.Equal(1, Asked(f, "/api/v1/user?take=1000"));
+    }
+
     // A caller who did not ask for the last answer never gets an older one.
     [Theory]
     [InlineData("queue")]
@@ -102,7 +112,10 @@ public sealed class ApiOpeningPageTests : IDisposable
         Assert.Equal(("First", false), await Open(f, "requests", last: true));
         title = "Second";
         clock.Advance(TimeSpan.FromHours(35)); // the next evening
+        var (answer, looks) = (f.Transport.SeerrDatabase!, 0);
+        f.Transport.SeerrDatabase = () => { looks++; return answer(); };
         Assert.Equal(("First", true), await Open(f, "requests", last: true));
+        Assert.Equal(0, looks);
         Assert.Equal(1, Asked(f, "/api/v1/request"));
         Assert.Equal(("Second", false), await Open(f, "requests", last: false));
         clock.Advance(TimeSpan.FromHours(36));

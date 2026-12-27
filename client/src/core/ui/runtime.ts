@@ -263,8 +263,9 @@ export function createUi(host: UiHost) {
         injectCss('je-skeleton-css', `
             .je-skeleton-row { overflow: hidden; }
             .je-skeleton-bar { width: 12em; height: 1.4em; border-radius: 6px; margin-bottom: 0.5em; }
-            .je-skeleton-cards { display: flex; padding-top: 0.95em; }
+            .je-skeleton-cards { display: flex; }
             .je-skeleton-cards > .card { flex: 0 0 auto; }
+            .je-skeleton-cards > .card > .cardBox { margin-inline-start: 0; margin-inline-end: 1.2em; }
             .je-skeleton-card { border-radius: 8px; }
             .je-skeleton-text { height: 1.2em; width: 70%; margin: 0.4em auto 0; border-radius: 4px; }
             .je-skeleton-grid { display: grid; gap: 1em; grid-template-columns: repeat(auto-fill, minmax(min(var(--je-skeleton-min, 340px), 100%), 1fr)); }
@@ -290,21 +291,28 @@ export function createUi(host: UiHost) {
      * headings; a null title shows a placeholder bar.
      * @param titles - One entry per row
      * @param [cards=10] - Placeholder cards per row
+     * @param [tiles=false] - Flat tiles without words come, under a heading that is no link
      * @returns A status element to append, then remove once loaded
      */
-    function createSkeletonRows(titles: Array<string | null>, cards = 10) {
+    function createSkeletonRows(titles: Array<string | null>, cards = 10, tiles = false) {
         ensureSkeletonCss();
         const el = document.createElement('div');
         el.setAttribute('role', 'status');
         // Jellyfin's own card classes, so width, margins and the 2:3 poster
-        // follow the same breakpoints as the real cards.
-        const card = '<div class="card overflowPortraitCard"><div class="cardBox cardBox-bottompadded">' +
-            '<div class="cardScalable"><div class="cardPadder cardPadder-overflowPortrait je-skeleton-card"></div></div>' +
-            '<div class="je-skeleton-text"></div><div class="je-skeleton-text" style="width:45%"></div></div></div>';
+        // follow the same breakpoints as the real cards, and its list's on a TV.
+        const shape = tiles ? 'overflowBackdrop' : 'overflowPortrait';
+        const card = `<div class="card ${shape}Card"><div class="cardBox cardBox-bottompadded">` +
+            `<div class="cardScalable"><div class="cardPadder cardPadder-${shape} je-skeleton-card"></div></div>` +
+            (tiles ? '' : '<div class="je-skeleton-text"></div><div class="je-skeleton-text" style="width:45%"></div>') + '</div></div>';
+        // (Jellyfin has less room around a heading that is a link. No link here: a remote would stop at it.)
+        const heading = (title: string) => {
+            const words = `<h2 class="sectionTitle sectionTitle-cards">${escapeHtml(title)}</h2>`;
+            return tiles ? words : `<span class="sectionTitleTextButton">${words}</span>`;
+        };
         el.innerHTML = titles.map(title =>
             '<div class="verticalSection je-skeleton-row">' +
-            (title ? `<h2 class="sectionTitle sectionTitle-cards">${escapeHtml(title)}</h2>` : '<div class="je-skeleton-bar"></div>') +
-            '<div class="je-skeleton-cards">' + card.repeat(cards) + '</div></div>'
+            (title ? heading(title) : '<div class="je-skeleton-bar"></div>') +
+            `<div class="je-skeleton-cards${isTvLayout() ? ' itemsContainer-tv' : ''}">` + card.repeat(cards) + '</div></div>'
         ).join('');
         return el;
     }

@@ -176,9 +176,6 @@
     "L3-observer installCards.getIconObserver": 1,
     "L3-observer installCards.getPosterObserver": 1
   },
-  "client/src/features/seerr/core/ui/results.ts": {
-    "L2-global-listener installResults jellyseerr-media-requested": 1
-  },
   "client/src/features/seerr/details/hss-discovery-entry.ts": {
     "L2-global-listener (module) click": 1
   },

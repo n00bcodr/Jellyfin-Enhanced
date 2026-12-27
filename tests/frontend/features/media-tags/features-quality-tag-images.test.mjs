@@ -137,5 +137,7 @@ test('with aspect-ratio the chip keeps its text box and paints the image over it
 test('a very wide image is at most five times as wide as high, like native posters', t => {
   const h = setup(t, { boxed: true, config: { QualityTagImages: { '4K': { Slug: '4k', Version: 'x', Width: 1000, Height: 50 } } } });
   h.render();
-  assert.equal(h.chips().find((c) => c.dataset.quality === '4K').style.getPropertyValue('aspect-ratio'), '5 / 1');
+  const { style } = h.chips().find((c) => c.dataset.quality === '4K');
+  assert.equal(style.getPropertyValue('aspect-ratio'), '5 / 1');
+  assert.equal(style.getPropertyValue('background-size'), 'contain', 'fitted into the box, which has another shape than it');
 });

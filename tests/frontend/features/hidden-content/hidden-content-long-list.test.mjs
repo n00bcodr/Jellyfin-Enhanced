@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, deferred } from '../../helpers/harness.mjs';
-import { checkWindow } from '../../helpers/window-keys.mjs';
+import { checkWindow, pressEnter } from '../../helpers/window-keys.mjs';
 import { scrolling } from '../../helpers/on-screen.mjs';
 import { settle } from '../../helpers/runtime/clock.mjs';
 
@@ -12,14 +12,14 @@ const film = number => ({ itemId: `film${number}`, name: `Film ${number}`, type:
 const episode = (show, number) => ({ itemId: `${show}e${number}`, name: `Part ${number}`, type: 'Episode', seriesId: show, seriesName: `Show ${show}`, seasonNumber: 1, episodeNumber: number, hiddenAt: '2026-01-01T00:00:00Z' });
 const listed = items => Object.fromEntries(items.map(item => [item.itemId, item]));
 
-function start(t, items, { admin = false, users, theirs } = {}) {
+function start(t, items, { admin = false, users, theirs, answer = { success: true } } = {}) {
   const screen = scrolling();
   const h = createHarness({
     html: '<div id="indexPage"><div class="tabContent is-active"><div id="page"></div></div></div>',
     globals: { IntersectionObserver: screen.IntersectionObserver, requestAnimationFrame: callback => callback(), setTimeout: () => 0, clearTimeout() {} },
-    apiClient: { getCurrentUserId: () => 'me', ajax: async ({ url }) => url.includes('/admin/hidden-content-users') ? await users : url.includes('/admin/hidden-content/') ? { hiddenContent: { items: theirs, settings: {} } } : { success: true } },
+    apiClient: { getCurrentUserId: () => 'me', ajax: async ({ url }) => url.includes('/admin/hidden-content-users') ? await users : url.includes('/admin/hidden-content/') ? { hiddenContent: { items: theirs, settings: {} } } : answer },
     JE: {
-      userConfig: { hiddenContent: { items: listed(items), settings: {} } }, pluginConfig: { HiddenContentEnabled: true }, currentSettings: {}, state: {},
+      userConfig: { hiddenContent: items && { items: listed(items), settings: {} } }, pluginConfig: { HiddenContentEnabled: true }, currentSettings: {}, state: {},
       session: { getEpoch: () => 0, isCurrent: () => true, onUserChange: () => () => {}, userScopedKey: key => key },
       t: key => key, toast() {}, escapeHtml: String, core: { api: {}, ui: { skeletonGridHtml: () => '' } },
       helpers: { isAdmin: () => admin, addCSS() {}, onViewPage() {}, onBodyMutation() {} },
@@ -64,6 +64,47 @@ test('a list that did not come with the start-up answers is asked for when the p
   answer = deferred(); h.root.querySelector('button').click(); await settle();
   answer.resolve({ items: listed(films(3)), settings: {} }); await settle();
   assert.equal(asked.length, 2); assert.deepEqual(h.names(), ['Film 0', 'Film 1', 'Film 2']);
+});
+
+test('a list whose file is damaged: the page and the Manage dialog say so and let the person start anew, and nothing else is drawn', async t => {
+  const h = start(t, films(3)), sent = [];
+  h.JE.core.ui.skeletonGrid = () => h.document.createElement('div');
+  let damaged = true;
+  h.window.ApiClient.ajax = async request => {
+    if (request.type === 'POST') { sent.push(JSON.parse(request.data)); damaged = false; return { success: true }; }
+    if (damaged) throw { status: 500, json: async () => ({ damaged: true, readable: { items: listed(films(1)), settings: {} } }) };
+    return { items: listed(films(1)), settings: {} };
+  };
+  h.JE.userConfig.hiddenContent = null; h.document.dispatchEvent(new h.window.Event('je:user-data-loaded')); await settle();
+  h.JE.hiddenContent.showManagementPanel();
+  const panel = h.document.querySelector('.je-hidden-management-panel');
+  assert.match(panel.textContent, /hidden_content_damaged/); assert.equal(panel.querySelectorAll('.je-hidden-item-card').length, 0);
+  h.show(); await settle();
+  for (const place of [h.root, panel]) assert.match(place.textContent, /hidden_content_damaged.*start_anew/);
+  assert.equal(h.cards().length, 0);
+
+  const press = async (place, answer) => {
+    const start = [...place.querySelectorAll('button')].find(button => button.textContent === 'start_anew');
+    start.focus(); start.click(); await settle();
+    const question = h.document.querySelector('.je-question');
+    assert.match(question.textContent, /start_anew_confirm/);
+    question.querySelector(answer).click(); await settle();
+  };
+  await press(h.root, '.je-question-no');
+  assert.deepEqual(sent, [], 'only after a yes');
+  h.JE.core.ui.isTvLayout = () => true;
+  await press(panel, '.je-question-yes');
+  assert.deepEqual(sent, [{ StartAnew: true }]);
+  assert.ok(h.document.activeElement.matches('.je-hidden-management-panel button'), 'a remote goes on inside the window, not on the page behind it');
+  assert.deepEqual(h.names(), ['Film 0']);
+  assert.equal(panel.querySelectorAll('.je-hidden-item-card').length, 1);
+  assert.doesNotMatch(h.root.textContent + panel.textContent, /damaged|start_anew/);
+});
+
+test('a list that did not come with the start-up answers is asked for at once, without the page', async t => {
+  const h = start(t, null, { answer: { items: listed(films(2)), settings: {} } });
+  await settle();
+  assert.equal(h.JE.hiddenContent.isHidden('film1'), true);
 });
 
 test('the Manage dialog draws the same way', t => {
@@ -160,6 +201,14 @@ test('the windows of the hidden list hold the keyboard, and after an entry has g
   manage.back();
   const asked = await checkWindow(h, { opener, open: () => h.JE.hiddenContent.confirmAndHide(film(9), () => {}), find: () => document.querySelector('.je-hide-confirm-overlay') });
   asked.back();
+});
+
+test('in the window of hidden titles a key held down takes one title back, and the next press the next one', t => {
+  const h = start(t, films(3)); h.JE.hiddenContent.showManagementPanel();
+  const buttons = () => [...h.document.querySelectorAll('.je-hidden-management-grid .je-hidden-item-unhide')];
+  buttons()[0].focus(); pressEnter(h); pressEnter(h, true);
+  assert.equal(buttons().length, 2, 'one press, one title'); assert.equal(h.document.activeElement, buttons()[0]);
+  pressEnter(h); assert.equal(buttons().length, 1);
 });
 
 test('hiding a title looks at no other entry, however long the list is; taking one back goes through the list once and never again', t => {

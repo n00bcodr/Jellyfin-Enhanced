@@ -1,12 +1,14 @@
 import { createSession } from '../core/session';
 import { coreHost, identityId, readIdentity, type JellyfinClient } from './core-host';
+import { storeSavedSettings } from './jellyfin-pages-host';
 
 /**
  * What somebody looked up on a discovery page stays in the tab for a reload (features/seerr/discovery/session-cache.ts), not for the next user.
- * A message on screen, and its Undo, is the last user's too.
+ * A message on screen, and its Undo, is the last user's too. With nobody signed in one kind stays its few seconds: that something was not
+ * saved before they signed out (features/settings/save.ts).
  */
 function forgetOthers(userId: string | null): void {
-    for (const toast of document.querySelectorAll('.jellyfin-enhanced-toast')) toast.remove();
+    for (const toast of document.querySelectorAll(`.jellyfin-enhanced-toast${userId ? '' : ':not(.je-after-sign-out)'}`)) toast.remove();
     try {
         for (const key of Object.keys(sessionStorage)) {
             if (key.startsWith('je-discovery-resolution') && !(userId && key.includes(`:${userId}:`))) sessionStorage.removeItem(key);
@@ -51,8 +53,10 @@ export function installSession(): void {
     je.session = runtime.session;
     runtime.session.checkNow('startup');
     installAuthHook();
+    storeSavedSettings(host.ApiClient);
     je.core?.navigation?.onNavigate(() => {
         installAuthHook();
+        storeSavedSettings(host.ApiClient);
         runtime.session.checkNow('navigate');
     });
     window.setInterval(() => {

@@ -209,14 +209,46 @@
     return "statusText" in error && typeof error.statusText === "string" ? error.statusText : fallback;
   }
 
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
   // client/src/core/ui/escape-html.ts
   function escapeHtml(value) {
     return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
   }
 
+  // client/src/features/shared/damaged-list.ts
+  var saysDamaged = (body) => typeof body === "object" && body !== null && "damaged" in body && body.damaged === true;
+  async function refusalBody(error) {
+    const refusal = Object(error);
+    if (typeof refusal.json !== "function") return refusal.responseJSON;
+    try {
+      return await (refusal.clone?.() ?? refusal).json();
+    } catch {
+      return void 0;
+    }
+  }
+
   // client/src/core/answer-first.ts
   var FAILURE_MS = 6e3;
-  function createAnswerFirst(say, report) {
+  function createAnswerFirst(say, report, stillSaving = () => void 0) {
     const lines = /* @__PURE__ */ new Map();
     let told = 0;
     function attempt(step) {
@@ -233,6 +265,10 @@
         attempt(earlier);
       };
     }
+    function forget() {
+      lines.clear();
+      told = 0;
+    }
     async function send(key, line) {
       while (lines.get(key) === line) {
         const [entry] = line;
@@ -240,7 +276,7 @@
           lines.delete(key);
           return;
         }
-        const { press } = entry;
+        const { press } = entry, saved = press.own ? stillSaving(forget) : void 0;
         try {
           const answer = await press.send();
           if (lines.get(key) !== line) return;
@@ -248,20 +284,24 @@
           attempt(() => {
             press.done?.(answer);
           });
+          saved?.();
         } catch (error) {
           if (lines.get(key) !== line) return;
           line.shift();
           const next = givesState(entry) && line.find(givesState);
           if (next) {
             next.takeBack = both(next, entry);
+            saved?.();
             continue;
           }
           told = Date.now() + FAILURE_MS;
           attempt(entry.takeBack);
           attempt(() => {
             const text = press.failed(error);
+            if (text !== "") saved?.(Object(error));
             if (text) say(text);
           });
+          saved?.();
         }
       }
     }
@@ -294,11 +334,7 @@
       },
       unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
       busy: () => lines.size > 0 || Date.now() < told,
-      /** Another user: nothing of the one before is sent, shown or said any more. */
-      forget() {
-        lines.clear();
-        told = 0;
-      }
+      forget
     };
   }
   function answerFirst(JE) {
@@ -310,7 +346,8 @@
       },
       (error) => {
         console.error("🪼 Jellyfin Enhanced: after a press:", error);
-      }
+      },
+      (callOff) => JE.stillSaving?.(callOff)
     );
     JE.session?.onUserChange?.("answer-first", forget);
     return core.answerFirst = {
@@ -337,6 +374,46 @@
     if (!sheet || !Number.isFinite(top) || sheet.dataset[ON_SCREEN]) return;
     const overflow = top + sheet.offsetHeight - lowest();
     if (overflow > 0) sheet.style.top = `${Math.max(10, top - overflow)}px`;
+  }
+
+  // client/src/features/shared/scroller.ts
+  function stepPastHidden(event) {
+    const button = event.target instanceof Element ? event.target.closest(".emby-scrollbuttons-button") : null;
+    const row = button?.parentElement?.nextElementSibling;
+    const widths = Array.from(row?.querySelectorAll(".scrollSlider > *") ?? [], (card) => card.offsetWidth);
+    if (!button || !row?.scrollToPosition || !widths.includes(0)) return;
+    event.stopImmediatePropagation();
+    button.parentElement?.dispatchEvent(new MouseEvent("click", event));
+    const width = widths.find(Boolean), direction = document.documentElement.dir === "rtl" ? -1 : 1;
+    if (!width) return;
+    const at = (row.getScrollPosition?.() ?? 0) * direction, seen = row.offsetWidth;
+    const to = button.getAttribute("data-direction") === "left" ? at - Math.floor(seen / width) * width : at + seen;
+    row.scrollToPosition(Math.floor(to / width) * width * direction);
+  }
+  function measureAgain(inside) {
+    const row = inside?.closest(".emby-scroller");
+    if (row?.getScrollEventName?.() !== "scrollanimate" || document.documentElement.classList.contains("layout-tv")) return;
+    if (row.clientWidth > 0) row.scroller?.reload();
+  }
+  function keepMeasured(inside) {
+    const row = inside.closest(".emby-scroller");
+    if (!row || row.jeKept || typeof ResizeObserver !== "function") return;
+    row.jeKept = true;
+    const sizes = new ResizeObserver(() => {
+      const cards = row.querySelector(".scrollSlider");
+      if (cards && row.getScrollSize?.() !== Math.max(cards.offsetWidth, cards.scrollWidth)) measureAgain(row);
+      if (row.isConnected) return;
+      sizes.disconnect();
+      changes.disconnect();
+      row.jeKept = false;
+    });
+    const look = () => {
+      sizes.unobserve(row);
+      sizes.observe(row);
+    };
+    const changes = new MutationObserver(look);
+    changes.observe(row, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+    look();
   }
 
   // client/src/features/hidden-content/hide-card.ts
@@ -385,6 +462,8 @@
   function hideCard(card) {
     card.classList.add("je-hidden");
     if (!card.classList.contains("card")) return;
+    document.addEventListener("click", stepPastHidden, true);
+    keepMeasured(card);
     passFocusOn(card);
     if (!hasHas()) followRows(card);
     if (document.getElementById(ROWS_STYLE_ID)) return;
@@ -396,6 +475,7 @@
     if (hidden.every((card) => card.closest(LEFT_PAGE))) document.getElementById(ROWS_STYLE_ID)?.remove();
     else putStyle(ROWS_STYLE_ID, (hasHas() ? ROWS.map((row) => `${row}:has(.card.je-hidden):not(:has(.card:not(.je-hidden)))`).join() : `.${EMPTY_ROW}`) + "{display:none!important}");
     if (hidden.length) return;
+    document.removeEventListener("click", stepPastHidden, true);
     unwatch?.();
     unwatch = void 0;
   }
@@ -589,7 +669,7 @@
           each.removeAttribute("data-je-hidden-direct");
           each.removeAttribute(REMOVED_FROM);
         }
-        if (JE.hiddenContent?.getSettings?.().enabled !== false) featureCtx.own.hiddenContent?.refreshNativeCardVisibility?.();
+        if (JE.hiddenContent && JE.hiddenContent.getSettings?.().enabled !== false) featureCtx.own.hiddenContent?.refreshNativeCardVisibility?.();
       };
     }
     const NOT_SENT = new Error("Removal no longer wanted");
@@ -630,8 +710,22 @@
       const outcome = await (JE.live?.wrote(write) ?? write);
       if ("error" in outcome) throw outcome.error;
       const { changed } = outcome;
-      if (token.current() && JE.hiddenContent?.getSettings?.().enabled === false) void JE.hiddenContent.refresh();
+      if (token.current() && featureCtx.own.hiddenContent?.shouldFilterSurface?.(surface) === false) void JE.hiddenContent?.refresh();
       return changed;
+    }
+    let offer = null;
+    async function startedAnew(error, told) {
+      if (!saysDamaged(await refusalBody(error))) return false;
+      const token = lease(JE);
+      const ask2 = async () => {
+        await JE.loader?.ensure(["hidden-content"]);
+        return token.current() ? featureCtx.own.hiddenContent?.offerAnew?.(JE.t("removed_list_damaged")) : void 0;
+      };
+      const anew = await (told.anew ?? (told.anew = offer ?? (offer = ask2().catch(() => void 0).finally(() => {
+        offer = null;
+      }))));
+      if (anew === false) told.failure = true;
+      return !!anew && token.current();
     }
     const removals = /* @__PURE__ */ new Map();
     function removeFromHomeSurface(itemId, surface, card, told = { failure: false }) {
@@ -646,9 +740,14 @@
         answerFirst(JE).press({
           key,
           state: true,
+          own: true,
           show: () => hideRemovedCard(itemId, surface, card),
           send() {
-            const sent = sendRemoval(itemId, surface, config.path);
+            const send = () => sendRemoval(itemId, surface, config.path);
+            const sent = send().catch(async (error) => {
+              if (!await startedAnew(error, told)) throw error;
+              return send();
+            });
             sent.then(() => {
               resolve(true);
             }, () => {
@@ -660,7 +759,8 @@
             if (changed) featureCtx.own.hiddenContent?.refreshNativeCardVisibility?.();
           },
           failed(error) {
-            if (error === NOT_SENT || told.failure) return null;
+            if (error === NOT_SENT) return "";
+            if (told.failure) return null;
             told.failure = true;
             return JE.t("remove_continue_watching_error_api", { error: errorMessage(error, JE.t("unknown_error")) });
           }
@@ -677,34 +777,6 @@
       const all = [...document.querySelectorAll(selector)].reverse();
       return all.find((each) => each.offsetParent !== null) ?? all[0] ?? null;
     };
-    function closeOpenActionSheet() {
-      try {
-        const dialogs = document.querySelectorAll("dialog[open]");
-        let dispatched = false;
-        for (const dlg of dialogs) {
-          if (typeof dlg.close === "function") {
-            try {
-              dlg.close();
-              dispatched = true;
-            } catch (e) {
-            }
-          }
-        }
-        if (dispatched) return true;
-        newestShown(".actionSheet, .actionsheet, .dialogContainer .dialog, .dialog.opened")?.dispatchEvent(new KeyboardEvent("keydown", {
-          key: "Escape",
-          code: "Escape",
-          keyCode: 27,
-          which: 27,
-          bubbles: true,
-          cancelable: true
-        }));
-        return true;
-      } catch (err) {
-        console.warn("🪼 Jellyfin Enhanced: action sheet close failed", err);
-        return false;
-      }
-    }
     function createRemoveButton(scroller, itemId, surface, card) {
       const config = REMOVE_SURFACES[surface] || REMOVE_SURFACES.continuewatching;
       const button = buildNativeActionSheetItem(scroller, {
@@ -717,6 +789,7 @@
       const buttonToken = lease(JE, true);
       button.addEventListener("click", async () => {
         if (!buttonToken.current()) return;
+        pressOnce();
         const success = await removeFromHomeSurface(itemId, surface, card);
         if (success && buttonToken.current()) {
           showNotification(JE.t(config.successKey), "success");
@@ -771,7 +844,6 @@
     JE.homeRemoval = homeRemovalFacade(JE);
     internal.fitRemoveItemToMenu = fitRemoveItemToMenu;
     internal.removeFromHomeSurface = removeFromHomeSurface;
-    internal.closeOpenActionSheet = closeOpenActionSheet;
     internal.getActiveActionSheetScroller = getActiveActionSheetScroller;
   })(host.JellyfinEnhanced);
 })();

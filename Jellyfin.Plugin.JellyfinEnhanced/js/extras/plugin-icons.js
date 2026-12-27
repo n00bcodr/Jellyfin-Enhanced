@@ -24,6 +24,10 @@
   function chromeContext(JE2, facades) {
     return featureContext("chrome", JE2, { facades });
   }
+  function hostClient() {
+    const host = window;
+    return host.ApiClient;
+  }
   function idString(value) {
     return typeof value === "string" && value.length > 0 ? value : null;
   }
@@ -49,21 +53,21 @@
     } catch {
       epoch = null;
     }
-    const read = (get) => {
+    const read2 = (get) => {
       try {
         return idString(get());
       } catch {
         return null;
       }
     };
-    const token = read(() => client?.accessToken?.());
-    const root = read(() => client?.getUrl?.("/"));
+    const token = read2(() => client?.accessToken?.());
+    const root = read2(() => client?.getUrl?.("/"));
     return {
       userId: live.userId,
       serverId: live.serverId,
       epoch,
       client,
-      credentialsCurrent: () => read(() => client?.accessToken?.()) === token && read(() => client?.getUrl?.("/")) === root
+      credentialsCurrent: () => read2(() => client?.accessToken?.()) === token && read2(() => client?.getUrl?.("/")) === root
     };
   }
   function isSameIdentity(owner, current) {
@@ -366,11 +370,92 @@
     return { start, stopMonitoring, refresh };
   }
 
+  // client/src/features/chrome/plugin-menus-host.ts
+  var pluginPages = () => typeof PluginPages === "undefined" ? void 0 : PluginPages;
+  var customTabs = () => window.customTabsPlugin;
+
+  // client/src/features/chrome/plugin-menus.ts
+  async function read(path) {
+    const api = hostClient();
+    return api?.ajax({ type: "GET", url: api.getUrl(path), dataType: "json" });
+  }
+  function openTab(plugin) {
+    if (plugin.isModernLayout()) return plugin.getModernTabIndex() ?? -1;
+    return parseInt(document.querySelector('[id^="customTab_"].is-active')?.id.slice("customTab_".length) ?? "-1", 10);
+  }
+  function drawClassic(plugin, list, changed) {
+    const slider = /^(#!?\/?(home(\.html)?)?\/*([?#].*)?)?$/i.test(window.location.hash) ? document.querySelector(".emby-tabs-slider") : null;
+    for (const element of document.querySelectorAll('[id^="customTabButton_"], [id^="customTab_"]')) if (parseInt(element.id.replace(/\D+/, ""), 10) >= list.length) element.remove();
+    let previous = document.getElementById("favoritesTab");
+    list.forEach((tab, index) => {
+      let button = document.getElementById(`customTabButton_${index}`);
+      if (!button && slider) {
+        button = Object.assign(document.createElement("button"), { type: "button", id: `customTabButton_${index}`, className: "emby-tab-button emby-button" });
+        button.setAttribute("data-index", String(index + 2));
+        button.append(Object.assign(document.createElement("div"), { className: "emby-button-foreground" }));
+        slider.append(button);
+      }
+      const label = button?.querySelector(".emby-button-foreground");
+      if (label && label.textContent !== tab.Title) label.textContent = tab.Title;
+      let panel = document.getElementById(`customTab_${index}`);
+      if (!panel && previous) {
+        panel = Object.assign(document.createElement("div"), { id: `customTab_${index}`, className: "tabContent pageTabContent" });
+        panel.setAttribute("data-index", String(index + 2));
+        previous.after(panel);
+      } else if (panel && changed(index)) plugin.renderedTabs.delete(panel);
+      previous = panel ?? previous;
+    });
+    plugin.tabConfigs = Object.fromEntries(list.map((tab, index) => [`customTab_${index}`, tab]));
+    plugin.renderTabContent();
+  }
+  function drawModern(plugin, list, changed) {
+    for (const element of document.querySelectorAll('[id^="customTab"]')) {
+      const index = /_(\d+)$/.exec(element.id)?.[1];
+      if (index && changed(Number(index))) (element.closest("li") ?? element).remove();
+    }
+    plugin.configs = list;
+    plugin.configPromise = Promise.resolve(list);
+    if (!list.length) plugin.removeInjectedTabs();
+    plugin.init();
+  }
+  async function drawLinks() {
+    if (!document.querySelector(".pluginMenuOptions")) return;
+    const list = await read("PluginPages/User");
+    const { Items: items } = Object(list);
+    if (!Array.isArray(items)) return;
+    const listed = new Set(items.map((item) => String(Object(item).Url))), drawn = [...document.querySelectorAll("a[data-plugin-pages]")];
+    if (drawn.length === listed.size && drawn.every((link) => listed.has(link.getAttribute("href")?.split("pageUrl=")[1] ?? ""))) return;
+    if (listed.size) pluginPages()?.populateSidebar();
+    else for (const element of document.querySelectorAll("[data-plugin-pages]")) element.remove();
+  }
+  async function drawTabs({ placed, leave }) {
+    const plugin = customTabs();
+    if (!plugin) return;
+    const drawn = () => plugin.configs ?? Object.values(plugin.tabConfigs);
+    if (!drawn().length && !placed) return;
+    const list = await read("CustomTabs/Config");
+    if (!Array.isArray(list)) return;
+    const tabs = list, before = drawn();
+    const changed = (index) => JSON.stringify(before[index]) !== JSON.stringify(tabs[index]);
+    if (before.length === tabs.length && !tabs.some((_tab, index) => changed(index))) return;
+    const open = openTab(plugin), modern = plugin.isModernLayout();
+    if (open >= 0 && changed(open)) leave();
+    if (modern) drawModern(plugin, tabs, changed);
+    else drawClassic(plugin, tabs, changed);
+  }
+  function redrawPluginMenus(tabs, links) {
+    for (const work of [tabs && drawTabs(tabs), links && drawLinks()]) {
+      if (work) work.catch((error) => {
+        console.warn("🪼 Jellyfin Enhanced: Could not read again which pages another plugin shows.", error);
+      });
+    }
+  }
+
   // client/src/features/chrome/plugin-icons-entry.ts
   var JE = optionalBridge();
   if (JE) {
     const icons = createPluginIcons(JE);
-    const own = chromeContext(JE, ["initializePluginIcons", "stopPluginIconsMonitoring", "customPlugins"]).own;
+    const own = chromeContext(JE, ["initializePluginIcons", "stopPluginIconsMonitoring", "customPlugins", "redrawPluginMenus"]).own;
     own.initializePluginIcons = liveFeature(JE, {
       name: "plugin-icons",
       config: ["PluginIconsEnabled"],
@@ -380,6 +465,7 @@
     });
     own.stopPluginIconsMonitoring = icons.stopMonitoring;
     own.customPlugins = { refresh: icons.refresh };
+    own.redrawPluginMenus = redrawPluginMenus;
   }
 })();
 })();

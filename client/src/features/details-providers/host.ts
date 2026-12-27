@@ -1,5 +1,6 @@
 import type { FocusUi } from '../shared/modal-focus';
-import { featureContext, type FeatureContext, type SaveOptions } from '../../host/context';
+import { featureContext, type FeatureContext } from '../../host/context';
+import type { SaveOnStored } from '../shared/saved-answer';
 import type { BootstrapArrInstance, BootstrapPrivateConfig, BootstrapPublicConfig, ElsewhereSettings } from '../../contracts/generated';
 import type { CoreApi } from '../../core/api/api';
 import type { Live } from '../../core/live';
@@ -70,7 +71,7 @@ export interface DetailsApiClient {
     accessToken(): string;
     serverAddress?(): string;
     /** Jellyfin's own server messages (jellyfin-web 12); returns what ends the subscription. */
-    subscribe?(types: string[], callback: () => void): unknown;
+    subscribe?(types: string[], callback: (message: unknown) => void): unknown;
     getCurrentUser?(): Promise<unknown>;
 }
 interface DashboardHost {
@@ -249,7 +250,7 @@ export interface ElsewhereBridge {
     t: Translate;
     session?: DetailsSession;
     userConfig: { elsewhere?: Partial<ElsewhereSettings> | null };
-    saveUserSettings(file: 'elsewhere.json', settings: ElsewhereSettings, options?: SaveOptions): unknown;
+    saveUserSettings(file: 'elsewhere.json', settings: ElsewhereSettings, options?: SaveOnStored): unknown;
     core: { api: FetchApi; ui?: FocusUi };
     live?: Live;
     initializeElsewhereScript?: () => void;
@@ -329,7 +330,7 @@ export interface DddBridge {
     session?: DetailsSession;
     helpers: ItemCacheHelper & ViewPageHelper & { createExternalLink?: ExternalLinkFactory };
     currentSettings?: DisplaySettings;
-    saveUserSettings(file: 'ddd-triggers.json', settings: { Triggers: number[] }, options?: SaveOptions): unknown;
+    saveUserSettings(file: 'ddd-triggers.json', settings: { Triggers: number[] }, options?: SaveOnStored): unknown;
     saveUserSettings(file: 'settings.json', settings: DisplaySettings): unknown;
     live?: Live;
     initializeDoesTheDogDieScript?: () => void;

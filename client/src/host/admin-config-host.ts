@@ -110,6 +110,8 @@ export interface AdminTagsSurface {
     /** The tab as it is drawn now, or null. */
     current?(): MediaTagsContext | null;
     readonly sections?: readonly AdminTagsSectionSurface[];
+    /** What the tab calls a setting, drawn or not; undefined for one that is not the tab's. */
+    settingLabel?(name: string): string | undefined;
     /** The tab's text formatter (its English text with parameters filled in). */
     fmt?(text: string, params?: Readonly<Record<string, unknown>>): string;
 }

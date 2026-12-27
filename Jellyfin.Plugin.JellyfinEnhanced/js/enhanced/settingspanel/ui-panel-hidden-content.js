@@ -22,10 +22,13 @@
 
   // client/src/features/hidden-content/settings/ui-panel-hidden-content.ts
   var HIDDEN_BUTTON_TOGGLES = [
+    ["hiddenContentEnabledToggle", "enabled"],
+    ["hiddenShowHideButtons", "showHideButtons"],
     ["hiddenShowButtonJellyseerr", "showButtonJellyseerr"],
     ["hiddenShowButtonLibrary", "showButtonLibrary"],
     ["hiddenShowButtonDetails", "showButtonDetails"],
-    ["hiddenShowButtonCast", "showButtonCast"]
+    ["hiddenShowButtonCast", "showButtonCast"],
+    ["hiddenExperimentalCollections", "experimentalHideCollections"]
   ];
   var HIDDEN_SURFACE_TOGGLES = [
     ["hiddenFilterLibrary", "filterLibrary"],
@@ -44,8 +47,7 @@
       const { resetAutoCloseTimer } = ctx;
       const hidden = JE.hiddenContent;
       if (!hidden) return;
-      const onToggle = (id, key, handler = () => {
-      }) => {
+      const onToggle = (id, key, handler) => {
         const el = inputById(id);
         if (!el) return;
         el.addEventListener("change", () => {
@@ -57,33 +59,18 @@
             resetAutoCloseTimer();
             return;
           }
-          handler(el.checked);
+          handler();
         });
       };
       for (const [id, key] of HIDDEN_BUTTON_TOGGLES) {
-        onToggle(id, key, (checked) => {
-          if (key === "showButtonLibrary" || key === "showButtonCast") {
-            if (checked) {
-              hidden.addLibraryHideButtons();
-            } else {
-              hidden.removeLibraryHideButtons();
-              hidden.addLibraryHideButtons();
-            }
+        onToggle(id, key, () => {
+          if (key !== "showButtonJellyseerr" && key !== "showButtonDetails") {
+            hidden.removeLibraryHideButtons();
+            hidden.addLibraryHideButtons();
           }
           resetAutoCloseTimer();
         });
       }
-      onToggle("hiddenContentEnabledToggle", "enabled", () => {
-        resetAutoCloseTimer();
-      });
-      onToggle("hiddenShowHideButtons", "showHideButtons", (checked) => {
-        if (checked) {
-          hidden.addLibraryHideButtons();
-        } else {
-          hidden.removeLibraryHideButtons();
-        }
-        resetAutoCloseTimer();
-      });
       for (const [id, key] of HIDDEN_SURFACE_TOGGLES) {
         onToggle(id, key, () => {
           resetAutoCloseTimer();
@@ -91,13 +78,6 @@
       }
       onToggle("hiddenShowConfirmation", "showHideConfirmation", () => {
         hidden.clearConfirmationSuppression();
-        resetAutoCloseTimer();
-      });
-      onToggle("hiddenExperimentalCollections", "experimentalHideCollections", (checked) => {
-        if (!checked) {
-          hidden.removeLibraryHideButtons();
-          hidden.addLibraryHideButtons();
-        }
         resetAutoCloseTimer();
       });
       const manageBtn = document.getElementById("manageHiddenContentBtn");

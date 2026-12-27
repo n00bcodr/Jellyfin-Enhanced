@@ -110,7 +110,7 @@ function installUiReleaseNotes(JE: Pick<PanelBridge, 'internals' | 'escapeHtml' 
                         <div style="font-weight: 600; font-size: 16px; color: #779aeadc;">${escapeHtml(JE.t('release_notes_latest'))}</div>
                         <div data-release style="font-size: 12px; min-height: 1.5em; color: rgba(255,255,255,0.7);"></div>
                     </div>
-                    <button onclick="this.closest('#jellyfin-release-notes-notification').remove()" style="background: rgba(255,255,255,0.1); border: none; color: #fff; font-size: 20px; cursor: pointer; width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; transition: background 0.2s; flex-shrink: 0;" onmouseover="this.style.background='rgba(255,255,255,0.2)'" onmouseout="this.style.background='rgba(255,255,255,0.1)'">×</button>
+                    <button aria-label="${escapeHtml(JE.t('release_notes_close'))}" onclick="this.closest('#jellyfin-release-notes-notification').remove()" style="background: rgba(255,255,255,0.1); border: none; color: #fff; font-size: 20px; cursor: pointer; width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; transition: background 0.2s; flex-shrink: 0;" onmouseover="this.style.background='rgba(255,255,255,0.2)'" onmouseout="this.style.background='rgba(255,255,255,0.1)'">×</button>
                 </div>
             </div>
             <div data-notes aria-live="polite" style="flex: 1; overflow-y: auto; padding: 20px; font-size: 13px; color: rgba(255,255,255,0.85); line-height: 1.6;">${escapeHtml(JE.t('leavingsoon_loading'))}</div>

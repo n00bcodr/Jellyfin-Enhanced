@@ -12,14 +12,12 @@ You can choose tags for your own account. If you administer the server, you can 
 **How to use — personal preferences:**
 
 1. Open the **Jellyfin Enhanced** panel from the user profile menu, or from the sidebar in the Legacy layout. You can also press ++question++.
-2. Select **Media Tags** and choose your tags on its tabs (see [The Media Tags section](#the-media-tags-section)). Changes save automatically to your Jellyfin account on the server.
-3. Refresh another open client to load changes you made elsewhere.
+2. Select **Media Tags** and choose your tags on its tabs (see [The Media Tags section](#the-media-tags-section)). Changes save automatically to your Jellyfin account on the server, and your other open pages follow by themselves.
 
 **How to use — admin defaults:**
 
 1. Open [**Media Tags**](../open-in-jellyfin.md?jeSection=media-tags) on your server's Jellyfin Enhanced configuration page. Its sections are [Overview](../open-in-jellyfin.md?jeSection=media-tags&tab=overview){ .je-quiet }, [Layout defaults](../open-in-jellyfin.md?jeSection=media-tags&tab=layout){ .je-quiet }, [Groups](../open-in-jellyfin.md?jeSection=media-tags&tab=groups){ .je-quiet }, [Rules](../open-in-jellyfin.md?jeSection=media-tags&tab=rules){ .je-quiet }, [Colours](../open-in-jellyfin.md?jeSection=media-tags&tab=colours){ .je-quiet }, [Status badges](../open-in-jellyfin.md?jeSection=media-tags&tab=badges){ .je-quiet } and [Server](../open-in-jellyfin.md?jeSection=media-tags&tab=server){ .je-quiet }.
-2. Change settings. Each change saves on its own and joins the page's [history](../getting-started/settings-overview.md#saving-and-undo).
-3. Refresh affected web clients.
+2. Change settings. Each change saves on its own and joins the page's [history](../getting-started/settings-overview.md#saving-and-undo). Open web pages follow by themselves.
 
 ![The Media Tags tab of the configuration page: its sections in the sidebar, the Overview cards and the live preview of a new user's cards](../images/media-tags-admin-overview.png)
 
@@ -72,7 +70,7 @@ Every personal poster tag setting lives in one section of the panel, **Media Tag
 
 **The live preview** draws four sample cards with the same layout code and tag styles as your library: a movie poster, a series poster, an episode still and a 92px list row. Each says where its look comes from (**Default**, **🔒 Locked**, **Server-wide**, **Rule N** or a shape look), decided the same way as for real cards: the series stands in for your most recently locked item and the episode for the first enabled rule, so a lock or rule change shows at once. **Resting** / **Hover** switches to what Summary and Minimal reveal on hover. While you edit a group, its chips are outlined and the others dimmed. Overflowing chips show as `+N`, as on real cards.
 
-The live preview samples respond to pointer hover and keyboard focus to demonstrate genre expansion, reveal lists and hide-on-hover. Library genre-name reveal and hover hiding retain their pointer-hover behavior; keyboard reveal in the previews stays scoped to the samples. **Hover** pins all samples in that state, including on touch screens; **Resting** releases the pin while the pointed or focused sample stays active. This applies to the hub, administrator preview and item editor.
+The live preview samples respond to pointer hover and keyboard focus to demonstrate genre expansion and reveal lists. Library genre-name reveal and hover hiding retain their pointer-hover behavior; keyboard reveal in the previews stays scoped to the samples. **Hover** pins all samples in that state, including on touch screens; **Resting** releases the pin while the pointed or focused sample stays active. With **Hide tags on hover** on, pointing at a sample whose tags would only fade leaves them up; **Hover** shows the fade. This applies to the hub, administrator preview and item editor.
 
 On a phone the section fills the screen: the tabs use short names (**Badges**, **Rules**), and the preview folds into a one-line strip under them. The strip names the sample that your current edit affects (the episode on **Rules & locks**, the series for schedule badges) and lists its chips, the edited group's first; tap **Preview** to unfold the full preview.
 

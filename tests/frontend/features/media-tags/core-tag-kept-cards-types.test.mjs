@@ -11,7 +11,7 @@ const DAY = 24 * 60 * 60 * 1000, NOW = Date.UTC(2026, 9, 30);
 const pageOf = (id, cards) => `<div class="page" id="${id}"><div class="itemsContainer">${cards}</div></div>`;
 
 /** Home with one card of `item` drawn by `type`; away() opens another page, home() goes back. */
-async function drawnCard(t, type, item, { config = {}, server = {}, before = () => {} } = {}) {
+async function drawnCard(t, type, item, { config = {}, server = {}, before = () => {}, kind = card('one', undefined, { type: item.Type }) } = {}) {
   const page = await tagPage(t, '', { library: { one: item }, server, settings: { qualityTagsEnabled: false, [`${type}TagsEnabled`]: true, qualityTagsPreferredAudioLanguage: 'none' }, config });
   Object.assign(page.JE, { t: key => key, _cacheManager: { register() {}, markDirty() {} } });
   Object.assign(page.JE.helpers, { addCSS() {} });
@@ -21,7 +21,6 @@ async function drawnCard(t, type, item, { config = {}, server = {}, before = () 
   before(page);
   page.load(`tags/${FILES[type][1]}.js`);
   page.JE[`initialize${FILES[type][0]}Tags`]();
-  const kind = card('one', undefined, { type: item.Type });
   const show = async (id, cards) => {
     await page.navigate(`#/${id}`);
     page.document.querySelector('.page')?.remove();
@@ -96,4 +95,41 @@ test('the painted backdrop of a status tag is given up with the old card and tak
   await page.away();
   await page.home();
   assert.deepEqual(calls, ['release false', 'resume true']);
+});
+
+// The page holds what the server said of 3,000 titles, the ones asked for last. A card from before stays on the page.
+const NOTHING_NEW = async page => {
+  page.library.one = { ...page.library.one, LatestEpisodeAdded: NOW - 300 * DAY };
+  await page.scrollTo(5000); await page.scrollTo(0); await page.settle();
+};
+const SAME = async page => {
+  page.library.one = { ...page.library.one };
+  page.first = page.document.querySelector('.status-tag');
+  await page.scrollTo(5000); await page.scrollTo(0); await page.settle();
+  assert.equal(page.requests.at(-1).ids.includes('one'), true, 'asked for again');
+  assert.equal(page.document.querySelector('.status-tag'), page.first, 'the very element that was there');
+};
+const TOUCH = card('one', undefined, { type: 'Series', hover: false }), FAR_DOWN = card('one', [0, 9000, 180, 200], { type: 'Series' });
+const LIST_ROW = `<div class="listItem listItem-largeImage" data-id="${idOf('one')}" data-type="Series"><div class="listItemImage listItemImage-large" data-rect="0,0,180,200"></div></div>`;
+for (const [what, change, tag, { kind, second = '' } = {}] of [
+  ['its series is marked watched', ({ document }) => {
+    document.querySelector('.cardScalable').insertAdjacentHTML('beforeend', '<div class="playedIndicator indicator"></div>');
+  }, []],
+  ['its series has no new episode by now', NOTHING_NEW, []],
+  ['its series has no new episode by now, on a phone or a TV', NOTHING_NEW, [], { kind: TOUCH }],
+  ['its series has no new episode by now, and has a second card far down', NOTHING_NEW, [], { second: FAR_DOWN }],
+  ['its series has no new episode by now, in a list with large images', NOTHING_NEW, [], { kind: LIST_ROW }],
+  ['nothing is new when it comes near the screen again', SAME, ['status_tag_new_episode']],
+  ['nothing is new when it comes near the screen again, on a phone or a TV', SAME, ['status_tag_new_episode'], { kind: TOUCH }],
+]) test(`status tags: the first card of a page after 3,000 more titles, and ${what}`, async t => {
+  const page = await drawnCard(t, 'status', { Type: 'Series', DateCreated: NOW - 400 * DAY, PremiereDate: NOW - 900 * DAY, LatestEpisodeAdded: NOW - DAY }, { kind });
+  assert.deepEqual(page.chips(), ['status_tag_new_episode']);
+  const others = Array.from({ length: 3000 }, (_, i) => `f${i}`);
+  for (const label of others) page.library[label] = {};
+  await page.add(second + others.map(label => card(label)).join(''), page.document.querySelector('.itemsContainer'));
+  await page.settle();
+  assert.equal(new Set(page.requests.flatMap(({ ids }) => ids)).size, 3001);
+  await change(page);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(page.chips(), tag);
 });

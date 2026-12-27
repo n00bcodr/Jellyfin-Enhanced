@@ -25,7 +25,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
 
         // Cross-request in-memory cache keyed by userId (N-format string).
         // Eliminates per-request disk reads for hidden-content.json.
-        private static readonly BoundedMap<string, (HideContext Ctx, DateTime CachedAt, long Generation)> _hcCache = new(4096, comparer: StringComparer.OrdinalIgnoreCase);
+        private static readonly BoundedMap<string, (HideContext Ctx, DateTime CachedAt, long Generation, bool Read)> _hcCache = new(4096, comparer: StringComparer.OrdinalIgnoreCase);
         // How often each user's entry was invalidated. An entry counts only under the generation it was read in,
         // so a read that overlaps a save cannot bring the list from before it back.
         private static readonly ConcurrentDictionary<string, long> _hcGenerations = new(StringComparer.OrdinalIgnoreCase);
@@ -151,12 +151,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
             }
 
             var hcEnabled = JellyfinEnhanced.Instance?.Configuration?.HiddenContentEnabled == true;
-            var rcwEnabled = JellyfinEnhanced.Instance?.Configuration?.RemoveContinueWatchingEnabled == true;
-
             var surfaces = ResolveSurfaces(context, route.Surfaces);
 
-            // RemoveContinueWatchingEnabled keeps the home-section Remove surfaces (Continue
-            // Watching + Next Up) filtering on even when HC's master switch is off.
+            // "Remove from Continue Watching" (RemovalIsOn, below) keeps the home-section Remove surfaces
+            // (Continue Watching + Next Up) filtering on even when HC's master switch is off.
             var isRemoveSurface = false;
             foreach (var s in surfaces)
             {
@@ -167,7 +165,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
                     break;
                 }
             }
-            if (!hcEnabled && !(rcwEnabled && isRemoveSurface))
+            if (!hcEnabled && !isRemoveSurface)
             {
                 await next().ConfigureAwait(false);
                 return;
@@ -181,7 +179,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
             }
 
             var hide = LoadHideContext(context.HttpContext, userId);
-            if (hide.IsEmpty)
+            if (hide.IsEmpty || (!hcEnabled && !RemovalIsOn(_configManager, userId)))
             {
                 await next().ConfigureAwait(false);
                 return;
@@ -328,6 +326,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
             return _routes.TryGetValue((controller, action), out route);
         }
 
+        /// <summary>
+        /// Whether "Remove from Continue Watching" is on for this user. The administrator's switch is only the default of
+        /// the one in the user's own settings. Those that cannot be read do not say it is off: what was removed stays away.
+        /// </summary>
+        internal static bool RemovalIsOn(UserConfigurationManager users, Guid userId)
+        {
+            if (JellyfinEnhanced.Instance?.Configuration?.RemoveContinueWatchingEnabled == true) return true;
+            try { return users.ReadUserConfiguration<JellyfinEnhancedUserSettings>(userId.ToString("N"), "settings.json").RemoveContinueWatchingEnabled; }
+            catch (Exception) { return true; }
+        }
+
         private HideContext LoadHideContext(HttpContext httpContext, Guid userId)
         {
             // 1. Per-request cache, avoids repeated work within a single request (e.g. nested filter calls).
@@ -347,27 +356,31 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
             }
 
             // 3. Cache miss, read from disk.
-            UserHiddenContent? data;
+            HideContext ctx;
+            var read = true;
             try
             {
-                data = _configManager.ReadUserConfiguration<UserHiddenContent>(userIdN, FileName);
+                ctx = HideContext.Build(_configManager.ReadUserConfiguration<UserHiddenContent>(userIdN, FileName));
+                _warnedReadFailure.Remove(userId);
             }
             catch (Exception ex)
             {
-                // Not reading the list does not mean nothing is hidden: keep to the list as last read.
-                var known = entry.Ctx != null;
+                // Not reading the list does not mean nothing is hidden. What a damaged one still says counts; where some of
+                // it is lost, or it cannot be opened, the list as last read, and only without one what is left.
+                var left = UserConfigurationManager.IsDamage(ex) && _configManager.ReadDamaged(userIdN, FileName) is { } file
+                    ? DamagedHiddenContent.Read(file, out read) : null;
+                read &= left != null;
+                var known = !read && entry.Read;
+                ctx = known ? entry.Ctx : HideContext.Build(left);
                 // Dedup once per user per process so a corrupt file doesn't spam Error on every matched request.
                 if (_warnedReadFailure.TryAdd(userId, true))
                 {
-                    _logger.Error($"HC response filter: failed to read hidden-content.json for user {userId} — {(known ? "the list as last read is used" : "entries will pass through unfiltered")} until the file is repaired: {ex.Message}");
+                    _logger.Error($"HC response filter: failed to read hidden-content.json for user {userId} — {(known ? "the list as last read is used" : read ? "what can still be read of it is used" : left != null ? "what can still be read of it is used, other entries will pass through unfiltered" : "entries will pass through unfiltered")} until the file is repaired: {ex.Message}");
                 }
-                data = null;
+                read |= known;
             }
 
-            if (data != null) _warnedReadFailure.Remove(userId);
-
-            var ctx = data == null && entry.Ctx != null ? entry.Ctx : HideContext.Build(data);
-            _hcCache[userIdN] = (ctx, now, generation);
+            _hcCache[userIdN] = (ctx, now, generation, read);
             httpContext.Items[CacheKey] = ctx;
             return ctx;
         }
@@ -578,6 +591,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
 
             public bool IsEmpty => ItemIdScopes.Count == 0 && SeriesIdScopes.Count == 0;
 
+            /// <param name="data">The list; null when nothing is known of it.</param>
             public static HideContext Build(UserHiddenContent? data)
             {
                 if (data?.Items == null || data.Items.Count == 0)
@@ -595,7 +609,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
                     var scope = string.IsNullOrEmpty(entry.HideScope) ? "global" : entry.HideScope.ToLowerInvariant();
 
                     AddScope(ctx.ItemIdScopes, id, scope);
-                    if (string.Equals(entry.Type, "Series", StringComparison.OrdinalIgnoreCase))
+                    // One that does not say what it is may be a series: what is left of a damaged list, and what the button of
+                    // a library card stored until it said so.
+                    if (string.IsNullOrEmpty(entry.Type) || string.Equals(entry.Type, "Series", StringComparison.OrdinalIgnoreCase))
                     {
                         AddScope(ctx.SeriesIdScopes, id, scope);
                     }

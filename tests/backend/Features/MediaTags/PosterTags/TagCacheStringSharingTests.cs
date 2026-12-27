@@ -267,6 +267,27 @@ public class TagCacheStringSharingTests
         Assert.Equal(400, Made(entry => entry.SavedStreams)); // tracks are one title's own
     }
 
+    /// <summary>
+    /// Some of the values that many titles share fall on one place of the reader's memory, others at each start. They must not push each
+    /// other out in turn: then every title of the library has one of its own. Of a thousand values about thirty pairs meet, and the
+    /// file is small enough for one thread, so each value is made once; the few more allowed are for five or more that meet.
+    /// </summary>
+    [Fact]
+    public void ALoadMakesValuesThatFallOnOnePlaceOnce()
+    {
+        using var f = new ApiPluginFixture();
+        f.Plugin.Configuration.TagCacheServerMode = true;
+        const int values = 1000;
+        var items = Enumerable.Range(0, 5 * values).ToDictionary(_ => Guid.NewGuid().ToString("N"), n => new TagCacheEntry { Type = "Episode", EpisodeIndex = new() { Season = 1, Episode = n % values } });
+        WriteSnapshot(f, items);
+        using var cache = Service(f, new Mock<ILibraryManager>().Object);
+        cache.LoadFromDisk();
+
+        var loaded = items.Keys.Select(key => cache.TryGetEntry(Guid.Parse(key), out var entry) ? entry.EpisodeIndex! : null!).ToList();
+        Assert.Equal(items.Values.Select(entry => entry.EpisodeIndex!.Episode), loaded.Select(index => index.Episode));
+        Assert.InRange(loaded.Distinct(ReferenceEqualityComparer.Instance).Count(), values, values + 50);
+    }
+
     /// <summary>An entry as only another program or a hand writes it is read as the serializer alone would read it.</summary>
     [Theory]
     [InlineData("""{"Type":"Movie","Genres":["A"],"CommunityRating":7,"SeasonNumber":7,"CriticRating":7,"DateCreated":7,"LastUpdated":7}""")] // one text, four types

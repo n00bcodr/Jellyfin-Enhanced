@@ -38,6 +38,16 @@
     return JE.internals.enhancedUi = JE.internals.enhancedUi || {};
   }
 
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
+
+  // client/src/core/ui/tv-back.ts
+  function isTvBackKey(event) {
+    const key = "key" in event ? event.key : void 0;
+    const code = "keyCode" in event ? event.keyCode : void 0;
+    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+  }
+
   // client/src/features/shared/dom.ts
   function requireId(id) {
     const element = document.getElementById(id);
@@ -535,6 +545,34 @@
   }
 
   // client/src/features/settings-panel/ui-panel-settings.ts
+  var LEFT = [-1, 0];
+  var UP = [0, -1];
+  var RIGHT = [1, 0];
+  var DOWN = [0, 1];
+  var ARROWS = {
+    37: LEFT,
+    38: UP,
+    39: RIGHT,
+    40: DOWN,
+    138: UP,
+    139: DOWN,
+    140: LEFT,
+    141: RIGHT,
+    203: UP,
+    204: DOWN,
+    205: LEFT,
+    206: RIGHT,
+    211: UP,
+    212: DOWN,
+    213: RIGHT,
+    214: LEFT
+  };
+  var markChosen = (group, chosen, colour = "transparent") => {
+    queryElements(group, ".preset-box").forEach((box) => {
+      box.style.setProperty("border", `2px solid ${box === chosen ? colour : "transparent"}`, "important");
+      box.setAttribute("aria-pressed", String(box === chosen));
+    });
+  };
   var sourceItems = (response) => {
     const items = response !== null && typeof response === "object" ? Reflect.get(response, "Items") : void 0;
     if (!Array.isArray(items)) return [];
@@ -616,7 +654,9 @@
       addSettingToggleListener("pauseScreenToggle", "pauseScreenEnabled", "feature_custom_pause_screen", () => featureCtx.peer("initializePauseScreen")?.());
       const pauseScreenDelayInput = document.getElementById("pauseScreenDelayInput");
       if (pauseScreenDelayInput instanceof HTMLInputElement) {
-        pauseScreenDelayInput.addEventListener("keydown", (e) => e.stopPropagation());
+        pauseScreenDelayInput.addEventListener("keydown", (e) => {
+          if (!isTvBackKey(e)) e.stopPropagation();
+        });
         pauseScreenDelayInput.addEventListener("change", () => {
           const val = clampPauseDelay(pauseScreenDelayInput.value);
           pauseScreenDelayInput.value = String(val);
@@ -704,11 +744,7 @@
         JE.currentSettings.customSubtitleBgColor = bgColor;
         JE.currentSettings.usingCustomColors = true;
         const styleContainer = document.getElementById("subtitle-style-presets-container");
-        if (styleContainer) {
-          queryElements(styleContainer, ".preset-box").forEach((box) => {
-            box.style.setProperty("border", "2px solid transparent", "important");
-          });
-        }
+        if (styleContainer) markChosen(styleContainer, null);
         const preview = document.getElementById("subtitleColorPreview");
         if (preview) {
           preview.style.color = textColor;
@@ -736,6 +772,12 @@
       const posGrid = document.getElementById("subtitlePositionGrid");
       const posPreview = document.getElementById("subtitlePositionPreview");
       const posResetBtn = document.getElementById("subtitlePositionReset");
+      const sayPosition = () => {
+        const { subtitleHorizontalPosition: x = 50, subtitleVerticalPosition: y = 95 } = JE.currentSettings;
+        posGrid?.setAttribute("aria-valuenow", String(x));
+        posGrid?.setAttribute("aria-valuetext", `${String(x)}%, ${String(y)}%`);
+      };
+      sayPosition();
       if (posGrid) {
         const updatePosition = (rawX, rawY) => {
           const xPct = clampPosition(rawX);
@@ -747,6 +789,7 @@
           }
           JE.currentSettings.subtitleHorizontalPosition = Math.round(xPct);
           JE.currentSettings.subtitleVerticalPosition = Math.round(yPct);
+          sayPosition();
           if (typeof JE.applySubtitlePosition === "function") JE.applySubtitlePosition();
         };
         const pctFrom = (clientX, clientY) => {
@@ -790,6 +833,32 @@
           if (at) updatePosition(at.x, at.y);
           resetAutoCloseTimer();
         };
+        let moved = false;
+        posGrid.addEventListener("keydown", (e) => {
+          const tv = !!JE.core?.ui?.isTvLayout?.();
+          if (tv && isPressKey(e)) {
+            e.preventDefault();
+            if (!e.repeat) posGrid.classList.toggle("je-held");
+            return;
+          }
+          const way = ARROWS[e.keyCode];
+          if (!way || e.altKey || e.ctrlKey || e.metaKey || tv && !posGrid.classList.contains("je-held")) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const step = e.shiftKey ? 10 : e.repeat ? 2 : 1;
+          updatePosition(Number(JE.currentSettings.subtitleHorizontalPosition ?? 50) + way[0] * step, Number(JE.currentSettings.subtitleVerticalPosition ?? 95) + way[1] * step);
+          moved = true;
+          ctx.saveLater?.();
+          resetAutoCloseTimer();
+        });
+        posGrid.addEventListener("keyup", () => {
+          if (!moved) return;
+          moved = false;
+          JE.saveUserSettings("settings.json", JE.currentSettings);
+        });
+        posGrid.addEventListener("blur", () => {
+          posGrid.classList.remove("je-held");
+        });
         document.addEventListener("mousemove", onMouseMove);
         document.addEventListener("mouseup", endDrag);
         document.addEventListener("touchmove", onTouchMove, { passive: true });
@@ -812,6 +881,7 @@
             posPreview.style.top = "auto";
             posPreview.style.bottom = "5%";
           }
+          sayPosition();
           if (typeof JE.applySubtitlePosition === "function") JE.applySubtitlePosition();
           JE.saveUserSettings("settings.json", JE.currentSettings);
           resetAutoCloseTimer();
@@ -885,9 +955,6 @@
         if (!showReleaseNotesNotification) throw new TypeError("Release notes are unavailable");
         await showReleaseNotesNotification();
       });
-      const highlight = (box) => {
-        if (box instanceof HTMLElement) box.style.setProperty("border", `2px solid ${primaryAccentColor}`, "important");
-      };
       const savedColors = () => ({
         textColor: String(JE.currentSettings.customSubtitleTextColor || "#FFFFFFFF"),
         bgColor: String(JE.currentSettings.customSubtitleBgColor || "#00000000")
@@ -983,14 +1050,11 @@
           if (toast === null) return;
           JE.toast(toast);
           JE.saveUserSettings("settings.json", JE.currentSettings);
-          queryElements(container, ".preset-box").forEach((box) => {
-            box.style.setProperty("border", "2px solid transparent", "important");
-          });
-          presetBox.style.setProperty("border", `2px solid ${primaryAccentColor}`, "important");
+          markChosen(container, presetBox, primaryAccentColor);
           resetAutoCloseTimer();
         });
         const currentIndex = currentIndexFor(type);
-        if (currentIndex !== void 0) highlight(container.querySelector(`[data-preset-index="${String(currentIndex)}"]`));
+        if (currentIndex !== void 0) markChosen(container, container.querySelector(`[data-preset-index="${String(currentIndex)}"]`), primaryAccentColor);
       };
       setupPresetHandlers("subtitle-style-presets-container", "style");
       setupPresetHandlers("font-size-presets-container", "font-size");

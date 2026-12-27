@@ -1,11 +1,14 @@
 // Several copies of the settings page in one document: only the one shown keeps its content, and each works when it is
 // shown again (client/src/admin/config/startup.ts, page/boot.ts).
+// je-test: own-process
+// (It draws more than fifty pages, 1.1 GB until V8 collects them: too much on top of what other files left in a process.)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootConfigPage } from '../../helpers/config-page.mjs';
 import { filled } from '../../helpers/config-page-filled.mjs';
 import { flip, saved, click, holdReads, typeInto, until } from '../../helpers/config-page-autosave.mjs';
 import { openCopy, showCopy } from '../../helpers/config-page-copies.mjs';
+import { advance } from '../../helpers/runtime/clock.mjs';
 
 const live = ({ document }) => document.getElementById('JellyfinEnhancedPage');
 
@@ -169,6 +172,174 @@ test('a copy set aside still learns whether Custom Tabs is there, for the last c
         await saved(page);
         assert.equal(message(page), '');
         assert.deepEqual((written[0] ?? []).map((tab) => tab.Title).toSorted(), installed ? ['Bookmarks', 'Calendar'] : []);
+    }
+});
+
+/** Hold what is asked for at `addresses`: [url pattern, name] pairs. Resolves to the questions so far, by name, each with what answers it. */
+const holding = (addresses) => {
+    const asked = Object.fromEntries(addresses.map(([, name]) => [name, []]));
+    const respond = (url) => {
+        const name = addresses.find(([address]) => address.test(url))?.[1];
+        return name && new Promise((resolve, reject) => { asked[name].push({ resolve, reject }); });
+    };
+    return { asked, respond };
+};
+
+const reclaimerr = { ...filled, ReclaimerrEnabled: true, ReclaimerrUrl: 'http://reclaimerr:8000', ReclaimerrToken: 'token', ReclaimerrUserRequests: false };
+const LEAVING = { Configured: true, Maintainerr: true, Provider: 'reclaimerr', HomeRow: 'off', Items: 3, Dated: 0, LastSuccess: 1 };
+/** What the live copy says about the services. */
+const services = ({ document }) => ({
+    cards: document.getElementById('je-service-dashboard').textContent, line: document.getElementById('maintainerrStatusLine').textContent,
+    refresh: !document.getElementById('maintainerrRefreshBtn').disabled,
+});
+
+test('what a copy set aside hears late of a service leaves the Service Status of the newer one alone', async (t) => {
+    const { asked, respond } = holding([[/mdblist-ratings\/account-status/, 'usage'], [/admin\/leaving-soon$/, 'leaving']]);
+    const page = await bootConfigPage(t, { ...reclaimerr, MdblistRatingsEnabled: true, MdblistApiKey: 'key' }, { respond });
+    const early = { usage: asked.usage.splice(0), leaving: asked.leaving.splice(0) };
+    assert.ok(early.usage.length && early.leaving.length, 'the first copy asked');
+    await openCopy(page.window);
+    await advance(150);                                 // what a copy draws again by itself after it was filled is over
+    for (const { resolve } of asked.leaving.splice(0)) resolve(LEAVING);
+    for (const { resolve } of asked.usage.splice(0)) resolve({ RateLimit: 1000, RateLimitRemaining: 900 });
+    await page.settle();
+    const before = services(page);
+    assert.match(before.cards, /900 \/ 1,000 left today/);
+    assert.match(before.line, /^3 item\(s\) leaving/);
+    assert.equal(before.refresh, true);
+    for (const { resolve } of early.leaving) resolve({ ...LEAVING, Items: 8 });
+    await page.settle();
+    for (const { resolve } of early.usage) resolve({ RateLimit: 1000, RateLimitRemaining: 950 });
+    await page.settle();
+    assert.deepEqual(services(page), before);
+});
+
+test('an Undo answered once another copy is shown leaves the removal tool card of that copy alone', async (t) => {
+    const page = await bootConfigPage(t, reclaimerr, { respond: (url) => (/admin\/leaving-soon$/.test(url) ? LEAVING : undefined) });
+    flip(page, 'ReclaimerrUserRequests');
+    await saved(page);
+    let release;
+    settingsPosts(page, async (o, send) => { await new Promise((resolve) => { release = resolve; }); return send(o); });
+    page.document.getElementById('jeUndoBtn').click();
+    await until('the undo is posted', () => release);
+    await openCopy(page.window);
+    release();
+    await until('it is stored', () => page.server.config.ReclaimerrUserRequests === false);
+    await page.settle();
+    const { line, refresh } = services(page);
+    assert.match(line, /^3 item\(s\) leaving/);
+    assert.equal(refresh, true);
+});
+
+test('the users for maintenance mode a copy set aside gets late take back no tick made in the newer one', async (t) => {
+    const everybody = [{ Id: 'a', Username: 'Ann' }, { Id: 'b', Username: 'Bob' }];
+    for (const late of [({ resolve }) => resolve(everybody), ({ reject }) => reject(new Error('late'))]) {
+        const { asked, respond } = holding([[/MaintenanceMode\/Users$/, 'users'], [/MaintenanceMode\/Status$/, 'time']]);
+        const page = await bootConfigPage(t, { ...filled, MaintenanceModeAffectedUsers: JSON.stringify(['a']) }, { respond });
+        const early = asked.users.splice(0), [earlyTime] = asked.time.splice(0);
+        await openCopy(page.window);
+        for (const { resolve } of asked.users) resolve(everybody);
+        asked.time[0].resolve({ ServerLocalTime: '10:01', ServerUtcOffset: '+08:00' });
+        await page.settle();
+        const ticks = () => [...page.document.querySelectorAll('.je-mm-user-cb')].map((box) => [box.value, box.checked]);
+        assert.deepEqual(ticks(), [['a', true], ['b', false]]);
+        page.document.querySelector('.je-mm-user-cb[value="b"]').checked = true;
+        early.forEach(late);
+        earlyTime.resolve({ ServerLocalTime: '10:00', ServerUtcOffset: '+08:00' });
+        await page.settle();
+        assert.deepEqual(ticks(), [['a', true], ['b', true]]);
+        assert.match(page.document.getElementById('mmServerTimeHint').textContent, /10:01/);
+    }
+});
+
+test('the Radarr servers a copy set aside gets late keep the profile and folder picked in the newer one', async (t) => {
+    const { asked, respond } = holding([[/jellyseerr\/radarr$/, 'servers']]);
+    const details = { profiles: [{ id: 7, name: 'HD' }, { id: 9, name: 'Any' }], rootFolders: [{ path: '/movies' }, { path: '/more' }] };
+    const page = await bootConfigPage(t, filled, { respond: (url) => (/jellyseerr\/radarr\/2$/.test(url) ? details : respond(url)) });
+    const early = asked.servers.splice(0);
+    await openCopy(page.window);
+    asked.servers[0].resolve([{ id: 2, name: 'Radarr' }]);
+    await page.settle();
+    const [profile, folder] = ['autoMovieRequestProfile', 'autoMovieRequestRootFolder'].map((id) => page.document.getElementById(id));
+    assert.deepEqual([profile.value, folder.value], ['7', '/movies']);
+    profile.value = '9';
+    folder.value = '/more';
+    early[0].resolve([{ id: 2, name: 'Radarr' }]);
+    await page.settle();
+    assert.deepEqual([profile.value, folder.value], ['9', '/more']);
+});
+
+test('an image dropped after a copy set aside heard which images there are is uploaded once', async (t) => {
+    const asked = [], uploads = [];
+    const page = await bootConfigPage(t, filled, { prepare(window) {
+        const { fetch } = window;
+        window.URL.createObjectURL = () => 'blob:preview';
+        window.fetch = async (url, options) => {
+            if (/UploadBrandingImage$/.test(url)) uploads.push(url);
+            return /BrandingStatus$/.test(url) ? new Promise((resolve) => { asked.push(() => resolve({ ok: true, json: async () => ({ 'icon-transparent.png': false }) })); }) : fetch(url, options);
+        };
+    } });
+    await openCopy(page.window);
+    assert.equal(asked.length, 2);
+    for (const answer of asked.reverse()) { answer(); await page.settle(); }
+    const drop = new page.window.Event('drop', { bubbles: true, cancelable: true });
+    drop.dataTransfer = { files: [new page.window.File(['x'], 'logo.png', { type: 'image/png' })] };
+    page.document.getElementById('iconTransparentDropZone').dispatchEvent(drop);
+    await page.settle();
+    assert.equal(uploads.length, 1);
+});
+
+test('the languages a copy set aside gets late do not take back the language picked in the newer one', async (t) => {
+    const { asked, respond } = holding([[/JellyfinEnhanced\/locales$/, 'languages']]);
+    const { page } = await twoCopies(t, { respond });
+    const [first, newer] = asked.languages;
+    newer.resolve(['de', 'en']);
+    await page.settle();
+    typeInto(page, 'DefaultLanguage', 'en');
+    await saved(page);
+    first.resolve(['de', 'en']);
+    await page.settle();
+    assert.equal(page.document.getElementById('DefaultLanguage').value, 'en');
+    await saved(page);
+    assert.equal(page.server.config.DefaultLanguage, 'en');
+});
+
+test('a connection test that a copy set aside started unlocks nothing in the newer one', async (t) => {
+    const { asked, respond } = holding([[/\/Plugins$/, 'plugins'], [/tmdb\/validate$/, 'tests']]);
+    const page = await bootConfigPage(t, { ...filled, TMDB_API_KEY: 'key' }, { respond });
+    page.document.querySelector('.testTmdbBtn').click();
+    await page.settle();
+    await openCopy(page.window);
+    asked.plugins[1].resolve([]);
+    await page.settle();
+    const known = () => [page.document.getElementById('autoSkipIntro').disabled, page.document.getElementById('je-optional-plugins').textContent];
+    const before = known();
+    assert.equal(before[0], true, 'there is no plugin for it');
+    asked.tests[0].resolve({});
+    await page.settle();
+    assert.deepEqual(known(), before);
+});
+
+test('"Apply to existing titles" of a copy set aside asks and reports nothing in the newer one', async (t) => {
+    const preview = { SeriesArmed: 1, MoviesArmed: 0, PerUser: [] };
+    for (const [what, left] of [['the count', 'preview'], ['the start', 'start']]) {
+        const { asked, respond } = holding([[/apply-existing\/preview/, 'preview'], [/apply-existing\/status/, 'status']]);
+        asked.start = [];
+        const page = await bootConfigPage(t, { ...filled, SpoilerBlurEnabled: true }, { respond });
+        const send = page.window.ApiClient.ajax;
+        page.window.ApiClient.ajax = async (o) => (/spoiler-blur\/apply-existing/.test(o.url) && o.type === 'POST' ? new Promise((resolve) => { asked.start.push({ resolve }); }) : send(o));
+        let questions = 0;
+        page.window.JEAdmin.confirm = async () => { questions++; return true; };
+        page.document.getElementById('spoilerApplyExistingBtn').click();
+        await until('the titles are counted', () => asked.preview.length);
+        if (left === 'start') { asked.preview[0].resolve(preview); await until('the run is started', () => asked.start.length); }
+        await openCopy(page.window);
+        questions = 0;
+        asked[left][0].resolve(left === 'start' ? { completedRuns: 3 } : preview);
+        await page.settle();
+        asked.status[0]?.resolve({ completedRuns: 3, state: 'Running', progress: 5 });
+        await page.settle();
+        assert.deepEqual([questions, page.document.getElementById('spoilerApplyExistingStatus').textContent], [0, ''], what);
     }
 });
 

@@ -50,16 +50,16 @@ public sealed class BookmarkDocumentService(UserConfigurationManager store)
     }
     private static JObject Document(Infrastructure.Persistence.UserConfigurationDocument snapshot)
     {
-        var raw = snapshot.Document;
-        var document = raw == null ? new JObject { ["bookmarks"] = new JObject() } : raw as JObject
-            ?? throw new InvalidDataException("Bookmark document must be an object.");
-        // As up to 12.19: no list or null is an empty one, and repeated lists combine in file order.
+        // As up to 12.19: no list or null is an empty one, and repeated lists combine in file order. Something else in its
+        // place is an empty one, too, and the store keeps the file before a save writes over it.
+        snapshot.HasMisfits |= snapshot.Exists && snapshot.Document is not JObject;
+        var document = snapshot.Document as JObject ?? new JObject();
         var lists = Lists(document);
         if (lists.Length == 0) document["bookmarks"] = new JObject();
         else if (snapshot.Exists) MergeStoredLists(lists, snapshot);
 
         foreach (var bookmark in Records(document).Properties())
-            if (bookmark.Value is JObject record) ReadAsTyped(record);
+            if (bookmark.Value is JObject record) snapshot.HasMisfits |= ReadAsTyped(record);
         return document;
     }
     private static void MergeStoredLists(JProperty[] lists, Infrastructure.Persistence.UserConfigurationDocument snapshot)
@@ -77,17 +77,16 @@ public sealed class BookmarkDocumentService(UserConfigurationManager store)
             .ToArray();
         if (rawLists is not { Length: > 1 })
         {
-            if (lists[0].Value.Type == JTokenType.Null) lists[0].Value = new JObject();
-            if (lists[0].Value is not JObject) throw new InvalidDataException("Bookmarks must be an object.");
+            snapshot.HasMisfits |= lists[0].Value.Type is not (JTokenType.Null or JTokenType.Object);
+            if (lists[0].Value is not JObject) lists[0].Value = new JObject();
             return;
         }
 
         var merged = new JObject();
         foreach (var list in rawLists)
         {
-            if (list.Value.ValueKind == System.Text.Json.JsonValueKind.Null) continue;
-            if (list.Value.ValueKind != System.Text.Json.JsonValueKind.Object)
-                throw new InvalidDataException("Bookmarks must be an object.");
+            snapshot.HasMisfits |= list.Value.ValueKind is not (System.Text.Json.JsonValueKind.Null or System.Text.Json.JsonValueKind.Object);
+            if (list.Value.ValueKind != System.Text.Json.JsonValueKind.Object) continue;
             foreach (var bookmark in list.Value.EnumerateObject())
                 merged[bookmark.Name] = UserConfigurationManager.LosslessToken(bookmark.Value, stored: true, inside: true);
         }
@@ -109,23 +108,28 @@ public sealed class BookmarkDocumentService(UserConfigurationManager store)
     /// <summary>
     /// The page gets the document as it is stored, and leaves out a bookmark whose time is no number. Up to 12.19 it got the
     /// typed one, so a value of another kind (a time as text) is what that reader makes of it, and a field there in two
-    /// casings is one. A bookmark which that reader cannot read stays as it is.
+    /// casings is one. A field it cannot read has its default, as the other addresses answer it. Without its time a bookmark
+    /// is none, so one of which that cannot be read stays as it is.
     /// </summary>
-    private static void ReadAsTyped(JObject record)
+    /// <returns>Whether a field has its default because it could not be read.</returns>
+    private static bool ReadAsTyped(JObject record)
     {
         var odd = record.Properties().Where(field => Fields.ContainsKey(field.Name)).GroupBy(field => field.Name, StringComparer.OrdinalIgnoreCase)
             .Select(same => same.ToArray()).Where(same => same.Length > 1 || !Fits(Fields[same[0].Name], same[0].Value.Type)).ToArray();
-        if (odd.Length == 0) return;
-        BookmarkItem? typed;
-        try { typed = UserConfigurationManager.ParseStored<BookmarkItem>(record.ToString()); }
-        catch (Newtonsoft.Json.JsonException) { return; }
-        if (typed == null || !double.IsFinite(typed.Timestamp)) return;
-        var read = JObject.FromObject(typed);
+        if (odd.Length == 0 || odd.Any(same => IsTime(same[0].Name) && !CanBeRead(same))) return false;
+        var read = JObject.FromObject(UserConfigurationManager.ParseStored<BookmarkItem>(record.ToString(), out var misfits)!);
         foreach (var same in odd)
         {
             same[0].Value = read.GetValue(same[0].Name, StringComparison.OrdinalIgnoreCase)!;
             foreach (var other in same[1..]) other.Remove();
         }
+        return misfits;
+    }
+    private static bool IsTime(string field) => string.Equals(field, nameof(BookmarkItem.Timestamp), StringComparison.OrdinalIgnoreCase);
+    private static bool CanBeRead(params JProperty[] field)
+    {
+        UserConfigurationManager.ParseStored<BookmarkItem>(new JObject(field.Cast<object>().ToArray()).ToString(), out var misfits);
+        return !misfits;
     }
     private static void Set(JObject record, string name, JToken value)
     {
@@ -197,10 +201,14 @@ public sealed class BookmarkDocumentService(UserConfigurationManager store)
         foreach (var field in fields.Value.EnumerateObject())
         {
             if (field.Name is "id" or "exactMatch") throw new ArgumentException("Record identity is not a field.");
-            if (string.Equals(field.Name, "timestamp", StringComparison.OrdinalIgnoreCase)
+            if (IsTime(field.Name)
                 && (field.Value.ValueKind != System.Text.Json.JsonValueKind.Number || !field.Value.TryGetDouble(out var timestamp) || !double.IsFinite(timestamp) || timestamp < 0)) throw new ArgumentException("Invalid bookmark timestamp.");
             // Preserve JSON kinds: date-shaped text is text, and extension numbers remain exact.
-            Set(record, field.Name, UserConfigurationManager.LosslessToken(field.Value));
+            var value = UserConfigurationManager.LosslessToken(field.Value);
+            // A known field has to read again: one that does not costs a copy of the whole file when something else saves it.
+            if (Fields.TryGetValue(field.Name, out var known) && !(known == typeof(string) && value.Type == JTokenType.String) && !CanBeRead(new JProperty(field.Name, value)))
+                throw new ArgumentException("Invalid bookmark field " + field.Name + ".");
+            Set(record, field.Name, value);
         }
     }
 }

@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {CSS_80} from '../../helpers/chromium-80.mjs';
 import {createHarness,deferred} from '../../helpers/harness.mjs';
 function setup(t,request=async()=>({size:1073741824,progress:50,totalPlaybackTicks:600000000,totalRuntimeTicks:1200000000})){
  const calls=[],saved=[],handlers=[];let epoch=0;const h=createHarness({html:'<div id="info" class="hide"></div>',JE:{currentSettings:{},t:key=>key,saveUserSettings:async(file,data)=>saved.push([file,{...data}]),core:{api:{plugin:(...args)=>{calls.push(args);return request(...args);}}},session:{getEpoch:()=>epoch,isCurrent:e=>e===epoch,onUserChange:(key,fn)=>handlers.push(fn)}}});
@@ -30,6 +31,21 @@ test('audio language projection deduplicates tracks, omits undetermined and non-
 test('audio language selected native source fallback excludes other versions',async t=>{
  const h=setup(t);h.JE.cdn={flagSvg:code=>`/flags/${code}.svg`};h.load('core/media-language.js');h.window.ApiClient.ajax=async()=>{throw new Error('not available');};h.window.ApiClient.getItem=async()=>({Type:'Movie',MediaSources:[{Id:'a',MediaStreams:[{Type:'Audio',Language:'en'}]},{Id:'b',MediaStreams:[{Type:'Audio',Language:'fr'}]}]});
  h.api.displayAudioLanguages('item',h.container,'b');await h.settle();assert.deepEqual(Array.from(h.container.querySelectorAll('.audio-language-item'),e=>e.dataset.lang),['fr']);
+});
+// Chromium 80 to 83 (older TVs) has no gap in a flex row: old-styles.ts says it as a margin, which counts instead of one in the style attribute.
+for(const [what,streams,row,first] of [
+ ['the comma between two languages keeps its space on both sides',['en','fr'],'.audio-languages-container',1],
+ ['the icon keeps its space when no language is known',[],'.mediaInfoItem-audioLanguage',0]])test(`in Chromium 80 ${what}`,async t=>{
+ const h=setup(t);h.JE.cdn={flagSvg:code=>`/flags/${code}.svg`};h.load('core/media-language.js');
+ h.window.ApiClient.ajax=async()=>({Items:[{Type:'Movie',MediaStreams:streams.map(Language=>({Type:'Audio',Language}))}]});
+ h.window.CSS=CSS_80;h.JE.core.navigation={onNavigate(){}};h.JE.loader={ensure:async()=>h.load('enhanced/player/subtitles.js')};h.load('core/dom-observer.js');await h.settle();
+ h.api.displayAudioLanguages('item',h.container);await h.settle();await h.settle();
+ const el=h.container.querySelector(row).children[first],rules=[...h.document.styleSheets].flatMap(sheet=>[...sheet.cssRules]).filter(rule=>rule.selectorText&&el.matches(rule.selectorText));
+ /** The space on a side in em: the padding, and the margin that counts, which is that of the row where it has one (`!important`). */
+ const em=text=>Number(/([\d.]+)em\)?$/.exec(text)?.[1]??0);
+ const space=side=>Math.round(100*(em(el.style.getPropertyValue(`padding-${side}`))+em(rules.findLast(rule=>rule.style.getPropertyPriority(`margin-${side}`))?.style.getPropertyValue(`margin-${side}`)??el.style.getPropertyValue(`margin-${side}`))))/100;
+ assert.ok(rules.some(rule=>rule.style.getPropertyPriority('margin-right')),'the gap of the row is a margin');
+ assert.deepEqual([space('left'),space('right')],first?[0.25,0.35]:[0,0.4]);
 });
 // Upstream c22870b2: /tag-data lists each MediaSource by Id only and puts the requested source's streams on the top level.
 test('audio language for a selected version reads the top-level streams when its source entry carries none',async t=>{

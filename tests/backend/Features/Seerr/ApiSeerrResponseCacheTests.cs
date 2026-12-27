@@ -132,6 +132,7 @@ public class ApiSeerrResponseCacheTests
         var asked = 0;
         var before = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         f.Hold = request => request.RequestUri!.AbsolutePath == "/api/v1/movie/5" && Interlocked.Increment(ref asked) == 1 ? before.Task : Task.CompletedTask;
+        await f.KnowsDatabase();
         var first = f.NewController(f.UserId).GetMovie(5);
         var waiting = f.NewController(f.UserId).GetMovie(5);
         try
@@ -222,6 +223,7 @@ public class ApiSeerrResponseCacheTests
         using var f = new ApiSeerrTests.SeerrFixture();
         var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         f.Hold = _ => answer.Task;
+        await f.KnowsDatabase();
         var first = f.NewController(f.UserId).GetMovie(1);
         using var page = new CancellationTokenSource();
         var waiting = f.NewController(f.UserId);

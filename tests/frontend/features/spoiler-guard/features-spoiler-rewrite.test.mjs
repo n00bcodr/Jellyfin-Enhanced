@@ -388,6 +388,64 @@ test('open settings free Spoiler Guard switches once a retry loads the list, and
     close();
 });
 
+test('a damaged list: the person is told once, everything counts as guarded, and the settings let them start anew', async t => {
+    let damaged = true;
+    const h = setup(t, async (path, opts) => {
+        if (opts?.method) { damaged = false; return {}; }
+        if (damaged) throw Object.assign(new Error('damaged'), { status: 503, responseJSON: { damaged: true } });
+        return stateFixture({ Series: { aa: {} }, Prefs: { HideRatings: false } });
+    });
+    h.expectConsoleError(/state load failed/);
+    await h.sg.whenLoaded(); await advance(60_000);
+    assert.deepEqual([h.toasts, h.sg.isLoadOk()], [['spoiler_guard_damaged'], false], 'told once, however often it is read');
+
+    const panel = h.document.createElement('div'); h.document.body.append(panel);
+    const ctx = { presetBoxBackground: 'black', toggleAccentColor: 'white', help: panel, resetAutoCloseTimer() {}, onClose() {}, onHide(fn) { hide = fn; }, onShowAgain(fn) { show = fn; } };
+    let hide, show;
+    panel.innerHTML = h.sg.buildSettingsHtml(ctx); h.sg.wireSettings(ctx); await settle();
+    const boxes = [...panel.querySelectorAll('input[type="checkbox"][id^="sbPref"]')], anew = () => [...panel.querySelectorAll('button')].find(button => button.textContent === 'start_anew');
+    assert.match(panel.textContent, /spoiler_guard_damaged/); assert.equal(boxes.every(box => box.disabled), true);
+    const press = async answer => {
+        anew().click(); await settle();
+        // The open settings refuse every press and the focus beside themselves (shared/page-hold.ts).
+        const question = panel.querySelector('.je-question'); assert.ok(question, 'the question lies in the settings');
+        if (answer) question.querySelector(answer).click(); else hide();
+        await settle(); assert.equal(h.document.querySelector('.je-question'), null);
+        if (!answer) { show(); await settle(); }
+    };
+    await press('.je-question-no');
+    await press(null);
+    assert.equal(h.calls.some(call => call.opts?.method), false, 'only after a yes');
+    await press('.je-question-yes');
+    assert.deepEqual(h.calls.filter(call => call.opts?.method).map(call => [call.path, call.opts.method, plain(call.opts.body)]), [['/user-settings/alice/spoilerblur.json', 'POST', { StartAnew: true }]]);
+    assert.deepEqual([h.sg.isLoadOk(), h.sg.isEnabledFor('aa'), boxes.some(box => box.disabled), panel.querySelector('#sbPrefHideRatings').checked], [true, true, false, false]);
+    assert.doesNotMatch(panel.textContent, /damaged|start_anew/);
+});
+
+test('a change refused because the list got damaged meanwhile: the person is told what is wrong, and no guard is taken for off', async t => {
+    let damaged = false;
+    const h = setup(t, async () => { if (damaged) throw Object.assign(new Error('damaged'), { status: 503, responseJSON: { damaged: true } }); return stateFixture({ Series: { aa: {} } }); });
+    h.expectConsoleError(/state load failed/);
+    await h.sg.whenLoaded();
+    damaged = true;
+    await assert.rejects(h.sg.disableForSeries('aa')); await settle();
+    assert.deepEqual([h.toasts, h.sg.isLoadOk(), h.sg.isEnabledFor('aa')], [['spoiler_guard_damaged'], false, true]);
+});
+
+test('settings opened before a damaged list was read show that it is damaged, and it goes when the file was repaired meanwhile', async t => {
+    let damaged = true; const first = deferred();
+    const h = setup(t, async () => { if (!damaged) return stateFixture(); await first.promise; throw Object.assign(new Error('damaged'), { status: 503, responseJSON: { damaged: true } }); });
+    h.expectConsoleError(/state load failed/);
+    const panel = h.document.createElement('div'); h.document.body.append(panel);
+    const ctx = { presetBoxBackground: 'black', toggleAccentColor: 'white', help: panel, resetAutoCloseTimer() {}, onClose() {} };
+    panel.innerHTML = h.sg.buildSettingsHtml(ctx); h.sg.wireSettings(ctx); await settle();
+    assert.doesNotMatch(panel.textContent, /damaged/);
+    first.resolve(); await settle();
+    assert.match(panel.textContent, /spoiler_guard_damaged/);
+    damaged = false; await advance(5000); await settle();
+    assert.doesNotMatch(panel.textContent, /damaged/);
+});
+
 test('closing settings while Spoiler Guard waits for its list stops listening, and reopening frees switches once an empty list arrives', async t => {
     const trackWindow = h => {
         const active = new Set(), add = h.window.addEventListener.bind(h.window), remove = h.window.removeEventListener.bind(h.window);

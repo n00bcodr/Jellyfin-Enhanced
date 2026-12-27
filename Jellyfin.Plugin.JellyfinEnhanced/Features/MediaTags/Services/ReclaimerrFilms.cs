@@ -39,6 +39,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         private readonly BoundedMap<(string Source, long Tmdb), (DateTimeOffset At, int? Film)> _numbers = new(50_000);
         // What the reading that is under way takes next.
         private readonly BoundedMap<(string Source, int? Film, long? Tmdb), Wish> _wanted = new(50_000);
+        private long _version;
         private Task _reading = Task.CompletedTask;
         private bool _busy;
         private volatile string? _said;
@@ -54,6 +55,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             _logger = logger;
         }
 
+        /// <summary>Another number after every change of what is known of the files of films.</summary>
+        internal long Version => Interlocked.Read(ref _version);
+
         /// <summary>Takes over what was read before Jellyfin started again.</summary>
         public void Restore(string source, DateTimeOffset at, IReadOnlyDictionary<int, List<FilmFile>> files)
         {
@@ -61,7 +65,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         }
 
         /// <summary>A film was, or may have been, changed: what was known of its files no longer counts, and neither does an answer that is still on its way.</summary>
-        public void Forget(PluginConfiguration config, int film, DateTimeOffset now) => _known[(LeavingSoonService.Signature(config), film)] = (now, null);
+        public void Forget(PluginConfiguration config, int film, DateTimeOffset now)
+        {
+            _known[(LeavingSoonService.Signature(config), film)] = (now, null);
+            Interlocked.Increment(ref _version);
+        }
 
         /// <summary>A film's number and files as last read, without asking Reclaimerr, and whether that was a moment ago. Null: not known.</summary>
         public (int? Film, IReadOnlyList<FilmFile>? Files, bool Current) Last(PluginConfiguration config, FilmAsked asked, DateTimeOffset now)
@@ -136,6 +144,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             void Know(int film, DateTimeOffset at, List<FilmFile> files)
             {
                 if (!_known.TryGetValue((source, film), out var newer) || newer.At <= at) _known[(source, film)] = (at, files);
+                Interlocked.Increment(ref _version);
             }
 
             void Found((int Film, long? Tmdb, List<FilmFile> Files) read, DateTimeOffset at)
@@ -206,6 +215,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 {
                     _known.RemoveWhere((key, _) => key.Source == source);
                     _numbers.RemoveWhere((key, _) => key.Source == source);
+                    Interlocked.Increment(ref _version);
                 }
             }
 

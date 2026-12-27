@@ -193,6 +193,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
         }
 
         /// <summary>A user's saved presets (<see cref="UserPresetsFile"/>).</summary>
+        [KeepsWhatFits]
         public sealed class UserPresetStore
         {
             /// <summary>Gets or sets the presets, oldest first.</summary>

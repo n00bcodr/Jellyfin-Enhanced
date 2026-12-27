@@ -133,6 +133,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 return ParentalBlockedResult();
             }
 
+            if (_spoilerSeerrRedactor.HidesAnilistReviews(anilistId, callerId?.ToString(), HttpContext, _requestUsers))
+            {
+                Response.Headers["Cache-Control"] = "no-store";
+                return Ok(AnilistReviewsResult.Empty);
+            }
+
             try
             {
                 var result = await _anilistReviewsService.GetReviewsAsync(anilistId, cancellationToken).ConfigureAwait(false);
@@ -465,6 +471,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             var authorizationResult = AuthorizeUserConfigAccess(userId, out var authorizedUserId);
             if (authorizationResult != null) return authorizationResult;
 
+            SayStampBeforeRead(authorizedUserId);
             // The client saves the whole list, so one that cannot be read is an error, never an empty one.
             try
             {
@@ -491,20 +498,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             {
                 lock (_userConfigurationManager.GetUserFileLock(authorizedUserId, "ddd-triggers.json"))
                 {
-                    // Read first: a damaged file is moved aside instead of being written over.
-                    try
-                    {
-                        _userConfigurationManager.GetUserConfigurationStrict<DddSettings>(authorizedUserId, "ddd-triggers.json");
-                    }
-                    catch (Exception ex) when (ex is InvalidDataException || ex is Newtonsoft.Json.JsonException)
-                    {
-                        return StatusCode(503, new { success = false, message = "The stored DoesTheDogDie triggers are damaged; they were backed up. Please retry." });
-                    }
-
-                    _userConfigurationManager.SaveUserConfiguration(authorizedUserId, "ddd-triggers.json", userConfiguration);
+                    if (RefuseOlder(authorizedUserId) is { } refused) return refused;
+                    // It reads first: a damaged file is moved aside instead of being written over.
+                    _userConfigurationManager.ReplaceUserConfiguration(authorizedUserId, "ddd-triggers.json", userConfiguration);
                 }
 
                 return Ok(new { success = true, file = "ddd-triggers.json" });
+            }
+            catch (Exception ex) when (ex is InvalidDataException || ex is Newtonsoft.Json.JsonException)
+            {
+                return StatusCode(503, new { success = false, message = "The stored DoesTheDogDie triggers are damaged; they were backed up. Please retry." });
             }
             catch (Exception ex) when (ex is not UserDocumentTooLargeException)
             {
@@ -564,6 +567,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 return authorizationResult;
             }
 
+            SayStampBeforeRead(authorizedUserId);
             try
             {
                 return Content(new Services.ElsewhereDocumentService(_userConfigurationManager).ReadJson(authorizedUserId), "application/json");
@@ -594,9 +598,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
 
             try
             {
-                if (!new Services.ElsewhereDocumentService(_userConfigurationManager).TrySave(authorizedUserId, update))
+                lock (_userConfigurationManager.GetUserFileLock(authorizedUserId, Services.ElsewhereDocumentService.FileName))
                 {
-                    return Conflict(new { success = false, message = "Elsewhere settings are being changed by another request. Try again." });
+                    if (RefuseOlder(authorizedUserId) is { } refused) return refused;
+                    if (!new Services.ElsewhereDocumentService(_userConfigurationManager).TrySave(authorizedUserId, update))
+                    {
+                        return Conflict(new { success = false, message = "Elsewhere settings are being changed by another request. Try again." });
+                    }
                 }
 
                 _logger.Info($"Saved user elsewhere settings for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to elsewhere.json");

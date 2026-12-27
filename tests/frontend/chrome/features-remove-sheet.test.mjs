@@ -3,8 +3,9 @@
 // subscriber on the real shared body observer, and the real removal modules inject the rows.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHarness } from '../helpers/harness.mjs';
-import { checkWindow } from '../helpers/window-keys.mjs';
+import { readFileSync } from 'node:fs';
+import { createHarness, deferred } from '../helpers/harness.mjs';
+import { checkWindow, pressEnter } from '../helpers/window-keys.mjs';
 
 const RESUME = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const NEXT = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
@@ -20,14 +21,16 @@ const HOME = `<div class="homePage">
   <div class="verticalSection section2"><a href="#/list?type=nextup"><h2 class="sectionTitle">Next Up</h2></a><div class="itemsContainer">${card(NEXT, false)}</div></div>
 </div>`;
 
-function setup(t, settings) {
+function setup(t, settings, { ajax, ...JE } = {}) {
   const h = createHarness({
     html: HOME,
     url: 'http://jellyfin.test/web/index.html#/home',
+    apiClient: ajax ? { ajax } : {},
     JE: {
       pluginConfig: { DisableAllShortcuts: true }, currentSettings: settings, state: {},
       t: key => key, isVideoPage: () => false,
       injectGlobalStyles() {}, addPluginMenuButton() {}, addUserMenuLink() {}, addRandomButton() {}, addUserPreferencesLink() {}, applySavedStylesWhenReady() {},
+      ...JE,
     },
   });
   t.after(() => h.close());
@@ -59,6 +62,15 @@ function setup(t, settings) {
     container.className = 'dialogContainer';
     container.innerHTML = `<div class="focuscontainer dialog actionSheet opened"><div class="actionSheetContent"><div class="actionSheetScroller scrollY">${rows.map(id => `<button is="emby-button" type="button" class="listItem listItem-button actionSheetMenuItem" data-id="${id}"><div class="listItemBody actionsheetListItemBody"><div class="listItemBodyText actionSheetItemText">${id}</div></div></button>`).join('')}</div></div></div>`;
     h.document.body.append(container);
+    // Its dialogHelper: the menu has a step of its own in the history. A press on a row closes it, and once that step is taken back it says so.
+    const sheet = container.firstElementChild;
+    h.window.history.pushState({ dialogs: ['menu'] }, '');
+    sheet.addEventListener('click', event => {
+      if (!event.target.closest('.actionSheetMenuItem')) return;
+      container.remove();
+      h.window.addEventListener('popstate', () => { sheet.dispatchEvent(new h.window.CustomEvent('close')); }, { once: true });
+      h.window.history.back();
+    });
     return container;
   };
   const closeSheets = () => h.document.querySelectorAll('.dialogContainer').forEach(el => el.remove());
@@ -102,11 +114,38 @@ test('with Remove on, the item menus of Continue Watching and Next Up get their 
   assert.equal(row.textContent, 'remove_from_next_up');
 });
 
+test('OK of a remote, held too long on Remove, does not open the card that has the focus then; the next press does', async t => {
+  const h = setup(t, { removeContinueWatchingEnabled: true }), beside = h.document.createElement('button');
+  let opened = 0;
+  beside.addEventListener('click', () => { opened++; });
+  h.document.body.append(beside);
+  h.press(RESUME);
+  const sheet = h.openSheet(ITEM_ROWS); await h.settle();
+  sheet.querySelector('[data-id="remove-continue-watching"]').focus();
+  pressEnter(h);
+  h.closeSheets();
+  beside.focus();
+  pressEnter(h, true);
+  assert.equal(opened, 0);
+  pressEnter(h);
+  assert.equal(opened, 1);
+});
+
 test('with Remove on, the multi-select menu gets Remove without any item menu press', async t => {
   const h = setup(t, { removeContinueWatchingEnabled: true });
   h.document.querySelector(`.card[data-id="${RESUME}"] .chkItemSelect`).checked = true;
   const sheet = h.openSheet(MULTI_ROWS); await h.settle();
   assert.deepEqual(h.rowIds(sheet), ['selectall', 'addtocollection', 'markplayed', 'refresh', 'je-multiselect-remove']);
+});
+
+test('Remove for several titles closes the menu of Jellyfin, and the question stays until it is answered', async t => {
+  const h = setup(t, { removeContinueWatchingEnabled: true }), question = () => h.document.querySelector('.je-remove-confirm-overlay');
+  h.load('core/ui-kit.js');
+  for (const box of h.document.querySelectorAll('.chkItemSelect')) box.checked = true;
+  const sheet = h.openSheet(MULTI_ROWS); await h.settle();
+  sheet.querySelector('[data-id="je-multiselect-remove"]').click(); await h.settle();
+  assert.equal(sheet.isConnected, false, 'the menu has closed');
+  assert.ok(question(), 'its step back in the history is no answer');
 });
 
 test('the question of the multi-select Remove is a dialog that has the keyboard, holds it and gives it back', async t => {
@@ -207,4 +246,111 @@ test('with the settings not loaded yet, batches are still scanned as before', as
   page.innerHTML = `<div class="itemsContainer">${card('cccccccccccccccccccccccccccccccc', false)}</div>`;
   h.document.body.append(page); await h.settle();
   assert.ok(h.scans.length > 0);
+});
+
+const HIDDEN_CONTENT = JSON.parse(readFileSync('Jellyfin.Plugin.JellyfinEnhanced/js/component-groups.json')).groups.find(group => group.id === 'hidden-content').modules;
+
+/**
+ * Hidden Content off, as it comes, and Remove on: both keep to one stored list. While that is `damaged` the server refuses
+ * every removal until the list is started anew. The code of Hidden Content is not on the page; `asked` has what was loaded.
+ */
+function withoutHiddenContent(t, { damaged }) {
+  const state = { damaged, broken: null }, sent = [], said = [], asked = [];
+  // (Jellyfin's ApiClient hands out the answer itself, whose body can be read once.)
+  const refuse = (status, body) => { throw new Response(JSON.stringify(body), { status, statusText: 'Service Unavailable' }); };
+  const h = setup(t, { removeContinueWatchingEnabled: true }, {
+    pluginConfig: { DisableAllShortcuts: true, HiddenContentEnabled: false }, escapeHtml: text => text,
+    loader: { ensure: async groups => { asked.push(...groups); for (const path of HIDDEN_CONTENT) h.load(path); } },
+    ajax: async ({ type, url, data }) => {
+      const path = new URL(url).pathname.replace('/JellyfinEnhanced/', '');
+      sent.push(`${type} ${path} ${data}`);
+      if (state.broken === path) refuse(500, { success: false });
+      if (data && JSON.parse(data).StartAnew) state.damaged = false;
+      else if (state.damaged) refuse(503, { success: false, damaged: true });
+      return data ? { success: true } : { items: {}, settings: {} };
+    },
+  });
+  h.load('core/ui-kit.js'); h.JE.toast = message => { said.push(message); };
+  return { ...h, state, sent, said, asked, shown: id => !h.document.querySelector(`.card[data-id="${id}"]`).classList.contains('je-hidden'),
+    question: () => h.document.querySelector('.je-question'),
+    /** The way of a person: the ⋮ of the card, then the row of its menu, which closes. */
+    async remove(id) {
+      h.press(id);
+      const sheet = h.openSheet(ITEM_ROWS); await h.settle();
+      sheet.querySelector('[data-id="remove-continue-watching"]').click(); h.closeSheets(); await h.settle(); await h.settle();
+    } };
+}
+const START_ANEW = 'POST user-settings/user-a/hidden-content.json {"StartAnew":true}';
+
+for (const [id, path, done] of [[RESUME, 'continue-watching', 'remove_continue_watching_success'], [NEXT, 'next-up', 'remove_next_up_success']]) {
+  test(`a removal from ${path} refused because the stored list is damaged offers to start it anew where the person stands, and is then carried out`, async t => {
+    const h = withoutHiddenContent(t, { damaged: true }), removal = `POST ${path}/hide/${id} {}`;
+    await h.remove(id);
+    assert.match(h.question()?.textContent ?? '', /removed_list_damaged start_anew_confirm/);
+    assert.equal(h.document.activeElement, h.question().querySelector('.je-question-no'), 'a remote and a keyboard are in the question');
+    h.question().querySelector('.je-question-no').click(); await h.settle();
+    assert.deepEqual([h.sent, h.shown(id), h.said, h.question()], [[removal], true, [], null], 'after a no nothing is sent, the card is back, and the question has said why');
+    h.sent.length = 0;
+    await h.remove(id);
+    h.question().querySelector('.je-question-yes').click(); await h.settle(); await h.settle();
+    assert.deepEqual([h.sent, h.shown(id), h.said, h.question()], [[removal, START_ANEW, removal], false, [done], null]);
+  });
+}
+
+test('several titles refused because the stored list is damaged are one question, and all of them go after a yes', async t => {
+  const h = withoutHiddenContent(t, { damaged: true });
+  for (const box of h.document.querySelectorAll('.chkItemSelect')) box.checked = true;
+  const sheet = h.openSheet(MULTI_ROWS); await h.settle();
+  sheet.querySelector('[data-id="je-multiselect-remove"]').click(); h.closeSheets(); await h.settle();
+  [...h.document.querySelectorAll('.je-remove-confirm-overlay button')].pop().click(); await h.settle(); await h.settle();
+  assert.equal(h.document.querySelectorAll('.je-question').length, 1);
+  assert.ok(Number(h.window.getComputedStyle(h.question()).zIndex) > 999999, "it lies over Jellyfin's menu, which can still be open");
+  h.question().querySelector('.je-question-yes').click(); await h.settle(); await h.settle();
+  assert.deepEqual([h.sent.filter(call => call === START_ANEW).length, h.shown(RESUME), h.shown(NEXT), h.said, h.question()], [1, false, false, ['remove_items_success'], null]);
+});
+
+test('with Hidden Content on, a hide still being saved that is refused first does not take the question from the removal', async t => {
+  const h = withoutHiddenContent(t, { damaged: true }), answer = deferred(), { ajax } = h.window.ApiClient;
+  h.window.ApiClient.ajax = async request => { if (request.type === 'GET') await answer.promise; return ajax(request); };
+  h.expectConsoleError(/save not possible/);
+  h.JE.pluginConfig.HiddenContentEnabled = true; h.JE.userConfig = { hiddenContent: { items: {}, settings: {} } };
+  await h.JE.loader.ensure(['hidden-content']); h.JE.initializeHiddenContent();
+  h.JE.hiddenContent.hideItem({ itemId: 'f'.repeat(32), name: 'Another', type: 'Movie', hideScope: 'global' });
+  await h.remove(RESUME);
+  answer.resolve(); await h.settle(); await h.settle();
+  assert.match(h.question()?.textContent ?? '', /removed_list_damaged start_anew_confirm/);
+  h.question().querySelector('.je-question-yes').click(); await h.settle(); await h.settle();
+  assert.deepEqual([h.sent.at(-1), h.shown(RESUME), h.said.at(-1)], [`POST continue-watching/hide/${RESUME} {}`, false, 'remove_continue_watching_success']);
+});
+
+test('while the stored list is fine nothing is asked and nothing loaded, whether a removal works or fails', async t => {
+  const h = withoutHiddenContent(t, { damaged: false });
+  await h.remove(RESUME);
+  h.state.broken = `next-up/hide/${NEXT}`;
+  await h.remove(NEXT);
+  assert.deepEqual([h.question(), h.asked, h.shown(RESUME), h.shown(NEXT), h.said], [null, [], false, true, ['remove_continue_watching_success', 'remove_continue_watching_error_api']]);
+});
+
+test('a removal that fails after the list was started anew brings back its own card only', async t => {
+  const h = withoutHiddenContent(t, { damaged: true });
+  await h.remove(RESUME);
+  assert.ok(h.question(), 'the person is asked');
+  h.question().querySelector('.je-question-yes').click(); await h.settle(); await h.settle();
+  h.state.broken = `next-up/hide/${NEXT}`;
+  await h.remove(NEXT);
+  assert.deepEqual([h.shown(RESUME), h.shown(NEXT)], [false, true]);
+});
+
+test('the menu that closes behind the question about a damaged list does not take a remote out of it', async t => {
+  const h = withoutHiddenContent(t, { damaged: true }), next = h.document.querySelector(`.card[data-id="${NEXT}"]`);
+  h.document.documentElement.classList.add('layout-tv');
+  await h.remove(RESUME);
+  // Jellyfin gives the focus back once its menu has gone; from a card that is hidden the next one has it.
+  next.tabIndex = 0; next.focus(); await h.settle();
+  assert.equal(h.document.activeElement.className, 'je-question-no');
+  let opened = 0; next.addEventListener('keydown', () => { opened++; });
+  pressEnter(h);
+  assert.equal(h.document.activeElement, next, 'and has it there when the question is answered');
+  pressEnter(h, true);
+  assert.equal(opened, 0, 'OK, held too long on the answer, does not open that card');
 });

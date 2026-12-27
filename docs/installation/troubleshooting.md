@@ -83,7 +83,7 @@ Run **Jellyfin Enhanced Startup** manually after fixing an error that stopped JE
 
 ??? info "How it works"
 
-    **Jellyfin Enhanced Startup** runs when Jellyfin starts. It starts JE's background services and runs **Refresh Tag Cache** if the server tag cache is enabled and empty, unless the cache is idle because nothing reads it (then nothing is loaded or built until something does). JE normally adds its script when Jellyfin serves the web page.
+    **Jellyfin Enhanced Startup** runs when Jellyfin starts. On a slow start Jellyfin may pass over the task, and the task list then still shows the run of an earlier start; JE does the same work without it, as soon as Jellyfin is ready. The first run by hand within a minute of that adds nothing, the next one does all of it again. The task starts JE's background services and runs **Refresh Tag Cache** if the server tag cache is enabled and empty, unless the cache is idle because nothing reads it (then nothing is loaded or built until something does). JE normally adds its script when Jellyfin serves the web page.
 
     If you deliberately chose the older method that writes to `index.html`, running the task also retries that operation.
 

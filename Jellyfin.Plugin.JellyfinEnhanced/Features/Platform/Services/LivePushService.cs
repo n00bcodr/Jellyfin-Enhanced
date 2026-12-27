@@ -44,6 +44,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         {
             _live.Changed += OnChanged;
             _users.UserConfigurationSaved += OnUserSaved;
+            _sessions.SessionControllerConnected += OnConnected;
             _plugin = JellyfinEnhanced.Instance;
             if (_plugin is not null)
             {
@@ -57,6 +58,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         {
             _live.Changed -= OnChanged;
             _users.UserConfigurationSaved -= OnUserSaved;
+            _sessions.SessionControllerConnected -= OnConnected;
             if (_plugin is not null) _plugin.ConfigurationChanged -= OnConfigurationSaved;
             _timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             return Task.CompletedTask;
@@ -77,6 +79,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             {
                 _logger.Warning($"Jellyfin Enhanced: could not tell open pages about the new settings: {ex.Message}");
             }
+        }
+
+        /// <summary>
+        /// A page shows what it was answered before its connection was there, and nobody could tell it what was saved in between.
+        /// So each connection begins with the stamp of now: the page compares, and asks only when it is behind.
+        /// </summary>
+        private void OnConnected(object? sender, SessionEventArgs e)
+        {
+            var session = e.SessionInfo;
+            if (_live.IsOpen(session.DeviceId)) _ = TellAsync(session.DeviceId, new LiveMessage { JeLive = _live.For(session.UserId.ToString("N")) });
         }
 
         private void OnChanged(string? userId)

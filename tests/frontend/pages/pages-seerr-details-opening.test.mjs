@@ -15,6 +15,8 @@ test('a card opens More Info in the same task, with its poster, title, year and 
   assert.equal(text(h, 'h1.title'), 'The Matrix (1999)');
   assert.match(h.modal.querySelector('.header-poster img').src, /\/w500\/p\.jpg$/);
   assert.match(h.modal.querySelector('.header-poster img').style.backgroundImage, /w400\/p\.jpg/);
+  const { width, height, style } = h.modal.querySelector('.header-poster img');
+  assert.deepEqual([width / height, style.height], [2 / 3, 'auto'], 'as high as a poster before its picture is there, also in Chromium 80, which has no aspect-ratio but knows these two');
   assert.notEqual(text(h, '[data-mount="je-status-chip"]'), '');
   assert.equal(h.modal.getAttribute('aria-busy'), 'true');
   // What only the details know is not said to be missing, and what a Spoiler Guard may have hidden since is not shown.

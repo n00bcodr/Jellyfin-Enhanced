@@ -65,18 +65,18 @@ export function definePages(define: DefineSections): void {
             ]
         },
         'pages-hidden-content': {
-            title: 'Hidden Content', icon: 'visibility_off',
+            title: 'Hidden Content', icon: 'visibility_off', keepOpen: true,
             items: [
                 note('<strong>Hidden Content</strong> lets users hide individual items from Home and Library views and browse them from a dedicated Hidden Content page. Per-user state with a server-wide enable/disable kill switch.'),
                 T('hiddenContentEnabled', 'HiddenContentEnabled', 'Enable Hidden Content',
                     'Enable or disable the Hidden Content feature server-wide. When disabled, hide buttons, filtering, sidebar navigation, and settings panel options are all removed. User data is preserved and restored when re-enabled.', { main: true }),
-                placement({ p: 'hiddenContent', en: 'hiddenContentEnabled', name: 'Hidden Content', ppLabel: 'Use Plugin Pages for Hidden Content',
+                { ...placement({ p: 'hiddenContent', en: 'hiddenContentEnabled', name: 'Hidden Content', ppLabel: 'Use Plugin Pages for Hidden Content',
                     ppIntro: `Replaces the default Hidden Content page with a ${ppLink} implementation.`, ctLabel: 'Use Custom Tabs for Hidden Content',
-                    noun: 'Hidden Content page', hint: 'hiddenContent', cls: 'jellyfinenhanced hidden-content', text: 'Hidden Content' }),
+                    noun: 'Hidden Content page', hint: 'hiddenContent', cls: 'jellyfinenhanced hidden-content', text: 'Hidden Content' }), showIf: 'hiddenContentEnabled' },
                 T('hiddenContentAdmin', 'HiddenContentAdmin', 'Let admins view and manage other users\' hidden content',
                     'Adds a "user filter" dropdown on the Hidden Content page so an admin can see what any user has hidden, with an Edit toggle to unhide items or add new ones from the library or Seerr on that user\'s behalf. Turn this off if you don\'t want to edit/manage other users\' hidden content.', { default: true }),
                 {
-                    type: 'group', title: 'Defaults for new users', items: [
+                    type: 'group', title: 'Defaults for new users', showIf: { anyOf: ['hiddenContentEnabled', 'removeContinueWatchingEnabled'] }, items: [
                         note('<strong>Defaults for new users</strong> and the <em>Apply all plugin settings to every user</em> action in Overview &gt; Quick Actions. Existing users keep their current settings until you apply them.'),
                         HC_DEFAULT('hiddenContentDefaultEnabled', 'Hidden Content enabled by default',
                             'When on, Hidden Content starts active for new users, so they can hide things straight away and the filtering takes effect immediately. When off, users have to turn it on themselves first.', true),
@@ -138,7 +138,7 @@ export function definePages(define: DefineSections): void {
                     'Shows active downloads from Sonarr/Radarr on the Requests page. (Requires *arr links and API keys to be configured)', { default: true }),
                 T('downloadsFilterByUserRequests', 'DownloadsFilterByUserRequests', 'Filter Downloads by User Requests',
                     'When enabled, non-admin users only see downloads and requests they made themselves, regardless of their Seerr permissions. When disabled, all authenticated users can see every item in the download queue, and the request list follows each user\'s Seerr permissions.',
-                    { default: true, showIf: 'showDownloadsInRequests' }),
+                    { default: true }),
                 T('downloadsPageShowIssues', 'DownloadsPageShowIssues', 'Show Seerr Issues Section', 'Shows open/resolved Seerr issues beneath Requests.'),
                 T('downloadsShowHistory', 'DownloadsShowHistory', 'Show Download History Section',
                     'Shows a bounded history of recently imported (or failed-to-import) Sonarr/Radarr downloads beneath Requests, so items that vanish from the active queue after finishing are still visible.', { default: true }),
@@ -156,7 +156,6 @@ export function definePages(define: DefineSections): void {
                     'Periodically refresh the Requests page so download progress updates without manual reload.', { default: true }),
                 { id: 'downloadsPollIntervalSeconds', prop: 'DownloadsPollIntervalSeconds', type: 'number', min: 30, max: 300, default: 30, label: 'Poll Interval (seconds)',
                   desc: 'How often the Requests page refreshes download status while auto-refresh is on. It also sets how often the download ring and import pickup (under Search &amp; Manage) check Sonarr/Radarr, with or without auto-refresh. Minimum is 30 seconds.',
-                  showIf: 'downloadsPagePollingEnabled',
                   toConfig: (v) => { const n = Math.floor(Number(v)); return n >= 30 ? n : 30; } }
             ]
         },

@@ -79,11 +79,25 @@ import { errorStatus } from '../shared/seerr-failure';
 
   function filtersKey() { return preferenceKey(JE, window.localStorage, STORAGE_KEYS.filters); }
 
+  /** Whether the administrator's settings offer a filter: only then it has a button (renderLegend), and only then it counts. */
+  function offersFilter(type: string): boolean {
+    if (type === "Requests") return !!JE.pluginConfig?.JellyseerrEnabled && !state.settings.forceOnlyRequested;
+    if (type === "Watchlist") return state.settings.highlightFavorites;
+    if (type === "Watched") return state.settings.highlightWatchedSeries;
+    return type !== "Anime" || !!JE.pluginConfig?.ShokoConfigured;
+  }
+
+  /** The user's filters that are not offered now. They stay saved, and are on again once they are offered. */
+  let setAside: string[] = [];
+  /** Whether the user has filters of their own: some were saved, or one was pressed. */
+  let ownFilters = false;
+
   // Filter chips, match mode and invert persist per user, like show-unmonitored.
   function saveFilters() {
+    ownFilters = true;
     try {
       window.localStorage?.setItem(filtersKey(), JSON.stringify({
-        filters: Array.from(state.activeFilters),
+        filters: [...state.activeFilters, ...setAside],
         mode: state.filterMatchMode,
         invert: state.filterInvert,
       }));
@@ -204,15 +218,16 @@ import { errorStatus } from '../shared/seerr-failure';
 
     if (!state.filtersRestored) {
       state.filtersRestored = true;
-      // "Show Requested Only (Default)" is where someone without filters of their own starts.
-      if (!restoreFilters() && state.settings.showOnlyRequested) state.activeFilters.add("Requests");
+      setAside = [];
+      ownFilters = restoreFilters();
     }
+    // "Show Requested Only (Default)" is where someone without filters of their own starts. Nobody chose it: it is never set aside.
+    if (!ownFilters) state.activeFilters = new Set(state.settings.showOnlyRequested ? ["Requests"] : []);
 
-    // Force-only mode handles request filtering globally, so the Requests chip/filter
-    // should not remain active in the interactive filter set.
-    if (state.settings.forceOnlyRequested) {
-      state.activeFilters.delete("Requests");
-    }
+    // Each time, as the administrator can take a filter away and give it back while the page is open.
+    const chosen = [...state.activeFilters, ...setAside];
+    state.activeFilters = new Set(chosen.filter(offersFilter));
+    setAside = ownFilters ? chosen.filter((type) => !offersFilter(type)) : [];
   }
 
   /**
@@ -595,6 +610,7 @@ import { errorStatus } from '../shared/seerr-failure';
 
   P.state = state;
   P.STATUS_COLORS = STATUS_COLORS;
+  P.offersFilter = offersFilter;
   P.saveFilters = saveFilters;
   P.setStoredCollapse = setStoredCollapse;
   P.setStoredShowUnmonitored = setStoredShowUnmonitored;

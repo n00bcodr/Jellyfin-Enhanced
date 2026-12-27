@@ -317,7 +317,7 @@ function initializeArrLinksScript(undo: Undo): () => void {
         rescan = false;
         try {
             const itemId = hashItemId();
-            const linksShown = () => [...visiblePage.querySelectorAll<HTMLAnchorElement>('.itemExternalLinks a:not(.arr-link, .arr-dropdown-item), .externalIdLinks a')].map(link => link.href);
+            const linksShown = () => [...visiblePage.querySelectorAll<HTMLAnchorElement>('.itemExternalLinks a:not(.arr-link):not(.arr-dropdown-item), .externalIdLinks a')].map(link => link.href);
             const idsShown = () => externalTmdbIds(linksShown());
             const looked = [itemId, ...linksShown()].join(' ');
             // Only movies and TV shows, with a TMDB link on the page

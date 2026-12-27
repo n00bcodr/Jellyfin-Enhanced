@@ -9,11 +9,15 @@ import { inputById } from '../../shared/dom';
 
 type Deps = Pick<PanelBridge, 'internals' | 'hiddenContent' | 'hiddenContentPage' | 'pluginConfig'>;
 
+/** What decides where there is a hide button. */
 const HIDDEN_BUTTON_TOGGLES: ReadonlyArray<readonly [string, HiddenContentSettingKey]> = [
+    ['hiddenContentEnabledToggle', 'enabled'],
+    ['hiddenShowHideButtons', 'showHideButtons'],
     ['hiddenShowButtonJellyseerr', 'showButtonJellyseerr'],
     ['hiddenShowButtonLibrary', 'showButtonLibrary'],
     ['hiddenShowButtonDetails', 'showButtonDetails'],
-    ['hiddenShowButtonCast', 'showButtonCast']
+    ['hiddenShowButtonCast', 'showButtonCast'],
+    ['hiddenExperimentalCollections', 'experimentalHideCollections']
 ];
 const HIDDEN_SURFACE_TOGGLES: ReadonlyArray<readonly [string, HiddenContentSettingKey]> = [
     ['hiddenFilterLibrary', 'filterLibrary'],
@@ -47,7 +51,7 @@ function installUiPanelHiddenContent(JE: Deps): void {
          * hidden list is not loaded updateSettings refuses it (and says why), and the switch then goes back to the
          * stored value and the handler's other effects do not run.
          */
-        const onToggle = (id: string, key: HiddenContentSettingKey, handler: (checked: boolean) => void = () => {}) => {
+        const onToggle = (id: string, key: HiddenContentSettingKey, handler: () => void) => {
             const el = inputById(id);
             if (!el) return;
             el.addEventListener('change', () => {
@@ -59,34 +63,20 @@ function installUiPanelHiddenContent(JE: Deps): void {
                     resetAutoCloseTimer();
                     return;
                 }
-                handler(el.checked);
+                handler();
             });
         };
 
         for (const [id, key] of HIDDEN_BUTTON_TOGGLES) {
-            onToggle(id, key, (checked) => {
-                if (key === 'showButtonLibrary' || key === 'showButtonCast') {
-                    if (checked) {
-                        hidden.addLibraryHideButtons();
-                    } else {
-                        hidden.removeLibraryHideButtons();
-                        hidden.addLibraryHideButtons();
-                    }
+            onToggle(id, key, () => {
+                // The cards on screen, as the settings are now. (Seerr's cards and the page of a title follow by themselves.)
+                if (key !== 'showButtonJellyseerr' && key !== 'showButtonDetails') {
+                    hidden.removeLibraryHideButtons();
+                    hidden.addLibraryHideButtons();
                 }
                 resetAutoCloseTimer();
             });
         }
-        onToggle('hiddenContentEnabledToggle', 'enabled', () => {
-            resetAutoCloseTimer();
-        });
-        onToggle('hiddenShowHideButtons', 'showHideButtons', (checked) => {
-            if (checked) {
-                hidden.addLibraryHideButtons();
-            } else {
-                hidden.removeLibraryHideButtons();
-            }
-            resetAutoCloseTimer();
-        });
         for (const [id, key] of HIDDEN_SURFACE_TOGGLES) {
             onToggle(id, key, () => {
                 resetAutoCloseTimer();
@@ -94,13 +84,6 @@ function installUiPanelHiddenContent(JE: Deps): void {
         }
         onToggle('hiddenShowConfirmation', 'showHideConfirmation', () => {
             hidden.clearConfirmationSuppression();
-            resetAutoCloseTimer();
-        });
-        onToggle('hiddenExperimentalCollections', 'experimentalHideCollections', (checked) => {
-            if (!checked) {
-                hidden.removeLibraryHideButtons();
-                hidden.addLibraryHideButtons();
-            }
             resetAutoCloseTimer();
         });
         const manageBtn = document.getElementById('manageHiddenContentBtn');

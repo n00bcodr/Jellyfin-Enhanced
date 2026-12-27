@@ -5,7 +5,7 @@
 import type { PanelContext, SearchHit, SearchProvider } from './context';
 import { closestTarget, queryButton, queryElement, queryElements, queryInput, querySelect } from '../shared/dom';
 import { paneSlug } from './panel-refresh';
-import { MEDIA_TAGS_PANE, PHONE_QUERY } from './media-tags-section';
+import { MEDIA_TAGS_PANE, PHONE_QUERY, PHONE_WIDTH } from './media-tags-section';
 
 const MAX_RESULTS = 8;
 /** Lists arrive one after the other, and a slider writes its number at every step: they are searched when it is quiet again. */
@@ -25,8 +25,20 @@ export interface SectionNav {
     start(section: unknown, paneOpen: boolean): void;
     /** Empty the search: every section is listed again. */
     clearSearch(): void;
+    /** End the search: what it lists lies over the sections. Whether there was one. */
+    leaveSearch(): boolean;
+    /** On a phone, from the open section to the list of sections, as the arrow above it does. Whether one was open. */
+    leaveSection(): boolean;
+    /** How many of these two there are to leave, also once a phone held sideways is turned upright: a section covers the list then. */
+    levels(): number;
     dispose(): void;
 }
+
+/**
+ * A title without its icon, for an <option>, which is plain text: an emoji there has no font named for it (shared/icons.ts), so on a
+ * phone the first section chosen waited for the browser to go through every font, and of an icon font the icon's word stood there.
+ */
+const wordsOf = (title: Element | null): string => Array.from(title?.childNodes ?? []).filter(part => part.nodeType === Node.TEXT_NODE).map(part => part.nodeValue).join('').trim();
 
 export function buildSectionNav({ ctx, providers, wanted, remember }: SectionNavOptions): SectionNav | null {
     const { help, resetAutoCloseTimer } = ctx;
@@ -71,6 +83,8 @@ export function buildSectionNav({ ctx, providers, wanted, remember }: SectionNav
             mainColumn.inert = false;
         }
     };
+    /** Whether a section covers the list of sections. */
+    const coversList = () => phoneMedia.matches && body.classList.contains('je-pane-open');
     const handlePhoneMediaChange = () => syncLayerFocus(false);
     phoneMedia.addEventListener('change', handlePhoneMediaChange);
 
@@ -111,7 +125,7 @@ export function buildSectionNav({ ctx, providers, wanted, remember }: SectionNav
         if (sectionSelect) {
             const option = document.createElement('option');
             option.value = slug;
-            option.textContent = label;
+            option.textContent = pane.dataset.paneLabel || wordsOf(title);
             sectionSelect.appendChild(option);
         }
     });
@@ -137,11 +151,12 @@ export function buildSectionNav({ ctx, providers, wanted, remember }: SectionNav
     });
 
     // Mobile back button returns to the section list.
-    help.querySelector('#jePanelBack')?.addEventListener('click', () => {
+    const showList = () => {
         body.classList.remove('je-pane-open');
         syncLayerFocus(true);
         resetAutoCloseTimer();
-    });
+    };
+    help.querySelector('#jePanelBack')?.addEventListener('click', showList);
 
     // Search filters the section list by each pane's full text, and
     // lists the controls registered sections match by name: choosing
@@ -271,6 +286,22 @@ export function buildSectionNav({ ctx, providers, wanted, remember }: SectionNav
             search.value = '';
             applySearch();
         },
+        leaveSearch() {
+            if (!search?.value) return false;
+            const listed = results?.contains(document.activeElement);
+            search.value = '';
+            applySearch();
+            // What had the focus is gone. (Not to the field: a TV would open its keyboard.)
+            if (listed) (items.find(b => b.classList.contains('active')) ?? search).focus();
+            return true;
+        },
+        leaveSection() {
+            if (!coversList()) return false;
+            showList();
+            return true;
+        },
+        levels: () => Number(!!search?.value) + Number(coversList() || (body.classList.contains('je-pane-open')
+            && document.documentElement.classList.contains('layout-mobile') && Math.min(window.screen.width, window.screen.height) <= PHONE_WIDTH)),
         // The panel goes by removal, so the media listener has to be dropped with it or it outlives every one.
         dispose() {
             forgetTexts();

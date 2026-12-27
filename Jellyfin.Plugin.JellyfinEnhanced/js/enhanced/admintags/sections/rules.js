@@ -1,6 +1,26 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
   // client/src/features/media-tags/admin/host.ts
   var host = () => window;
   function adminBridge() {
@@ -489,6 +509,7 @@
               if (open.index >= at) edits.set(ctx, { ...open, index: open.index + 1 });
               ctx.set("TagLookRules", now);
             });
+            pressOnce();
             focus(body.querySelector(`.je-ta-rule[data-index="${Math.min(i, rules.length - 1)}"] [data-act="delete"]`) || body.querySelector('[data-rule="field"]'));
           }
         });
@@ -729,6 +750,7 @@
             ctx.snack(A.fmt("Server-wide look removed from {name}", { name }), () => {
               if (ctx.isCurrent()) ctx.set("TagLookItemOverrides", copy(look.restoreItemOverrides(ctx.config.TagLookItemOverrides, removed)));
             });
+            pressOnce();
             const nextRemove = find(body, '[data-item] [data-act="remove"]');
             if (nextRemove) nextRemove.focus();
             else {

@@ -7,6 +7,7 @@ import { adminBridge, optionalApiClient } from './host';
 import type { JsonValue } from '../../../contracts/generated';
 import { find, findAs } from './dom';
 import { escapeHtml } from '../../../core/ui/escape-html';
+import { pressOnce } from '../../../core/ui/held-key';
 import { fmt, type FmtParams } from './format';
 import type { CreateCustomRules, CustomRule } from './types';
 import type { Config } from './values';
@@ -249,6 +250,7 @@ const createCustomTagRules: CreateCustomRules = (root, onChange = () => {}, isCu
                 render();
                 const next = find(root, '#customTagRuleRows .je-ct-row[data-index="' + Math.min(index, rows.length - 1) + '"] .je-ct-remove')
                     || byId('customTagRuleAdd');
+                pressOnce();
                 if (next) next.focus();
                 changed();
             });

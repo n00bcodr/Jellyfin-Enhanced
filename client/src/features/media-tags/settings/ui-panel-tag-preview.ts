@@ -17,7 +17,8 @@
 import type { Group } from '../layout/layout-rules';
 import { panelHost, registry, type PanelBridge, type PanelTagLayout, type Settings, type PluginConfig, type CustomTagRule } from './host';
 import type { QualityCat } from './quality-cats';
-import { closestTarget, queryElement } from '../../shared/dom';
+import { previewInteraction } from './tag-preview-interaction';
+import { queryElement } from '../../shared/dom';
 
 type Deps = Pick<PanelBridge, 'internals' | 'core' | 'currentSettings' | 'pluginConfig' | 't' | 'getStatusDateContext' | 'awardsTags'
     | 'ratingSources' | 'genreTags' | 'logoTags' | 'customTags'>;
@@ -98,8 +99,6 @@ export interface TagPreviewOptions {
     /** The admin page's draft: settings and plugin configuration drawn instead of the signed-in user's. */
     source?: () => { settings: Settings; plugin: PluginConfig };
 }
-export interface PreviewInteraction { sync(): void; dispose(): void }
-export interface PreviewInteractionOptions { change?: (active: boolean) => void; touch?: (() => void) | undefined }
 /** What tests and the admin page read from the preview (internal.tagPreviewData). */
 export interface TagPreviewData {
     SAMPLES: readonly Sample[];
@@ -490,57 +489,7 @@ function installUiPanelTagPreview(JE: Deps): void {
         return GROUP_IDS.map((g) => `#jellyfin-enhanced-panel .je-mtp[data-spot="${g}"] .je-mtp-card .${containerClass(g)} { opacity: 1; outline: 1px solid rgba(255,255,255,0.8); outline-offset: 1px; border-radius: 4px; }`).join('\n');
     }
 
-    /**
-     * Share per-card pointer/focus reveal and the touch pin across all previews.
-     * The returned disposer removes every listener owned by this interaction.
-     * `view` holds the Resting/Hover buttons, identified by data-view.
-     */
-    function bindTagPreviewInteraction(cards: readonly HTMLElement[], view: HTMLElement, options: PreviewInteractionOptions = {}): PreviewInteraction {
-        let pinned = false;
-        const pointed = new Set<HTMLElement>();
-        const focused = new Set<HTMLElement>();
-        const listeners: Array<() => void> = [];
-        /** Apply the preview hook without changing any library card selectors. */
-        const sync = () => {
-            for (const card of cards) {
-                const reveal = pinned || pointed.has(card) || focused.has(card);
-                card.classList.toggle('je-tag-reveal', reveal);
-                // The names a reveal floats out stay beside their icons, clear of other chips (core/tag-layout.js).
-                if (reveal) JE.core?.tagLayout?.fitReveal?.(queryElement(card, '.je-tag-host'));
-            }
-            options.change?.(pinned || pointed.size > 0 || focused.size > 0);
-        };
-        /** Register a listener with this preview's lifetime. */
-        const listen = <K extends keyof HTMLElementEventMap>(el: HTMLElement, type: K, fn: (event: HTMLElementEventMap[K]) => void) => {
-            el.addEventListener(type, fn);
-            listeners.push(() => el.removeEventListener(type, fn));
-        };
-        for (const card of cards) {
-            listen(card, 'pointerenter', event => {
-                if (event.pointerType === 'touch') return;
-                pointed.add(card); sync();
-            });
-            listen(card, 'pointerleave', () => { pointed.delete(card); sync(); });
-            listen(card, 'focusin', () => { focused.add(card); sync(); });
-            listen(card, 'focusout', event => {
-                if (event.relatedTarget instanceof Node && card.contains(event.relatedTarget)) return;
-                focused.delete(card); sync();
-            });
-        }
-        listen(view, 'click', event => {
-            const button = closestTarget(event, '[data-view]');
-            if (!button) return;
-            pinned = button.dataset.view === 'hover';
-            view.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', String(b === button)));
-            sync();
-            options.touch?.();
-        });
-        return { sync, dispose() {
-            for (const remove of listeners) remove();
-            pointed.clear(); focused.clear(); pinned = false;
-            sync();
-        } };
-    }
+    const bindTagPreviewInteraction = previewInteraction(JE);
     internal.bindTagPreviewInteraction = bindTagPreviewInteraction;
 
     /**
@@ -615,6 +564,7 @@ function installUiPanelTagPreview(JE: Deps): void {
         const interaction = bindTagPreviewInteraction(figures.map(cardOf), view, {
             change: active => withSource(() => { note.hidden = !(active && JE.currentSettings?.tagsHideOnHover); }),
             touch: options.touch,
+            hides: () => root.dataset.jeHideOnHover === 'true',
         });
         const drawn = new Map<string, Drawn>();
         // On a phone the cards are folded away behind the strip, which follows one of them: only that one is drawn until they show.

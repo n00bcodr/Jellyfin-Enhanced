@@ -105,7 +105,7 @@ export function defineExtras(define: DefineSections): void {
                     + '<img id="' + k + 'Preview" class="je-branding-preview" style="display:none;" />'
                     + '<div id="' + k + 'Dimensions" class="je-branding-dimensions" style="display:none;"></div>'
                     + '<div id="' + k + 'Status" class="je-branding-status"></div>'
-                    + '<button type="button" class="je-branding-delete" id="' + k + 'Delete" style="display:none;"><i class="material-icons" aria-hidden="true">delete</i></button>'
+                    + '<button type="button" class="je-branding-delete" id="' + k + 'Delete" aria-label="Remove the ' + name + ' image" style="display:none;"><i class="material-icons" aria-hidden="true">delete</i></button>'
                     + '</div></div>').join('') + '</div>' }
             ]
         },

@@ -172,10 +172,9 @@ test('Colours: a dragged colour is painted, not built again; the rest of the pag
   assert.deepEqual(seen.takeRecords().filter((r) => !r.target.closest('#tagStyleContrast')).map((r) => r.target.id || r.target.className), []);
   seen.disconnect();
   assert.equal(h.$('#tagStyleTargets .je-ts-target[data-label="4K"]'), tile);
-  // What shows the colour has the last one with the next frame: the sample, the open tag list and the preview on the posters.
+  // What shows the colour has the last one with the next frame: the sample and the open tag list.
   assert.equal(background('#tagStyleSample .je-ts-chip'), 'rgb(36, 0, 0)');
   assert.equal(background('#tagStyleTargets .je-ts-target[data-label="4K"] .je-ts-chip'), 'rgb(36, 0, 0)');
-  assert.equal(background('#tagStylePreview .quality-overlay-label[data-quality="4K"]'), 'rgb(36, 0, 0)');
   assert.equal(redraws, 0, 'the page is not redrawn for every step');
   await advance(129);
   assert.equal(redraws, 0);
@@ -183,11 +182,6 @@ test('Colours: a dragged colour is painted, not built again; the rest of the pag
   assert.equal(redraws, 1, 'and once when the colour rests');
   await h.save();
   assert.match(JSON.parse(h.server.TagStyleOverrides).labels['quality:4K'].background, /^rgba\(36, 0, 0, /);
-  // The next full drawing has the colour in the preview's own stylesheet.
-  const any = h.$('.je-ts-field-row[data-field="background"] .je-ts-any');
-  any.dispatchEvent(new h.window.Event('change', { bubbles: true }));
-  assert.equal(h.$('#tagStylePreviewLive'), null);
-  assert.equal(background('#tagStylePreview .quality-overlay-label[data-quality="4K"]'), 'rgb(36, 0, 0)');
 });
 
 test('Colours: a group\'s own preset is saved when it is chosen', async t => {

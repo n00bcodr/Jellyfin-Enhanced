@@ -8,8 +8,8 @@
 
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
-        <AssemblyVersion>12.19.0.0</AssemblyVersion>
-        <FileVersion>12.19.0.0</FileVersion>
+        <AssemblyVersion>12.20.0.0</AssemblyVersion>
+        <FileVersion>12.20.0.0</FileVersion>
         <RootNamespace>Jellyfin.Plugin.JellyfinEnhanced</RootNamespace>
         <AssemblyName>Jellyfin.Plugin.JellyfinEnhanced</AssemblyName>
     </PropertyGroup>
@@ -112,6 +112,8 @@
     <!-- WhatsNewService's fallback baseline: setting ids from the last release before this feature existed (12.2.0.0). -->
     <None Remove="Configuration\whats-new-seed.json"/>
     <EmbeddedResource Include="Configuration\whats-new-seed.json"/>
+    <None Remove="Configuration\whats-new-releases.json"/>
+    <EmbeddedResource Include="Configuration\whats-new-releases.json"/>
     <None Remove="plugin.js"/>
     <EmbeddedResource Include="js\**" Exclude="@(JePackedAsset)" />
     <!-- Minified twins of the component scripts (scripts/client-build.mjs), read only by the served bundle

@@ -159,6 +159,7 @@ export function createChanges(JE: BookmarkHost, getApi: () => BookmarkApiClient,
       }
       answerFirst(JE).press({
         key: 'bookmarks',
+        own: !!failure,
         show() {
           line.waiting.push(entry);
           show(line);

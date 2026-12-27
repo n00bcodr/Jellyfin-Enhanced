@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bootLoader, TAB_MODULES } from '../helpers/loader-harness.mjs';
 import { bootstrapFixture, contractValue, USER_A } from '../contracts/fixtures.mjs';
-import { detailsViewIn, queryClientIn, rowIn } from '../helpers/jellyfin-pages.mjs';
+import { detailsViewIn, filmListIn, queryClientIn, rowIn } from '../helpers/jellyfin-pages.mjs';
+import { withoutIs } from '../helpers/old-selectors.mjs';
 
 // What jellyfin-web keeps of the server's answers (client/src/bootstrap/loader/kept-answers.ts, open-pages.ts): a title that
 // was just hidden or guarded is not shown again from there, one that was let through comes back at once, and nothing else is
@@ -23,7 +24,7 @@ const guarded = (...ids) => contractValue('UserSpoilerBlur', { Series: Object.fr
 async function open(t, { server = {}, prepare, rules, late, ...place } = {}) {
   Object.assign(server, { titles: [FILM, OTHER], hidden: hidden(), guard: guarded(), config: {}, settings: 0, account: 0, start: 'start', count: 0, ...server });
   const answer = () => bootstrapFixture({
-    PublicConfig: { HiddenContentEnabled: true, ...server.config }, UserSettings: { Settings: {}, HiddenContent: server.hidden }, Prefetched: { SpoilerBlurSeries: server.guard },
+    PublicConfig: { HiddenContentEnabled: true, ...server.config }, UserSettings: { Settings: { ...server.own }, HiddenContent: server.hidden }, Prefetched: { SpoilerBlurSeries: server.guard },
     Live: { Stamp: `1.2.3-build123,${server.start}.${server.count},${server.start}.${server.count}`, Answers: `${server.start}.${server.settings}.${server.account}` }, ComponentScripts: TAB_MODULES
   });
   let say;
@@ -32,7 +33,8 @@ async function open(t, { server = {}, prepare, rules, late, ...place } = {}) {
     apiClient: { _sdk: {}, subscribe(types, callback) { say = callback; return () => {}; } }
   });
   const answers = key => (key === VIEWS || key.at(-1) === 'Views' ? { Items: [{ Id: 'lib', Type: 'CollectionFolder', Name: 'Films' }] } : key[0] === 'SystemInfo' ? { Version: '12' } : { Items: server.titles, TotalRecordCount: server.titles.length });
-  const web = queryClientIn(page.document, answers);
+  // What is asked for while `server.held` is there comes when that is through, as the server had it when it was asked.
+  const web = queryClientIn(page.document, key => { const now = answers(key); return server.held ? server.held.then(() => now) : now; });
   if (rules !== undefined) web.client.setQueryData(['User', USER_A, 'JellyfinEnhanced', 'rules'], rules);
   prepare?.(web, page);
   await page.booted();
@@ -83,6 +85,8 @@ test('a title removed from a row of Home follows the switch for removing, for th
     page.web.add(LATEST, { data: [FILM], active: true });
     await page.saved({ config: { HiddenContentEnabled: false, RemoveContinueWatchingEnabled: false } });
     assert.equal(page.web.requests.length, asked);
+    await page.saved({ own: { RemoveContinueWatchingEnabled: true } });
+    assert.equal(page.web.requests.length, asked * 2, 'the switch in the settings of a user counts as much');
   }
 });
 
@@ -142,6 +146,37 @@ test('a row of Home that is being asked for anew when JE comes is not taken from
   assert.deepEqual(meanwhile, ['Views', 'SystemInfo', 'NextUp']);
 });
 
+/** Hidden on this page, which saves it itself. */
+const here = (...ids) => page => { Object.assign(page.server, { titles: [OTHER], hidden: hidden('first', ...ids) }); return savesItself(page, mine('first', ...ids), true); };
+for (const [what, changes, { before = false, away = false } = {}] of [
+  ['since the last visit', [], { before: true }],
+  ['on another device', [page => page.saved({ hidden: hidden('first', 'film'), titles: [OTHER] })]],
+  ['here', [here('film')]],
+  ['here, and then a second one,', [here('film'), here('film', 'second')]],
+  ['since the last visit, and then a second one here,', [here('film', 'second')], { before: true }],
+  ['here, and then a second one, both on the Favorites tab of Home,', [here('film'), here('film', 'second')], { away: true }]
+]) test(`a title was hidden ${what} while Jellyfin renews a row of Home: the row shows the server's new answer, and does not stay empty`, async t => {
+  const NEXT_UP = ['User', USER_A, 'NextUp'], server = { hidden: hidden('first') }, seen = new Set();
+  const rules = (await open(t, { server: { ...server } })).web.client.getQueryData(['User', USER_A, 'JellyfinEnhanced', 'rules']);
+  if (before) Object.assign(server, { titles: [OTHER], hidden: hidden('first', 'film') });
+  let row, arrive;
+  server.held = new Promise(resolve => { arrive = resolve; });
+  const page = await open(t, { server, rules, prepare: (web, { document, window }) => {
+    web.add(NEXT_UP, { data: { Items: [FILM, OTHER] } });
+    row = rowIn(document.body, () => web.renew(NEXT_UP));
+    new window.MutationObserver(() => seen.add(row.textContent)).observe(row, { childList: true });
+    row.refreshItems().catch(() => undefined);
+  } });
+  if (away) row.paused = true;
+  for (const change of changes) await change(page);
+  arrive();
+  await wait(1000);
+  if (away) await row.resume();
+  assert.equal(row.textContent, 'Other');
+  assert.deepEqual([...seen], ['Other'], 'the title that was hidden was never in it');
+  assert.deepEqual(page.web.data(NEXT_UP)?.Items, [OTHER], 'and that is what is kept');
+});
+
 test('a server that started again costs the kept answers of those only who have something hidden or guarded', async t => {
   for (const [guard, kept] of [[guarded(), 4], [guarded('show'), 2]]) {
     const first = await open(t, { server: { guard } });
@@ -175,6 +210,21 @@ test('answers that Jellyfin reads from its store only after the page has its con
   assert.deepEqual(page.web.kept(), []);
 });
 
+test('however many answers come late from the store, a row that is being renewed is asked for again once', async t => {
+  const NEXT_UP = ['User', USER_A, 'NextUp'], old = Date.now() - 3_600_000, server = { guard: guarded('show') };
+  const page = await open(t, { server });
+  let arrive;
+  server.held = new Promise(resolve => { arrive = resolve; });
+  page.web.add(NEXT_UP, { data: { Items: [FILM] } });
+  const row = rowIn(page.document.body, () => page.web.renew(NEXT_UP)), drawn = row.refreshItems();
+  for (const name of ['library', 'latest', 'resume', 'suggestions']) page.web.add(['User', USER_A, name], { data: { Items: [FILM] }, at: old });
+  await wait(100);
+  arrive();
+  await drawn;
+  assert.deepEqual([page.web.kept(), page.web.requests], [['NextUp'], [NEXT_UP, NEXT_UP]]);
+  assert.equal(row.textContent, 'FilmOther');
+});
+
 test('a row of Home is drawn again only when that changes it, also while Home is not shown', async t => {
   const page = await open(t), { document } = page;
   const answers = { shown: [FILM, OTHER], other: [OTHER], away: [FILM] };
@@ -192,6 +242,27 @@ test('a row of Home is drawn again only when that changes it, also while Home is
   answers.shown = [OTHER];
   await page.saved({ hidden: hidden('film') });
   assert.equal(shown.drawn, 1);
+});
+
+for (const [what, change, { titles = [OTHER], drawn = 0, gone = false } = {}] of [
+  ['a film of it was hidden and somebody has gone to another page', async page => {
+    await savesItself(page, mine('first', 'film'), true);
+    page.window.location.hash = '#/details';
+    page.window.dispatchEvent(new page.window.Event('hashchange'));
+    await wait(3000);
+  }],
+  ['a film of it was hidden on another device', page => page.saved({ hidden: hidden('first', 'film') })],
+  ['the same, and Jellyfin has thrown the list away before the answer comes', page => page.saved({ hidden: hidden('first', 'film') }), { gone: true }],
+  ['a film was let through again on another device', page => page.saved({ hidden: hidden() }), { titles: [FILM, OTHER], drawn: 1 }]
+]) test(`the list of films of the old layout is not left loading, and the page stays where it is: ${what}`, async t => {
+  const page = await open(t, { server: { hidden: hidden('first') } }), { document, window } = page;
+  let top = 700, asked = 0;
+  Object.defineProperties(window, { scrollY: { get: () => top }, scrollTo: { value: (x, y) => { top = y; } } });
+  const list = filmListIn(document.body, async () => { asked++; if (gone) list.remove(); return { Items: titles, TotalRecordCount: titles.length }; }, { items: drawn ? [OTHER] : [FILM, OTHER] });
+  // JE has taken it off the page already.
+  if (!drawn) list.firstElementChild.style.display = 'none';
+  await change(page);
+  assert.deepEqual({ asked, loading: list.loading, drawn: list.drawn, top }, { asked: 1, loading: false, drawn, top: 700 });
 });
 
 test('a details page that Back brings again is drawn anew, unseen until its new content is there', async t => {
@@ -222,8 +293,9 @@ test('a details page that Back brings again is drawn anew, unseen until its new 
   assert.equal(view.shows, 2, 'once');
 });
 
-test('redrawDetails draws the open details page in place and waits for what is being typed there', async t => {
+for (const old of [false, true]) test(`redrawDetails draws the open details page in place and waits for what is being typed there${old ? ', in a browser before Chrome 88 too' : ''}`, async t => {
   const page = await open(t), { document } = page;
+  if (old) withoutIs(t, page);
   const view = detailsViewIn(document, () => ({ title: 'Film', items: [] })), review = view.querySelector('.review');
   await view.show(false);
   review.focus();

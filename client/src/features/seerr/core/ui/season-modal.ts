@@ -1,12 +1,13 @@
 import { askPage, type SeerrCoreHost } from '../../host-core';
 import { askAtOnce } from '../ask';
-import type { ChosenAdvancedOptions, SeerrUiFacade } from '../contract';
+import type { SeerrUiFacade } from '../contract';
 import { decodeTvDetails, isNumber, isRecord, isString } from '../decode';
-import { MEDIA, REQUEST, effectiveMediaStatus, getDisplayInfo, isRequestable } from '../status';
-import type { TvDetailsView, TvSeason } from '../types';
+import { seasonStatuses } from '../season-statuses';
+import { MEDIA, getDisplayInfo, isRequestable } from '../status';
+import type { AdvancedPreset, TvDetailsView, TvSeason } from '../types';
 import { LOG_UI, captureOrigin, dialogTurn, errorStatus, firstInstall, groupInternals } from '../runtime';
 import { isAnimeMedia } from '../anime-defaults';
-import { autoApproveNotice, readAdvancedOptions } from '../advanced-options';
+import { autoApproveNotice, chosenServer, readAdvancedOptions } from '../advanced-options';
 import { parseHttpUrl } from '../../../../core/http-url';
 import { escapeHtml } from '../../../../core/ui/escape-html';
 
@@ -45,31 +46,7 @@ export function installSeasonModal(host: SeerrCoreHost): void {
         enableSpecialEpisodes = false, is4kMode = false, jellyfinSeasonMap: SeasonMap | null = null): void {
         const details: TvDetailsView | null = isTvView(value) ? value : decodeTvDetails(value);
         if (!seasonListElement || !details) return;
-        const showJellyfinId = is4kMode ? (details.mediaInfo?.jellyfinMediaId4k || null) : (details.mediaInfo?.jellyfinMediaId || null);
-        const statusBySeason = new Map<number, number>();
-        for (const season of details.mediaInfo?.seasons || []) {
-            const status = is4kMode ? season.status4k : season.status;
-            if (status !== undefined && status !== null && isNumber(season.seasonNumber)) statusBySeason.set(season.seasonNumber,
-                effectiveMediaStatus(status, showJellyfinId, jellyfinSeasonMap, season.seasonNumber));
-        }
-        for (const request of details.mediaInfo?.requests || []) {
-            if (!!request.is4k !== !!is4kMode) continue;
-            // Request rows use a different enum from media seasons, and Seerr decides by the request's own
-            // status (the season row's only when the request has none, upstream 616ed621). A declined or
-            // completed request changes nothing (Seerr skips both too); a pending one marks its seasons
-            // pending, an approved or failed one in progress. Only missing media state is filled.
-            if (request.status === REQUEST.DECLINED || request.status === REQUEST.COMPLETED) continue;
-            for (const season of request.seasons || []) {
-                if (!isNumber(season.seasonNumber)) continue;
-                const requestStatus = request.status ?? season.status;
-                const active = requestStatus === REQUEST.PENDING ? MEDIA.PENDING
-                    : requestStatus === REQUEST.APPROVED || requestStatus === REQUEST.FAILED ? MEDIA.PROCESSING : null;
-                const media = statusBySeason.get(season.seasonNumber);
-                if (active !== null && (isRequestable(media) || (media === MEDIA.PENDING && active === MEDIA.PROCESSING))) {
-                    statusBySeason.set(season.seasonNumber, active);
-                }
-            }
-        }
+        const statusBySeason = seasonStatuses(details.mediaInfo, is4kMode, jellyfinSeasonMap);
         // Seasons with episodes; Specials only when Seerr allows requesting them.
         const seasons = details.seasons
             .filter(s => !!s.episodeCount && s.episodeCount > 0)
@@ -102,7 +79,7 @@ export function installSeasonModal(host: SeerrCoreHost): void {
             // and the next arrow press would then move around the page behind the window.
             let checkbox = seasonItem.querySelector('.jellyseerr-season-checkbox');
             if (!(checkbox instanceof HTMLInputElement)) {
-                seasonItem.innerHTML = `<input type="checkbox" class="jellyseerr-season-checkbox" data-season-number="${escapeHtml(seasonNumber)}">`;
+                seasonItem.innerHTML = `<input type="checkbox" class="jellyseerr-season-checkbox" id="jellyseerr-season-${escapeHtml(seasonNumber)}" data-season-number="${escapeHtml(seasonNumber)}">`;
                 checkbox = seasonItem.firstElementChild;
             }
             if (!(checkbox instanceof HTMLInputElement)) continue;
@@ -111,10 +88,10 @@ export function installSeasonModal(host: SeerrCoreHost): void {
             if (disabled) checkbox.checked = false;
             while (checkbox.nextSibling) checkbox.nextSibling.remove();
             checkbox.insertAdjacentHTML('afterend', `
-                <div class="jellyseerr-season-info">
-                    <div class="jellyseerr-season-name">${escapeHtml(seasonDisplayName(season, JE.t))}</div>
-                    <div class="jellyseerr-season-meta">${escapeHtml((season.airDate || season.jeYear || '').substring(0, 4))}<span class="jellyseerr-meta-eps"> &middot; ${escapeHtml(JE.t('jellyseerr_season_episode_count', { count: episodes }))}</span></div>
-                </div>
+                <label class="jellyseerr-season-info" for="jellyseerr-season-${escapeHtml(seasonNumber)}">
+                    <span class="jellyseerr-season-name">${escapeHtml(seasonDisplayName(season, JE.t))}</span>
+                    <span class="jellyseerr-season-meta">${escapeHtml((season.airDate || season.jeYear || '').substring(0, 4))}<span class="jellyseerr-meta-eps"> &middot; ${escapeHtml(JE.t('jellyseerr_season_episode_count', { count: episodes }))}</span></span>
+                </label>
                 <div class="jellyseerr-season-episodes">${escapeHtml(JE.t('jellyseerr_season_episode_count', { count: episodes }))}</div>
                 <div class="jellyseerr-season-status jellyseerr-season-status-${escapeHtml(cssClass)}">${escapeHtml(JE.t(labelKey))}</div>
             `);
@@ -225,7 +202,7 @@ export function installSeasonModal(host: SeerrCoreHost): void {
     }
 
     /** What was chosen for a show that Seerr then did not take: its window opens with that again. */
-    const refused = new Map<string, { seasons: number[]; settings: ChosenAdvancedOptions | null; tvdbId: number | null }>();
+    const refused = new Map<string, { seasons: number[]; settings: AdvancedPreset | null; tvdbId: number | null }>();
     JE.session?.onUserChange?.('seerr-refused-seasons', () => { refused.clear(); });
 
     async function showSeasonSelectionModal(tmdbId: number | string, mediaType: string, showTitle: string, searchResultItem: unknown = null, is4k = false, onScreen = false): Promise<void> {
@@ -303,11 +280,9 @@ export function installSeasonModal(host: SeerrCoreHost): void {
         const needsTvdbMatch = !tvDetails.externalTvdbId && !storedTvdbId;
         const bodyHtml = `${autoApproveNotice(JE, escapeHtml, 'tv', is4k)}${needsTvdbMatch ? buildTvdbMatchHTML() : ''}<div class="jellyseerr-season-list">
             ${!singleSeasonOnly ? '<div class="jellyseerr-season-header-row"><input type="checkbox" class="jellyseerr-season-checkbox" id="jellyseerr-select-all-seasons"><label class="jellyseerr-season-header-label" for="jellyseerr-select-all-seasons">' + JE.t('jellyseerr_select_all_seasons') + '</label><div></div><div></div></div>' : ''}
-        </div>${showAdvanced ? modal.createAdvancedOptionsHTML('tv', { showUser: !!JE.helpers?.isAdmin?.(), isAnime }) : ''}`;
+        </div>${showAdvanced ? modal.createAdvancedOptionsHTML('tv', { showUser: !!api.canSetRequestUser?.(), isAnime }) : ''}`;
         // The newest details: a backfill started from older ones renders these (a newer guard verdict).
         let latestDetails: TvDetailsView = tvDetails;
-        // Server options that failed to load: the request goes without them, to Seerr's default server.
-        let optionsFailed = false;
         const instance = modal.create({
             title: dialogTitle,
             subtitle: resolvedShowTitle,
@@ -327,8 +302,8 @@ export function installSeasonModal(host: SeerrCoreHost): void {
                         return;
                     }
                 }
-                const chosen = showAdvanced && !optionsFailed ? readAdvancedOptions(modalEl, 'tv') : null;
-                if (showAdvanced && !optionsFailed && !chosen) {
+                const chosen = readAdvancedOptions(modalEl, 'tv');
+                if (!chosen) {
                     JE.toast?.(JE.t('jellyseerr_modal_toast_options_missing'), 3000);
                     return;
                 }
@@ -347,18 +322,19 @@ export function installSeasonModal(host: SeerrCoreHost): void {
                     const out = regular.filter(s => (s.episodeCount ?? 0) > 0);
                     seasons = (out.length ? out : regular).map(s => s.seasonNumber);
                 }
+                const settings = showAdvanced ? { ...chosen, server: chosenServer(modalEl, 'tv') } : null;
                 closeFn();
                 refused.delete(show);
                 askAtOnce(askPage(host), {
                     mediaType: 'tv', tmdbId, is4k, title: resolvedShowTitle,
-                    send: () => seasons.length > 0 ? api.requestTvSeasons(tmdbId, seasons, chosen ?? {}, ruleSource, is4k, manualTvdbId)
-                        : api.requestMedia(tmdbId, 'tv', chosen ?? {}, is4k, ruleSource, manualTvdbId),
+                    send: () => seasons.length > 0 ? api.requestTvSeasons(tmdbId, seasons, chosen, ruleSource, is4k, manualTvdbId)
+                        : api.requestMedia(tmdbId, 'tv', chosen, is4k, ruleSource, manualTvdbId),
                     done() {
                         JE.toast?.(JE.t('jellyseerr_modal_toast_request_success', {
                             count: partialRequestsEnabled ? seasons.length : 'all', title: escapeHtml(resolvedShowTitle)
                         }), 4000);
                     },
-                    settled(made) { if (!made) refused.set(show, { seasons, settings: chosen, tvdbId: manualTvdbId }); }
+                    settled(made) { if (!made) refused.set(show, { seasons, settings, tvdbId: manualTvdbId }); }
                 });
             }
         });
@@ -372,6 +348,7 @@ export function installSeasonModal(host: SeerrCoreHost): void {
             if (former?.seasons.includes(Number(box.dataset.seasonNumber))) box.checked = true;
         }
         instance.show(standIn);
+        if (!showAdvanced && former?.settings?.requestedFor) modal.sayOwnRequest?.(former.settings.requestedFor.name);
         if (needsTvdbMatch) {
             const match = instance.modalElement.querySelector<HTMLInputElement>('#jellyseerr-tvdb-id');
             if (match && former?.tvdbId) match.value = String(former.tvdbId);
@@ -492,14 +469,12 @@ export function installSeasonModal(host: SeerrCoreHost): void {
         });
         else fillDates(rawDetails, tvDetails);
         if (advancedData) {
-            try {
-                const data = await advancedData;
-                if (origin.current()) modal.populateAdvancedOptions(instance.modalElement, data, 'tv', is4k, former?.settings ?? null, { isAnime });
-            } catch (error) {
-                optionsFailed = true;
+            const data = await advancedData.catch((error: unknown) => {
                 console.error(`${LOG_UI} Failed to load TV advanced options:`, error);
                 if (origin.current()) JE.toast?.(JE.t('jellyseerr_err_load_server_options'), 3000, { failed: true });
-            }
+                return null;
+            });
+            if (origin.current()) modal.populateAdvancedOptions(instance.modalElement, data, 'tv', is4k, former?.settings ?? null, { isAnime });
         }
     }
 

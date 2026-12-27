@@ -50,8 +50,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
         /// One Permission Audit run's user lists: a list read for an earlier user is matched
         /// again instead of downloading it once more. Null outside the audit.
         /// </param>
+        /// <param name="use">What the user is wanted for: another database may answer there by now (<see cref="SeerrDatabases"/>).</param>
         /// <returns>The Seerr user, or null, and whether nobody knows.</returns>
-        internal async Task<(JellyseerrUser? User, bool Failed)> FindJellyseerrUser(string jellyfinUserId, Configuration.PluginConfiguration? config, bool bypassCache = false, bool allowAutoImport = true, SeerrUserListDownloads.AuditLists? userLists = null)
+        internal async Task<(JellyseerrUser? User, bool Failed)> FindJellyseerrUser(string jellyfinUserId, Configuration.PluginConfiguration? config, bool bypassCache = false, bool allowAutoImport = true, SeerrUserListDownloads.AuditLists? userLists = null, SeerrAccountUse use = SeerrAccountUse.Asked)
         {
             // Read before the present configuration is: a save replaces it first, then clears the caches.
             var generation = UserCacheGeneration;
@@ -79,19 +80,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
             bool cacheEnabled = !config.JellyseerrDisableCache && !bypassCache;
             if (cacheEnabled)
             {
-                lock (_userCacheLock)
+                if (use is SeerrAccountUse.Kept or SeerrAccountUse.Shown && TryGetKept(key, out var kept))
                 {
-                    if (_userCache.TryGetValue(key, out var cached))
-                    {
-                        // Negative entries use a much shorter TTL so transient
-                        // failures don't poison discovery for 30 min after recovery.
-                        var ttl = cached.User == null ? TimeSpan.FromSeconds(60) : GetUserIdCacheTtl();
-                        if (DateTime.UtcNow - cached.CachedAt < ttl)
-                        {
-                            return (cached.User, false);
-                        }
-                    }
+                    // Nobody waits for that: when it is another database, the pages hear of it and ask again.
+                    if (use == SeerrAccountUse.Shown) _ = SeerrDatabases.IsStillAsync(_httpClientFactory, config.JellyseerrUrls, config.JellyseerrApiKey, forWrite: false);
+                    return (kept, false);
                 }
+
+                // Also with nothing kept: what is read below is kept only when it is known which database it is from.
+                cacheEnabled = await SeerrDatabases.IsStillAsync(_httpClientFactory, config.JellyseerrUrls, config.JellyseerrApiKey, use == SeerrAccountUse.Changed);
+                // (Nothing is kept any more when it is another one.)
+                if (cacheEnabled && TryGetKept(key, out kept)) return (kept, false);
+                generation = UserCacheGeneration;
+                former = key != UserCacheKey(jellyfinUserId, JellyfinEnhanced.Instance?.Configuration);
             }
 
             // Taken together before the first wait: the key belongs to these addresses, whatever is saved meanwhile.
@@ -175,6 +176,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
             // An answer about the Seerr of earlier settings says nothing about the present one, and an import that Seerr is
             // still at, or never got, may end with an account.
             return (null, listed.Count == 0 || importUnanswered || SettingsChanged());
+        }
+
+        private static bool TryGetKept(string key, out JellyseerrUser? user)
+        {
+            lock (_userCacheLock)
+            {
+                // Negative entries use a much shorter TTL so transient
+                // failures don't poison discovery for 30 min after recovery.
+                var kept = _userCache.TryGetValue(key, out var cached)
+                    && DateTime.UtcNow - cached.CachedAt < (cached.User == null ? TimeSpan.FromSeconds(60) : GetUserIdCacheTtl());
+                user = kept ? cached.User : null;
+                return kept;
+            }
         }
 
         /// <summary>The user in the list of one address, which is read page by page only as far as it takes.</summary>
@@ -356,20 +370,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
         }
 
         /// <summary>The number of the user <see cref="FindJellyseerrUser"/> finds, kept for a while.</summary>
-        internal async Task<(string? Id, bool Failed)> FindJellyseerrUserId(string jellyfinUserId, Configuration.PluginConfiguration? config)
+        internal async Task<(string? Id, bool Failed)> FindJellyseerrUserId(string jellyfinUserId, Configuration.PluginConfiguration? config, SeerrAccountUse use = SeerrAccountUse.Asked)
         {
             var generation = UserCacheGeneration;
             bool cacheEnabled = config == null || !config.JellyseerrDisableCache;
 
-            // Check cache first (unless disabled)
             var key = UserCacheKey(jellyfinUserId, config);
-            var cachedId = TryGetCachedJellyseerrUserId(jellyfinUserId, config);
-            if (cachedId != null)
-            {
-                return (cachedId, false);
-            }
+            if (use == SeerrAccountUse.Kept && TryGetCachedJellyseerrUserId(jellyfinUserId, config) is { } kept) return (kept, false);
 
-            var (user, failed) = await FindJellyseerrUser(jellyfinUserId, config);
+            var (user, failed) = await FindJellyseerrUser(jellyfinUserId, config, use: use);
+            if (failed && use == SeerrAccountUse.Shown && TryGetCachedJellyseerrUserId(jellyfinUserId, config) is { } last) return (last, false);
             var jellyseerrUserId = user?.Id.ToString();
 
             if (!string.IsNullOrEmpty(jellyseerrUserId) && cacheEnabled)

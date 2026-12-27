@@ -57,8 +57,12 @@ public class RevisionedSettingsTests
         f.Manager.SaveUserConfiguration(User, "settings.json", new JellyfinEnhancedUserSettings { AutoPauseEnabled = false });
         Assert.False(service.TrySave(User, new RevisionedSettingsRequest { Revision = first.Revision, Settings = first.Settings }, false, out _));
         f.Write(User, "[]");
-        Assert.Throws<InvalidDataException>(() => service.Read(User, () => new(), false));
+        // Whole JSON that is no object has none of the fields. It stays until a save replaces it, and is kept then.
+        var none = service.Read(User, () => new(), false);
+        Assert.Equal(5, none.Settings.PauseScreenDelaySeconds);
         Assert.Equal("[]", File.ReadAllText(Path.Combine(f.ConfigRoot, User, "settings.json")));
+        Assert.True(service.TrySave(User, new RevisionedSettingsRequest { Revision = none.Revision, Settings = none.Settings }, false, out _));
+        Assert.Equal("[]", File.ReadAllText(Assert.Single(Directory.GetFiles(Path.Combine(f.ConfigRoot, User), "*.corrupt-*"))));
     }
     // The bytes JE 11.9.0.0 wrote after an upgrade from 11.8: its web client posted null for the six new quality
     // switches and their orders, and UserConfigurationManager.SaveUserConfiguration serialised the bound UserSettings
@@ -340,25 +344,38 @@ public class RevisionedSettingsTests
         Assert.Equal(bookmarkBytes, File.ReadAllBytes(bookmarkPath));
     }
 
-    // 12.19 could not read these either, showed the defaults and lost the file with the next save.
+    // 12.19 could not read these either, showed the defaults and lost the file with the next save. After that they were an
+    // error for ever, and their owner could save nothing. Now one value costs its own field alone.
     [Theory]
-    [InlineData("\"PauseScreenDelaySeconds\": \"abc\"")]
-    [InlineData("\"PauseScreenDelaySeconds\": \"9.5\"")]
-    [InlineData("\"PauseScreenDelaySeconds\": 9.5")]
-    [InlineData("\"PauseScreenDelaySeconds\": \"abc\", \"PauseScreenDelaySeconds\": 9")]
-    [InlineData("\"AutoSkipIntro\": \"yes\"")]
-    [InlineData("\"RatingTagsMinScore\": \"NaN\"")]
-    public void AFileThatCannotBeReadIsAnErrorAndNeverReplaced(string edited)
+    [InlineData("\"PauseScreenDelaySeconds\": \"abc\"", "\"PauseScreenDelaySeconds\":5")]
+    [InlineData("\"PauseScreenDelaySeconds\": \"9.5\"", "\"PauseScreenDelaySeconds\":5")]
+    [InlineData("\"PauseScreenDelaySeconds\": 9.5", "\"PauseScreenDelaySeconds\":5")]
+    [InlineData("\"PauseScreenDelaySeconds\": {\"a\":[1]}", "\"PauseScreenDelaySeconds\":5")]
+    [InlineData("\"PauseScreenDelaySeconds\": \"abc\", \"PauseScreenDelaySeconds\": 9", "\"PauseScreenDelaySeconds\":9")]
+    [InlineData("\"AutoSkipIntro\": \"yes\"", "\"AutoSkipIntro\":false")]
+    [InlineData("\"RatingTagsMinScore\": \"NaN\"", "\"RatingTagsMinScore\":0")]
+    [InlineData("\"RatingTagsSources\": [\"imdb\", {\"a\":1}]", "\"RatingTagsSources\":[\"imdb\"]")]
+    [InlineData("\"TagKindLooks\": [{\"Kind\":\"quality\",\"Opacity\":\"abc\",\"Scale\":90}]", "\"TagKindLooks\":[{\"Kind\":\"quality\",\"Opacity\":null,\"Scale\":90}]")]
+    public void AValueThatDoesNotFitGetsItsDefaultAndTheNextSavePutsTheFileRight(string edited, string read)
     {
         using var fixture = new ApiPluginFixture();
-        var stored = "{" + edited + ", \"DisplayLanguage\": \"de\"}";
+        var stored = "{" + edited + ", \"DisplayLanguage\": \"de\", \"Future\": {\"keep\":1e400}}";
         var path = fixture.Core.Write(User, stored);
         var controller = SettingsOf(fixture, User);
-        Assert.Equal(500, Assert.IsType<Microsoft.AspNetCore.Mvc.ObjectResult>(controller.GetRevisionedSettings(User)).StatusCode);
-        var revision = fixture.Core.Manager.ReadUserConfigurationDocument(User, "settings.json").Revision;
-        Assert.Equal(500, Assert.IsType<Microsoft.AspNetCore.Mvc.ObjectResult>(controller.SaveRevisionedSettings(User, new() { Revision = revision, Settings = new() })).StatusCode);
-        Assert.Equal(stored, File.ReadAllText(path));
-        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!));
+        RevisionedSettingsResponse Load() => Assert.IsType<RevisionedSettingsResponse>(Assert.IsType<Microsoft.AspNetCore.Mvc.JsonResult>(controller.GetRevisionedSettings(User)).Value);
+        var loaded = Load();
+        Assert.Equal("de", loaded.Settings.DisplayLanguage);
+        Assert.Contains(read, System.Text.Json.JsonSerializer.Serialize<JellyfinEnhancedUserSettings>(loaded.Settings));
+        Assert.Equal(stored, File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!))));
+
+        loaded.Settings.AutoPauseEnabled = true;
+        Assert.IsType<Microsoft.AspNetCore.Mvc.JsonResult>(controller.SaveRevisionedSettings(User, new() { Revision = loaded.Revision, Settings = loaded.Settings }));
+        var right = JObject.Parse(File.ReadAllText(path)).ToString(Newtonsoft.Json.Formatting.None);
+        Assert.Contains(read, right);
+        Assert.Contains("\"DisplayLanguage\":\"de\"", right);
+        Assert.Contains("\"keep\":1e400", File.ReadAllText(path).Replace(" ", string.Empty, StringComparison.Ordinal));
+        Assert.True(Load().Settings.AutoPauseEnabled);
+        Assert.Equal(stored, File.ReadAllText(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.corrupt-*"))));
     }
 
     /// <summary>A page asks for nothing after its own save (docs/rewrite/live.md): it has to hear when the server stored something else.</summary>

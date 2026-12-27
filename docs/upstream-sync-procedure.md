@@ -42,8 +42,10 @@ never a live Jellyfin, Seerr, Sonarr or Radarr; nothing heavy while `/home/jake/
 Housekeeping is ported, not parked. CI, dependency, translation and docs commits apply as is
 (`git show <sha> | git apply --3way`; give workflows only this tree has the same pins; client sources live in
 `client/`). A release is one last `chore(release)` commit: the version in `JellyfinEnhanced.csproj` (`git grep` the
-old one for the rest) and `manifest.json` copied from upstream, covering the version commit and the bot's manifest
-commit.
+old one for the rest), and `manifest.json` and `Configuration/whats-new-releases.json` copied from upstream, covering
+the version commit and the bot's manifest commit. What's New calls a setting that only this tree has "Not released
+yet": no release in that record has it. Only a release built from this tree runs
+`scripts/update_whats_new_releases.py VERSION` first, which files such settings under it.
 
 ## A port
 

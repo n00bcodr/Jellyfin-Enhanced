@@ -52,8 +52,8 @@ export function holdFocus(JE: FocusHost, dialog: HTMLElement, close: () => void,
     const onKey = (event: KeyboardEvent) => {
         if ([...document.querySelectorAll(OPEN)].pop() !== dialog) return;
         if (isTvBackKey(event)) {
-            // An open list of suggestions takes the first Escape.
-            if (event.key === 'Escape' && document.activeElement?.matches('[role="combobox"][aria-expanded="true"]')) return;
+            // An open list of suggestions takes the first one.
+            if (document.activeElement?.matches('[role="combobox"][aria-expanded="true"]')) return;
             event.preventDefault();
             event.stopImmediatePropagation();
             close();

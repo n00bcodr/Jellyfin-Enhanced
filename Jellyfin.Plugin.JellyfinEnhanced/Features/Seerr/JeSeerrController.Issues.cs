@@ -92,8 +92,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         [Authorize]
         public async Task<IActionResult> ReportJellyseerrIssue([FromBody] JsonElement issueBody)
         {
+            var settings = SeerrSettings();
+            var (numbers, refused) = await NumbersOfChangeAsync(settings.Config);
+            if (refused != null) return refused;
             // Seerr answers with the new issue and its media, which have not passed the filters a read does.
-            var posted = await ProxyJellyseerrRequest("/api/v1/issue", HttpMethod.Post, issueBody.ToString());
+            var posted = await ProxyJellyseerrRequest("/api/v1/issue", HttpMethod.Post, issueBody.ToString(), settings: settings, numbers: numbers);
             return posted is ContentResult ? Ok(new { success = true }) : posted;
         }
 
@@ -142,15 +145,32 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             return StatusCode(failure.StatusCode ?? 502, body);
         }
 
+        // The database the number in a change is from, or the refusal when another one answers, or nobody says which.
+        private async Task<(SeerrNumberSource? Numbers, IActionResult? Refused)> NumbersOfChangeAsync(Configuration.PluginConfiguration? config)
+        {
+            // (Without one there is no Seerr, which is said where it would be asked.)
+            if (config == null || !config.JellyseerrEnabled || string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey)) return default;
+            var numbers = new SeerrNumberSource(_httpClientFactory, config, Request.Headers[SeerrNumberSource.Header]);
+            return await numbers.IsConfirmedAsync() ? (numbers, null)
+                : numbers.IsFormer ? (null, SeerrHasChanged())
+                : (null, StatusCode(502, SeerrProxyErrorResponse.Create("unreachable", "Can't reach Seerr right now. Please try again in a moment.", SeerrRequestOutcome.NotSent)));
+        }
+
+        private ObjectResult SeerrHasChanged() => StatusCode(409, SeerrNumberSource.Changed(SeerrRequestOutcome.NotSent));
+
         private async Task<IActionResult> ChangeJellyseerrIssue(int id, string action, string? content)
         {
+            // The same settings for all of it: the issue is changed in the Seerr it was read from.
+            var settings = SeerrSettings();
+            var (numbers, refused) = await NumbersOfChangeAsync(settings.Config);
+            if (refused != null) return refused;
             // Only an issue the caller may read can be changed: this applies the viewing permission and the parental limit.
-            var issue = await GetJellyseerrIssueById(id);
+            var issue = await ProxyJellyseerrRequest($"/api/v1/issue/{id}", HttpMethod.Get, settings: settings, numbers: numbers);
             if (issue is not ContentResult) return NothingSent(issue);
 
             // Seerr has the last word on who may (the reporter, or anyone who manages issues). Its reply carries the
             // whole issue, which has not passed the filters a read does, so only success goes back.
-            var posted = await ProxyJellyseerrRequest($"/api/v1/issue/{id}/{action}", HttpMethod.Post, content);
+            var posted = await ProxyJellyseerrRequest($"/api/v1/issue/{id}/{action}", HttpMethod.Post, content, settings: settings, numbers: numbers);
             if (posted is ContentResult) return Ok(new { success = true });
             // Seerr answers 401 to someone who may not change this issue. The read above just worked, so neither
             // the plugin's key nor the caller's sign-in is at fault.

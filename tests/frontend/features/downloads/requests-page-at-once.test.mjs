@@ -10,9 +10,9 @@ const refused = () => Object.assign(new Error('HTTP 409'), { status: 409, respon
 const nobodyKnows = () => Object.assign(new Error('HTTP 502'), { status: 502, responseJSON: { requestOutcome: 'unknown' } });
 
 /** The page over a Seerr that lists `seerr.requests` and answers each write when the test says so (`writes[n].resolve`). */
-async function open(t, requests = [waiting(1), waiting(2), waiting(3)]) {
+async function open(t, requests = [waiting(1), waiting(2), waiting(3)], database = undefined) {
   let epoch = 0;
-  const seerr = { requests }, writes = [], reads = [], said = [], steps = [], opened = [], changedUser = new Map();
+  const seerr = { requests, database }, writes = [], reads = [], said = [], steps = [], opened = [], changedUser = new Map();
   const h = createHarness({ html: '<div id="je-downloads-container"></div>', JE: {
     internals: {}, t: key => key, escapeHtml: value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;'),
     pluginConfig: { JellyseerrEnabled: true, DownloadsPageEnabled: true, ShowDownloadsInRequests: false },
@@ -24,10 +24,10 @@ async function open(t, requests = [waiting(1), waiting(2), waiting(3)]) {
       ui: { injectCss() {}, skeletonGridHtml: () => '', isTvLayout: () => false },
       lifecycle: { register: () => ({ track: resource => resource, untrack() {} }) },
       api: { plugin: (path, options) => {
-        if (options?.method) { const write = { path, method: options.method, ...deferred() }; writes.push(write); return write.promise; }
+        if (options?.method) { const write = { path, method: options.method, headers: options.headers && { ...options.headers }, ...deferred() }; writes.push(write); return write.promise; }
         if (!path.startsWith('/arr/requests')) return Promise.resolve({});
         reads.push(path);
-        return Promise.resolve(structuredClone({ requests: seerr.requests, totalPages: 1, canApproveRequests: true }));
+        return Promise.resolve(structuredClone({ requests: seerr.requests, totalPages: 1, canApproveRequests: true, seerrDatabase: seerr.database }));
       } },
     },
   } });
@@ -88,6 +88,27 @@ test('when nobody knows what became of it, the buttons wait until the list was r
   assert.equal(h.writes.length, 1, 'never sent again on its own');
 });
 
+// Another database of Seerr's numbers its requests from one again: the server sends nothing for a number of the former one.
+for (const action of ['approve', 'decline', 'remove']) test(`${action}: when Seerr has changed that is said, and the list is read again`, async t => {
+  const h = await open(t, undefined, 'former'); h.expectConsoleError(`Failed to ${action} request 2`);
+  h.seerr.requests = [waiting(2, { title: 'Film 9' })]; h.seerr.database = 'present';
+  h.button(2, action).click(); await settle();
+  h.writes[0].reject(Object.assign(new Error('HTTP 409'), { status: 409, responseJSON: { code: 'seerr_changed', message: 'Seerr has changed.', requestOutcome: 'not_sent' } })); await settle();
+  assert.deepEqual(h.said, ['seerr_changed']);
+  assert.deepEqual(h.order(), [9], 'request 2 is another one now');
+  h.button(9, action).click(); await settle();
+  assert.deepEqual(h.writes.map(({ path, headers }) => [path.split('/')[3], headers]), [['2', { 'X-JE-Seerr': 'former' }], ['2', { 'X-JE-Seerr': 'present' }]]);
+});
+
+test('a card that still shows the former list decides by its own database, whatever was read since', async t => {
+  const h = await open(t, undefined, 'former'), card = h.card(2).cloneNode(true);
+  h.seerr.requests = [waiting(2, { title: 'Film 9' })]; h.seerr.database = 'present';
+  await h.P.loadAllData(); await settle();
+  h.box.append(card);
+  h.P.handleRequestAction(card.querySelector('.je-request-approve-btn'), 'approve');
+  assert.deepEqual(h.writes.map(({ headers }) => headers), [{ 'X-JE-Seerr': 'former' }]);
+});
+
 test('a removed request is gone with the yes, and is back in its place when Seerr refuses', async t => {
   const h = await open(t); h.expectConsoleError('Failed to remove request 2');
   h.button(2, 'remove').click(); await settle();
@@ -134,6 +155,74 @@ test('a refusal moves no card under a button that somebody is about to press; it
   assert.deepEqual(h.order(), [2, 3]); assert.deepEqual(h.said, ['requests_remove_request_failed']);
   h.button(3, 'approve').blur(); await new Promise(resolve => { setTimeout(resolve, 1000); });
   assert.deepEqual(h.order(), [1, 2, 3]);
+});
+
+/** Presses Approve with options for request 2; `give` lets its window come, of which `windows` has what was asked for. */
+async function chooses(h) {
+  const windows = [], stub = () => {}; let give;
+  h.JE.core.api.plugin = (plugin => async (url, options) => url.endsWith('/options') ? { type: 'movie' } : plugin(url, options))(h.JE.core.api.plugin);
+  Object.assign(h.JE.jellyseerrAPI, { fetchAdvancedRequestData: async () => ({ servers: [] }) });
+  h.JE.jellyseerrModal = { ensureLoaded: () => new Promise(resolve => { give = resolve; }), createAdvancedOptionsHTML: stub, populateAdvancedOptions: stub, readAdvancedOptions: () => ({ serverId: 1 }),
+    create(options) { windows.push(options); return { show: stub, close: stub }; } };
+  h.button(2, 'options').click(); await settle();
+  return { windows, give: async () => { give(); await settle(); } };
+}
+
+for (const action of ['approve', 'decline', 'remove']) for (const known of [false, true]) test(`${action} while the window of Approve with options is still being fetched counts, and is not called a failure${known ? ', once the list knows of it too' : ''}`, async t => {
+  const h = await open(t), { windows, give } = await chooses(h);
+  h.button(2, action).click(); await settle();
+  if (known) {
+    h.seerr.requests = action === 'remove' ? [waiting(1), waiting(3)] : [waiting(1), waiting(2, { requestStatus: action === 'approve' ? 2 : 3 }), waiting(3)];
+    h.writes[0].resolve({}); await settle();
+    assert.equal(h.P.state.decisions.size, 0);
+  }
+  const said = [...h.said];
+  await give();
+  assert.deepEqual(h.said, said); assert.deepEqual(windows, []);
+  assert.deepEqual(h.writes.map(({ method, path }) => [method, path]), [action === 'remove' ? ['DELETE', '/arr/requests/2'] : ['POST', `/arr/requests/2/${action}`]]);
+});
+
+test('approve while the window of Approve with options is still being fetched: when its answer got lost, only that is said', async t => {
+  const h = await open(t), { windows, give } = await chooses(h); h.expectConsoleError('Failed to approve request 2');
+  h.button(2, 'approve').click(); await settle();
+  h.seerr.requests = [waiting(1), waiting(2, { requestStatus: 2 }), waiting(3)];
+  h.writes[0].reject(nobodyKnows()); await settle();
+  assert.equal(h.P.state.decisions.size, 0);
+  await give();
+  assert.deepEqual(h.said, ['requests_action_outcome_unknown']); assert.deepEqual(windows, []);
+});
+
+test('approve and remove while the window of Approve with options is still being fetched: when only the removal is refused, only that is said', async t => {
+  const h = await open(t), { windows, give } = await chooses(h); h.expectConsoleError('Failed to remove request 2');
+  h.button(2, 'approve').click(); h.button(2, 'remove').click(); await settle();
+  h.seerr.requests = [waiting(1), waiting(2, { requestStatus: 2 }), waiting(3)];
+  h.writes[0].resolve({}); await settle(); h.writes[1].reject(refused()); await settle();
+  await give();
+  assert.deepEqual(h.said, ['requests_remove_request_failed']); assert.deepEqual(windows, []);
+});
+
+test('approve while the window of Approve with options is still being fetched: when it was refused the window comes, and says when the request is gone', async t => {
+  const h = await open(t), { windows, give } = await chooses(h); h.expectConsoleError('Failed to approve request 2');
+  h.button(2, 'approve').click(); await settle();
+  h.writes[0].reject(refused()); await settle();
+  assert.deepEqual(h.said, ['requests_approve_failed']);
+  await give();
+  assert.equal(windows.length, 2);
+  h.P.state.requests = h.P.state.requests.filter(({ id }) => id !== 2);
+  windows[1].onSave(null, null, () => {}); await settle();
+  assert.deepEqual(h.said, ['requests_approve_failed', 'requests_approve_failed']); assert.equal(h.writes.length, 1);
+});
+
+for (const action of ['approve', 'decline', 'remove', 'options']) test(`${action}: when the server refused the list under the button, the press says so and shows why`, async t => {
+  const h = await open(t), { plugin } = h.JE.core.api; h.expectConsoleError('Failed to fetch requests');
+  h.button(2, action).focus();
+  h.JE.core.api.plugin = (path, options) => options?.method ? plugin(path, options) : Promise.reject(Object.assign(new Error('no'), { status: 403 }));
+  await h.P.loadAllData(); await settle();
+  assert.deepEqual(h.order(), [1, 2, 3], 'nothing moves under whoever rests on a button');
+  h.button(2, action).click(); await settle();
+  assert.equal(h.writes.length, 0);
+  assert.deepEqual(h.said, [action === 'remove' ? 'requests_remove_request_failed' : `requests_${action === 'options' ? 'approve' : action}_failed`]);
+  assert.deepEqual(h.order(), []); assert.match(h.box.querySelector('.je-requests-section').textContent, /requests_requests_load_failed/);
 });
 
 test('a waiting request that is approved and removed counts once, also when only the approval fails', async t => {

@@ -35,6 +35,17 @@ test('switched off, everything is shown again and the other features see no list
   assert.equal(h.JE.hiddenContent.getHiddenCount(), 1);
 });
 
+for (const [known, stored] of [['what the server can still read of it', null], ['the list from before', list(GONE)]]) {
+  test(`switched off and on again while the stored list is damaged, ${known} goes on hiding and is not taken for a good list`, async t => {
+    const h = setup(t, { stored, read: () => { throw { status: 500, json: async () => ({ damaged: true, readable: list(GONE) }) }; } });
+    await h.JE.hiddenContent.refresh();
+    h.turn(false);
+    h.turn(true);
+    const { isDamaged, isLoadOk } = h.JE.internals.hiddenContent;
+    assert.deepEqual([isDamaged(), isLoadOk(), h.hidden()], [true, false, [GONE]]);
+  });
+}
+
 test('another language: the Hide buttons on the cards say it in that one', t => {
   const h = setup(t, { stored: { items: {}, settings: { showButtonLibrary: true } } });
   const says = () => [...h.document.querySelectorAll('.je-hide-btn')].map(button => button.title);

@@ -133,7 +133,8 @@ public class ApiActiveStreamsAccessTests
     {
         using var f = new ApiPluginFixture();
         Configure(f, true, false, Guid.Empty.ToString("N"));
-        AssertMayNotRead(f, Guid.Empty);
+        Assert.IsType<ForbidResult>(Read(f, Guid.Empty));
+        Assert.IsType<ForbidResult>(Platform(f, Guid.Empty, false).GetBootstrap());
     }
 
     // The ids say who the administrator trusts: neither the name of the setting nor any of them leaves the server

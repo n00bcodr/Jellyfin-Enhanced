@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.Json;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Admin;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr;
@@ -38,6 +39,8 @@ public sealed class SilentServiceTests : IDisposable
     private sealed class Service : HttpMessageHandler
     {
         public Func<string, HttpStatusCode?> Says { get; set; } = _ => HttpStatusCode.OK;
+        // What Sonarr says of itself, and what Seerr always has in its status and in its list of accounts.
+        public string Body { get; set; } = "{\"appName\":\"Sonarr\",\"version\":\"4.0.0\",\"results\":[]}";
         public ConcurrentQueue<string> Asked { get; } = new();
         public ConcurrentQueue<string> Keys { get; } = new();
         public TaskCompletionSource Speaks { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -52,8 +55,7 @@ public sealed class SilentServiceTests : IDisposable
                 status = HttpStatusCode.OK;
             }
 
-            // What Sonarr says of itself, and what Seerr always has in its status and in its list of accounts.
-            return status == 0 ? throw new HttpRequestException(HttpRequestError.ConnectionError, "refused") : IntegrationTransport.Response("{\"appName\":\"Sonarr\",\"version\":\"4.0.0\",\"results\":[]}", (int)status);
+            return status == 0 ? throw new HttpRequestException(HttpRequestError.ConnectionError, "refused") : IntegrationTransport.Response(Body, (int)status);
         }
 
         public int Times(string address) => Asked.Count(asked => asked == address);
@@ -290,6 +292,86 @@ public sealed class SilentServiceTests : IDisposable
         var looked = _service.Times(address + "/api/");
         Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync(read)).StatusCode);
         Assert.Equal(looked, _service.Times(address + "/api/"));
+    }
+
+    // JE asks Seerr which database it has before it changes something there. That question is waited for as the change is: nobody is
+    // told that Seerr cannot be reached because it said nothing a moment ago, or takes long to say something now.
+    [Theory]
+    [InlineData("request", true)]
+    [InlineData("report", true)]
+    [InlineData("approve", true)]
+    [InlineData("request", false)]
+    [InlineData("approve", false)]
+    public async Task WhatIsAskedBeforeAChangeIsWaitedForAsLongAsTheChange(string change, bool wasSilent)
+    {
+        const string address = "http://seerr.invalid", root = address + "/api/";
+        var user = Guid.NewGuid();
+        // One answer for all of it: the account, which was the first one made, a film and a request.
+        _service.Body = "{\"id\":5,\"status\":2,\"results\":[{\"id\":1,\"createdAt\":\"2026-01-01T08:00:00.000Z\",\"permissions\":2,\"jellyfinUserId\":\"" + user.ToString("N") + "\"}]}";
+        using var plugin = new ApiPluginFixture();
+        SeerrCaches.ClearAllSeerrCachesOnConfigChange();
+        SeerrDatabases.Clock = _clock;
+        try
+        {
+            (plugin.Plugin.Configuration.JellyseerrEnabled, plugin.Plugin.Configuration.JellyseerrUrls, plugin.Plugin.Configuration.JellyseerrApiKey) = (true, address, "test-secret");
+            using var sender = new HttpMessageInvoker(new SilentServiceHandler { InnerHandler = _service });
+            using var clients = new IntegrationTransport(sender.SendAsync) { SeerrDatabase = null };
+            T Controller<T>() where T : ControllerBase
+            {
+                var controller = (T)ApiAssetTests.Controller(typeof(T), plugin.Core, clients);
+                controller.HttpContext.User = Features.SpoilerGuard.PrivacyPolicyTests.Principal(user, admin: true);
+                controller.HttpContext.Request.Path = "/JellyfinEnhanced/arr/requests/5/approve";
+                return controller;
+            }
+
+            Assert.IsType<ContentResult>(await Controller<JeSeerrController>().GetMovie(603));
+            _clock.Advance(SeerrDatabases.GoodForWrite);
+            _service.Says = _ => null;
+            async Task Silence()
+            {
+                await _clock.Waiting();
+                _clock.Advance(SilentServiceHandler.Patience);
+                await Until.True(() => _service.Times(root) == 1, "its root is asked");
+                await _clock.Waiting();
+                _clock.Advance(SilentServiceHandler.ProbeTimeout);
+            }
+
+            if (wasSilent)
+            {
+                var read = _client.GetAsync(address + "/api/v1/requests");
+                await Silence();
+                await GaveUp(read);
+            }
+
+            var pressed = change switch
+            {
+                "request" => Controller<JeSeerrController>().JellyseerrRequest(JsonSerializer.SerializeToElement(new { mediaType = "movie", mediaId = 604 })),
+                "report" => Controller<JeSeerrController>().ReportJellyseerrIssue(JsonSerializer.SerializeToElement(new { issueType = 1, message = "No sound", mediaId = 7 })),
+                _ => Controller<JeDownloadsController>().ActOnRequest(5),
+            };
+            if (wasSilent)
+            {
+                await Until.True(() => _service.Times(root) == 2 || pressed.IsCompleted, "its root is asked at once, however short ago that was");
+                if (!pressed.IsCompleted) await _clock.Waiting();
+                _clock.Advance(SilentServiceHandler.ProbeTimeout - TimeSpan.FromMilliseconds(1));
+            }
+            else
+            {
+                await Silence();
+                await Until.True(() => _clock.Due.Length == 0, "its root is given up");
+                await GaveUp(_client.GetAsync(address + "/api/v1/requests"));
+            }
+
+            _service.Speaks.SetResult();
+            var answer = await pressed.WaitAsync(Until.Hang);
+            Assert.True(answer is ContentResult or OkObjectResult, "refused: " + JsonSerializer.Serialize((answer as ObjectResult)?.Value));
+            Assert.Contains(_service.Asked, asked => asked == address + (change switch { "request" => "/api/v1/request", "report" => "/api/v1/issue", _ => "/api/v1/request/5/approve" }));
+        }
+        finally
+        {
+            SeerrDatabases.Clock = TimeProvider.System;
+            SeerrCaches.ClearAllSeerrCachesOnConfigChange();
+        }
     }
 
     [Fact]
