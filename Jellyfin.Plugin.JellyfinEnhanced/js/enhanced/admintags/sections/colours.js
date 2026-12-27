@@ -33,7 +33,6 @@
                 <div class="je-ta-actions"><button type="button" class="je-ta-button je-ta-button--danger" id="tagStyleResetAll"><span class="material-icons" aria-hidden="true">restart_alt</span>${ctx.tx('Reset all colours')}</button></div></div>`;
             body.querySelector('#tagStylePresetLabel').textContent = A.fmt('Preset');
             body.querySelector('#tagStyleTargetsLabel').textContent = A.fmt('Editing');
-            body.querySelector('#tagStylePreviewLabel').textContent = A.fmt('Preview');
             body.querySelector('#tagStylePresets').textContent = A.fmt('Loading…');
             body.querySelector('#tagStyleTabs').setAttribute('aria-label', A.fmt('Tag group'));
             // Apply to and the user-preset switch are options most visits never change: one closed row.
@@ -62,8 +61,8 @@
              * posters and previews follow at once (the public configuration they read is updated too).
              */
             const setHiddenDoc = (doc, ages) => {
-                ctx.setMany({ TagHiddenValues: doc }, { redraw: false });
                 if (JE.pluginConfig) Object.assign(JE.pluginConfig, { TagHiddenValues: doc, TagHiddenAgeRatings: ages });
+                ctx.setMany({ TagHiddenValues: doc }, { redraw: false });
                 // Redraw every group's tags (a renderer that never registered has nothing drawn).
                 for (const name of ['quality', 'genre', 'rating', 'agerating', 'status', 'language', 'awards', 'logos', 'custom']) JE.core?.tagRenderer?.reinitialize?.(name);
             };

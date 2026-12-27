@@ -1561,12 +1561,12 @@
         const mount = /** @type {HTMLElement} */ (root.querySelector('.je-ta-preview-mount'));
         const createPreview = JE.internals?.enhancedUi?.createTagPreview;
         if (typeof createPreview === 'function') {
-            // The preview swaps JE.pluginConfig for this page's configuration while it draws, and the quality tag images (#958)
+            // The preview swaps JE.pluginConfig for this page's configuration while it draws; the quality tag images (#958) and the hidden age ratings
             // only come with the public one, so they ride along. The server gives each custom rule its id in the public one too:
             // here a rule goes by its place in the table, or the preview takes it for none and shows its sample label.
             preview = createPreview(mount, { source: () => ({ settings: seedUser(config), plugin: { ...config,
                 CustomTagRules: (config.CustomTagRules || []).map((/** @type {Object} */ rule, /** @type {number} */ i) => ({ ...rule, Id: `preview:${i}` })),
-                QualityTagImages: JE.pluginConfig?.QualityTagImages ?? null } }) });
+                TagHiddenAgeRatings: JE.pluginConfig?.TagHiddenAgeRatings ?? [], QualityTagImages: JE.pluginConfig?.QualityTagImages ?? null } }) });
             // The preview's explanation and the native poster line join "How looks are chosen", so the samples and that one
             // disclosure fit beside the settings without a second scroll (the preview updates both in place).
             const why = /** @type {HTMLElement|null} */ (root.querySelector('.je-ta-preview-why'));
