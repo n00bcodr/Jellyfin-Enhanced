@@ -65,6 +65,9 @@ for (const dir of ['ltr', 'rtl']) test(`the icon of a release date stands apart 
   await page.addStyleTag({ content: '.je-msym-rounded { width: 1em; overflow: hidden; }' }); // as core's settings-panel/ui-styles.ts has it
   await page.evaluate(dir => {
     document.documentElement.dir = dir;
+    // The name of the row as people read it: the long key in its place, one word, leaves the date no room in a wide font (DejaVu).
+    const { t } = window.JellyfinEnhanced;
+    window.JellyfinEnhanced.t = key => (key === 'jellyseerr_modal_release_date' ? 'Release date' : t(key));
     window.moreOfMovie = { releases: { results: [{ iso_3166_1: 'US', release_dates: [{ type: 3, release_date: '2026-07-17T00:00:00.000Z' }] }] } };
   }, dir);
   await page.locator('.discover-card').click();
