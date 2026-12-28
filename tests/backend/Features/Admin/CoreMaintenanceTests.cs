@@ -16,6 +16,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Shared.Maintenance;
 
 namespace JE.Tests.Features.Admin;
 
+[Collection("Plugin singleton")]
 public class CoreMaintenanceTests
 {
     private sealed class Fixture : IDisposable

@@ -261,6 +261,7 @@ public class SourceEditionTagsTests
 }
 
 /// <summary>Jellyfin's own disc and 3D facts stand in where the names say nothing.</summary>
+[Collection("Plugin singleton")]
 public class StructuredSourceFactsTests
 {
     [Theory]
