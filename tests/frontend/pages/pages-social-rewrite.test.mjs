@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as tick} from 'node:timers/promises';
 import {createHarness,deferred} from '../helpers/harness.mjs';
+import {checkPhoneBack} from '../helpers/window-keys.mjs';
 async function navigate(h,hash){const changed=new Promise(resolve=>{const listener=e=>{if(new URL(e.newURL).hash===hash){h.window.removeEventListener('hashchange',listener);resolve();}};h.window.addEventListener('hashchange',listener);});h.window.location.hash=hash;await changed;await tick();}
 const movie=id=>({Id:id,Name:id,Type:'Movie',ImageTags:{Primary:'poster'},UserData:{Played:false,PlayCount:0,PlaybackPositionTicks:0}});
 function setup(t,{jf,plugin,admin=false}={}) {
  let epoch=0,user='alice',server='http://one.test';const callbacks=new Map(),calls=[],toasts=[];
- const h=createHarness({html:'<main></main>',JE:{pluginConfig:{CatchUpEnabled:true,ActivityFeedEnabled:true,ActivityFeedShowWatched:true,ActivityFeedShowReviewed:true},internals:{},t:()=>'',toast:m=>toasts.push(m),session:{getEpoch:()=>epoch,isCurrent:e=>e===epoch,onUserChange:(k,f)=>callbacks.set(k,f)},core:{api:{jf:async(path,options)=>{calls.push({path,options});return path==='/Users/Me'?{Policy:{IsAdministrator:admin}}:jf?jf(path,options):{Items:[movie('a'),movie('b'),movie('c')]};},plugin:async(path,options)=>{calls.push({path,options});return plugin?plugin(path,options):{items:[]};}},ui:{skeletonGridHtml:()=>''}}},apiClient:{getCurrentUserId:()=>user,getUrl:path=>{if(!path)throw Error('Url name cannot be empty');return server+path;},getImageUrl:()=>''}});
+ const h=createHarness({html:'<main></main>',JE:{pluginConfig:{CatchUpEnabled:true,ActivityFeedEnabled:true,ActivityFeedShowWatched:true,ActivityFeedShowReviewed:true,ShowUserReviews:true},internals:{},t:()=>'',toast:m=>toasts.push(m),session:{getEpoch:()=>epoch,isCurrent:e=>e===epoch,onUserChange:(k,f)=>callbacks.set(k,f)},core:{api:{jf:async(path,options)=>{calls.push({path,options});return path==='/Users/Me'?{Policy:{IsAdministrator:admin}}:jf?jf(path,options):{Items:[movie('a'),movie('b'),movie('c')]};},plugin:async(path,options)=>{calls.push({path,options});return plugin?plugin(path,options):{items:[]};}},ui:{skeletonGridHtml:()=>''}}},apiClient:{getCurrentUserId:()=>user,getUrl:path=>{if(!path)throw Error('Url name cannot be empty');return server+path;},getImageUrl:()=>''}});
  t.after(()=>h.close());
  for(const file of ['core','styles','deck','activity','page'])h.load(`enhanced/catchup/catchup-${file}.js`);
  const S=h.JE.internals.catchUp,host=h.document.querySelector('main');
@@ -120,6 +121,11 @@ test('Catch Up admin filters reject out-of-order replies and normal users have n
  h.document.querySelector('.fchips button').click();h.document.querySelector('[data-v="summary"]').click();await tick();pending.resolve({users:['Secret'],events:[]});await tick();assert.doesNotMatch(h.host.textContent,/Secret/);
  h.change();await tick();assert.equal(h.document.querySelector('.je-catchup-activity'),null);
  const normal=setup(t);await normal.render();assert.equal(normal.document.querySelector('.je-catchup-activity'),null);
+});
+test('Catch Up: on a phone Back closes the activity panel, and the page stays',async t=>{
+ const h=setup(t,{admin:true,plugin:async()=>({users:['Admin'],events:[]})});h.window.innerWidth=400;await h.render();const toggle=async()=>{h.document.querySelector('.je-catchup-headbtns button').click();await tick();};
+ const open=async()=>{if(!h.document.querySelector('.je-catchup-headbtns button'))await h.render();await toggle();};
+ await checkPhoneBack(h,{open,find:()=>h.document.querySelector('.je-catchup-activity.open'),shut:toggle,opens:()=>h.JE.catchUpPage.leave()});
 });
 test('Catch Up feed asks for everybody at once when the chosen person was renamed',async t=>{
  let name='alice';const swipe=()=>({ts:'2026-12-24T10:00:00Z',user:name,type:'swipe',action:'watched',itemId:'a',itemName:'Seen'});

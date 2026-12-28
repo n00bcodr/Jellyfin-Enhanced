@@ -164,6 +164,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
         public TagQualitySummary? QualitySummary { get; set; }
         /// <summary>The episodes the quality and languages came from; a BoxSet's movie and series members (languages only).</summary>
         public string[]? QualityEpisodeIds { get; set; }
+        /// <summary>
+        /// The further items (N format, lowercase) whose files the tracks, languages and quality were read from: the other
+        /// versions of a film or episode, for a Series/Season those of its episodes, for a BoxSet its members without
+        /// an entry of their own, with their episodes and versions. Null for nearly every title. Server-side
+        /// like <see cref="QualityEpisodeIds"/>: who may not open one of them is told nothing of it.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string[]? OtherFileIds { get; set; }
+
+        /// <summary>
+        /// Whether a Series/Season without genres of its own shows those of its first episode. Server-side: from whom that episode
+        /// is hidden is shown those of the first one they see.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool GenresFromEpisode { get; set; }
+
+        /// <summary>The title this is a further version of (its item id, N format), or null. Server-side: whoever sees that title has no poster of this one.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? VersionOf { get; set; }
 
         public long LastUpdated { get; set; }
 
@@ -274,6 +293,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
                 && SequencesEqual(a.StatusEpisodeIds, b.StatusEpisodeIds)
                 && TagQualitySummary.ContentEquals(a.QualitySummary, b.QualitySummary)
                 && SequencesEqual(a.QualityEpisodeIds, b.QualityEpisodeIds)
+                && SequencesEqual(a.OtherFileIds, b.OtherFileIds)
+                && string.Equals(a.VersionOf, b.VersionOf, StringComparison.Ordinal)
+                && a.GenresFromEpisode == b.GenresFromEpisode
                 && a.SeriesId == b.SeriesId
                 && a.LibraryId == b.LibraryId
                 && SequencesEqual(a.CustomTags, b.CustomTags);
@@ -378,6 +400,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
             StatusEpisodeIds = StatusEpisodeIds,
             QualitySummary = QualitySummary,
             QualityEpisodeIds = QualityEpisodeIds,
+            OtherFileIds = OtherFileIds,
+            VersionOf = VersionOf,
+            GenresFromEpisode = GenresFromEpisode,
             LastUpdated = LastUpdated,
             SeriesId = SeriesId,
             LibraryId = LibraryId,

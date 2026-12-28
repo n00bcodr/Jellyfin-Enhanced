@@ -153,8 +153,9 @@
 
   // client/generated-shared/stub/client/src/features/shared/details-drawn.ts
   var shared3 = /* @__PURE__ */ sharedModule("features/shared/details-drawn");
-  var export22 = /* @__PURE__ */ sharedExport(shared3, "onDetailsDrawn");
-  var export3 = /* @__PURE__ */ sharedExport(shared3, "onDetailsRedrawn");
+  var export02 = /* @__PURE__ */ sharedExport(shared3, "asRoom");
+  var export3 = /* @__PURE__ */ sharedExport(shared3, "onDetailsDrawn");
+  var export4 = /* @__PURE__ */ sharedExport(shared3, "onDetailsRedrawn");
 
   // client/src/features/shared/seerr-failure.ts
   function property(value, key) {
@@ -196,8 +197,8 @@
 
   // client/generated-shared/stub/client/src/features/details-providers/links.ts
   var shared4 = /* @__PURE__ */ sharedModule("features/details-providers/links");
-  var export02 = /* @__PURE__ */ sharedExport(shared4, "externalLink");
-  var export23 = /* @__PURE__ */ sharedExport(shared4, "pathSegment");
+  var export03 = /* @__PURE__ */ sharedExport(shared4, "externalLink");
+  var export22 = /* @__PURE__ */ sharedExport(shared4, "pathSegment");
   var export52 = /* @__PURE__ */ sharedExport(shared4, "safeHref");
 
   // client/src/features/details-providers/elsewhere-branding.ts
@@ -387,7 +388,7 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
   }
 
   // client/src/features/details-providers/elsewhere-autocomplete.ts
@@ -398,7 +399,7 @@
     let debounceTimer;
     const filterOptions = (filterText) => {
       const value = filterText.toLowerCase();
-      if (value.length === 0) {
+      if (value.length === 0 || document.activeElement !== input) {
         setOpen(false);
         return;
       }
@@ -544,22 +545,22 @@
         selectedValues.push(option);
         updateSelected();
       }
-      input.value = "";
+      input.value = pendingText = "";
       setOpen(false);
     }
     input.oninput = () => {
-      if (debouncedFilter) {
-        pendingText = input.value;
-        debouncedFilter();
-      } else {
+      pendingText = input.value;
+      if (debouncedFilter) debouncedFilter();
+      else {
         clearTimeout(debounceTimer);
-        debounceTimer = setTimeout(() => filterOptions(input.value), 300);
+        debounceTimer = setTimeout(() => filterOptions(pendingText), 300);
       }
     };
     input.onkeydown = (event) => {
       if (dropdown.style.display === "none") return;
       if (isTvBackKey(event)) {
         event.preventDefault();
+        pendingText = "";
         setOpen(false);
         return;
       }
@@ -667,15 +668,18 @@
     const value = (order || "").toString().trim().toLowerCase();
     return value === "" || value === "aired" || value === "airdate" || value === "default";
   }
+  var KEPT_MS = 30 * 6e4;
   function askOnce(kept, key, ask) {
+    const now = Date.now();
+    for (const [old, { until }] of kept) if (now >= until) kept.delete(old);
     const known = kept.get(key);
-    if (known) return known;
-    const answer = ask().catch(() => {
-      if (kept.get(key) === answer) kept.delete(key);
+    if (known) return known.answer;
+    const mine = { until: now + KEPT_MS, answer: ask().catch(() => {
+      if (kept.get(key) === mine) kept.delete(key);
       return null;
-    });
-    kept.set(key, answer);
-    return answer;
+    }) };
+    kept.set(key, mine);
+    return mine.answer;
   }
   async function mapWithLimit(items, limit, mapper) {
     const results = new Array(items.length);
@@ -1012,7 +1016,7 @@
             position: relative;
         `);
     const header = element("div", "display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;");
-    const title = export02(helpers, link || "#", { title: "JustWatch" });
+    const title = export03(helpers, link || "#", { title: "JustWatch" });
     title.textContent = t("elsewhere_panel_available_in_region", { region: regionName(region) });
     title.style.cssText = `font-weight: 600; font-size: 14px; text-decoration: none; cursor: pointer; color: ${INK}; flex: 1; text-align: left;`;
     if (link) {
@@ -1078,10 +1082,12 @@
     };
     document.addEventListener("keydown", onKey2, true);
     window.addEventListener("popstate", onLeave);
+    const leaveStep = ui?.windowStep?.(dialog, close);
     focusWindow(JE2, dialog);
-    return () => {
+    return (goesOn) => {
       document.removeEventListener("keydown", onKey2, true);
       window.removeEventListener("popstate", onLeave);
+      leaveStep?.(goesOn);
       dialog.removeAttribute("data-je-window");
       const active = document.activeElement;
       if (active && active !== document.body && !dialog.contains(active)) return;
@@ -1212,6 +1218,19 @@
       JE.userConfig.elsewhere = document2;
       followChoices();
       if (savedRegion() !== before) window.dispatchEvent(new CustomEvent("je:elsewhere-region-changed"));
+    }
+    function askIfMissing() {
+      const missing = () => !Object.keys(JE.userConfig.elsewhere ?? {}).length;
+      if (!missing()) return;
+      const sameSession = export5(JE.session);
+      readStored().then(
+        ({ settings }) => {
+          if (!stopped && sameSession() && missing()) adopt(settings);
+        },
+        (error) => {
+          console.warn(`${LOG} The choices could not be loaded:`, error);
+        }
+      );
     }
     function save(chosen, read, readAfter) {
       const sameSession = export5(JE.session);
@@ -1366,6 +1385,7 @@
     }
     const userLoaded = () => {
       loadSettings();
+      askIfMissing();
       refreshSeerrRegion();
     };
     document.addEventListener("je:user-data-loaded", userLoaded);
@@ -1387,25 +1407,25 @@
     }));
     function askStreamingData(tmdbId, mediaType) {
       if (admin.askSeerr) {
-        const seerrUrl = export0().getUrl(`/JellyfinEnhanced/jellyseerr/${mediaType}/${export23(tmdbId)}`);
+        const seerrUrl = export0().getUrl(`/JellyfinEnhanced/jellyseerr/${mediaType}/${export22(tmdbId)}`);
         return JE.core.api.fetch(seerrUrl, { cacheKey: `jellyseerr:/${mediaType}/${tmdbId}` }).then((detail) => [null, seerrWatchProviders(detail)], (error) => {
           const { code, message } = errorBody(error);
           const noAccount = code === "unlinked" || code === "blocked";
           return [noAccount ? null : message ?? JE.t("elsewhere_error_seerr"), null];
         });
       }
-      const path = `/${mediaType}/${export23(tmdbId)}/watch/providers`;
+      const path = `/${mediaType}/${export22(tmdbId)}/watch/providers`;
       return JE.core.api.fetch(export0().getUrl(`/JellyfinEnhanced/tmdb${path}`), { cacheKey: `tmdb:${path}` }).then((data) => [null, decodeWatchProviders(data)], (error) => [streamingErrorText(error, (key) => JE.t(key), JE.helpers?.isAdmin?.() === true), null]);
     }
     const SEASON_FETCH_CONCURRENCY = 4;
     const seasonProvidersCache = /* @__PURE__ */ new Map();
     const tmdbSeasonNumbersCache = /* @__PURE__ */ new Map();
     function fetchSeasonProviders(tmdbId, seasonNumber) {
-      return askOnce(seasonProvidersCache, `${tmdbId}:${seasonNumber}`, () => JE.core.api.fetch(export0().getUrl(`/JellyfinEnhanced/tmdb/tv/${export23(tmdbId)}/season/${seasonNumber}/watch/providers`)).then(decodeWatchProviders));
+      return askOnce(seasonProvidersCache, `${tmdbId}:${seasonNumber}`, () => JE.core.api.fetch(export0().getUrl(`/JellyfinEnhanced/tmdb/tv/${export22(tmdbId)}/season/${seasonNumber}/watch/providers`)).then(decodeWatchProviders));
     }
     function fetchTmdbSeasonNumbers(tmdbId) {
       return askOnce(tmdbSeasonNumbersCache, tmdbId, async () => {
-        const seasons = export53(await JE.core.api.fetch(export0().getUrl(`/JellyfinEnhanced/tmdb/tv/${export23(tmdbId)}`)), "seasons");
+        const seasons = export53(await JE.core.api.fetch(export0().getUrl(`/JellyfinEnhanced/tmdb/tv/${export22(tmdbId)}`)), "seasons");
         return Array.isArray(seasons) ? new Set(seasons.map((season) => export62(export53(season, "season_number"))).filter((n) => n !== void 0)) : null;
       });
     }
@@ -1487,7 +1507,7 @@
       const linkUrl = seasonView.link || regionData?.link || "";
       const hasFilteredServices = !!seasonGroups || filteredServices.length > 0;
       const brandedEmpty = !hasFilteredServices && !!admin.brandingText;
-      const title = export02(JE.helpers, hasFilteredServices && linkUrl ? linkUrl : "#", { title: "JustWatch" });
+      const title = export03(JE.helpers, hasFilteredServices && linkUrl ? linkUrl : "#", { title: "JustWatch" });
       if (hasFilteredServices) {
         title.textContent = JE.t("elsewhere_panel_available_in", { region: regionName(userRegion) });
       } else if (admin.brandingText) {
@@ -1542,14 +1562,26 @@
       header.append(title, controls);
       container.appendChild(header);
       if (brandedEmpty) {
+        let hasPointer = false, hasFocus = false;
+        const show = () => {
+          searchButton.style.opacity = settingsButton.style.opacity = hasPointer || hasFocus ? "1" : "0";
+        };
         container.onmouseenter = () => {
-          searchButton.style.opacity = "1";
-          settingsButton.style.opacity = "1";
+          hasPointer = true;
+          show();
         };
         container.onmouseleave = () => {
-          searchButton.style.opacity = "0";
-          settingsButton.style.opacity = "0";
+          hasPointer = false;
+          show();
         };
+        container.addEventListener("focusin", () => {
+          hasFocus = true;
+          show();
+        });
+        container.addEventListener("focusout", () => {
+          hasFocus = false;
+          show();
+        });
       }
       if (hasServices || hasFilteredServices) {
         if (seasonGroups) {
@@ -1642,7 +1674,7 @@
       const about = { tmdbId, mediaType, itemId: export12(), ofSeason };
       panels.set(container, about);
       const place = processDefaultRegionData({ results: {} }, tmdbId, mediaType);
-      place.style.cssText += "visibility: hidden; padding-bottom: 60px;";
+      export02(place).style.paddingBottom = "60px";
       container.appendChild(place);
       requestAnimationFrame(() => {
         container.style.minHeight = `${container.getBoundingClientRect().height}px`;
@@ -1687,6 +1719,7 @@
       });
     }
     readSettings();
+    askIfMissing();
     loadRegionsAndProviders();
     refreshSeerrRegion();
     const idle = (callback, timeout) => typeof requestIdleCallback === "undefined" ? setTimeout(callback, timeout) : requestIdleCallback(callback, { timeout });
@@ -1694,7 +1727,7 @@
       if (!stopped) settingsModal();
     }, 2e3);
     let processingElsewhere = false;
-    undo(export3(JE.helpers, "elsewhere", () => {
+    undo(export4(JE.helpers, "elsewhere", () => {
       if (processingElsewhere) return;
       processingElsewhere = true;
       idle(() => {
@@ -1702,7 +1735,7 @@
         if (!stopped) addStreamingLookup();
       }, 500);
     }));
-    undo(export22(JE.helpers, addStreamingLookup));
+    undo(export3(JE.helpers, addStreamingLookup));
     undo(() => {
       stopped = true;
       regionRequest++;

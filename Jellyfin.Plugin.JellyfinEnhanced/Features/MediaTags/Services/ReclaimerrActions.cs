@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
@@ -48,7 +49,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
     public sealed record SeriesCopy(
         [property: JsonPropertyName("id")] int Id,
         [property: JsonPropertyName("name")] string Name,
-        [property: JsonPropertyName("path")] string? Path);
+        [property: JsonPropertyName("path")] string? Path,
+        [property: JsonIgnore] int? SeriesId = null);
 
     /// <summary>A series' copies, and the one this Jellyfin item is when that can be shown (null when it cannot).</summary>
     public sealed record SeriesCopies(
@@ -83,6 +85,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         private readonly LeavingSoonService _leaving;
         private readonly TagCacheService _cache;
         private readonly Logger _logger;
+        /// <summary>The scheduled deletion each item's last mark made, and at which Reclaimerr, for its Undo.</summary>
+        private readonly BoundedMap<Guid, (string Source, int Id)> _made = new(200, TimeSpan.FromHours(1));
 
         internal TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(30);
         /// <summary>How long the Leaving soon page waits for the deletion requests (both lists and the grace period).</summary>
@@ -106,11 +110,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <summary>Reclaimerr's media type for an item, or null for a kind the actions do not handle.</summary>
         public static string? MediaType(BaseItem item) => item switch { Movie => "movie", Series => "series", Season => "series", _ => null };
 
-        /// <summary>The item's state from the last read (cache-only).</summary>
+        /// <summary>The item's state from the last read (cache-only), whichever of its files leaves: for administrators (<see cref="StateFor"/>).</summary>
         public MaintainerrItemState State(BaseItem item, PluginConfiguration config)
         {
             var fact = _leaving.Get(item.Id, config);
             var owner = _leaving.CollectionOf(item.Id, config);
+            var copies = MediaType(item) == null ? null : _leaving.CopiesOf(item);
+            // The file that is on the list, or the movie's own: that is the one a mark without a version picked is about.
+            var files = copies is not { Versions.Count: > 1 } ? [] : owner is { } listed ? _leaving.FilesLeavingWith(listed, config) : [item.Id];
             return new MaintainerrItemState
             {
                 ItemId = item.Id.ToString("N"),
@@ -119,17 +126,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 CollectionName = owner is { } id ? (id > 0 ? "Reclaimerr candidate" : "Reclaimerr scheduled deletion") : null,
                 DeleteAt = fact?.DeleteAt,
                 Supported = MediaType(item) != null,
+                Copy = copies?.Folder(),
+                Version = copies?.Versions.FirstOrDefault(version => Guid.TryParse(version.Id, out var id) && files.Contains(id))?.Name,
             };
         }
 
         /// <summary>
-        /// The day the item leaves as the Leaving soon page has it for the user, null for none. <see cref="State"/> has the first day that
-        /// any file leaves, which tells somebody of a file they may not open: it is for administrators.
+        /// The item's state as the user's own Leaving soon page has it. <see cref="State"/> also counts the files they may not open: that
+        /// the title leaves, its first day and the list it is in would tell them of one.
         /// </summary>
-        public long? DayFor(BaseItem item, JUser? user, PluginConfiguration config)
+        public MaintainerrItemState StateFor(BaseItem item, JUser? user, PluginConfiguration config)
         {
             var id = item.Id.ToString("N");
-            return user == null ? null : _leaving.SignsFor(config, user, [id]).Of(id)?.DeleteAt;
+            var sign = user == null ? null : _leaving.SignsFor(config, user, [id]).Of(id);
+            return new MaintainerrItemState { ItemId = id, Marked = sign != null && sign.Collections == null, DeleteAt = sign?.DeleteAt, Supported = MediaType(item) != null };
         }
 
         /// <summary>The exact day an action asked for, checked: in the future and within <see cref="MaxPostponeDays"/> days.</summary>
@@ -152,12 +162,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             var (mediaId, media) = await ResolveMediaAsync(item, type, config, token).ConfigureAwait(false);
             var seasonId = item is Season season ? await ResolveSeasonIdAsync(season, mediaId, config, actingUserId, token).ConfigureAwait(false) : (int?)null;
             var copies = type == "series" ? ReadCopies(media) : (IReadOnlyList<SeriesCopy>)Array.Empty<SeriesCopy>();
-            var limit = ChosenCopies(item, copies, copyIds, allCopies);
+            var twins = type == "series" ? _leaving.CopiesOf(item) : null;
+            var sure = twins is { Several: true } && !allCopies && copyIds is not { Count: > 0 } ? await OwnCopyAsync(twins, copies, config, token).ConfigureAwait(false) : null;
+            // A show in several folders of one library is one to look at: which of two Sonarrs is meant, the folder of one of its entries cannot say.
+            var listed = ListedCopies(media);
+            var limit = ChosenCopies(item, copies, copyIds, allCopies, listed > copies.Count, twins is { Several: true } || (twins is { InParts: true } && listed > 1), sure);
             var when = at is { } exact ? CheckedDate(exact) : Now().AddDays(MarkDays);
             // A movie kept in several versions (1080p and 4K): schedule only the file this item or the picked version is,
             // so the movie and its other copies stay. A single-version movie is scheduled whole (the Radarr entry goes too).
             var versionId = type == "movie" ? VersionId(item, mediaSourceId, media) : null;
-            using (await ActingTokenAsync(config, actingUserId, HttpMethod.Post, "/api/v1/scheduled-deletions", ScheduleBody(type, mediaId, versionId, seasonId, limit, when), token).ConfigureAwait(false)) { }
+            using (var made = await ActingTokenAsync(config, actingUserId, HttpMethod.Post, "/api/v1/scheduled-deletions", ScheduleBody(type, mediaId, versionId, seasonId, limit, when), token).ConfigureAwait(false))
+            {
+                if (RemovalToolJson.Int(made.RootElement, "id") is { } id) _made[item.Id] = (ReclaimerrApi.SourceId(config), id);
+                else _made.Remove(item.Id);
+            }
+
             _logger.Info($"[Reclaimerr] {actingUser ?? "An administrator"} scheduled '{item.Name}'{(versionId != null ? " (one version)" : string.Empty)}{(limit != null ? $" ({string.Join(", ", copies.Where(c => limit.Contains(c.Id)).Select(c => c.Name))} only)" : string.Empty)} for deletion on {when:yyyy-MM-dd}.");
             return await AfterAsync(item, config, token).ConfigureAwait(false);
         }
@@ -169,6 +188,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             var owner = await OwnerAsync(item, config, token).ConfigureAwait(false);
             var path = owner > 0 ? $"/api/v1/candidates/{owner}/protect" : $"/api/v1/scheduled-deletions/{-owner}/cancel";
             using (await ActingTokenAsync(config, actingUserId, HttpMethod.Post, path, owner > 0 ? new { reason = "Kept from Jellyfin" } : new { }, token).ConfigureAwait(false)) { }
+            _made.Remove(item.Id);
             _logger.Info($"[Reclaimerr] {actingUser ?? "An administrator"} kept '{item.Name}'.");
             return await AfterAsync(item, config, token).ConfigureAwait(false);
         }
@@ -208,18 +228,28 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// File a Reclaimerr deletion request for an administrator to approve, as the Reclaimerr account linked to the Jellyfin user
         /// <paramref name="userId"/>: through the token API on Reclaimerr 0.6.25 or newer with the <c>delete_requests:create</c> scope (a whole movie or
         /// series), otherwise by signing in as that account through Reclaimerr's trusted-proxy sign-in. Answers <c>mine</c> or <c>other</c>
-        /// instead when a request for the title is already waiting.
+        /// instead when a request for the title is already waiting. Whether the title is on the list already is for the caller to ask
+        /// (<see cref="StateFor"/>), as is what the user may read: the state in the answer is <see cref="State"/>.
         /// </summary>
         public async Task<(MaintainerrItemState State, string? Existing)> RequestRemovalAsync(BaseItem item, Guid userId, string userName, string? reason, PluginConfiguration config, CancellationToken token)
         {
             var type = MediaType(item) ?? throw new MaintainerrActions.ActionException("Only movies, series and seasons can be requested for removal.") { ForEveryone = true };
             if (!RequestsEnabled(config)) throw new MaintainerrActions.ActionException("Removal requests are off.") { ForEveryone = true };
-            if (_leaving.CollectionOf(item.Id, config) != null) throw new MaintainerrActions.ActionException("This item is already marked for removal.") { ForEveryone = true };
             var (mediaId, requested) = await ResolveMediaAsync(item, type, config, token).ConfigureAwait(false);
-            // A removal request cannot name one copy, so asking for a series kept twice would be about both: an administrator picks the copy.
+            // A removal request cannot name one copy of a series, so asking for one kept twice would be about both: an administrator picks the
+            // copy. Of a movie it can name the file, and of one that Jellyfin has twice it is about the one asked for.
             // That there are copies is not said: one may be in a library this user does not have.
-            if (type == "series" && ReadCopies(requested) is { Count: > 1 })
-                throw new MaintainerrActions.ActionException("This show cannot be requested for removal from here. Ask an administrator to remove it.") { ForEveryone = true };
+            var copies = _leaving.CopiesOf(item);
+            int? versionId = null;
+            try
+            {
+                if (type == "movie") versionId = copies.Twins is { Count: 0 } ? null : VersionId(item, null, requested);
+                else if (ListedCopies(requested) > 1 || (copies.Several && await OwnCopyAsync(copies, ReadCopies(requested), config, token).ConfigureAwait(false) == null)) throw Unsure("copy of this series");
+            }
+            catch (MaintainerrActions.ActionException)
+            {
+                throw new MaintainerrActions.ActionException($"This {(type == "movie" ? "movie" : "show")} cannot be requested for removal from here. Ask an administrator to remove it.") { ForEveryone = true };
+            }
             var season = item as Season;
             // Reclaimerr 0.6.25 and newer file it through the token API for the linked Jellyfin user (no trusted-proxy sign-in), for a whole
             // movie or series. A season still needs the sign-in, because only Reclaimerr's web API lists a series' seasons, and so does a
@@ -238,7 +268,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 if (viaToken)
                 {
                     // The requester is named by the Jellyfin id Reclaimerr stored when it linked the account (Jellyfin's own 32-digit form).
-                    var body = new { media_type = type, media_id = mediaId, reason = clipped, requester = new { source_service = "jellyfin", source_user_id = userId.ToString("N", CultureInfo.InvariantCulture) } };
+                    var body = new Dictionary<string, object?> { ["media_type"] = type, ["media_id"] = mediaId, ["reason"] = clipped, ["requester"] = new { source_service = "jellyfin", source_user_id = userId.ToString("N", CultureInfo.InvariantCulture) } };
+                    if (versionId != null) body["movie_version_id"] = versionId;
                     try
                     {
                         using (await TokenAsync(config, HttpMethod.Post, "/api/v1/delete-requests", body, token).ConfigureAwait(false)) { }
@@ -254,7 +285,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
                 if (!viaToken)
                 {
-                    using (await ReclaimerrApi.SendAsUserAsync(_http, config, who!, HttpMethod.Post, "/api/delete-requests", new { media_type = type, media_id = mediaId, season_id = seasonId, reason = clipped }, Timeout, token).ConfigureAwait(false)) { }
+                    using (await ReclaimerrApi.SendAsUserAsync(_http, config, who!, HttpMethod.Post, "/api/delete-requests", versionId == null ? new { media_type = type, media_id = mediaId, season_id = seasonId, reason = clipped } : new { media_type = type, media_id = mediaId, movie_version_id = versionId, reason = clipped }, Timeout, token).ConfigureAwait(false)) { }
                 }
             }
             catch (MaintainerrHttp.MaintainerrException e) when (viaToken && e.Status == 404 && e.Reason?.Contains("linked", StringComparison.OrdinalIgnoreCase) == true)
@@ -346,18 +377,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <summary>
         /// Reclaimerr's id of the movie file this action is about, or null for the whole movie. The copy is the one picked on the item
         /// page (else this item's own) and must be one Reclaimerr holds: its media source id, or, when Reclaimerr's versions come from
-        /// another main media server, its file path. The whole movie is scheduled only when both sides hold exactly one copy. Anything
-        /// else throws, because sending no version would schedule every copy and another version would delete the wrong one (a 4K
-        /// copy Reclaimerr has not synced must not take its 1080p with it).
+        /// another main media server, its file (<see cref="RemovalCopies"/>). The whole movie is scheduled only when both sides hold exactly one copy, and none
+        /// was picked that is gone since. Anything else throws, because sending no version would schedule every copy and another version
+        /// would delete the wrong one (a 4K copy Reclaimerr has not synced must not take its 1080p with it).
         /// </summary>
-        private static int? VersionId(BaseItem item, string? mediaSourceId, JsonElement movie)
+        private int? VersionId(BaseItem item, string? mediaSourceId, JsonElement movie)
         {
             if (!movie.TryGetProperty("versions", out var versions) || versions.ValueKind != JsonValueKind.Array) throw Unsure();
             var held = versions.EnumerateArray().Where(v => RemovalToolJson.Int(v, "id") != null).ToList();
             var source = MaintainerrActions.FindVersion(item, mediaSourceId);
             var picked = string.IsNullOrWhiteSpace(mediaSourceId) ? null : mediaSourceId;
             var wanted = source?.Id ?? picked ?? item.Id.ToString("N");
-            var path = source?.Path ?? (picked == null ? item.Path : null);
+            var copies = _leaving.CopiesOf(item, source ?? (picked == null ? MaintainerrActions.FindVersion(item, item.Id.ToString("N")) : null));
             int? match = null;
             if (Guid.TryParse(wanted, out var id) && id != Guid.Empty)
             {
@@ -367,19 +398,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 }
             }
 
-            if (match == null && !string.IsNullOrWhiteSpace(path))
+            var gone = MaintainerrActions.VersionGone(item, mediaSourceId);
+            if (match == null && !gone)
             {
-                var byPath = held.Where(v => v.TryGetProperty("path", out var p) && p.ValueKind == JsonValueKind.String && string.Equals(p.GetString(), path, StringComparison.OrdinalIgnoreCase)).ToList();
-                if (byPath.Count == 1) match = byPath[0].GetProperty("id").GetInt32();
+                var byFile = held.Where(v => copies.Tell([new(RemovalToolJson.Text(v, "path"), v.TryGetProperty("size_bytes", out var size) && size.ValueKind == JsonValueKind.Number && size.TryGetInt64(out var bytes) ? bytes : null)]) == HeldCopy.This).ToList();
+                if (byFile.Count == 1) match = byFile[0].GetProperty("id").GetInt32();
             }
 
-            var copies = JellyfinCopies(item);
             // A version whose id cannot be read is still a copy a deletion of the whole movie would take.
-            var single = versions.GetArrayLength() == 1 && held.Count == 1 && copies == 1;
+            var single = versions.GetArrayLength() == 1 && held.Count == 1 && JellyfinCopies(item) == 1 && !gone && copies.Twins is { Count: 0 };
             if (match is { } found) return single ? null : found;
             // One copy here and one in Reclaimerr (its ids from another server): the same file, so the whole movie.
             if (single) return null;
-            throw Unsure();
+            throw gone ? new MaintainerrActions.ActionException("This version is not there any more, so nothing was scheduled. Open the movie again and choose another one.") : Unsure();
         }
 
         /// <summary>
@@ -397,7 +428,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             return Math.Max(stored, sources);
         }
 
-        private static MaintainerrActions.ActionException Unsure() => new("Could not tell which version of this movie Reclaimerr holds, so nothing was scheduled. Try again, or schedule it in Reclaimerr.");
+        private static MaintainerrActions.ActionException Unsure(string which = "version of this movie") => new($"Could not tell which {which} Reclaimerr holds, so nothing was scheduled. You can schedule it in Reclaimerr.");
 
         /// <summary>
         /// Deletion requests: every pending one plus the approved ones whose deletion failed or is held back (administrators), or the
@@ -1124,7 +1155,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
         private static string Iso(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 
-        /// <summary>The id governing the item (positive: candidate, negative: scheduled deletion); a fresh read when the last one lacks it.</summary>
+        /// <summary>
+        /// The id governing the item (positive: candidate, negative: scheduled deletion); a fresh read when the last one lacks it. Of a show with several
+        /// entries in Jellyfin the list names one, which can be another than the one that was marked: that one goes by the plan its mark made.
+        /// </summary>
         private async Task<int> OwnerAsync(BaseItem item, PluginConfiguration config, CancellationToken token)
         {
             var known = _leaving.CollectionOf(item.Id, config);
@@ -1134,8 +1168,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 known = _leaving.CollectionOf(item.Id, config);
             }
 
+            if (known == null && _made.TryGetValue(item.Id, out var made) && made.Source == ReclaimerrApi.SourceId(config)) known = -made.Id;
             return known ?? throw new MaintainerrActions.ActionException("This item is not marked for removal.");
         }
+
+        /// <summary>How many copies Reclaimerr lists for a series, one it does not name (<see cref="ReadCopies"/> leaves it out) too.</summary>
+        private static int ListedCopies(JsonElement media)
+            => media.ValueKind == JsonValueKind.Object && media.TryGetProperty("copies", out var list) && list.ValueKind == JsonValueKind.Array ? list.GetArrayLength() : 0;
 
         /// <summary>The Sonarr copies Reclaimerr lists for a series (none from a Reclaimerr that predates them).</summary>
         private static List<SeriesCopy> ReadCopies(JsonElement media)
@@ -1147,33 +1186,48 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 if (c.ValueKind != JsonValueKind.Object || !c.TryGetProperty("arr_config_id", out var id) || id.ValueKind != JsonValueKind.Number || !id.TryGetInt32(out var n)) continue;
                 var name = c.TryGetProperty("name", out var nm) && nm.ValueKind == JsonValueKind.String ? nm.GetString() : null;
                 var path = c.TryGetProperty("path", out var pt) && pt.ValueKind == JsonValueKind.String ? pt.GetString() : null;
-                copies.Add(new SeriesCopy(n, string.IsNullOrWhiteSpace(name) ? $"Sonarr {n}" : name!, path));
+                copies.Add(new SeriesCopy(n, string.IsNullOrWhiteSpace(name) ? $"Sonarr {n}" : name!, path, RemovalToolJson.Int(c, "arr_series_id")));
             }
 
             return copies;
         }
 
-        /// <summary>The path's folder names, root first, any separator.</summary>
-        private static string[] Folders(string? path)
-            => (path ?? string.Empty).Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        /// <summary>
+        /// Which of the listed copies a series is that Jellyfin has more than once (<see cref="RemovalCopies"/>), or null when that is not sure.
+        /// Reclaimerr tells of a copy only the folder and the number Sonarr has it under. So the Sonarrs that JE knows are asked for the files: when
+        /// each of Jellyfin's copies is found in one of them, the listed copy with that one's folder and number is it. Else the folders have to say
+        /// it, and they do only when every one of Jellyfin's copies has its very own in the list.
+        /// </summary>
+        private async Task<int?> OwnCopyAsync(TitleCopies copies, IReadOnlyList<SeriesCopy> listed, PluginConfiguration config, CancellationToken token)
+        {
+            if (copies.Twins is not { } twins || listed.Count == 0) return null;
+            var titles = twins.Prepend(copies.Title).ToList();
+            var servers = new RemovalServers(_http, _logger, "Reclaimerr", copies.Title, token);
+            var sonarrs = config.GetEnabledSonarrInstances().Select((s, i) => new MaintainerrArrServer(i, s.Name, s.Url.Trim().TrimEnd('/'), s.ApiKey)).ToList();
+            if (servers.CanAsk && sonarrs.Count >= titles.Count)
+            {
+                var held = await Task.WhenAll(sonarrs.Select(async s => (Shows: await servers.HeldAsync(s).ConfigureAwait(false) ?? [], Files: await servers.FilesAsync(s).ConfigureAwait(false) ?? []))).ConfigureAwait(false);
+                var holders = titles.Select(title => held.Where(sonarr => copies.Tell(sonarr.Files, title) == HeldCopy.This).ToList()).ToList();
+                if (holders.All(found => found.Count == 1))
+                {
+                    var named = listed.Where(copy => copy.SeriesId != null && held.Where(sonarr => sonarr.Shows.Any(show => RemovalToolJson.Int(show, "id") == copy.SeriesId && RemovalCopies.SamePath(RemovalToolJson.Text(show, "path"), copy.Path))).ToList() is [var only] && only == holders[0][0]).ToList();
+                    if (named.Count == 1) return named[0].Id;
+                }
+            }
+
+            var own = titles.Select(title => listed.Where(copy => copies.LiesIn(title, copy.Path)).ToList()).ToList();
+            return own.All(found => found.Count == 1) ? own[0][0].Id : null;
+        }
 
         /// <summary>
-        /// The copy this item's folder belongs to: the one whose Sonarr folder ends with the same two names (library folder and series folder)
-        /// and none other does as well. Null when that is not shown, so callers ask instead of guessing.
+        /// The copy the folder of an item that Jellyfin has once belongs to: the one whose Sonarr folder ends with the same two names (library folder
+        /// and series folder) and none other does as well. Null when that is not shown, so callers ask instead of guessing.
         /// </summary>
         internal static int? GuessCopy(BaseItem item, IReadOnlyList<SeriesCopy> copies)
         {
-            var folder = Folders(item is Season season ? season.Series?.Path : item.Path);
-            if (folder.Length < 2 || copies.Count == 0) return null;
-            int Score(SeriesCopy c)
-            {
-                var theirs = Folders(c.Path);
-                var n = 0;
-                while (n < folder.Length && n < theirs.Length && string.Equals(folder[^(n + 1)], theirs[^(n + 1)], StringComparison.OrdinalIgnoreCase)) n++;
-                return n;
-            }
-
-            var ranked = copies.Select(c => (Copy: c, Score: Score(c))).OrderByDescending(x => x.Score).ToList();
+            if (copies.Count == 0) return null;
+            var folder = item is Season season ? season.Series?.Path : item.Path;
+            var ranked = copies.Select(c => (Copy: c, Score: RemovalCopies.SameEnd(folder, c.Path))).OrderByDescending(x => x.Score).ToList();
             return ranked[0].Score >= 2 && (ranked.Count == 1 || ranked[0].Score > ranked[1].Score) ? ranked[0].Copy.Id : null;
         }
 
@@ -1183,25 +1237,33 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             if (item is not (Series or Season)) return new SeriesCopies(Array.Empty<SeriesCopy>(), null);
             var (_, media) = await ResolveMediaAsync(item, "series", config, token).ConfigureAwait(false);
             var copies = ReadCopies(media);
-            return new SeriesCopies(copies, copies.Count > 1 ? GuessCopy(item, copies) : null);
+            if (copies.Count < 2) return new SeriesCopies(copies, null);
+            var title = _leaving.CopiesOf(item);
+            return new SeriesCopies(copies, title.Several ? await OwnCopyAsync(title, copies, config, token).ConfigureAwait(false) : title.InParts ? null : GuessCopy(item, copies));
         }
 
         /// <summary>
         /// The Sonarr instances a series schedule is limited to, or null for every copy. A series kept once (or by a Reclaimerr that lists no
-        /// copies) is whole as before. With several copies the caller names them, or says all, or this item's own copy is used when it can be
-        /// shown; otherwise nothing is sent, because sending no copy would remove every one of them.
+        /// copies) is whole as before, unless there is <paramref name="another"/> copy that Reclaimerr does not name, or Jellyfin has it
+        /// <paramref name="twice"/> (or its entries cannot say which copy is meant). With several copies the caller names them, or says all, or this item's own copy is used when it can be shown
+        /// (of a series that Jellyfin has twice: when it is <paramref name="sure"/>); otherwise nothing is sent, because sending no
+        /// copy would remove every one of them. A copy that was chosen is sent as that copy, also when it is the only one, and is refused
+        /// when it is gone since, however many are left.
         /// </summary>
-        internal static int[]? ChosenCopies(BaseItem item, IReadOnlyList<SeriesCopy> copies, IReadOnlyList<int>? copyIds, bool allCopies)
+        internal static int[]? ChosenCopies(BaseItem item, IReadOnlyList<SeriesCopy> copies, IReadOnlyList<int>? copyIds, bool allCopies, bool another = false, bool twice = false, int? sure = null)
         {
-            if (copies.Count < 2 || allCopies) return null;
+            if (allCopies) return null;
             if (copyIds is { Count: > 0 })
             {
                 var chosen = copyIds.Distinct().ToArray();
                 if (chosen.Any(id => copies.All(c => c.Id != id))) throw new MaintainerrActions.ActionException("That copy is not one Reclaimerr holds for this series.");
-                return chosen.Length == copies.Count ? null : chosen;
+                return chosen.Length > 1 && chosen.Length == copies.Count && !another ? null : chosen;
             }
 
-            if (GuessCopy(item, copies) is { } own) return new[] { own };
+            if (copies.Count < 2 && !another && !twice) return null;
+            if ((twice ? sure : GuessCopy(item, copies)) is { } own) return new[] { own };
+            // Nobody chose a copy, and there is none to choose: the window offers them from two on.
+            if (copies.Count < 2) throw Unsure("copy of this series");
             throw new MaintainerrActions.ActionException($"This is kept in {string.Join(" and ", copies.Select(c => c.Name))}, and this item could not be matched to one of them. Choose which copy to remove, or all of them.");
         }
 

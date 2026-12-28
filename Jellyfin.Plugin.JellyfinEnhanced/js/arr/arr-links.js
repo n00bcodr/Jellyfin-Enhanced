@@ -299,19 +299,8 @@
       return { name: match.name ?? "", url: radarrMovieUrl(match, tmdbId), status, badge, size, tip: [badge, size, match.rootFolderPath].filter(Boolean).join(" • ") };
     });
   }
-  function externalTmdbIds(hrefs) {
-    const ids = { tmdb: null, hasTmdbLink: false };
-    for (const href of hrefs) {
-      if (href.includes("themoviedb.org/movie/")) {
-        ids.tmdb = href.match(/\/movie\/(\d+)/)?.[1] ?? null;
-        ids.hasTmdbLink = true;
-      } else if (href.includes("themoviedb.org/tv/")) {
-        ids.tmdb = href.match(/\/tv\/(\d+)/)?.[1] ?? null;
-        ids.hasTmdbLink = true;
-      }
-    }
-    return ids;
-  }
+  var linkedFilmId = (hrefs) => hrefs.map((href) => /themoviedb\.org\/movie\/(\d+)/.exec(href)?.[1]).find(Boolean);
+  var numberIn = (id) => id && /^0*[1-9]\d*$/.test(id) ? id : void 0;
 
   // client/src/features/details-providers/arr-links.ts
   var JE = export1("Arr links");
@@ -562,22 +551,21 @@
       rescan = false;
       try {
         const itemId = export12();
-        const linksShown = () => [...visiblePage.querySelectorAll(".itemExternalLinks a:not(.arr-link):not(.arr-dropdown-item), .externalIdLinks a")].map((link) => link.href);
-        const idsShown = () => externalTmdbIds(linksShown());
+        const linksShown = () => [...visiblePage.querySelectorAll(".itemExternalLinks a:not(.arr-link):not(.arr-dropdown-item):not(.arr-tag-link), .externalIdLinks a")].map((link) => link.href);
         const looked = [itemId, ...linksShown()].join(" ");
-        if (!itemId || itemId === noTitle || looked === noLinks || !idsShown().hasTmdbLink) return;
+        if (!itemId || itemId === noTitle || looked === noLinks || !linksShown().length) return;
         const item = await export2(JE.helpers, itemId, false);
         if (!isStillValidTarget()) return;
         if (item?.Type !== "Movie" && item?.Type !== "Series") {
           if (item) noTitle = itemId;
           return;
         }
-        const ids = idsShown();
-        if (!ids.hasTmdbLink) return;
+        const links = linksShown();
+        if (!links.length) return;
         const showStatusOnSingle = JE.pluginConfig.ArrLinksShowStatusSingle === true;
         let answer = null;
         if (item.Type === "Series" && item.Name && servers.sonarr.length > 0) {
-          const tvdbId = item.ProviderIds.Tvdb, slugs = answer = tvdbId ? await lookUp(sonarr, tvdbId) : null;
+          const tvdbId = numberIn(item.ProviderIds.Tvdb), slugs = answer = tvdbId ? await lookUp(sonarr, tvdbId) : null;
           if (!isStillValidTarget()) return;
           const valid = (slugs?.matches ?? []).filter((match) => !!match.instanceUrl);
           const [single] = valid;
@@ -588,7 +576,7 @@
             add(createDropdown("Sonarr", "arr-link-sonarr", sonarrDropdownItems(valid, JE.t)));
           }
         }
-        const tmdbId = ids.tmdb;
+        const tmdbId = linkedFilmId(links) ?? numberIn(item.ProviderIds.Tmdb);
         if (item.Type === "Movie" && tmdbId && servers.radarr.length > 0) {
           const instances = answer = await lookUp(radarr, tmdbId);
           if (!isStillValidTarget()) return;

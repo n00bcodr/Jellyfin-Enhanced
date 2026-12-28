@@ -65,7 +65,9 @@ export function createLiveWatch(around: LiveSurroundings, target: LiveTarget) {
     }
 
     async function refresh(): Promise<void> {
-        if (refreshing || !behind()) return;
+        if (!behind()) return;
+        // It can be the one of the user before, whose end says nothing about this one.
+        if (refreshing) { plan(RETRY_MS); return; }
         refreshing = true;
         const session = around.session(), heard = latest;
         const done = await target.refresh().catch(() => null);

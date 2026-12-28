@@ -14,8 +14,10 @@ function installUiReleaseNotes(JE: Pick<PanelBridge, 'internals' | 'escapeHtml' 
     const escapeHtml = JE.escapeHtml;
 
     const notificationId = 'jellyfin-release-notes-notification';
+    /** Takes the open ones off the page at once. */
+    let remove = () => {};
     // Whoever asked for them has left.
-    JE.session?.onUserChange?.('release-notes', () => document.getElementById(notificationId)?.remove());
+    JE.session?.onUserChange?.('release-notes', () => remove());
 
     /** The latest release as GitHub told it, for an hour: opened again, its notes are there at once. */
     let known: { release: ReleaseView; at: number } | null = null;
@@ -26,8 +28,7 @@ function installUiReleaseNotes(JE: Pick<PanelBridge, 'internals' | 'escapeHtml' 
      * GitHub has answered, and the way to the release's own page is there from the start, also when it does not.
      */
     async function showReleaseNotesNotification() {
-        const existing = document.getElementById(notificationId);
-        if (existing) existing.remove();
+        remove();
 
         const notification = document.createElement('div');
         notification.id = notificationId;
@@ -39,12 +40,17 @@ function installUiReleaseNotes(JE: Pick<PanelBridge, 'internals' | 'escapeHtml' 
         let readable = false;
         const AUTOCLOSE_DELAY = 20000; // 20 seconds
 
+        let leaveStep: (() => void) | undefined;
+        /** These here, and nothing of others that were opened since. */
+        const left = () => { if (autoCloseTimer) clearTimeout(autoCloseTimer); leaveStep?.(); };
         const closePanel = () => {
-            if (document.getElementById(notificationId)) {
-                notification.style.transform = 'translateY(-50%) translateX(100%)';
-                setTimeout(() => notification.remove(), 300);
-            }
+            notification.style.transform = 'translateY(-50%) translateX(100%)';
+            setTimeout(() => notification.remove(), 300);
+            left();
         };
+        remove = () => { notification.remove(); left(); };
+        // Each of its buttons takes it off the page.
+        notification.addEventListener('click', event => { if (event.target instanceof Element && event.target.closest('button')) left(); });
 
         // The time is for reading: it counts from the text, not from the press, however long GitHub takes.
         const resetAutoCloseTimer = () => {
@@ -125,12 +131,13 @@ function installUiReleaseNotes(JE: Pick<PanelBridge, 'internals' | 'escapeHtml' 
             const about = notification.querySelector('[data-release]');
             if (about) about.textContent = `${String(release.tagName)} - ${release.published.toLocaleDateString(JE.core?.mediaLanguage?.uiLocale?.() || undefined)}`;
             if (notes) notes.innerHTML = markdown(releaseNotesText(release.body, JE.t('release_notes_none')));
-            notification.querySelector('a')?.setAttribute('href', release.htmlUrl);
+            notification.lastElementChild?.querySelector('a')?.setAttribute('href', release.htmlUrl); // The notes have links of their own.
         };
         const kept = known && Date.now() - known.at < KEPT_MS ? known.release : null;
         if (kept) fill(kept);
 
         document.body.appendChild(notification);
+        leaveStep = JE.core?.ui?.windowStep?.(notification, closePanel);
         setTimeout(() => { notification.style.transform = 'translateY(-50%) translateX(0)'; }, 10);
 
         readable = !!kept;

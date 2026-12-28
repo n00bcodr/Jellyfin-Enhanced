@@ -116,20 +116,11 @@ export function radarrDropdownItems(matches: readonly (RadarrMatch & { url: stri
     });
 }
 
-/** TMDB id and kind from Jellyfin's own external links on the page. */
-export function externalTmdbIds(hrefs: readonly string[]): { tmdb: string | null; hasTmdbLink: boolean } {
-    const ids: { tmdb: string | null; hasTmdbLink: boolean } = { tmdb: null, hasTmdbLink: false };
-    for (const href of hrefs) {
-        if (href.includes('themoviedb.org/movie/')) {
-            ids.tmdb = href.match(/\/movie\/(\d+)/)?.[1] ?? null;
-            ids.hasTmdbLink = true;
-        } else if (href.includes('themoviedb.org/tv/')) {
-            ids.tmdb = href.match(/\/tv\/(\d+)/)?.[1] ?? null;
-            ids.hasTmdbLink = true;
-        }
-    }
-    return ids;
-}
+/** A film's TMDB id from Jellyfin's own external links on the page. */
+export const linkedFilmId = (hrefs: readonly string[]): string | undefined =>
+    hrefs.map(href => /themoviedb\.org\/movie\/(\d+)/.exec(href)?.[1]).find(Boolean);
+/** What Jellyfin has as a title's number elsewhere, when it is one: anything can be typed in there, and the server refuses to look for the rest. */
+export const numberIn = (id: string | undefined): string | undefined => id && /^0*[1-9]\d*$/.test(id) ? id : undefined;
 
 // ── *arr tag links ────────────────────────────────────────────────────────
 export function slugifyTagName(name: string): string {

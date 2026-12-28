@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr;
 using MediaBrowser.Controller.Configuration;
@@ -123,6 +124,10 @@ public class AutoRequestCacheTests
         public static HttpResponseMessage ProxysMessage() => Json(new { message = "Login required" });
 
         private static HttpResponseMessage Json(object body, int status = 200) => IntegrationTransport.Response(JsonSerializer.Serialize(body), status);
+
+        /// <summary>Stores one setting as the settings page does.</summary>
+        public void Save(string setting, object value) => Assert.Null(PluginConfigurationPatch.ApplyPageSettings(
+            plugin.Plugin, new Dictionary<string, JsonElement> { [setting] = JsonSerializer.SerializeToElement(value) }, null).Error);
 
         /// <summary>The watcher plays a title whose successor Seerr does not have yet.</summary>
         public Task Watch(bool season, int tmdbId) => season
@@ -413,6 +418,31 @@ public class AutoRequestCacheTests
         Assert.Equal(0, lab.Calls);
 
         lab.Config.JellyseerrImportBlockedUsers = "someone-else";
+        await lab.Watch(season, 100);
+        Assert.Single(lab.Requesters);
+    }
+
+    // Saved while Seerr is asked who the watcher is, the last question before the request.
+    [Theory]
+    [InlineData(false, "JellyseerrImportBlockedUsers", 0)][InlineData(true, "JellyseerrImportBlockedUsers", 0)]
+    [InlineData(false, "JellyseerrEnabled", 0)][InlineData(true, "JellyseerrEnabled", 0)]
+    [InlineData(false, "AutoMovieRequestEnabled", 0)][InlineData(true, "AutoMovieRequestEnabled", 1)]
+    [InlineData(false, "AutoSeasonRequestEnabled", 1)][InlineData(true, "AutoSeasonRequestEnabled", 0)]
+    public async Task ARequestThatIsForbiddenWhileItIsPreparedIsNotMade(bool season, string setting, int requests)
+    {
+        using var lab = new Lab();
+        var blocks = setting == "JellyseerrImportBlockedUsers";
+        lab.WatcherIdAt = _ =>
+        {
+            lab.Save(setting, blocks ? lab.Watcher.ToString("N") : false);
+            return 22;
+        };
+        await lab.Watch(season, 100);
+        Assert.Equal(requests, lab.Requesters.Count);
+
+        // Allowed again, it is made the next time.
+        lab.WatcherIdAt = null;
+        lab.Save(setting, blocks ? "" : true);
         await lab.Watch(season, 100);
         Assert.Single(lab.Requesters);
     }

@@ -109,6 +109,8 @@ export function whatsNewList(releases: readonly WhatsNewRelease[], pluginVersion
     toggle.className = 'je-whats-new-toggle';
     const show = (collapsed: boolean): void => {
         list.hidden = collapsed;
+        // Shown again it is as on the next visit, whose room is measured now (whats-new-room.ts).
+        if (collapsed) list.querySelectorAll('details').forEach((box, index) => { box.open = index === 0; });
         summary.hidden = !collapsed;
         toggle.replaceChildren(collapsed ? 'Show' : 'Hide', materialIcon(collapsed ? 'expand_more' : 'expand_less'));
         toggle.setAttribute('aria-expanded', String(!collapsed));

@@ -204,6 +204,8 @@ public class TagCacheFailedReadTests
 
         public string[] Audio(BaseItem item) => Cache.TryGetEntry(item.Id, out var entry) ? (entry.AudioLanguages ?? []).Order(StringComparer.Ordinal).ToArray() : ["no entry"];
 
+        public string Log() => File.ReadAllText(_fixture.Core.Logger.CurrentLogFilePath);
+
         public void Dispose()
         {
             Cache.Dispose();
@@ -552,5 +554,68 @@ public class TagCacheFailedReadTests
         server.FlushAfter(FirstRetry);
         Assert.Equal(["eng", "fre", "ger"], server.Audio(server.Episode));
         Assert.Equal(["eng", "fre", "ger"], server.Audio(server.Series));
+    }
+
+    /// <summary>A file that is not there during the build (a drive that is away) is read when it is back, like one that is locked.</summary>
+    [Theory]
+    [InlineData("movie")]
+    [InlineData("episode")]
+    [InlineData("series")]
+    [InlineData("collection")]
+    public void AFirstBuildWithoutTheFileReadsItWhenItIsBack(string kind)
+    {
+        using var server = new Server();
+        server.WriteMatroska("pt-BR");
+        var away = server.Media.Path + ".away";
+        File.Move(server.Media.Path!, away);
+        server.Cache.BuildFullCache(null, CancellationToken.None);
+        Assert.Equal(["eng", "por"], server.Audio(server.Item(kind)));
+
+        // Still away at the first retry.
+        server.FlushAfter(FirstRetry);
+        File.Move(away, server.Media.Path!);
+        server.FlushAfter(TimeSpan.FromMinutes(1));
+        Assert.Equal(["eng", "pt-br"], server.Audio(server.Item(kind)));
+    }
+
+    /// <summary>One that comes back after the last retry is read by the next reconcile.</summary>
+    [Fact]
+    public void AFileThatIsBackAfterTheLastRetryIsReadByTheNextReconcile()
+    {
+        using var server = new Server();
+        server.WriteMatroska("pt-BR");
+        var away = server.Media.Path + ".away";
+        File.Move(server.Media.Path!, away);
+        server.Cache.BuildFullCache(null, CancellationToken.None);
+        for (var retry = 0; retry < 3; retry++) server.FlushAfter(TimeSpan.FromMinutes(5));
+
+        File.Move(away, server.Media.Path!);
+        server.FlushAfter(TimeSpan.FromDays(1));
+        Assert.Equal(["eng", "por"], server.Audio(server.Movie));
+        server.Cache.ReconcileCache(null, CancellationToken.None);
+        Assert.Equal(["eng", "pt-br"], server.Audio(server.Movie));
+    }
+
+    /// <summary>
+    /// A library can list many files that are gone for good, or addresses on the internet that end like a file. Nothing of them is
+    /// built again for that, by no retry and no reconcile, and the log says it once.
+    /// </summary>
+    [Theory]
+    [InlineData("/gone/for/good/film.mkv")]
+    [InlineData("http://media.test/film.mkv")]
+    public void FilesThatStayAwayAreNotBuiltAgain(string path)
+    {
+        using var server = new Server();
+        server.Media.Path = path;
+        for (var i = 0; i < 20; i++) server.Items.Add(new Movie { Id = Guid.NewGuid(), Name = "Gone " + i, Media = server.Media });
+        server.Cache.BuildFullCache(null, CancellationToken.None);
+
+        server.Media.Reads = 0;
+        for (var retry = 0; retry < 3; retry++) server.FlushAfter(TimeSpan.FromMinutes(5));
+        server.Cache.ReconcileCache(null, CancellationToken.None);
+        server.FlushAfter(TimeSpan.FromDays(1));
+        server.Cache.ReconcileCache(null, CancellationToken.None);
+        Assert.Equal(0, server.Media.Reads);
+        Assert.InRange(server.Log().Split('\n').Count(line => line.Contains("[TagCache]") && (line.Contains("Gave up") || line.Contains("not there"))), 0, 1);
     }
 }

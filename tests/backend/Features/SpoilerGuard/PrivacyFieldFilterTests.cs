@@ -386,6 +386,34 @@ public class PrivacyFieldFilterTests
         Assert.Equal("Secret ending", released.Name);
     }
 
+    [Fact]
+    public async Task AGuardTurnedOnWhileTheFileIsReadAppliesFromTheNextRequest()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var f = new Fixture();
+        var user = f.User.ToString("N");
+        var path = Path.Combine(f.Plugin.Core.ConfigRoot, user, "spoilerblur.json");
+        var guarding = f.Plugin.Core.Manager.GetUserConfiguration<UserSpoilerBlur>(user, "spoilerblur.json");
+        f.Save(new UserSpoilerBlur());
+        var before = File.ReadAllText(path);
+        // A pipe in the file's place: a read of it ends when this test has written what the file said before the save.
+        File.Delete(path);
+        using (var made = System.Diagnostics.Process.Start("mkfifo", path)) await made.WaitForExitAsync();
+        SpoilerUserResolver.InvalidateUser(user);
+        var read = Task.Run(() => f.Resolver.LoadUserState(f.User));
+        using (var pipe = new StreamWriter(await Task.Run(() => new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite)).WaitAsync(Until.Hang)))
+        {
+            File.Delete(path);
+            f.Save(guarding);
+            pipe.Write(before);
+        }
+
+        Assert.Empty((await read.WaitAsync(Until.Hang)).Series);
+        var episode = f.Episode();
+        await f.Invoke(episode);
+        Assert.Equal("Season 2, Episode 3", episode.Name);
+    }
+
     // Upstream d3bd07d3: Home Screen Sections serves the web home rows from its own endpoint.
     [Fact]
     public async Task HomeScreenSectionsRowsStripGuardedUnwatchedEpisodes()
@@ -521,6 +549,127 @@ public class PrivacyFieldFilterTests
         Assert.Equal("Movie name", movie.Name); Assert.Equal("Director's Cut", movie.MediaSources[0].Name);
         Assert.Equal("Past", movie.Chapters[0].Name); Assert.Equal("/past.jpg", movie.Chapters[0].ImagePath);
         Assert.Equal("Chapter 2", movie.Chapters[1].Name); Assert.Null(movie.Chapters[1].ImagePath);
+    }
+
+    // A picture with a version in its address stays in the browser for a year, unasked: only another version covers it.
+    [Theory]
+    [InlineData(BaseItemKind.Movie)]
+    [InlineData(BaseItemKind.Episode)]
+    public async Task TheScenesOfATitleHaveOtherVersionsOnceItIsGuardedAndOnceItIsWatched(BaseItemKind kind)
+    {
+        using var f = new Fixture();
+        var id = Guid.NewGuid();
+        async Task<string?[]> Scenes(bool played)
+        {
+            var item = f.Episode(played);
+            (item.Id, item.Type) = (id, kind);
+            item.Chapters = [new ChapterInfo { Name = "One", ImageTag = "0123abcd" }, new ChapterInfo { Name = "Two", ImageTag = "4567cdef" }, new ChapterInfo { Name = "No picture" }];
+            await f.Invoke(item);
+            return [.. item.Chapters.Select(scene => scene.ImageTag)];
+        }
+
+        f.Save(new UserSpoilerBlur());
+        Assert.Equal(["0123abcd", "4567cdef", null], await Scenes(played: false));
+
+        var state = new UserSpoilerBlur();
+        state.Movies[id.ToString("N")] = new();
+        state.Series[f.Series.ToString("N")] = new();
+        f.Save(state);
+        var guarded = await Scenes(played: false);
+        var watched = await Scenes(played: true);
+        Assert.Equal(guarded, await Scenes(played: false));
+        Assert.All(guarded.Zip(watched).Take(2), pair => Assert.NotEqual(pair.First, pair.Second));
+        Assert.Null(guarded[2]);
+        // With the person's own mark behind it, the version still says which picture and whose it is.
+        Assert.All(guarded.Concat(watched).OfType<string>(), tag => Assert.NotNull(ImageTagDecoration.Parse(tag).CacheBust));
+        Assert.Equal(["0123abcd", "4567cdef"], guarded.OfType<string>().Select(tag => ImageTagDecoration.StripAll(SpoilerIdentityService.AppendMarker(tag, "ba9876543210"))));
+        Assert.True(SpoilerIdentityService.TryParseMarker(SpoilerIdentityService.AppendMarker(guarded[0]!, "ba9876543210"), out _, out var whose) && whose == "ba9876543210");
+    }
+
+    // An episode's answer names pictures of its season, and of the series where the season has none. Season 2 on is covered until
+    // it is started, a series never is.
+    [Theory]
+    [InlineData(2, false, true, false)]
+    [InlineData(2, true, true, true)]
+    [InlineData(1, true, false, false)]
+    public async Task ThePicturesOfItsSeasonThatAnEpisodeNamesHaveOtherVersionsOnceTheSeriesIsGuarded(int number, bool artwork, bool marked, bool backdropMarked)
+    {
+        using var f = new Fixture();
+        f.Plugin.Plugin.Configuration.SpoilerBlurArtwork = artwork;
+        var (season, episode) = (Guid.NewGuid(), Guid.NewGuid());
+        async Task<BaseItemDto> Answer(bool ofSeries = false, bool played = false)
+        {
+            var item = f.Episode(played);
+            var owner = ofSeries ? f.Series : season;
+            (item.Id, item.SeasonId, item.ParentIndexNumber) = (episode, season, number);
+            (item.ParentPrimaryImageItemId, item.ParentPrimaryImageTag, item.ParentThumbItemId, item.ParentThumbImageTag) = (owner, "0a", owner, "0b");
+            (item.ParentBackdropItemId, item.ParentBackdropImageTags, item.SeriesPrimaryImageTag) = (owner, ["0c"], "0d");
+            await f.Invoke(item);
+            Assert.Equal(["0a", "0b", "0c", "0d"], new[] { item.ParentPrimaryImageTag, item.ParentThumbImageTag, item.ParentBackdropImageTags[0], item.SeriesPrimaryImageTag }.Select(ImageTagDecoration.StripAll));
+            return item;
+        }
+
+        var guarded = await Answer();
+        Assert.Equal((marked, marked, backdropMarked, false), (guarded.ParentPrimaryImageTag != "0a", guarded.ParentThumbImageTag != "0b", guarded.ParentBackdropImageTags[0] != "0c", guarded.SeriesPrimaryImageTag != "0d"));
+        Assert.Equal(marked, (await Answer(played: true)).ParentPrimaryImageTag != guarded.ParentPrimaryImageTag);
+        var series = await Answer(ofSeries: true);
+        Assert.Equal(("0a", "0b", "0c"), (series.ParentPrimaryImageTag, series.ParentThumbImageTag, series.ParentBackdropImageTags[0]));
+        f.Save(new UserSpoilerBlur());
+        Assert.Equal("0a", (await Answer()).ParentPrimaryImageTag);
+    }
+
+    [Theory]
+    [InlineData(2, true, true)]
+    [InlineData(2, false, false)]
+    [InlineData(1, true, false)]
+    public async Task ThePicturesASearchHintNamesHaveOtherVersionsOnceTheTitleIsGuarded(int number, bool artwork, bool backdropOfSeason)
+    {
+        using var f = new Fixture(); Viewer(f);
+        f.Plugin.Plugin.Configuration.SpoilerBlurArtwork = artwork;
+        var season = new MediaBrowser.Controller.Entities.TV.Season { Id = Guid.NewGuid(), SeriesId = f.Series, IndexNumber = number };
+        var episode = new MediaBrowser.Controller.Entities.TV.Episode { Id = Guid.NewGuid(), SeriesId = f.Series, SeasonId = season.Id, ParentIndexNumber = number };
+        var film = new MediaBrowser.Controller.Entities.Movies.Movie { Id = Guid.NewGuid() };
+        foreach (var item in new MediaBrowser.Controller.Entities.BaseItem[] { season, episode, film }) f.Library.Setup(l => l.GetItemById(item.Id)).Returns(item);
+        async Task<(bool Primary, bool Thumb, bool Backdrop)> Marked(MediaBrowser.Controller.Entities.BaseItem item, Guid owner)
+        {
+            var hint = new MediaBrowser.Model.Search.SearchHint { Id = item.Id, Type = item.GetBaseItemKind(), Name = "Hit", PrimaryImageTag = "0a", ThumbImageTag = "0b", ThumbImageItemId = owner.ToString("N"), BackdropImageTag = "0c", BackdropImageItemId = owner.ToString("N") };
+            await f.Invoke(new MediaBrowser.Model.Search.SearchHintResult([hint], 1), "Search", "GetSearchHints");
+            Assert.Equal(["0a", "0b", "0c"], new[] { hint.PrimaryImageTag, hint.ThumbImageTag, hint.BackdropImageTag }.Select(ImageTagDecoration.StripAll));
+            return (hint.PrimaryImageTag != "0a", hint.ThumbImageTag != "0b", hint.BackdropImageTag != "0c");
+        }
+
+        var state = new UserSpoilerBlur();
+        state.Movies[film.Id.ToString("N")] = new();
+        state.Series[f.Series.ToString("N")] = new();
+        f.Save(state);
+        Assert.Equal((true, true, artwork), await Marked(film, film.Id));
+        Assert.Equal((true, true, artwork), await Marked(episode, episode.Id));
+        Assert.Equal((true, number > 1, backdropOfSeason), await Marked(episode, season.Id));
+        Assert.Equal((true, false, false), await Marked(episode, f.Series));
+        Assert.Equal((number > 1, number > 1, backdropOfSeason), await Marked(season, season.Id));
+        f.Save(new UserSpoilerBlur { Movies = { [Guid.NewGuid().ToString("N")] = new() } });
+        foreach (var item in new MediaBrowser.Controller.Entities.BaseItem[] { film, episode, season }) Assert.Equal((false, false, false), await Marked(item, item.Id));
+    }
+
+    // GET /Items/{id}/Images lists a title's pictures with their versions.
+    [Fact]
+    public async Task TheListOfATitlesPicturesHasOtherVersionsOnceItIsGuarded()
+    {
+        using var f = new Fixture(); var viewer = Viewer(f);
+        f.Plugin.Plugin.Configuration.SpoilerReplaceTitle = false;
+        async Task<string> Version(Guid id)
+        {
+            var picture = new ImageInfo { ImageType = ImageType.Primary, ImageTag = "0a" };
+            await f.Invoke(new List<ImageInfo> { picture }, "Image", "GetItemImageInfos", routeItem: id);
+            Assert.Equal("0a", ImageTagDecoration.StripAll(picture.ImageTag));
+            return picture.ImageTag;
+        }
+
+        var (hidden, watched) = (LibraryEpisode(f, viewer, played: false), LibraryEpisode(f, viewer, played: true));
+        Assert.NotEqual("0a", await Version(hidden));
+        Assert.Equal("0a", await Version(watched));
+        f.Save(new UserSpoilerBlur { Movies = { [Guid.NewGuid().ToString("N")] = new() } });
+        Assert.Equal("0a", await Version(hidden));
     }
 
     // Fields a DTO carries before the auxiliary title-bearing block runs. Links and trailers

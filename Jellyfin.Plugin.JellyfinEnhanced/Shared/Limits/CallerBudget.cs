@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Net.Sockets;
 using Microsoft.AspNetCore.Http;
 
@@ -16,8 +17,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits
 
         private readonly int _most;
         private readonly TimeSpan _window;
-        private readonly TimeProvider _clock;
-        private readonly BoundedMap<string, (long Start, int Used)> _use;
+        private TimeProvider _clock;
+        private BoundedMap<string, (long Start, int Used)> _use;
         private readonly CallerBudget? _together;
 
         /// <param name="most">How often.</param>
@@ -35,27 +36,39 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits
 
             _most = most;
             _window = window;
-            _clock = clock ?? TimeProvider.System;
-            _use = new BoundedMap<string, (long Start, int Used)>(MostCallers, window, StringComparer.Ordinal, _clock);
+            Clock = clock ?? TimeProvider.System;
+        }
+
+        /// <summary>The clock. Another one forgets every use: tests give the limits of the whole server their own.</summary>
+        internal TimeProvider Clock
+        {
+            [MemberNotNull(nameof(_clock), nameof(_use))]
+            set
+            {
+                _clock = value;
+                _use = new BoundedMap<string, (long Start, int Used)>(MostCallers, _window, StringComparer.Ordinal, value);
+                if (_together != null) _together.Clock = value;
+            }
         }
 
         /// <summary>Counts one use.</summary>
         /// <param name="caller">The account or address.</param>
         /// <param name="retryAfter">When it was one too many: how long until the caller may again.</param>
+        /// <param name="times">How many it counts for, where one use can cost many times another.</param>
         /// <returns>False when it was one too many.</returns>
-        public bool TryUse(string caller, out TimeSpan retryAfter)
+        public bool TryUse(string caller, out TimeSpan retryAfter, int times = 1)
         {
             var allowed = false;
             var left = TimeSpan.Zero;
             _use.Update(caller, used =>
             {
                 if (used.Used == 0 || _clock.GetElapsedTime(used.Start) >= _window) used = (_clock.GetTimestamp(), 0);
-                allowed = used.Used < _most;
+                allowed = used.Used + times <= _most;
                 left = _window - _clock.GetElapsedTime(used.Start);
-                return allowed ? (used.Start, used.Used + 1) : used;
+                return allowed ? (used.Start, used.Used + times) : used;
             });
             retryAfter = allowed ? TimeSpan.Zero : left;
-            return allowed && (_together == null || _together.TryUse(string.Empty, out retryAfter));
+            return allowed && (_together == null || _together.TryUse(string.Empty, out retryAfter, times));
         }
 
         /// <summary>

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createHarness, deferred } from '../helpers/harness.mjs';
 import { chromeJs, until } from './helpers.mjs';
 import { advance } from '../helpers/runtime/clock.mjs';
-import { pressEnter } from '../helpers/window-keys.mjs';
+import { checkPhoneBack, pressEnter } from '../helpers/window-keys.mjs';
 
 const strip = '<div is="emby-tabs"><div class="emby-tabs-slider"><button class="emby-tab-button emby-tab-button-active" data-index="0"></button><button class="emby-tab-button" data-index="1"></button></div></div>';
 const homePage = '<div class="page" id="indexPage"><div class="tabContent pageTabContent is-active" data-index="0"></div><div class="tabContent pageTabContent" data-index="1"></div></div>';
@@ -304,6 +304,11 @@ async function menu(t) {
   return { ...h, $, more, panel, heard, press, focused, closed };
 }
 
+test('header actions: on a phone Back closes the More menu and the page stays', async t => {
+  const h = await menu(t); h.press('Escape'); h.closed();
+  await checkPhoneBack(h, { open: () => h.more.click(), find: () => h.panel.open ? h.panel : null, opens: () => h.$('.je-launcher-action').click() });
+});
+
 test('header actions: behind the More menu the page has neither the pointer nor the focus nor the screen reader; a press beside it closes it alone', async t => {
   const h = await menu(t);
   assert.ok(h.panel.open);
@@ -346,6 +351,17 @@ test('header actions: Tab goes round in the More menu, Escape and the Back of a 
   assert.ok(h.heard.includes('?'), 'the key that opens the settings closes the menu first and goes on');
   h.window.history.pushState({}, '', '#/search');
   h.closed();
+});
+
+test('header actions: the arrows of a remote lead past the ends of the More menu, where Jellyfin moves them; a keyboard\'s stay in it', async t => {
+  const h = await menu(t), root = h.document.documentElement.classList, at = id => h.$(`[data-je-header-action="${id}"]`).focus();
+  const taken = () => { at('calendar'); const up = h.press('ArrowUp'); at('requests'); return [up, h.press('ArrowDown')]; };
+  assert.deepEqual(taken(), [true, true], 'a keyboard has Tab to go on with');
+  root.add('layout-tv');
+  assert.deepEqual(taken(), [false, false], 'up to Close, down to Next page');
+  assert.equal(h.focused(), 'requests', 'JE moves nothing itself');
+  assert.equal(h.press('ArrowUp'), true); assert.equal(h.focused(), 'calendar', 'between two buttons all is as before');
+  assert.equal(h.press('ArrowLeft'), true, 'nothing of the menu is beside them');
 });
 
 test("header actions: Android's Back closes the More menu, and is the page's again when it is closed", async t => {

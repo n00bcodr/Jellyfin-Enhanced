@@ -149,6 +149,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                 var path = ResolveUserFile(userId, fileName);
                 result = ReadDocument(path);
                 if (!string.Equals(expectedRevision, result.Revision, StringComparison.Ordinal)) return false;
+                if (BeginsWithWhatStandsIn(path, fileName) is { } refusal) throw refusal;
                 var updated = update(result);
                 if (updated == null || updated.Type == JTokenType.Null || updated.Type == JTokenType.Undefined)
                     throw new InvalidDataException("A user configuration document cannot be null.");
@@ -294,6 +295,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
 
         /// <summary><see cref="MaxDocumentBytes"/>; a test takes a small one.</summary>
         internal int DocumentLimit { get; init; } = MaxDocumentBytes;
+
+        /// <summary>
+        /// A person's first settings, and their first list of hidden titles, begin with what the administrator has set for new users.
+        /// While that cannot be read, JE's defaults stand in for it: stored, they would be the person's own from then on. So no such
+        /// file is made in that time, whoever asks for it. Asked before the content is made: the settings can be back by the time it is written.
+        /// </summary>
+        /// <returns>Why it is not saved; null when it may be.</returns>
+        private static SettingsNotReadException? BeginsWithWhatStandsIn(string path, string fileName)
+            => fileName is "settings.json" or "hidden-content.json" && new FileInfo(path) is not { Exists: true, Length: > 0 }
+                && JellyfinEnhanced.Instance?.WhySettingsAreUnknown is { } why ? new SettingsNotReadException(why) : null;
 
         // A file that is over the limit already may still be saved when it does not grow, so its user can clean it up.
         private void RefuseToOutgrowTheLimit(string path, string fileName, int length)
@@ -683,9 +694,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                 // A change that leaves damaged files alone (one setting for everybody) leaves an empty one, too: at the next
                 // page load its owner gets all of the administrator's defaults.
                 var config = ReadUserFileStrict<T>(userId, fileName, quarantineCorrupt, out var misfits, emptyIsNone: quarantineCorrupt);
+                var refusal = BeginsWithWhatStandsIn(ResolveUserFile(userId, fileName), fileName);
                 var changed = mutate(config);
                 if (changed > 0)
                 {
+                    if (refusal != null) throw refusal;
                     if (misfits) KeepBeforeSave(ResolveUserFile(userId, fileName), damaged: true);
                     SaveUserConfiguration(userId, fileName, config);
                 }
@@ -726,10 +739,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             {
                 try
                 {
+                    var path = ResolveUserFile(userId, fileName);
+                    if (BeginsWithWhatStandsIn(path, fileName) is { } refusal) throw refusal;
                     var token = config is System.Text.Json.JsonElement jsonElement
                         ? JToken.Parse(jsonElement.GetRawText()) : JToken.FromObject(config);
                     var bytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(token, Formatting.Indented));
-                    var path = ResolveUserFile(userId, fileName);
                     RefuseToOutgrowTheLimit(path, fileName, bytes.Length);
                     KeepBeforeSave(path, damaged: false);
                     WriteUserDocument(path, bytes);
@@ -1301,11 +1315,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         /// <summary>
         /// The key of a user's review of an item. An id is the same user in upper and lower case, and older versions
         /// stored the admin route's spelling: the review stored under exactly this spelling, else under another one,
-        /// else the key for a new review, which is lower case like the ids Jellyfin sends.
+        /// else the key for a new review, which is lower case like the ids Jellyfin sends. Of two spellings the one last
+        /// saved at <paramref name="seen"/> comes first: that is the one somebody saw.
         /// </summary>
-        private static string ReviewKey(AllReviewsStore store, string userIdN, string mediaType, string tmdbId)
+        private static string ReviewKey(AllReviewsStore store, string userIdN, string mediaType, string tmdbId, string? seen = null)
         {
             var asked = $"{userIdN}:{mediaType}:{tmdbId}";
+            if (!string.IsNullOrEmpty(seen)
+                && store.Reviews.FirstOrDefault(review => review.Value?.UpdatedAt == seen && string.Equals(review.Key, asked, StringComparison.OrdinalIgnoreCase)).Key is { } shown) return shown;
             if (store.Reviews.ContainsKey(asked)) return asked;
             return store.Reviews.Keys.FirstOrDefault(key => string.Equals(key, asked, StringComparison.OrdinalIgnoreCase))
                 ?? $"{userIdN.ToLowerInvariant()}:{mediaType}:{tmdbId}";
@@ -1324,15 +1341,30 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             }
         }
 
+        /// <summary>Whether a user's review of an item gives it half a star. Mirrored to Jellyfin, that is the number of a title they do not like.</summary>
+        public bool HasGivenHalfAStar(Guid userId, string mediaType, int tmdbId)
+            => GetReview(userId.ToString("N"), mediaType, tmdbId.ToString(System.Globalization.CultureInfo.InvariantCulture), onlyThisSpelling: false)?.Rating == 0.5;
+
+        /// <summary>
+        /// Throws when what somebody saves or deletes was made from another review than the stored one: another tab or device
+        /// saved since. <paramref name="madeFrom"/> is the <see cref="UserReview.UpdatedAt"/> of the one they saw, empty when there
+        /// was none, or none with a date (JE always writes one); null (an app, a page from before an update) refuses nothing.
+        /// </summary>
+        private static void RefuseOlderReview(UserReview? stored, string? madeFrom)
+        {
+            if (madeFrom != null && madeFrom != (stored?.UpdatedAt ?? string.Empty))
+                throw new ReviewChangedException();
+        }
+
         /// <summary>
         /// Atomically creates or updates a user's review for a specific item.
         /// The read-modify-write happens inside a single critical section so
         /// concurrent upserts from different users cannot cause lost updates.
         /// Returns the rating the review had before this call (null for a new
-        /// review or one that had no rating).
+        /// review or one that had no rating). <paramref name="madeFrom"/>: see <see cref="RefuseOlderReview"/>.
         /// </summary>
         public double? UpsertReview(string userIdN, string mediaType, string tmdbId,
-                                    string content, double? rating, string nowIso)
+                                    string content, double? rating, string nowIso, string? madeFrom = null)
         {
             double? previousRating = null;
             lock (_reviewsFileLock)
@@ -1341,6 +1373,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                 var store = new AllReviewsStore { Reviews = new(ReadStoreUnlocked().Reviews) };
                 var key = ReviewKey(store, userIdN, mediaType, tmdbId);
                 store.Reviews.TryGetValue(key, out var existing);
+                RefuseOlderReview(existing, madeFrom);
 
                 // Bounds no honest use reaches, so one account cannot grow the store every user reads.
                 var own = store.Reviews.Values.Where(r => string.Equals(r.UserId, userIdN, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -1372,8 +1405,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         /// Atomically deletes a review identified by userIdN + mediaType + tmdbId.
         /// Returns true if a review was removed, false if no matching review existed.
         /// removedRating is the deleted review's rating (null if it had none).
+        /// <paramref name="madeFrom"/>: see <see cref="RefuseOlderReview"/>.
         /// </summary>
-        public bool DeleteReview(string userIdN, string mediaType, string tmdbId, out double? removedRating)
+        public bool DeleteReview(string userIdN, string mediaType, string tmdbId, out double? removedRating, string? madeFrom = null)
         {
             removedRating = null;
             lock (_reviewsFileLock)
@@ -1381,8 +1415,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                 // Same reasoning as UpsertReview — refuse to rewrite a
                 // corrupt file.
                 var known = ReadStoreUnlocked();
-                var key = ReviewKey(known, userIdN, mediaType, tmdbId);
-                if (!known.Reviews.ContainsKey(key)) return false;
+                var key = ReviewKey(known, userIdN, mediaType, tmdbId, madeFrom);
+                if (!known.Reviews.TryGetValue(key, out var existing)) return false;
+                RefuseOlderReview(existing, madeFrom);
                 var store = new AllReviewsStore { Reviews = new(known.Reviews) };
                 store.Reviews.Remove(key, out var removed);
                 WriteStoreUnlocked(store);
@@ -1529,6 +1564,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             }
         }
 
+        /// <summary>Lets the rows be changed, and saves them if any was. A row is replaced, never changed: others read the same one.</summary>
+        internal void ChangeActivity(Func<Dictionary<string, ActivityEntry>, bool> change)
+        {
+            lock (_activityFileLock)
+            {
+                var store = new AllActivityStore { Entries = new(ReadActivityStoreUnlocked(throwOnCorruption: true).Entries) };
+                if (change(store.Entries)) WriteActivityStoreUnlocked(store);
+            }
+        }
+
         /// Gets processed watchlist items for a user: none without a file. A file that cannot be read throws and stays
         /// as it is, so titles the user took off again are not taken for new ones.
         public ProcessedWatchlistItems GetProcessedWatchlistItems(Guid userId)
@@ -1569,6 +1614,33 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             }
         }
 
+        /// Notes that a requested title waits for its place on a user's watchlist, so that a restart does not forget it.
+        /// A failed write is logged, not thrown: it still waits until then.
+        public void NoteWaitingWatchlistItem(Guid userId, WaitingWatchlistItem waiting)
+            => ChangeWaitingWatchlistItems(userId, items =>
+            {
+                if (items.Any(item => item.ItemId == waiting.ItemId && item.Recent == waiting.Recent)) return 0;
+                items.RemoveAll(item => item.ItemId == waiting.ItemId);
+                items.Add(waiting);
+                return 1;
+            });
+
+        /// Takes the note of <see cref="NoteWaitingWatchlistItem"/> away.
+        public void EndWaitingWatchlistItem(Guid userId, Guid itemId)
+            => ChangeWaitingWatchlistItems(userId, items => items.RemoveAll(item => item.ItemId == itemId));
+
+        private void ChangeWaitingWatchlistItems(Guid userId, Func<List<WaitingWatchlistItem>, int> change)
+        {
+            try
+            {
+                RmwUserConfiguration<ProcessedWatchlistItems>(userId.ToString(), "processed-watchlist-items.json", items => change(items.Waiting));
+            }
+            catch (Exception ex)
+            {
+                _logger.Error($"Error recording which titles wait for the watchlist of user {userId}: {ex.Message}");
+            }
+        }
+
         /// Gets the last-synced watchlist state used by the watchlist syncs. A missing file reads as empty, a first run
         /// (nothing is removed). One that cannot be read throws and stays as it is: taken for a first run, it would lose
         /// the removals still to be followed and bring the removed titles back.
@@ -1606,6 +1678,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                 _logger.Error($"Error cleaning up processed watchlist items for user {userId}: {ex.Message}");
             }
         }
+    }
+
+    /// <summary>A review save or deletion refused because another one is stored by now than the one it was made from.</summary>
+    public sealed class ReviewChangedException : InvalidOperationException
+    {
+        public ReviewChangedException() : base("This review changed in another tab or on the server. Read it again, then try again.") { }
     }
 
     /// <summary>A review save refused because the user holds <see cref="UserConfigurationManager.MaxReviewsPerUser"/> reviews or <see cref="UserConfigurationManager.MaxReviewTextPerUser"/> characters of review text.</summary>

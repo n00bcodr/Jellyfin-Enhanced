@@ -77,43 +77,335 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
         }
 
         /// <summary>
-        /// Reads the stored configuration before anything asks for it. Jellyfin answers a file it cannot read (a slip in
-        /// an edit by hand, a write cut off by a power loss) by writing the defaults over it without a word, so such a
-        /// file is copied to <c>.corrupt-{ts}</c> beside it first.
+        /// The settings in force. While the stored ones cannot be read these are <see cref="PluginConfiguration.StandIn"/>, and
+        /// who asks for them has the file looked at again, so that it counts as soon as it can be read.
+        /// </summary>
+        public new PluginConfiguration Configuration
+        {
+            get
+            {
+                if (_unread != null) LookAgain();
+                return base.Configuration;
+            }
+
+            private set => base.Configuration = value;
+        }
+
+        private const string NotThere = "it was not there when Jellyfin started";
+
+        // Why nothing may be written over the settings file: JE does not know yet what is in it, or there is no copy of a damaged one.
+        private volatile string? _unread = NotThere;
+        private long _lookedAt;
+
+        internal TimeProvider Clock { get; set; } = TimeProvider.System;
+
+        // Set while the settings in force are whole in the file beside the settings file only: puts them in, before anything else is written there.
+        private Action? _putBack;
+
+        // What JE last read from the file, or wrote into it. Another text there is somebody else's: an edit, or the file of a drive that was late.
+        private byte[]? _known;
+
+        // There was no settings file at the start: until one is read, the settings in force say nothing about those of a drive.
+        private bool _isMadeHere;
+
+        // The text that could not be understood, and since when it is in the file (<see cref="IsDamaged"/>).
+        private (byte[] Text, long? Since)? _damaged;
+
+        // Why there is no copy of it, as the log has said.
+        private int? _notKept;
+
+        private const string NotWhole = "it is damaged, or somebody is still writing it";
+        private static readonly TimeSpan NobodyWritesAfter = TimeSpan.FromMinutes(1);
+
+        /// <summary>Why nobody can tell what the administrator has set, for them to read; null when it is known.</summary>
+        internal string? WhySettingsAreUnknown => Configuration is { IsStandIn: true } ? NotRead().Message : null;
+
+        private SettingsNotReadException NotRead() => _unread is not { } problem || problem == NotThere ? SettingsNotReadException.Missing(ConfigurationFilePath)
+            : base.Configuration.IsStandIn ? SettingsNotReadException.Still(problem) : SettingsNotReadException.Meanwhile(ConfigurationFilePath, problem);
+
+        /// <summary>
+        /// Reads the stored configuration before anything asks for it. Jellyfin answers a file it cannot read by writing the
+        /// defaults over it without a word. JE does so only when there is none.
         /// </summary>
         private void LoadStoredConfiguration()
         {
-            var path = ConfigurationFilePath;
-            if (!File.Exists(path)) return;
-            KeepKeysFromOtherAccounts();
-            try
+            lock (AnalyticsCredentialLock)
             {
-                var stored = (PluginConfiguration)XmlSerializer.DeserializeFromFile(typeof(PluginConfiguration), path)!;
-                DropPreparedShortcuts(stored);
-                Configuration = stored;
-                // A choice of an earlier release, which did not note it, counts as made in the Seerr it is stored with.
-                new Shared.Seerr.AutoMovieChoice(stored).Keep(stored);
-            }
-            catch (Exception ex)
-            {
-                var aside = path + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
-                var reason = ex.InnerException?.Message ?? ex.Message;
-                try
+                if (TakeStored()) return;
+                if (_unread == NotThere)
                 {
-                    File.Copy(path, aside);
-                    OwnerOnlyFile.Tighten(aside);
-                    _logger.Error($"The settings in {path} could not be read ({reason}), so the default settings are used. The file was kept as {aside}: correct it, put it back under its own name while Jellyfin is stopped, and start Jellyfin.");
+                    try
+                    {
+                        _isMadeHere = true;
+                        _ = base.Configuration; // Jellyfin makes the file.
+                        return;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        _logger.Error($"{SettingsNotReadException.Missing(ConfigurationFilePath).Message} It could not be made just now: {ex.Message}");
+                    }
                 }
-                catch (Exception copyError)
-                {
-                    _logger.Error($"The settings in {path} could not be read ({reason}), so the default settings are used. The file could not be kept either: {copyError.Message}");
-                }
+
+                Configuration = PluginConfiguration.StandIn();
             }
         }
 
         /// <summary>
-        /// The settings file has the keys of every service in it, and Jellyfin makes it for all accounts of the machine to
-        /// read. So have the copies kept of a damaged one.
+        /// Puts the settings of the file in force, unless that is done already. One that cannot be read (a lock, a change of
+        /// Jellyfin's account, a share that does not answer) may be whole and stays as it is. One that was read and is damaged (a
+        /// slip in an edit by hand, a write cut off by a power loss) is copied to <c>.corrupt-{ts}</c> beside it. Then the settings that
+        /// were in force stay, and are written into the file again; with none, the defaults are in force. Called inside the
+        /// configuration write lock.
+        /// </summary>
+        /// <param name="isRunning">Whether others were in force until now.</param>
+        /// <returns>Whether other settings are in force now.</returns>
+        private bool TakeStored(bool isRunning = false)
+        {
+            lock (_settingsFileLock)
+            {
+                if (_unread == null) return false;
+                var path = ConfigurationFilePath;
+                var stays = isRunning && !base.Configuration.IsStandIn; // Nothing is unknown then: the settings in force are the ones JE read or saved last.
+                byte[]? text, beside = null;
+                PluginConfiguration? stored;
+                string damage;
+                try
+                {
+                    text = UserConfigurationManager.IsThere(path) ? File.ReadAllBytes(path) : null;
+                    if (text != null && _known != null && _known.AsSpan().SequenceEqual(text))
+                    {
+                        _unread = null; // It could not be read for a while, and is the one in force.
+                        return false;
+                    }
+
+                    stored = Parse(text, out damage);
+                    if (stored == null && text != null && !IsDamaged(text, isRunning))
+                    {
+                        if (_unread?.StartsWith(NotWhole, StringComparison.Ordinal) != true) _logger.Error($"The settings in {path} could not be read: {NotWhole} ({damage}). Nothing changes until it is whole, and nothing is saved, so that the file stays as it is. It is read again without a restart; with the same text for a minute, it counts as damaged.");
+                        _unread = $"{NotWhole}: {damage.TrimEnd('.')}";
+                        return false;
+                    }
+
+                    // Written over in its place, it is damaged when the power goes in the middle. The new one is whole beside it then.
+                    if (stored == null && !stays) beside = WholeFile.Leftover(path);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    var problem = ex.Message.TrimEnd('.');
+                    if (_unread != problem) _logger.Error($"The settings file could not be read ({problem}), so nobody can tell what is set. Hidden titles and Spoiler Guard are on until it can be read, the maintenance schedule waits, and every other setting has its default. The file stays as it is, and nothing is saved. It is tried again without a restart.");
+                    _unread = problem;
+                    return false;
+                }
+                finally
+                {
+                    Volatile.Write(ref _lookedAt, Environment.TickCount64);
+                }
+
+                if (text != null) KeepKeysFromOtherAccounts();
+                if (stored != null)
+                {
+                    WholeFile.RemoveLeftover(path);
+                    (_known, _putBack) = (text, null);
+                }
+                else if (Parse(beside, out _) is { } whole)
+                {
+                    stored = whole;
+                    _known = text;
+                    PutBack(beside!, text, damage);
+                }
+                else
+                {
+                    // One that could not be read and is gone now may be on a drive that is gone: only the next start makes another.
+                    if (text == null) _unread = NotThere;
+                    if (text == null || !IsDamagedKept(text, damage, stays)) return false;
+                    _known = text;
+                    if (stays)
+                    {
+                        _unread = null;
+                        WriteAgain();
+                        return false;
+                    }
+                }
+
+                Configuration = stored ?? new PluginConfiguration();
+                _unread = null;
+                _isMadeHere = false;
+                if (isRunning && stored != null) _logger.Info($"The settings in {path} can be read again and are in force.");
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Whether a text that cannot be understood is damage. At the start of Jellyfin it is. While it runs, somebody may be copying
+        /// the file into its place at this moment: it is only once the file has had the same text, to the byte, for a minute.
+        /// </summary>
+        private bool IsDamaged(byte[] text, bool isRunning)
+        {
+            if (_damaged is not { } seen || !seen.Text.AsSpan().SequenceEqual(text)) _damaged = seen = (text, isRunning ? Clock.GetTimestamp() : null);
+            return seen.Since is not { } since || Clock.GetElapsedTime(since) >= NobodyWritesAfter;
+        }
+
+        // The settings in force, over a damaged text that is kept: a restart would find that otherwise, and begin with the defaults.
+        private void WriteAgain()
+        {
+            try
+            {
+                SaveConfiguration(base.Configuration);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.Error($"The settings in force could not be written into {ConfigurationFilePath} again. The next save tries it: {ex.Message}");
+            }
+        }
+
+        // Null when it is damaged, or not there.
+        private PluginConfiguration? Parse(byte[]? text, out string damage)
+        {
+            damage = text == null ? NotThere : string.Empty;
+            if (text == null) return null;
+            try
+            {
+                var stored = XmlSerializer.DeserializeFromStream(typeof(PluginConfiguration), new MemoryStream(XmlText.Readable(text))) as PluginConfiguration ?? throw new InvalidDataException("There are no settings in it.");
+                DropPreparedShortcuts(stored);
+                // A choice of an earlier release, which did not note it, counts as made in the Seerr it is stored with.
+                new Shared.Seerr.AutoMovieChoice(stored).Keep(stored);
+                return stored;
+            }
+            catch (Exception ex)
+            {
+                damage = ex.InnerException?.Message ?? ex.Message;
+                return null;
+            }
+        }
+
+        /// <summary>Ends a save that was cut off. Until that is possible, every save and every start tries it first, and both files stay.</summary>
+        /// <param name="settings">What is beside the file, whole.</param>
+        /// <param name="damaged">What is in the file; null when it is not there.</param>
+        /// <param name="damage">What is wrong with that.</param>
+        private void PutBack(byte[] settings, byte[]? damaged, string damage)
+        {
+            var path = ConfigurationFilePath;
+            var isKept = damaged == null;
+            _putBack = () =>
+            {
+                if (!isKept) KeepDamagedSettings(damaged!, damage);
+                isKept = true;
+                WholeFile.PutLeftover(path, settings);
+                (_known, _putBack) = (settings, null);
+                _logger.Warning($"A save of the settings had been cut off. They are complete in {path} again.");
+            };
+            try
+            {
+                _putBack();
+            }
+            catch (Exception ex)
+            {
+                _logger.Error($"A save of the settings had been cut off. They are complete in {path}.je-new and in force, but could not be put back into {path}: {ex.Message.TrimEnd('.')}. Leave both files as they are. It is tried again at the next save and the next start.");
+            }
+        }
+
+        private bool IsDamagedKept(byte[] text, string damage, bool stays)
+        {
+            try
+            {
+                KeepDamagedSettings(text, damage, stays ? " The settings from before stay in force." : " The default settings are used: correct the file, put it back under its own name while Jellyfin is stopped, and start Jellyfin.");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _unread = "it is damaged, and no copy of it could be made: " + ex.Message.TrimEnd('.');
+                // (The message names the copy, which is another one at every look.)
+                if (_notKept != ex.HResult) _logger.Error($"The settings in {ConfigurationFilePath} could not be read ({damage}). {(stays ? "Those from before stay in force" : "Nobody can tell what was set, so hidden titles and Spoiler Guard are on, the maintenance schedule waits, and every other setting has its default")}. The file could not be kept either, and nothing is saved until it can: {ex.Message}");
+                _notKept = ex.HResult;
+                return false;
+            }
+        }
+
+        private void KeepDamagedSettings(byte[] text, string damage, string advice = "")
+        {
+            var aside = ConfigurationFilePath + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            UserConfigurationManager.WriteUserDocument(aside, text);
+            _logger.Error($"The settings in {ConfigurationFilePath} could not be read ({damage}). The file was kept as {aside}.{advice}");
+        }
+
+        /// <summary>Whether somebody else has written the settings file since JE read or wrote it.</summary>
+        private bool IsAnotherFile()
+        {
+            lock (_settingsFileLock)
+            {
+                try
+                {
+                    return _known != null && UserConfigurationManager.IsThere(ConfigurationFilePath) && !File.ReadAllBytes(ConfigurationFilePath).AsSpan().SequenceEqual(_known);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return true; // Reading it tells why not.
+                }
+            }
+        }
+
+        /// <summary>Looks at the settings file once more, at most once a second, and never in the way of who asks for a setting.</summary>
+        private void LookAgain()
+        {
+            var last = Volatile.Read(ref _lookedAt);
+            var now = Environment.TickCount64;
+            if (now - last < 1000 || Interlocked.CompareExchange(ref _lookedAt, now, last) != last) return;
+            _ = Task.Run(() =>
+            {
+                // Taken: somebody saves, and that looks too, or the last look still waits for the drive.
+                if (!Monitor.TryEnter(AnalyticsCredentialLock)) return;
+                try
+                {
+                    TakeOver();
+                }
+                catch (Exception ex)
+                {
+                    _logger.Error($"Jellyfin Enhanced: failed to read the settings file again: {ex}");
+                }
+                finally
+                {
+                    Monitor.Exit(AnalyticsCredentialLock);
+                }
+            });
+        }
+
+        /// <summary>
+        /// <see cref="TakeStored"/> while JE runs. All that a save brings about follows, except for the statistics: nobody has
+        /// switched them. Called inside the configuration write lock.
+        /// </summary>
+        /// <returns>Whether other settings are in force now.</returns>
+        private bool TakeOver()
+        {
+            var until = base.Configuration;
+            if (!TakeStored(isRunning: true)) return false;
+            Features.ArrSearch.Services.ArrInstanceConfiguration.Saving(base.Configuration);
+            var before = InForce.Of(until);
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    lock (AnalyticsCredentialLock)
+                    {
+                        _answersFrom = Shared.Seerr.ServiceAnswerSource.Of(until);
+                        ConfigurationChanged?.Invoke(this, Configuration);
+                    }
+
+                    FollowSave(before);
+                    if (Configuration.DisableScriptInjectionMiddleware) InjectScript();
+                    BackfillMissingDefaultShortcuts();
+                    BackfillCustomTagRuleKey();
+                }
+                catch (Exception ex)
+                {
+                    _logger.Error($"Jellyfin Enhanced: not everything follows the settings that could be read again. Restart Jellyfin: {ex}");
+                }
+            });
+            return true;
+        }
+
+        /// <summary>
+        /// The settings file has the keys of every service in it, and Jellyfin made it for all accounts of the machine to
+        /// read, before JE wrote it itself. So had the copies kept of a damaged one.
         /// </summary>
         private void KeepKeysFromOtherAccounts()
         {
@@ -122,14 +414,27 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             OwnerOnlyFile.TightenAll(Path.GetDirectoryName(ConfigurationFilePath)!, Path.GetFileName(ConfigurationFilePath) + ".corrupt-*", Failed);
         }
 
-        /// <inheritdoc />
+        private readonly object _settingsFileLock = new();
+
+        /// <summary>
+        /// Jellyfin empties the file and then fills it, so on a full drive, or when the power goes in between, every setting and
+        /// every key is lost. Here the new text takes the place of the old one when all of it is on the drive.
+        /// </summary>
+        /// <param name="config">The settings.</param>
         public override void SaveConfiguration(PluginConfiguration config)
         {
-            var isNew = !File.Exists(ConfigurationFilePath);
-            base.SaveConfiguration(config);
-
-            // Written in place: a file that exists keeps its rights.
-            if (isNew) KeepKeysFromOtherAccounts();
+            lock (_settingsFileLock)
+            {
+                if (_unread is { } problem && (problem != NotThere || config.IsStandIn || UserConfigurationManager.IsThere(ConfigurationFilePath))) throw config.IsStandIn ? NotRead() : SettingsNotReadException.Still(problem);
+                _putBack?.Invoke();
+                using var text = new MemoryStream();
+                XmlSerializer.SerializeToStream(config, text);
+                var settings = XmlText.Readable(text.ToArray());
+                Directory.CreateDirectory(Path.GetDirectoryName(ConfigurationFilePath)!);
+                _known = null; // When it fails, nobody knows how far it got.
+                WholeFile.ReplaceWithKeys(ConfigurationFilePath, settings);
+                (_known, _unread) = (settings, null);
+            }
         }
 
         /// <summary>
@@ -437,16 +742,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
         /// <param name="fullSave">False for a server bookkeeping write that changes a field of the stored configuration
         /// in place: it is saved in the same critical section, without a full save's normalisation of posted values
         /// and without its after-effects (page checks, cache flushes, transitions), as before it took the lock.</param>
-        /// <returns>Whether a configuration was saved.</returns>
+        /// <returns>Whether a configuration was saved; a bookkeeping write is not while the stored one cannot be read.</returns>
+        /// <exception cref="SettingsNotReadException">A full save while the stored one cannot be read, the first one after that, and any that was made from the defaults of that time.</exception>
         internal bool UpdateConfiguration(Func<PluginConfiguration, BasePluginConfiguration?> build, Action<PluginConfiguration>? saved = null, bool fullSave = true)
         {
-            bool tagCacheWasEnabled;
-            (string? Key, bool Named) scoresBefore;
-            string librariesBefore;
-            string scenesBefore;
-            bool analyticsWasEnabled;
-            string awardsBefore;
-            string leavingBefore;
+            InForce before;
 
             // The Analytics* identity/bookkeeping fields are server-minted and
             // never editable on the config page, but a save replaces the whole
@@ -469,14 +769,26 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 // object in place) and base.UpdateConfiguration replace Configuration,
                 // so an actual OFF<->ON transition is distinguishable from an
                 // unrelated config save (this method fires on every save).
+                if (_unread == null && IsAnotherFile()) _unread = "somebody else has written it";
+                var taken = _unread != null && TakeOver();
                 var stored = Configuration;
-                tagCacheWasEnabled = stored.TagCacheServerMode;
-                scoresBefore = Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.RatingSourceDemand(stored);
-                librariesBefore = Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.ExcludedLibraries(stored);
-                scenesBefore = Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.ScenesIdentity(stored);
-                analyticsWasEnabled = stored.AnalyticsEnabled;
-                awardsBefore = Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.AwardTagsService.ConfigurationIdentity(stored);
-                leavingBefore = Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.LeavingSoonService.ConfigurationIdentity(stored);
+                if (_unread is { } unread && (unread != NotThere || stored.IsStandIn))
+                {
+                    if (_isMadeHere && _damaged == null && !stored.IsStandIn)
+                    {
+                        // A file has come that cannot be read, perhaps with a drive: what JE made meanwhile says nothing about it.
+                        Configuration = PluginConfiguration.StandIn();
+                        _known = null;
+                    }
+
+                    if (fullSave) throw NotRead();
+                    return false;
+                }
+
+                // They were made from what stood in for the stored ones, all of them perhaps: over those they would undo them.
+                if (taken && fullSave) throw SettingsNotReadException.UntilNow();
+                before = InForce.Of(stored);
+                var analyticsWasEnabled = stored.AnalyticsEnabled;
                 _answersFrom = Shared.Seerr.ServiceAnswerSource.Of(stored);
                 var autoMovieChoice = new Shared.Seerr.AutoMovieChoice(stored);
 
@@ -485,13 +797,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
 
                 if (!fullSave)
                 {
-                    Features.ArrSearch.Services.ArrInstanceConfiguration.Saving(configuration);
-                    base.UpdateConfiguration(configuration);
-                    FollowAnalyticsSwitch(analyticsWasEnabled, onDisk: true);
+                    Store(configuration);
                     if (Configuration is PluginConfiguration written) saved?.Invoke(written);
                     return true;
                 }
 
+                if (configuration is PluginConfiguration { IsStandIn: true }) throw SettingsNotReadException.UntilNow();
                 if (configuration is PluginConfiguration incoming && Configuration is PluginConfiguration current)
                 {
                     var incomingIncomplete = string.IsNullOrEmpty(incoming.AnalyticsInstallId) || string.IsNullOrEmpty(incoming.AnalyticsInstallSecret);
@@ -548,29 +859,47 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 }
 
                 if (configuration is PluginConfiguration choosing) autoMovieChoice.Keep(choosing);
-                Features.ArrSearch.Services.ArrInstanceConfiguration.Saving(configuration);
-                // Before the switch is on for all who read it: writing it can take long, or fail.
-                if (!analyticsWasEnabled && configuration is PluginConfiguration { AnalyticsEnabled: true }) _analyticsReportingService.SwitchOnUnwritten = true;
-                var onDisk = false;
                 try
                 {
-                    base.UpdateConfiguration(configuration);
-                    onDisk = true;
+                    Store(configuration, () => FollowAnalyticsSwitch(analyticsWasEnabled));
                 }
-                finally
+                catch when (analyticsWasEnabled && ReferenceEquals(Configuration, stored) && configuration is PluginConfiguration { AnalyticsEnabled: false })
                 {
-                    // Before everything else a save brings about, which may wait for a file, and also when the
-                    // configuration could not be written: the switch has moved for all who read it.
-                    FollowAnalyticsSwitch(analyticsWasEnabled, onDisk);
+                    // Reports that were switched off stay off, saved or not: that sends less, never more.
+                    stored.AnalyticsEnabled = false;
+                    FollowAnalyticsSwitch(analyticsWasEnabled);
+                    throw;
                 }
 
                 if (Configuration is PluginConfiguration normalised) saved?.Invoke(normalised);
             }
+
+            FollowSave(before);
+            return true;
+        }
+
+        /// <summary>What decides which work a change of the settings brings about.</summary>
+        private readonly record struct InForce(bool TagCache, (string? Key, bool Named) Scores, string Libraries, string Scenes, string Awards, string Leaving)
+        {
+            public static InForce Of(PluginConfiguration config) => new(
+                config.TagCacheServerMode,
+                Features.MediaTags.Services.TagCacheService.RatingSourceDemand(config),
+                Features.MediaTags.Services.TagCacheService.ExcludedLibraries(config),
+                Features.MediaTags.Services.TagCacheService.ScenesIdentity(config),
+                Features.MediaTags.Services.AwardTagsService.ConfigurationIdentity(config),
+                Features.MediaTags.Services.LeavingSoonService.ConfigurationIdentity(config));
+        }
+
+        /// <summary>Starts the work that other settings bring about, after the configuration write lock.</summary>
+        /// <param name="before">Of the settings that were in force.</param>
+        private void FollowSave(InForce before)
+        {
             CheckPluginPages(_applicationPaths, _serverConfigurationManager, 1);
 
+            var now = InForce.Of(Configuration);
             // The transitions themselves run on a serialized background queue in
             // TagCacheService (the save request must not block behind cache work).
-            if (tagCacheWasEnabled != (Configuration?.TagCacheServerMode == true))
+            if (before.TagCache != now.TagCache)
             {
                 Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.QueueServerModeTransition();
             }
@@ -581,33 +910,47 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
 
             // The Logos switch, modes, region or maximum may have changed what cache entries carry.
             Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.OnLogoSettingsChanged();
-            if (scenesBefore != Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.ScenesIdentity(Configuration)) Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.OnScenesSettingsChanged();
+            if (before.Scenes != now.Scenes) Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.OnScenesSettingsChanged();
             // Custom tag rules that match differently re-match the cache in the background.
             Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.QueueCustomTagRefreshIfStale();
 
             // Removing an MDBList key also retires the scores the entries carry; a key or a named source that is new has them looked up.
-            if (Configuration != null && scoresBefore != Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.RatingSourceDemand(Configuration))
+            if (before.Scores != now.Scores)
                 Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.QueueSourceRatings();
 
             // The entries of a library that is kept out of the tag cache from now on go; those of one that is back are built.
-            if (librariesBefore != Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.ExcludedLibraries(Configuration))
+            if (before.Libraries != now.Libraries)
                 Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.QueueLibraryChange();
 
-            if (awardsBefore != Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.AwardTagsService.ConfigurationIdentity(Configuration))
+            if (before.Awards != now.Awards)
             {
                 // Turned on (or its providers changed) with nothing fetched yet: fetched now, not at the nightly run.
                 Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.OnAwardSettingsChanged();
             }
 
             // A new Leaving soon source (URL, key or names) is read in the background.
-            if (leavingBefore != Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.LeavingSoonService.ConfigurationIdentity(Configuration))
+            if (before.Leaving != now.Leaving)
                 Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.TagCacheService.Instance?.QueueLeavingRefresh();
+        }
 
-            return true;
+        /// <summary>
+        /// Jellyfin has new settings in force before it writes them. Writing can take long, or fail, and the administrator is
+        /// told that they are not saved: until they are, those of before count.
+        /// </summary>
+        /// <param name="configuration">The settings to save.</param>
+        /// <param name="first">Comes before everything else a save brings about, which may wait for a file.</param>
+        private void Store(BasePluginConfiguration configuration, Action? first = null)
+        {
+            var settings = (PluginConfiguration)configuration;
+            SaveConfiguration(settings);
+            Features.ArrSearch.Services.ArrInstanceConfiguration.Saving(settings);
+            Configuration = settings;
+            first?.Invoke();
+            ConfigurationChanged?.Invoke(this, settings);
         }
 
         // Runs under AnalyticsCredentialLock, so it waits for no file and no network.
-        private void FollowAnalyticsSwitch(bool wasEnabled, bool onDisk)
+        private void FollowAnalyticsSwitch(bool wasEnabled)
         {
             var isEnabled = Configuration?.AnalyticsEnabled == true;
             // ON->OFF: flag this install as opted out on the backend so it
@@ -622,7 +965,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             // stale transition degrades to a no-op instead of undoing a newer one.
             if (wasEnabled && !isEnabled)
             {
-                _analyticsReportingService.SwitchOnUnwritten = false;
                 // Kept until the backend has it: a failed request is sent again later, after a restart too.
                 _analyticsReportingService.MarkOptOutPending();
                 QueueAnalyticsTransition("flag analytics opt-out", async () =>
@@ -649,11 +991,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 // queued transition and ship a previous consent window's
                 // counters with a months-old period start.
                 _analyticsReportingService.ResetCountersForConsentBoundary();
-            }
-
-            if (isEnabled && onDisk && _analyticsReportingService.SwitchOnUnwritten)
-            {
-                _analyticsReportingService.SwitchOnUnwritten = false;
                 _analyticsReportingService.ClearOptOutPending();
                 QueueAnalyticsTransition("send initial analytics report", () =>
                     _analyticsReportingService.ForceSendAsync(CancellationToken.None));
@@ -744,6 +1081,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
 
         private void CheckPluginPages(IApplicationPaths applicationPaths, IServerConfigurationManager serverConfigurationManager, int pluginPageConfigVersion)
         {
+            if (Configuration.IsStandIn) return; // The pages entered there stay until it is known which are wanted.
             string? pluginPagesConfig = null;
             try
             {

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Gates for the v12 restructure (artifacts/restructure-plan/PLAN.md "Gates", backend.md §4 "Commands",
-# frontend.md §3 gate G). Each gate runs in a `set -e` subshell; the script exits non-zero on the first failure.
+# Gates for the v12 restructure. Each gate runs in a `set -e` subshell; the script exits non-zero on the first failure.
 #
 #   scripts/restructure-gates.sh be              backend B, T, F + INV + TOOL, as two concurrent lanes (run_lanes)
 #   scripts/restructure-gates.sh fe              frontend gate G (includes INV and TOOL)
@@ -774,23 +773,36 @@ gate_image() (
   echo "image: $tag = $digest" >&2
 )
 
-usage() { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 [ $# -ge 1 ] || usage
 cmd=$1; shift
 # One heavy gate at a time per machine. `all` keeps ~8.5 of 10 cores busy and needs up to ~6 GB, `browser` runs a
-# test per hardware thread; side by side on a 10-core, 15 GB machine they failed (RESULTS.md §8 of
-# artifacts/restructure-plan/test-speed). So a heavy gate started while another runs (in any checkout, e.g. a caller
-# that starts `all` and `browser` together) waits for it, then runs: the two finish in sequence instead of failing.
+# test per hardware thread; side by side on a 10-core, 15 GB machine they failed. So a heavy gate started while another
+# runs (in any checkout, e.g. a caller that starts `all` and `browser` together) waits for it, then runs: the two finish
+# in sequence instead of failing.
 # The slot is its own lock file, never JE12_GATE_LOCK, so callers that hold the gate lock cannot deadlock on it.
 # JE_GATE_HEAVY_LOCK moves it; JE_GATE_SIDE_BY_SIDE=1 skips the wait.
+# Everything a heavy gate starts has one place in the line of this machine's runs (tests/runner/all/machine.py). It takes
+# the place first and gives it back while it waits for the slot: who has the slot may be waiting for a place. That happens
+# only beside checkouts without the line: in it one gate comes after the other (--alone). Its turn stays that of its first
+# ask (--since), and when this script is stopped while it waits, nothing of it runs later (--of).
 case "$cmd" in
   be|fe|all|browser)
-    if [ -z "${JE_GATE_HEAVY_HELD:-}" ] && [ "${JE_GATE_SIDE_BY_SIDE:-}" != 1 ]; then
-      heavy_lock=${JE_GATE_HEAVY_LOCK:-${TMPDIR:-/tmp}/je-restructure-gates-heavy.lock}
+    if [ -z "${JE_GATE_HEAVY_HELD:-}" ]; then
       export JE_GATE_HEAVY_HELD=1
-      flock -n "$heavy_lock" true 2>/dev/null || echo "restructure-gates: another heavy gate is running on this machine; $cmd waits for it ($heavy_lock)" >&2
-      exec flock --close "$heavy_lock" bash "$SELF" "$cmd" "$@"
+      in_turn=(python3 "${SELF%/*}/../tests/runner/all/machine.py" much --since "${EPOCHREALTIME/,/.}")
+      [ "${JE_GATE_SIDE_BY_SIDE:-}" != 1 ] || exec "${in_turn[@]}" bash "$SELF" "$cmd" "$@"
+      heavy_lock=${JE_GATE_HEAVY_LOCK:-${TMPDIR:-/tmp}/je-restructure-gates-heavy.lock}
+      says="restructure-gates: another heavy gate is running on this machine; $cmd waits for it ($heavy_lock)"
+      while :; do
+        code=0
+        "${in_turn[@]}" --of $$ --alone "$heavy_lock" flock -n -E 75 --close "$heavy_lock" bash "$SELF" "$cmd" "$@" || code=$?
+        [ "$code" -eq 75 ] || exit "$code"
+        [ -z "$says" ] || echo "$says" >&2
+        says=
+        flock "$heavy_lock" true
+      done
     fi ;;
 esac
 case "$cmd" in

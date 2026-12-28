@@ -31,7 +31,15 @@ public sealed class RememberedUsersTests : IDisposable
     private const string ToJe = "/JellyfinEnhanced/bootstrap";
     private const string ToJellyfin = "/Users/Me";
 
-    private readonly SqliteDatabase _database = new();
+    private static readonly Lazy<(byte[] Bytes, Guid AdaId)> Seeded = new(() =>
+    {
+        using var database = new SqliteDatabase();
+        var ada = database.Add("ada").Id;
+        database.Add("bob");
+        return (database.Snapshot(), ada);
+    });
+
+    private readonly SqliteDatabase _database;
     private readonly Mock<IUserManager> _jellyfin;
     private readonly Server _server;
     private readonly DatabaseStamp _stamp;
@@ -40,11 +48,12 @@ public sealed class RememberedUsersTests : IDisposable
 
     public RememberedUsersTests()
     {
+        var (bytes, adaId) = Seeded.Value;
+        _database = new SqliteDatabase(bytes);
         _jellyfin = _database.Jellyfin();
         _server = new Server(_jellyfin, _database);
         (_stamp, _users) = (_server.Stamp, _server.Users);
-        _id = _database.Add("ada").Id;
-        _database.Add("bob");
+        _id = adaId;
         _server.Begin(ToJe);
     }
 

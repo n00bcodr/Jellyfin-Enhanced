@@ -349,6 +349,9 @@ html.layout-tv .jellyseerr-menu-busy, html.layout-tv[dir="rtl"] .jellyseerr-menu
 .jellyseerr-discovery-bar { grid-area: 1 / 2; justify-self: end; display: flex; align-items: center; gap: .5em 1em; min-width: 0; }
 .jellyseerr-discovery-bar:empty { display: none; }
 .jellyseerr-discovery-filter { display: inline-flex; align-items: center; min-width: 0; }
+/* No ground of the browser's own behind the light words. Jellyfin's rule for that (emby-tabs.scss) comes with its Home:
+   after a reload of a page without tabs it is not there. */
+.jellyseerr-filter-btn, .jellyseerr-sort-btn, .jellyseerr-filters-btn { background: transparent; }
 /* Filter and sort are no taller than their words (each keeps 44px to press, the ::after), so the row
    is the same height at the join and held, at every width. */
 .jellyseerr-discovery-filter .jellyseerr-filter-btn { padding: .55em .9em; min-height: 2.75em; font-size: inherit; }
@@ -1525,7 +1528,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
           const waiting = note(say("discovery_filter_loading", "Loading…"));
           host.appendChild(waiting);
           load().then((sections) => {
-            if (!host.isConnected) return;
+            if (!waiting.isConnected) return;
             waiting.remove();
             const list = document.createElement("div");
             list.className = "jellyseerr-menu-list";
@@ -1721,7 +1724,8 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       } else if (id === "services") groups.push(listGroup(id, async () => [{ items: await data.services() }]));
       else if (id === "rating") {
         groups.push(listGroup(id, async () => {
-          const lists = (await data.ratings()).filter((list) => !options.kinds || options.kinds.includes(list.kind));
+          const all = await data.ratings(), kinds = options.kinds?.();
+          const lists = all.filter((list) => !kinds || kinds.includes(list.kind));
           return lists.map((list) => ({
             label: lists.length < 2 ? void 0 : list.kind === "movie" ? say("jellyseerr_quota_label_movie", "Movies") : say("jellyseerr_quota_label_tv", "Series"),
             items: list.ratings
@@ -1806,9 +1810,10 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       });
       return asked;
     }
-    function keep(change) {
+    function keep(user, change) {
+      if (client()?.user !== user) return;
       const was = held;
-      if (!was || was.user !== client()?.user || !Array.isArray(was.list)) {
+      if (!was || was.user !== user || !Array.isArray(was.list)) {
         held = null;
         return;
       }
@@ -1827,7 +1832,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       });
       const profile = isRecord4(answer) ? answer.profile : null;
       if (!isProfile(profile)) throw new Error("The saved filters came back in an unknown shape");
-      keep((list) => withProfile(list, profile));
+      keep(api2.user, (list) => withProfile(list, profile));
       return profile;
     }
     async function remove(id) {
@@ -1838,7 +1843,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       } catch (error) {
         if (await refusal(error) !== "missing") throw error;
       }
-      keep((list) => list.filter((profile) => profile.id !== id));
+      keep(api2.user, (list) => list.filter((profile) => profile.id !== id));
     }
     JE.session?.onUserChange("discovery-filter-profiles", () => {
       held = null;
@@ -1857,14 +1862,22 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       };
       const isNow = (profile) => plain(profile.filters) === plain(host.read());
       const sayRow = (list) => list.find(isNow)?.name ?? (list.length > 0 ? say("discovery_filter_profiles_count", "{count} saved", { count: list.length }) : none);
-      const known = held && held.user === client()?.user ? held.list : null;
-      const now = known ? known.find(isNow) : void 0;
+      const known = () => held && held.user === client()?.user ? held.list : null;
+      const describe = () => {
+        const now = known()?.find(isNow);
+        return { value: now?.name ?? none, set: !!now };
+      };
+      let drawnFor = null;
       return {
         id: "profiles",
         name,
-        any: known ? sayRow(known) : none,
-        set: !!now,
-        value: now?.name ?? none,
+        ...describe(),
+        describe,
+        stale: () => drawnFor !== null && drawnFor !== host.read(),
+        get any() {
+          const list = known();
+          return list ? sayRow(list) : none;
+        },
         build(body, handle) {
           const rows = document.createElement("div");
           rows.className = "jellyseerr-menu-list";
@@ -1944,7 +1957,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
           const draw = () => {
             const menu = JE.discoveryMenu;
             if (!menu) return;
-            const setNow = host.read();
+            const setNow = drawnFor = host.read();
             rows.replaceChildren(...list.map((profile) => {
               const current = isNow(profile);
               const { item } = menu.menuRow(profile.name, "check", !current);
@@ -2273,9 +2286,11 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
         const typeInMenu = !!type && !type.tabsShowing();
         const groups = type && typeInMenu ? [{ ...type.groupOf(), open: true }] : [];
         if (profilesHost && profiles.reachable()) groups.push(profiles.group({ label, host: profilesHost, scope, offered: offered(), locale: localeOf() }));
-        const mode = filterModeOf(moduleName);
-        const pageKinds = (header.closest("[data-je-kinds]")?.getAttribute("data-je-kinds") ?? "").split(",").filter((kind) => kind === "movie" || kind === "tv");
-        const kinds = mode === "movies" ? ["movie"] : mode === "tv" ? ["tv"] : pageKinds.length > 0 ? pageKinds : null;
+        const kinds = () => {
+          const mode = filterModeOf(moduleName);
+          const pageKinds = (header.closest("[data-je-kinds]")?.getAttribute("data-je-kinds") ?? "").split(",").filter((kind) => kind === "movie" || kind === "tv");
+          return mode === "movies" ? ["movie"] : mode === "tv" ? ["tv"] : pageKinds.length > 0 ? pageKinds : null;
+        };
         groups.push(...filterMenuGroups(JE, {
           offered: offered(),
           data: dataOf(),
@@ -2458,7 +2473,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
   }
 
   // client/src/features/seerr/discovery/menu-parts.ts
-  var isBackKey = (event) => event.key === "Escape" || event.key === "BrowserBack" || event.key === "GoBack" || event.keyCode === 10009 || event.keyCode === 461;
+  var isBackKey = (event) => event.keyCode !== 229 && (event.key === "Escape" || event.key === "BrowserBack" || event.key === "GoBack" || event.keyCode === 10009 || event.keyCode === 461);
   function icon(name, hidden = false) {
     const span = document.createElement("span");
     span.className = `actionsheetMenuItemIcon listItemIcon listItemIcon-transparent material-icons ${name}`;
@@ -2667,14 +2682,18 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
       };
       weighClear();
       const built = /* @__PURE__ */ new WeakSet();
+      const write = (groupId, value, set, short) => {
+        const head = headOf(groupId);
+        const words = head?.querySelector(".jellyseerr-menu-group-value");
+        if (words) showValue(words, value || !set && groups?.find((entry) => entry.id === groupId)?.any || "", set ? short : void 0);
+        head?.toggleAttribute("data-set", set);
+        return head;
+      };
       const renew = () => {
         for (const group of groups ?? []) {
           if (typeof group.describe !== "function") continue;
           const { value, set, short } = group.describe();
-          const head = headOf(group.id);
-          const words = head?.querySelector(".jellyseerr-menu-group-value");
-          if (words) showValue(words, set ? value : group.any ?? "", set ? short : void 0);
-          head?.toggleAttribute("data-set", set);
+          const head = write(group.id, set ? value : "", set, short);
           const body = head?.nextElementSibling;
           if (!(body instanceof HTMLElement) || !built.has(body)) continue;
           body.replaceChildren();
@@ -2689,11 +2708,15 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
         built.add(list);
         group.build(list, {
           say(value, set, short) {
-            const head = headOf(group.id);
-            const words = head?.querySelector(".jellyseerr-menu-group-value");
-            if (words) showValue(words, set ? value : (value || group.any) ?? "", set ? short : void 0);
-            head?.toggleAttribute("data-set", set);
+            write(group.id, value, set, short);
             weighClear();
+            queueMicrotask(() => {
+              for (const one of groups ?? []) {
+                const now = one !== group && one.stale ? one.describe?.() : void 0;
+                if (now) write(one.id, now.set ? now.value : "", now.set, now.short);
+              }
+              weighClear();
+            });
           },
           // (What a body does to its own size, a search narrowing a list, never makes the menu shorter: what is under the pointer stays there.)
           placed: () => {
@@ -2706,11 +2729,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
           // (Another group's value changed by this one, a genre ticked here leaving its Without list: its row says it,
           // and its body is built anew when next opened.)
           other(groupId, value, set, short) {
-            const head = headOf(groupId);
-            const words = head?.querySelector(".jellyseerr-menu-group-value");
-            const otherGroup = groups?.find((entry) => entry.id === groupId);
-            if (words) showValue(words, set ? value : (value || otherGroup?.any) ?? "", set ? short : void 0);
-            head?.toggleAttribute("data-set", set);
+            const head = write(groupId, value, set, short);
             const body = head?.nextElementSibling;
             if (body instanceof HTMLElement && built.has(body) && head?.getAttribute("aria-expanded") !== "true") {
               body.replaceChildren();
@@ -2731,6 +2750,10 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
           head.parentElement?.toggleAttribute("data-open", open);
           if (open) body.style.setProperty("--jellyseerr-menu-head", `${head.offsetHeight}px`);
           const group = open ? groups?.find((entry) => entry.id === head.dataset.toggle) : void 0;
+          if (group?.stale?.()) {
+            body.replaceChildren();
+            built.delete(body);
+          }
           if (group) buildBody(group, body);
         }
       };
@@ -2857,11 +2880,8 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
           const tick = item.querySelector(".actionsheetMenuItemIcon");
           if (tick) tick.style.visibility = chosen2 ? "" : "hidden";
         }
-        const head = headOf(groupId);
         const chosen = rows.find((item) => item.dataset.id === id);
-        const value = head?.querySelector(".jellyseerr-menu-group-value");
-        if (value) showValue(value, chosen?.querySelector(".actionSheetItemText")?.textContent ?? "");
-        head?.toggleAttribute("data-set", !!chosen && chosen !== rows[0]);
+        write(groupId, chosen?.querySelector(".actionSheetItemText")?.textContent ?? "", !!chosen && chosen !== rows[0]);
         weighClear();
       };
       content.addEventListener("click", (event) => {
@@ -2890,11 +2910,8 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
               mark(group.id, group.choices[0]?.id ?? "");
               continue;
             }
-            const head = headOf(group.id);
+            const head = write(group.id, "", false);
             const list = head?.nextElementSibling;
-            const words = head?.querySelector(".jellyseerr-menu-group-value");
-            if (words) showValue(words, group.any ?? "");
-            head?.removeAttribute("data-set");
             head?.setAttribute("aria-expanded", "false");
             if (list instanceof HTMLElement) {
               list.hidden = true;
@@ -2918,6 +2935,7 @@ html:not(.layout-tv) .jellyseerr-sort-menu .jellyseerr-menu-clear { flex: 1 1 au
         if (item.getAttribute("aria-checked") === "true") return;
         mark(groupId, id);
         onPick(id, groupId);
+        renew();
       });
       const heldFade = () => Math.ceil((parseFloat(getComputedStyle(scroller).fontSize) || 16) * (parseFloat(getComputedStyle(scroller).getPropertyValue?.("--jellyseerr-held-fade") ?? "") || 0));
       scroller.addEventListener("scroll", () => {

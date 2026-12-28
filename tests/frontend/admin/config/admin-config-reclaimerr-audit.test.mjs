@@ -1,3 +1,4 @@
+// je-test: with admin-bare-2
 // Upstream 7762f8e1 (tests/frontend/features/features-admin-config-reclaimerr-audit.test.mjs), re-homed: the Reclaimerr card's
 // User audit on the generated configuration page, over a mocked server that answers the audit as the plugin does. It checks
 // what an administrator is shown for a trusted-proxy sign-in Reclaimerr refuses for everyone (upstream issue 1095: the users must

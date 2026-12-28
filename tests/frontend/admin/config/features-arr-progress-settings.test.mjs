@@ -1,3 +1,4 @@
+// je-test: with admin-cfg-2
 // The admin settings of download progress and arrival pickup on the real configuration page (client/src/admin/config,
 // client/html/admin-config): the two switches on the Search & Manage card (ArrStatusArtworkProgressEnabled,
 // ArrArrivalEnabled), which an older configuration without them reads as on, and the Path Mappings textarea on each

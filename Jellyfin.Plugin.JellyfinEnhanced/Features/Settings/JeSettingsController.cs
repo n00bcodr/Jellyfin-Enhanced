@@ -118,6 +118,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
                 return authorizationResult;
             }
 
+            SayStampBeforeRead(authorizedUserId);
             // The client saves the whole list: an unreadable one is reported, never answered as empty. A read error
             // leaves the file as it is; content that does not parse is moved aside, so the next read gets the defaults.
             try
@@ -210,7 +211,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
 
             try
             {
-                _userConfigurationManager.ReplaceUserConfiguration(authorizedUserId, "shortcuts.json", userConfiguration);
+                lock (_userConfigurationManager.GetUserFileLock(authorizedUserId, "shortcuts.json"))
+                {
+                    if (RefuseOlder(authorizedUserId) is { } refused) return refused;
+                    _userConfigurationManager.ReplaceUserConfiguration(authorizedUserId, "shortcuts.json", userConfiguration);
+                }
                 _logger.Info($"Saved user shortcuts for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to shortcuts.json");
                 return Ok(new { success = true, file = "shortcuts.json" });
             }
@@ -236,6 +241,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
             {
                 return StatusCode(500, new { success = false, message = "Default plugin configuration not found." });
             }
+
+            if (SettingsUnknown() is { } unknown) return unknown;
 
             // The same settings a new user starts with.
             var defaultUserSettings = SettingsDefaults.Create();
@@ -335,6 +342,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
         private ObjectResult UsersNotListed()
             => StatusCode(500, new { success = false, message = "The users' settings folder could not be read. Nothing was changed." });
 
+        // What stands in for the administrator's settings is given to nobody.
+        private ObjectResult? SettingsUnknown()
+            => JellyfinEnhanced.Instance?.WhySettingsAreUnknown is { } why ? StatusCode(503, new { success = false, message = why }) : null;
+
         /// <summary>Body of <see cref="ApplyUserSettings"/>: plugin configuration property names to push to every user.</summary>
         public class ApplyUserSettingsRequest
         {
@@ -372,6 +383,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
             {
                 return StatusCode(500, new { success = false, message = "Plugin configuration not found." });
             }
+
+            if (SettingsUnknown() is { } unknown) return unknown;
 
             var requested = (request?.Properties ?? new List<string>()).Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.Ordinal).ToList();
             if (requested.Count == 0)

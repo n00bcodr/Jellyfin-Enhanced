@@ -19,6 +19,7 @@
   var shared2 = /* @__PURE__ */ sharedModule("features/player/wire");
   var export02 = /* @__PURE__ */ sharedExport(shared2, "decodeItem");
   var export2 = /* @__PURE__ */ sharedExport(shared2, "decodeSegments");
+  var export3 = /* @__PURE__ */ sharedExport(shared2, "decodeStreams");
   var export4 = /* @__PURE__ */ sharedExport(shared2, "ownPlayingSession");
 
   // client/src/features/shared/stream-url.ts
@@ -677,7 +678,18 @@
       }
     }
     const subtitleStream = (streams, index) => streams.find((s) => s.Type === "Subtitle" && s.Index === index) || null;
+    function trackInPage(video) {
+      const here = ctx2.own.player?.playing?.(video), hint = itemHint(video) || normalizeId(osdItemId()), mediaSourceId = here?.source["Id"];
+      if (!here || typeof mediaSourceId !== "string" || hint && hint !== here.itemId) return null;
+      const starting = !video.played.length && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA, own = here.source["DefaultSubtitleStreamIndex"];
+      const index = !starting ? here.track("subtitle") : typeof own === "number" ? own : -1;
+      if (index < 0) return { error: "none" };
+      const stream = subtitleStream(export3(here.source), index);
+      return stream?.IsTextSubtitleStream === false ? { error: "image", stream } : { itemId: here.itemId, mediaSourceId, index, stream };
+    }
     async function resolveTrack(state) {
+      const inPage = trackInPage(state.video);
+      if (inPage) return inPage;
       const session = await probeFreshSession(state);
       if (!isCurrent(state)) return null;
       const itemId = session?.NowPlayingItem.Id;
@@ -715,7 +727,7 @@
       return { itemId, mediaSourceId, index, stream };
     }
     async function loadLines(state, track) {
-      const key = [currentUserId2(), normalizeId(track.itemId), normalizeId(track.mediaSourceId), track.index].join("|");
+      const key = [currentUserId2(), normalizeId(track.itemId), normalizeId(track.mediaSourceId), track.index, cueSample(state.video) ? "" : watch.generation()].join("|");
       if (lineCache && lineCache.key === key) return lineCache.lines;
       const api = JE2.core.api;
       if (!api) throw new Error("The Jellyfin request helper is not available");
@@ -1040,6 +1052,7 @@
       view.setStatus(state, tr("subtitle_sync_stale", "These lines don't match the subtitles on screen."), "error", {
         label: tr("subtitle_sync_reload", "Reload"),
         run: () => {
+          lookup.clearCache();
           void populate(state);
         }
       });
@@ -1303,6 +1316,8 @@
       document.addEventListener("viewshow", onGone, { signal });
       window.addEventListener("hashchange", onGone, { signal });
       document.body.appendChild(overlay);
+      const leaveStep = JE2.core?.ui?.windowStep?.(overlay, closeDialog);
+      if (leaveStep) signal.addEventListener("abort", leaveStep);
       view.refreshMeta(state);
       pressOnce();
       searchInput(state)?.focus();

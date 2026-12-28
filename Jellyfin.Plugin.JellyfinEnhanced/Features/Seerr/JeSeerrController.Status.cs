@@ -466,7 +466,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 {
                     bool canRequest = JellyseerrPermissionHelper.HasAnyPermission(perms,
                         JellyseerrPermission.REQUEST | JellyseerrPermission.REQUEST_MOVIE | JellyseerrPermission.REQUEST_TV);
-                    if (canRequest && !JellyseerrPermissionHelper.HasPermission(perms, JellyseerrPermission.REQUEST_ADVANCED))
+                    if (canRequest && !CanRequestAdvanced(jfUser.IsAdministrator, seerrUser))
                         issues.Add("Advanced request options are hidden for this user (missing REQUEST_ADVANCED)");
                 }
 

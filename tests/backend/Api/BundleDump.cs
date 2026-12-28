@@ -21,11 +21,17 @@ internal static class BundleServer
     private static readonly SharedApiHost Host = new((services, _) =>
         services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, NoAuthentication>("test", _ => { }));
 
-    public static SharedApiHost.Session Create(ApiPluginFixture fixture) => Host.Open(type =>
+    /// <param name="fixture">The plugin that answers.</param>
+    /// <param name="address">Where the requests come from; null when that is not known.</param>
+    public static SharedApiHost.Session Create(ApiPluginFixture fixture, string? address = null) => Host.Open(type =>
     {
         var constructor = type.GetConstructors().OrderByDescending(c => c.GetParameters().Length).First();
         return (ControllerBase)constructor.Invoke(constructor.GetParameters()
             .Select(p => p.ParameterType == typeof(Jellyfin.Plugin.JellyfinEnhanced.Logger) ? fixture.Core.Logger : null).ToArray());
+    }, (context, next) =>
+    {
+        if (address != null) context.Connection.RemoteIpAddress = IPAddress.Parse(address);
+        return next(context);
     });
 }
 

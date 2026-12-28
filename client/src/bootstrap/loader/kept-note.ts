@@ -14,10 +14,12 @@ export function keptFor(live: Live, mark?: string): void {
     const { owner, since } = live.kept;
     // Nothing said before a change outlasts a failure. (A server that cannot tell says each time that it may be another one.)
     if (!mark || owner !== mark) live.kept = { owner: mark ?? owner, since: since || owner || !mark ? Date.now() : 0 };
-    // Nobody who never opened such a page has a note, or the store.
-    const [whose, at] = localStorage.getItem(PAGES)?.split('\n') ?? [];
-    if (whose && (whose !== mark || Date.now() - +at! >= KEEP_MS)) {
-        localStorage.removeItem(PAGES);
-        indexedDB.deleteDatabase(PAGES);
-    }
+    try {
+        // Nobody who never opened such a page has a note, or the store.
+        const [whose, at] = localStorage.getItem(PAGES)?.split('\n') ?? [];
+        if (whose && (whose !== mark || Date.now() - +at! >= KEEP_MS)) {
+            localStorage.removeItem(PAGES);
+            indexedDB.deleteDatabase(PAGES);
+        }
+    } catch { /* No store: nothing was kept. */ }
 }

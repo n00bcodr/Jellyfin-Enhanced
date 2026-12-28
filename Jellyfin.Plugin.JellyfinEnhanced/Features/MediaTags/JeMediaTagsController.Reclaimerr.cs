@@ -76,7 +76,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             }
         }
 
-        /// <summary>The item's state as of the last read. Administrators; anyone else who can see the item only learns whether they may request, and the day their own Leaving soon page has.</summary>
+        /// <summary>The item's state as of the last read. Administrators; anyone else who can see the item only learns whether they may request, and what their own Leaving soon page says.</summary>
         /// <param name="itemId">The item.</param>
         /// <param name="reclaimerr">The Reclaimerr actions.</param>
         /// <returns>The state, with <c>provider</c>, <c>admin</c> and <c>canRequest</c>.</returns>
@@ -92,9 +92,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             var admin = IsAdminUser();
             var canRequest = ReclaimerrActions.RequestsEnabled(config);
             if (!admin && !(canRequest && CallerCanSee(item))) return NotFound();
-            var state = reclaimerr.State(item, config!);
-            var day = admin ? state.DeleteAt : CallerDay(item, reclaimerr, config!);
-            return Ok(new { state.ItemId, state.Marked, state.CollectionId, state.CollectionName, DeleteAt = day, state.Supported, provider = "reclaimerr", admin, canRequest });
+            var state = admin ? reclaimerr.State(item, config!) : CallerState(item, reclaimerr, config!);
+            return Ok(new { state.ItemId, state.Marked, state.CollectionId, state.CollectionName, state.DeleteAt, state.Supported, state.Copy, state.Version, provider = "reclaimerr", admin, canRequest });
         }
 
         /// <summary>Schedule the item's removal for <c>date</c> (30 days ahead when absent); one version of a movie when several exist. Admin only.</summary>
@@ -112,7 +111,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <param name="itemId">The series or season.</param>
         /// <param name="reclaimerr">The Reclaimerr actions.</param>
         /// <param name="token">The request's cancellation.</param>
-        /// <returns><c>copies</c> ({id, name, path}) and <c>guess</c> (a copy id, or null).</returns>
+        /// <returns><c>copies</c> ({id, name, path}), <c>guess</c> (a copy id, or null) and <c>source</c>, which Reclaimerr's ids these are.</returns>
         [HttpGet("reclaimerr/item/{itemId}/copies")]
         [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
@@ -125,7 +124,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             if (item == null) return NotFound();
             try
             {
-                return Ok(await reclaimerr.CopiesAsync(item, config!, token).ConfigureAwait(false));
+                var source = ReclaimerrApi.SourceId(config!);
+                var held = await reclaimerr.CopiesAsync(item, config!, token).ConfigureAwait(false);
+                return Ok(new { copies = held.Copies, guess = held.Guess, source });
             }
             catch (MaintainerrActions.ActionException ex)
             {
@@ -184,9 +185,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             if (caller == null || caller.Id == Guid.Empty) return Forbid();
             try
             {
-                var (state, existing) = await reclaimerr.RequestRemovalAsync(item, caller.Id, caller.Username ?? "a user", request!.Reason, config!, token).ConfigureAwait(false);
+                if (CallerState(item, reclaimerr, config!).Marked) return BadRequest(new { error = "This item is already marked for removal." });
+                var (_, existing) = await reclaimerr.RequestRemovalAsync(item, caller.Id, caller.Username ?? "a user", request!.Reason, config!, token).ConfigureAwait(false);
                 // An earlier request still waiting is an answer, not an error: AlreadyRequested says whose it is ("mine" or "other").
-                return Ok(new { state.ItemId, state.Marked, state.CollectionId, state.CollectionName, DeleteAt = reclaimerr.DayFor(item, caller, config!), state.Supported, AlreadyRequested = existing });
+                var state = CallerState(item, reclaimerr, config!);
+                return Ok(new { state.ItemId, state.Marked, state.CollectionId, state.CollectionName, state.DeleteAt, state.Supported, AlreadyRequested = existing });
             }
             catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
             {
@@ -325,8 +328,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null || !config.LeavingSoonPageEnabled || !ReclaimerrActions.Enabled(config)) return NotFound();
             // A card read from one Reclaimerr is never reviewed at another (upstream da3d9ee9).
-            if (!string.IsNullOrEmpty(body?.Source) && !string.Equals(body.Source, ReclaimerrApi.SourceId(config), StringComparison.Ordinal))
-                return Conflict(new { error = "The Reclaimerr address changed since this list was read. Try again." });
+            if (OtherSource(body?.Source, config) is { } changed) return changed;
             try
             {
                 // When an approval is deleted (upstream 1de354c0): Reclaimerr's grace period unless the body asks for now or a day.
@@ -353,11 +355,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             }
         }
 
+        /// <summary>The refusal of what was read at another Reclaimerr than the one in use; null when it was this one, or it does not say.</summary>
+        private ConflictObjectResult? OtherSource(string? source, PluginConfiguration config)
+            => string.IsNullOrEmpty(source) || string.Equals(source, ReclaimerrApi.SourceId(config), StringComparison.Ordinal) ? null
+                : Conflict(new { error = "The Reclaimerr address changed since this list was read. Try again." });
+
         private async Task<IActionResult> RunReclaimerrAction(ReclaimerrItemRequest? request, Func<BaseItem, PluginConfiguration, Task<MaintainerrItemState>> action)
         {
             if (!IsAdminUser()) return Forbid();
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (!ReclaimerrActions.Enabled(config)) return NotFound();
+            if (OtherSource(request?.Source, config!) is { } changed) return changed;
             var item = request?.ItemId is { } id ? FindMaintainerrItem(id) : null;
             if (item == null) return BadRequest(new { error = "Unknown item." });
             try
@@ -403,7 +411,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             catch { return false; }
         }
 
-        /// <summary>The day the item leaves as the signed-in user's own Leaving soon page has it, or null.</summary>
-        private long? CallerDay(BaseItem item, ReclaimerrActions reclaimerr, PluginConfiguration config) => reclaimerr.DayFor(item, CallerUser(), config);
+        /// <summary>The item's state as the signed-in user's own Leaving soon page has it.</summary>
+        private MaintainerrItemState CallerState(BaseItem item, ReclaimerrActions reclaimerr, PluginConfiguration config) => reclaimerr.StateFor(item, CallerUser(), config);
     }
 }

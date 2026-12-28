@@ -27,6 +27,7 @@ import selectors
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -47,8 +48,9 @@ SEED = ROOT / 'tests/backend/singleton-durations.json'
 SHM = '/dev/shm'
 SHM_NEEDED = 3 << 30  # a whole run: its processes take about 2.5 GB, its files 20 MB
 FOLDER = 'je-backend-tests-'
-HANG = 300  # seconds without any sign of life from a process that has work; only a guard, no test is that slow
-EXIT = 15  # seconds a local process gets to end after its work is done or its connection closed
+# Seconds of a clock that goes slower on a busy machine and stands while the machine or this run does (tests/runner/all/machine.py, Clock):
+HANG = 300  # without any sign of life from a process that has work; only a guard, no test is that slow
+EXIT = 15  # a local process gets to end after its work is done or its connection closed
 # Measured on the whole suite: together they save a third of its CPU time. A test process lives for seconds, so profiling
 # and re-optimizing its code never pays off; idle pool threads spun; a 128 MB nursery saves most collections.
 # (The runtime reads these numbers as hexadecimal.)
@@ -201,12 +203,34 @@ def with_real_paths(text):
     return text.replace(' in /_/', f' in {ROOT}/')
 
 
+def keep_memory(pid, folder):
+    """Has a .NET process write its memory to a file, and says where: only in there is what a test that stands still waits for.
+    The runtime does it itself when asked at its diagnostics socket (dotnet/diagnostics, ipc-protocol.md, CreateCoreDump)."""
+    path = OUT / 'stood-still.dmp'  # only the last one: it has hundreds of megabytes
+    name = f'{path}\0'
+    body = struct.pack('<I', len(name)) + name.encode('utf-16-le') + struct.pack('<II', 2, 0)  # 2: with the heap
+    try:
+        with socket.socket(socket.AF_UNIX) as runtime:
+            runtime.settimeout(60)
+            runtime.connect(str(next(Path(folder).glob(f'dotnet-diagnostic-{pid}-*-socket'))))
+            path.unlink(missing_ok=True)
+            runtime.sendall(b'DOTNET_IPC_V1\0' + struct.pack('<HBBH', 20 + len(body), 1, 1, 0) + body)
+            answer = runtime.recv(24)
+        if answer[16:18] == b'\xff\x00' and path.exists():
+            return f'{path.relative_to(ROOT)} (tests/backend/README.md says how to read it)'
+        return f'not kept, .NET answered {answer[16:].hex()}'
+    except (OSError, StopIteration) as error:
+        return f'not kept ({str(error) or "it does not listen"})'
+
+
 class Worker:
     host, memory, asked, closed, ended, stood = LOCAL, None, 0, False, False, ''
+    core = None  # the share of what it has just done: its start, or a class
 
     def __init__(self, index, dotnet, path, folder, environment):
         self.log = folder / f'worker-{index}.log'
-        self.alone, self.busy, self.buffer, self.open, self.connection, self.seen = True, {}, b'', True, None, time.monotonic()
+        self.files = environment.get('TMPDIR', '/tmp')
+        self.alone, self.busy, self.buffer, self.open, self.connection, self.seen = True, {}, b'', True, None, 0
         with open(self.log, 'wb') as log:
             self.process = subprocess.Popen([dotnet, 'exec', str(RUN / 'JE.Tests.dll'), 'work', path], cwd=ROOT, env=environment,
                                             stdin=subprocess.DEVNULL, stdout=log, stderr=log)
@@ -241,6 +265,7 @@ class Worker:
                 lines.append(f'  it has {"not " if unread else ""}read all it was sent')
         threads = Counter(state(at) for at in process.glob('task/*') if at.name != process.name)
         lines += [f'  {number} x thread {text}' for text, number in sorted(threads.items())]
+        lines.append(f'  its memory: {keep_memory(self.process.pid, self.files)}')
         lines.append(f'  tests in hand: {len(hand)}' + ''.join(f'\n    {test}' for test in hand[:5]) + (f'\n    and {len(hand) - 5} more' if len(hand) > 5 else ''))
         return '\n'.join(lines) + '\n'
 
@@ -251,7 +276,7 @@ class Elsewhere(Worker):
 
     def __init__(self, host, link, on_end):
         self.host, self.process = host, None
-        self.alone, self.busy, self.buffer, self.open, self.seen = True, {}, b'', True, time.monotonic()
+        self.alone, self.busy, self.buffer, self.open, self.seen = True, {}, b'', True, 0
         self.connection = link.command(host, ['python3', 'tests/backend/fast.py', '--elsewhere', 'work'], lambda code, lost: on_end(self, code, lost))
 
     def said(self):
@@ -263,7 +288,8 @@ class Elsewhere(Worker):
 
 class Run:
     def __init__(self, units, singles, slots, say, dotnet='dotnet', link=None, tests=None, spare=0):
-        self.spare = spare  # processes that start only when others have ended and nobody does what they left
+        self.clock, self.now, self.next_look = fast_link.machine.Clock(), 0, 0  # `now`: its time at this turn of the loop
+        self.spare = spare  # so many more processes start when all have ended and something is left that nobody does
         self.link, self.tests, self.selector, self.workers, self.starting = link or Link(None), tests, selectors.DefaultSelector(), [], 0
         self.link.on_host = self.host
         self.units, self.slots, self.say, self.dotnet = units, slots, say, dotnet
@@ -290,6 +316,11 @@ class Run:
             self.hand_out(worker)
         except OSError:  # it died just now: go() reads the end of its connection next, and reports what it was busy with
             pass
+        self.let_go(worker)
+
+    def let_go(self, worker):
+        core, worker.core = worker.core, None
+        self.link.free(core)
 
     def hand_out(self, worker):
         while worker.open:
@@ -300,11 +331,12 @@ class Run:
             if not self.queue[worker.alone]:
                 if not worker.busy and not worker.asked:
                     worker.open = False
-                    worker.seen = time.monotonic()
+                    worker.seen = self.now
                     worker.connection.shutdown(socket.SHUT_WR)
                 return
             worker.asked += 1
-            self.link.ask(lambda share: self.give(worker, share), worker.host, cpu=1, seconds=self.left(worker.alone))
+            core, worker.core = worker.core, None
+            self.link.ask(lambda share: self.give(worker, share), worker.host, after=core, cpu=1, seconds=self.left(worker.alone))
 
     def left(self, alone):
         """How long this queue still takes with everyone who works on it: a full run first starts what takes longest."""
@@ -327,13 +359,14 @@ class Run:
         if not (self.queue[True] or self.queue[False]):
             self.link.cancel()
         worker.busy[unit['id']] = unit | {'got': Counter(), 'share': share, 'held': []}
+        worker.seen = self.now  # it may have waited long for its share
         try:
             worker.connection.sendall(json.dumps({k: unit[k] for k in ('id', 'class', 'tests')}).encode() + b'\n')
         except OSError:
             pass  # it is gone, which its connection says next: `over` deals with all it had
 
     def receive(self, worker, message):
-        worker.seen = time.monotonic()
+        worker.seen = self.now
         message |= {k: with_real_paths(v) for k, v in message.items() if k in ('message', 'stack', 'output') and v}
         kind, unit = message['type'], worker.busy.get(message.get('id'))
         if unit is None and 'id' in message:  # said just before it was ended for standing still: its tests have failed already
@@ -344,7 +377,8 @@ class Run:
         if kind == 'done':
             for held in unit['held']:
                 self.count_in(unit, held)
-            self.link.free(unit['share'])
+            self.let_go(worker)
+            worker.core = unit['share']
         self.count_in(unit, message, worker)
 
     def count_in(self, unit, message, worker=None):
@@ -400,7 +434,7 @@ class Run:
             if code or json.loads(listing) != self.tests:
                 self.say(f'No backend tests on {name}: ' + (f'its build failed (exit {code})' if code else 'its build has other tests than this one'))
                 return
-            for _ in range(min(max(2, min(8, cores // 3)), len(self.queue[True])) + bool(self.queue[False])):
+            for _ in range(min(max(1, min(2, cores // 3)), len(self.queue[True])) + bool(self.queue[False])):
                 self.ask_process(lambda: self.join(Elsewhere(name, self.link, self.over)), name)
         self.starting += 1
         stream = self.link.command(name, ['python3', 'tests/backend/fast.py', '--elsewhere', 'build'], ready)
@@ -410,13 +444,24 @@ class Run:
         """Starts a test process when its machine has the memory for it."""
         self.starting += 1
 
-        def go(share):
-            self.starting -= 1
-            if share is None or not (self.queue[True] or self.queue[False]):
-                self.link.free(share)
-                return
-            start().memory = share
-        self.link.ask(go, host, mb=MEMORY, seconds=1)
+        def room(memory):
+            def go(core):
+                self.starting -= 1
+                if core is None or not (self.queue[True] or self.queue[False]):
+                    self.link.free(core)
+                    self.link.free(memory)
+                    return
+                worker = start()
+                worker.memory = memory
+                if worker.connection:  # another machine's: it is fed already, and starts when its first class comes
+                    self.link.free(core)
+                else:
+                    worker.core = core
+            if memory is None:
+                go(None)
+            else:
+                self.link.ask(go, host, cpu=1, seconds=1000, starts=True)
+        self.link.ask(room, host, mb=MEMORY, seconds=1)
 
     def join(self, worker):
         """The first process of a machine runs the parallel classes, the others start on the classes that run alone."""
@@ -435,6 +480,7 @@ class Run:
             self.hang_up(worker)
         worker.ended = True
         self.link.free(worker.memory)
+        self.let_go(worker)
         if lost:
             for unit in worker.busy.values():
                 self.link.free(unit['share'])
@@ -499,60 +545,67 @@ class Run:
         listener.listen(128)
         selector, workers = self.selector, self.workers
         selector.register(listener, selectors.EVENT_READ)
-        if self.link.path:
-            selector.register(self.link, selectors.EVENT_READ, self.link.read)
+        def hear():
+            before = self.link.socket
+            self.link.read()
+            if self.link.socket is not before:
+                selector.unregister(before)
+                if self.link.socket:
+                    selector.register(self.link.socket, selectors.EVENT_READ, hear)
+        if self.link.socket:
+            selector.register(self.link.socket, selectors.EVENT_READ, hear)
         waiting = {}
 
         def start():
             worker = Worker(len(workers), self.dotnet, path, folder, environment)
+            worker.seen = self.now
             workers.append(worker)
             waiting[worker.process.pid] = worker
             return worker
         self.start_here = lambda: self.ask_process(start)
-        turn = time.monotonic()
         try:
             for _ in range(self.count):
                 self.start_here()
             # A machine that is still building when the work is done is not waited for.
             while any(not w.ended for w in workers) or ((self.queue[True] or self.queue[False]) and (self.starting or self.link.streams)):
                 timeout = 0.05 if any(w.process and w.closed and not w.ended for w in workers) else min(1, EXIT)
-                for key, _ in selector.select(timeout=timeout):
+                events = selector.select(timeout=timeout)
+                if time.monotonic() >= self.next_look:
+                    self.now, self.next_look = self.clock(), time.monotonic() + 0.05
+                for key, _ in events:
                     if key.fileobj is listener:
                         connection, _ = listener.accept()
                         pid = int.from_bytes(connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)[:4], sys.byteorder)
                         worker = waiting.pop(pid)
-                        worker.connection, worker.seen = connection, time.monotonic()
+                        worker.connection, worker.seen = connection, self.now
                         self.join(worker)
                     elif callable(key.data):
                         key.data()
                     elif key.data.connection and not self.take(key.data) and key.data.host == LOCAL:
-                        key.data.seen = time.monotonic()
-                # A turn takes a second or so. In a longer one everything stood still, the test processes too.
-                before, turn = turn, time.monotonic()
-                for worker in workers if turn - before > 5 else ():
-                    worker.seen = min(turn, worker.seen + turn - before)
+                        key.data.seen = self.now
                 for pid, worker in list(waiting.items()):
                     if worker.process.poll() is not None:
                         del waiting[pid]
                         worker.ended = True
+                        self.let_go(worker)
                         self.problem('test process', f'did not start (exit {worker.process.returncode})\n{worker.stood}{worker.said()}')
-                    elif time.monotonic() - worker.seen > HANG and not worker.stood:
+                    elif self.now - worker.seen > HANG and not worker.stood:
                         worker.stood = worker.look()
                         worker.process.kill()  # it runs and never connected
                 for worker in workers:
                     if worker.process and worker.closed and not worker.ended:
                         if (code := worker.process.poll()) is not None:
                             self.over(worker, code, False)
-                        elif time.monotonic() - worker.seen > EXIT and not worker.stood:
+                        elif self.now - worker.seen > EXIT and not worker.stood:
                             worker.stood = worker.look()
                             worker.process.kill()
-                    elif worker.connection and worker.busy and time.monotonic() - worker.seen > HANG:
+                    elif worker.connection and worker.busy and self.now - worker.seen > HANG:
                         self.lost(worker, f'the test process gave no sign of life for {HANG} s and was stopped', worker.look())
                         if worker.process:
                             worker.process.kill()
                         else:
                             worker.connection.shutdown(socket.SHUT_RDWR)
-                    elif worker.process and worker.connection and not worker.open and not worker.busy and time.monotonic() - worker.seen > EXIT and not worker.stood:
+                    elif worker.process and worker.connection and not worker.open and not worker.busy and self.now - worker.seen > EXIT and not worker.stood:
                         worker.stood = worker.look()
                         worker.process.kill()
                 self.take_over()
@@ -640,7 +693,7 @@ def main():
     cores = os.cpu_count() or 4
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('patterns', nargs='*', help='run only tests whose full name contains one of these')
-    most = max(2, min(8, cores // 2))
+    most = max(1, min(5 if os.environ.get('JE_TEST_BUDGET') else 2, cores // 2))
     ap.add_argument('--processes', type=int, help=f'processes for the Plugin singleton classes (default: {most}, for selected tests as many as their work is worth)')
     ap.add_argument('--slots', type=int, default=max(2, min(12, cores // 3)), help='other classes at once, in one more process (default: %(default)s)')
     ap.add_argument('--trx')
@@ -656,6 +709,8 @@ def main():
         with temporary_folder() as folder:
             return fast_link.work([fast_build.runtime(say, build=False), 'exec', str(RUN / 'JE.Tests.dll'), 'work'], test_environment(), ROOT, folder)
     link = Link('test:backend')
+    if not a.elsewhere:
+        link.share_machine('test:backend', 'little' if a.patterns else 'much', say)
     try:
         tests, lock, how = fast_build.ensure(a.rebuild, say, whole=not a.patterns, patterns=a.patterns)
         dotnet = fast_build.runtime(say, build=not a.patterns)
@@ -672,7 +727,7 @@ def main():
         return 2
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
     started = datetime.datetime.now().astimezone()
-    run = Run(units, processes, a.slots, say, dotnet, link, tests, spare=max(0, (a.processes or most) - processes))
+    run = Run(units, processes, a.slots, say, dotnet, link, tests, spare=a.processes or most)
     run.go()
     used = resource.getrusage(resource.RUSAGE_CHILDREN)
     finished = datetime.datetime.now().astimezone()

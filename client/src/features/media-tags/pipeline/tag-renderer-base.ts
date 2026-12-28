@@ -503,10 +503,10 @@ export function createTagRenderer(JE: TagRuntimeBridge) {
             const localCacheTimestamp = parseInt(localStorage.getItem(TIMESTAMP_KEY) || '0', 10);
             if (serverClearTimestamp > localCacheTimestamp) {
                 console.log(`${logPrefix} Server triggered cache clear (${new Date(serverClearTimestamp).toISOString()})`);
-                localStorage.removeItem(CACHE_KEY);
-                localStorage.setItem(TIMESTAMP_KEY, serverClearTimestamp.toString());
                 state.cache = {};
                 if (state.hot) state.hot.clear();
+                localStorage.removeItem(CACHE_KEY);
+                localStorage.setItem(TIMESTAMP_KEY, serverClearTimestamp.toString());
             }
         }
 
@@ -620,7 +620,7 @@ export function createTagRenderer(JE: TagRuntimeBridge) {
          */
         function initialize() {
             loadCacheSettings();
-            cleanupOldCaches();
+            try { cleanupOldCaches(); } catch (e) { console.warn(`${logPrefix} cache cleanup failed`, e); } // The store is full or not allowed.
 
             if (spec.cache && state.localStorageEnabled) {
                 if (JE._cacheManager && !state.saveRegistered) {

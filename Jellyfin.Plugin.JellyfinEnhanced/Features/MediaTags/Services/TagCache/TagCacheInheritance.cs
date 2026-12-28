@@ -75,13 +75,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                     // that one is read only when the season showed what the series has lost.
                     if (item.GetBaseItemKind() == BaseItemKind.Season && (item.Genres == null || item.Genres.Length == 0))
                     {
-                        if (series.Genres is { Length: > 0 }) updated.Genres = series.Genres;
+                        if (series.Genres is { Length: > 0 }) (updated.Genres, updated.GenresFromEpisode) = (series.Genres, false);
                         else if ((entry.Genres ?? Array.Empty<string>()).SequenceEqual(previousGenres ?? Array.Empty<string>(), StringComparer.Ordinal))
-                            updated.Genres = TagEpisodeSelector.GetFirstEpisode(_libraryManager, item)?.Genres;
+                            (updated.Genres, updated.GenresFromEpisode) = (TagEpisodeSelector.GetFirstEpisode(_libraryManager, item)?.Genres, true);
                     }
 
                     if (updated.CommunityRating == entry.CommunityRating && updated.CriticRating == entry.CriticRating
                         && string.Equals(updated.OfficialRating, entry.OfficialRating, StringComparison.Ordinal)
+                        && updated.GenresFromEpisode == entry.GenresFromEpisode
                         && (updated.Genres ?? Array.Empty<string>()).SequenceEqual(entry.Genres ?? Array.Empty<string>(), StringComparer.Ordinal)) continue;
                     updated.LastUpdated = NextStamp();
                     RaiseMaxLastUpdated(updated.LastUpdated);

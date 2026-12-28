@@ -23,11 +23,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             => number is { } n ? $"Season {n}" : SanitizePlaceholder(cfg.SpoilerOverviewPlaceholder);
 
         // An episode names its season. Advanced mode may show the episode's own title, never its season's name.
-        private void StripSeasonName(BaseItemDto episode, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId, MovieScopeBatch request, bool fullStrip)
+        private void StripSeasonName(BaseItemDto episode, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId, MovieScopeBatch request)
         {
             if (string.IsNullOrEmpty(episode.SeasonName) || !ReplacesTitles(userState, cfg)) return;
             if (SpoilerUserResolver.SeasonAlwaysShows(episode.ParentIndexNumber)) return;
-            if (!fullStrip && episode.SeasonId is { } seasonId && IsSeasonStarted(seasonId, episode.SeriesId ?? Guid.Empty, userId, request)) return;
+            if (episode.SeasonId is { } seasonId && IsSeasonStarted(seasonId, episode.SeriesId ?? Guid.Empty, userId, request)) return;
             episode.SeasonName = HiddenSeasonName(episode.ParentIndexNumber, cfg);
         }
 
@@ -45,8 +45,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
 
         private void StripSeasonHint(SearchHint hint, Season season, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId, MovieScopeBatch request)
         {
-            if (!_resolver.IsGuarded(userState, season)) return;
-            if (SpoilerUserResolver.SeasonAlwaysShows(season.IndexNumber) || IsSeasonStarted(season.Id, season.SeriesId, userId, request)) return;
+            if (!_resolver.IsGuarded(userState, season) || SpoilerUserResolver.SeasonAlwaysShows(season.IndexNumber)) return;
+            var started = IsSeasonStarted(season.Id, season.SeriesId, userId, request);
+            MarkHintPictures(hint, season, cfg, started);
+            if (started || !ReplacesTitles(userState, cfg)) return;
             hint.Name = HiddenSeasonName(season.IndexNumber, cfg);
             hint.MatchedTerm = null;
         }

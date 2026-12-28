@@ -101,7 +101,7 @@ test('the stylesheet restates every anchor with the edge inset and leaves the de
   assert.ok(css.includes(`${EDGE}[data-je-slot="c"] { max-width: calc(100% - 2 * var(--je-edge)); }`));
   assert.ok(css.includes(`${EDGE}[data-je-slot="ml"] { left: var(--je-edge); }`));
   assert.ok(css.includes(`${EDGE}[data-je-slot="mr"] { right: var(--je-edge); }`));
-  assert.match(css, /\[data-je-indicator-gap\]\[data-je-edge\] > \.je-tag-slot\[data-je-slot="tr"\] \{\s*top: calc\(var\(--je-edge\) \+ calc\(clamp\(20px, 3vw, 30px\) \* var\(--je-tag-scale, 1\)\)\);/);
+  assert.match(css, /\[data-je-indicator-gap\]\[data-je-edge\] > \.je-tag-slot\[data-je-slot="tr"\] \{\s*top: max\(var\(--je-edge\) \+ clamp\(20px, 3vw, 30px\) \* var\(--je-tag-scale, 1\), 2em \+ 2px\);/);
   // The default inset and the legacy phone offsets are untouched.
   assert.match(css, /\[data-je-slot="br"\] \{\s*inset: 6px;/);
   assert.match(css, /margin-left: calc\(-2px \+ var\(--je-snap-x, 0px\)\);/);

@@ -1,4 +1,5 @@
 import { apiClient, hasApiClient, type TagApiClient, type TagRuntimeBridge, type UrlParams } from '../host';
+import { createAskAgain } from './ask-again';
 import type { PipelineApi } from './contract';
 import type { JsonRecord } from './dto';
 import { createHeldEntries } from './held-entries';
@@ -58,7 +59,7 @@ function navigationRoute(): string {
  * The pipeline is split by concern (frontend.md §1b): state.ts holds the shared mutable state and
  * constants; scan (with scan-order) finds cards and draws them from held-entries, which asks the server and hands the
  * last visit's to recent-entries, while kept-cards carries finished tags from a page to the next one that shows the card; queue, with series-lookup and item-facts, is the way for items the server's index
- * does not have. Each is a `create*(s, JE, deps)` factory over that state. A call into another module goes through `deps`, which
+ * does not have; ask-again plans the next question when one failed. Each is a `create*(s, JE, deps)` factory over that state. A call into another module goes through `deps`, which
  * createTagPipeline fills before any of them runs, so the modules never import each other.
  * @param JE - The tag runtime bridge.
  */
@@ -77,6 +78,7 @@ export function createTagPipeline(JE: TagRuntimeBridge) {
         createKeptCards(s, JE, deps),
         createScan(s, JE, deps),
         createQueue(s, JE, deps),
+        createAskAgain(s, deps),
     );
 
     // ── Lifecycle ──────────────────────────────────────────────────────
@@ -143,8 +145,9 @@ export function createTagPipeline(JE: TagRuntimeBridge) {
                 deps.advanceBatchGeneration();
                 s.firstEpisodeCache.clear();
                 s.parentSeriesCache.clear();
-                const cancelled = [...s.requestQueue, ...s.activeBatch].map(({ el }) => el);
+                const cancelled = [...[...s.requestQueue, ...s.activeBatch].map(({ el }) => el), ...s.failed];
                 s.requestQueue = [];
+                s.failed.clear();
                 // The discarded queue must not leave a debounce behind.
                 if (s.fetchTimer) clearTimeout(s.fetchTimer);
                 s.fetchTimer = null;
@@ -276,6 +279,7 @@ export function createTagPipeline(JE: TagRuntimeBridge) {
     function clearProcessed(): void {
         deps.resetCards();
         s.requestQueue = [];
+        s.failed.clear();
         deps.advanceBatchGeneration();
         s.firstEpisodeCache.clear();
         s.parentSeriesCache.clear();

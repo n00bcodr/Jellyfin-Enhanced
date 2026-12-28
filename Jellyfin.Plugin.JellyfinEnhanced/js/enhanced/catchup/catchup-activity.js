@@ -109,7 +109,7 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
   }
 
   // client/src/features/shared/host.ts
@@ -326,10 +326,12 @@
       const toggle = h("button", "je-catchup-btn");
       toggle.append(icon("activity"), h("span", "", tt("catchup_activity", "Activity")));
       const isOpen = () => aside.classList.contains("open");
+      let leaveStep;
       function open() {
         aside.classList.add("open");
         toggle.classList.add("on");
         root.classList.toggle("docked", WIDE());
+        if (!WIDE()) leaveStep = JE.core.ui?.windowStep?.(aside, close);
         load();
         clearInterval(timer);
         timer = setInterval(() => {
@@ -346,6 +348,7 @@
         toggle.classList.remove("on");
         root.classList.remove("docked");
         clearInterval(timer);
+        leaveStep?.();
       }
       function layout() {
         if (!document.contains(root)) {
@@ -396,6 +399,7 @@
       });
       observer.observe(document.body, { childList: true, subtree: true });
       cleanup = () => {
+        leaveStep?.(true);
         clearTimeout(debounce);
         clearInterval(timer);
         window.removeEventListener("resize", layout);

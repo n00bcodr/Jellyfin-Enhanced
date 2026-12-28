@@ -98,18 +98,18 @@ public class ReviewAuthorIdTests
     }
 
     [Fact]
-    public void AReviewByADeletedUserNamesNobodyAndNotTheirId()
+    public async Task AReviewByADeletedUserNamesNobodyAndNotTheirId()
     {
         using var f = new ApiPluginFixture();
         var gone = Guid.NewGuid().ToString("N");
         Store(f, gone);
         f.Plugin.Configuration.HideReviewsFromHiddenUsers = f.Plugin.Configuration.HideReviewsFromDisabledUsers = false;
-        var review = Assert.Single(System.Text.Json.JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(SignedIn(f, admin: false).GetItemReviews("movie", "603")).Value).GetProperty("reviews").EnumerateArray());
+        var review = Assert.Single(System.Text.Json.JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(await SignedIn(f, admin: false).GetItemReviews("movie", "603")).Value).GetProperty("reviews").EnumerateArray());
         Assert.Equal((gone, ""), (review.GetProperty("userId").GetString(), review.GetProperty("userName").GetString()));
     }
 
     [Fact]
-    public void ReviewsByADeletedUserAreHiddenOnEveryRequestAndReportedOnce()
+    public async Task ReviewsByADeletedUserAreHiddenOnEveryRequestAndReportedOnce()
     {
         using var f = new ApiPluginFixture();
         var gone = Guid.NewGuid().ToString("N");
@@ -120,8 +120,8 @@ public class ReviewAuthorIdTests
 
         for (var request = 0; request < 3; request++)
         {
-            Assert.DoesNotContain("by ", System.Text.Json.JsonSerializer.Serialize(Assert.IsType<OkObjectResult>(viewer.GetItemReviews("movie", "603")).Value));
-            Assert.Contains("\"movie:603\":null", System.Text.Json.JsonSerializer.Serialize(Assert.IsType<OkObjectResult>(viewer.GetReviewRatings("movie:603")).Value));
+            Assert.DoesNotContain("by ", System.Text.Json.JsonSerializer.Serialize(Assert.IsType<OkObjectResult>(await viewer.GetItemReviews("movie", "603")).Value));
+            Assert.Contains("\"movie:603\":null", System.Text.Json.JsonSerializer.Serialize(Assert.IsType<OkObjectResult>(await viewer.GetReviewRatings("movie:603")).Value));
         }
 
         var log = File.ReadAllLines(f.Core.Logger.CurrentLogFilePath);

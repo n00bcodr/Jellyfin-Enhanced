@@ -1,6 +1,6 @@
 import type { PageModules } from './modules';
-import { maintenanceUserIds } from '../domain/config-values';
-import { text, type AdminConfig } from '../domain/config';
+import { NOBODY_TICKED, maintenanceUserIds, shownMaintenanceUsers } from '../domain/config-values';
+import { asObject, text, type AdminConfig } from '../domain/config';
 import { isAbortError } from '../domain/http';
 import type { WriteScope } from '../domain/write-scope';
 
@@ -14,7 +14,7 @@ export function createMaintenanceSwitch(m: MaintenanceSwitchDeps) {
         return ApiClient.ajax({
             type: 'POST',
             url: ApiClient.getUrl('/JellyfinEnhanced/MaintenanceMode/' + action, query),
-            ...(body ? { contentType: 'application/json', data: JSON.stringify(body) } : {}),
+            ...(body ? { contentType: 'application/json', dataType: 'json', data: JSON.stringify(body) } : {}),
         });
     }
 
@@ -29,17 +29,23 @@ export function createMaintenanceSwitch(m: MaintenanceSwitchDeps) {
             await post('Disable', undefined, { includeScheduled: !config.MaintenanceScheduleEnabled });
             return;
         }
-        await post('Enable', {
+        const users = shownMaintenanceUsers(text(config.MaintenanceModeAffectedUsers));
+        if (users === NOBODY_TICKED) throw new Error('the stored choice of affected users cannot be read');
+        const answer = asObject(await post('Enable', {
             message: config.MaintenanceModeMessage || '',
             notificationMessage: config.MaintenanceModeNotificationMessage || '',
             durationMinutes: config.MaintenanceModeDurationMinutes || 0,
             action: config.MaintenanceModeAction || 'disable_accounts',
-            affectedUserIds: maintenanceUserIds(text(config.MaintenanceModeAffectedUsers)),
-        });
+            affectedUserIds: maintenanceUserIds(users),
+        }));
         scope.throwIfStale();
-        if (wasOn) return;
-        // A native Jellyfin message to all active sessions: it reaches clients without this plugin's script too, such
-        // as TV apps, whatever the Active Streams setting.
+        if (!wasOn) await announce(config);
+        // The window is open for everybody else, and the server goes on trying.
+        if (answer.success === false) throw new Error('Jellyfin could not switch off every account');
+    }
+
+    /** A native Jellyfin message to all active sessions: it reaches clients without this plugin's script too, such as TV apps, whatever the Active Streams setting. */
+    async function announce(config: AdminConfig): Promise<void> {
         try {
             await post('Broadcast', {
                 header: 'Server Maintenance',

@@ -544,6 +544,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             }
 
             using var leading = lead;
+            // That read can have come to its end since the look above, and then nobody was left to wait for.
+            if (lead != null && SeerrResponses.TryGet(cacheKey, GetResponseCacheTtl, out var justKept))
+            {
+                lead.Dispose();
+                return await ApplyParentalFilterAsync(justKept, apiPath, jellyfinUserId, database: database);
+            }
+
             var urls = Shared.Seerr.SeerrAddresses.Parse(config.JellyseerrUrls, Shared.Seerr.SeerrAddressSeparators.Lines);
             var httpClient = Shared.Seerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
             httpClient.Timeout = TimeSpan.FromSeconds(15);
@@ -643,7 +650,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                         {
                             return SeerrWriteFailure(409, Shared.Seerr.SeerrProxyErrorResponse.Create(
                                 "nothing_to_request",
-                                Shared.Seerr.SeerrHttpHelper.ExtractSeerrMessage(json) ?? "Everything you selected has already been requested.",
+                                Shared.Seerr.SeerrError.SanitizeMessage(Shared.Seerr.SeerrHttpHelper.ExtractSeerrMessage(json) ?? "Everything you selected has already been requested."),
                                 Shared.Seerr.SeerrRequestOutcome.Rejected), apiPath, content, url);
                         }
 

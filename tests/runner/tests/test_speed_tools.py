@@ -533,15 +533,48 @@ class MeasuringScriptTests(unittest.TestCase):
 class HeavyGateSlotTests(unittest.TestCase):
     """Two heavy gates on one machine run one after the other, never side by side."""
 
+    @staticmethod
+    def machine_of_its_own(d):
+        """(the slot, what says that a gate ran, the keeper's name, the environment of a gate). What the script runs once it has
+        the slot is `bash <itself> browser`; this stand-in only says that it ran."""
+        lock, started = Path(d) / 'heavy.lock', Path(d) / 'started'
+        stub = Path(d) / 'bash'
+        stub.write_text('#!/bin/sh\necho "$*" >> "$STARTED"\n')
+        stub.chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if k not in ('JE_GATE_HEAVY_HELD', 'JE_GATE_SIDE_BY_SIDE', limited.machine.PLACE)}
+        keeper = {'JE_TEST_MACHINE': f'test-{os.getpid()}-{time.monotonic_ns()}'}
+        env.update(**keeper, JE_GATE_HEAVY_LOCK=str(lock), STARTED=str(started), PATH=f'{d}:{env["PATH"]}')
+        return lock, started, keeper, env
+
+    def test_a_gate_that_is_stopped_while_it_waits_in_the_line_never_runs(self):
+        for stop in (signal.SIGTERM, signal.SIGHUP, signal.SIGKILL):
+            with self.subTest(stop.name), tempfile.TemporaryDirectory() as d:
+                _, started, keeper, env = self.machine_of_its_own(d)
+                with mock.patch.dict(os.environ, keeper):
+                    os.environ.pop(limited.machine.PLACE)
+                    limited.machine.keep_one()
+                    work = []
+                    for _ in range(limited.machine.whole_runs(limited.machine.look()['cores'])):    # every place is taken
+                        work.append(limited.machine.Share(d, 1, line='much'))
+                        self.addCleanup(work[-1].close)
+                        work[-1].await_turn()
+                        os.environ.pop(limited.machine.PLACE)
+                    with limited.Program([shutil.which('bash'), 'scripts/restructure-gates.sh', 'browser'], cwd=ROOT, env=env, text=True,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as gate:
+                        self.assertIn('Waits for its turn', gate.reads(gate.stderr.readline))
+                        gate.send_signal(stop)    # to the gate itself, not to what it started
+                        self.assertEqual(-stop, gate.wait(timeout=limited.HANG))
+                        for share in work:
+                            share.close()
+                        clock = limited.machine.Clock()
+                        while (limited.machine.look() or {'runs': []})['runs']:
+                            self.assertLess(clock(), limited.HANG, 'it neither ran nor left the line')
+                            time.sleep(0.01)
+                    self.assertFalse(started.exists(), 'it ran although nobody waits for it any more')
+
     def test_a_heavy_gate_waits_while_another_holds_the_machine_slot(self):
         with tempfile.TemporaryDirectory() as d:
-            lock, started = Path(d) / 'heavy.lock', Path(d) / 'started'
-            # What the script runs once it has the slot is `bash <itself> browser`; this stand-in only says that it ran.
-            stub = Path(d) / 'bash'
-            stub.write_text('#!/bin/sh\necho "$*" > "$STARTED"\n')
-            stub.chmod(0o755)
-            env = {k: v for k, v in os.environ.items() if k not in ('JE_GATE_HEAVY_HELD', 'JE_GATE_SIDE_BY_SIDE')}
-            env.update(JE_GATE_HEAVY_LOCK=str(lock), STARTED=str(started), PATH=f'{d}:{env["PATH"]}')
+            lock, started, keeper, env = self.machine_of_its_own(d)
             with lock.open('w') as holder:
                 fcntl.flock(holder, fcntl.LOCK_EX)
                 gate = limited.Program([shutil.which('bash'), 'scripts/restructure-gates.sh', 'browser'], cwd=ROOT, env=env, text=True,
@@ -553,6 +586,8 @@ class HeavyGateSlotTests(unittest.TestCase):
                         self.assertLess(time.monotonic(), guard, 'the gate neither ended nor queued for the slot')
                         time.sleep(0.005)
                     self.assertFalse(started.exists(), 'the gate ran while another held the slot')
+                    with mock.patch.dict(os.environ, keeper):  # who holds the slot could wait for that place
+                        self.assertEqual([], limited.machine.look()['runs'], 'the gate has a place in the line of the runs while it waits')
                     # It said so before it began to wait: the message is there already.
                     self.assertTrue(select.select([gate.stderr], [], [], 0)[0], 'the gate waits without saying so')
                     self.assertIn('another heavy gate is running on this machine; browser waits for it', os.read(gate.stderr.fileno(), 65536).decode())

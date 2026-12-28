@@ -71,7 +71,7 @@
       if (!page2.intercepts?.(url.hash, url.pathname) || !opensAtAddress(page2)) return;
       event.stopImmediatePropagation();
       event.preventDefault();
-      if (event instanceof PopStateEvent) window.dispatchEvent(new PopStateEvent("je:popstate", { state: event.state }));
+      window.dispatchEvent(event instanceof PopStateEvent ? new PopStateEvent("je:popstate", { state: event.state }) : new Event("je:hashchange"));
       open();
     }
     const ownLink = () => document.querySelector(`.${page2.link.className}`);
@@ -105,9 +105,9 @@
           ownLink()?.remove();
         });
         if (page2.intercepts) for (const type of ["hashchange", "popstate"]) {
-          window.addEventListener(type, interceptNavigation, true);
+          window.addEventListener(type, interceptNavigation);
           undo(() => {
-            window.removeEventListener(type, interceptNavigation, true);
+            window.removeEventListener(type, interceptNavigation);
           });
         }
         let arrival;

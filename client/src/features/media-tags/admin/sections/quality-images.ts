@@ -91,6 +91,11 @@ function storedOf(value: unknown): Stored {
     return { Version: text(slot.Version), Width: count(slot.Width), Height: count(slot.Height) };
 }
 
+/** A refused change: another administrator's image is there by now (`stored`). */
+class Superseded extends Error {
+    constructor(message: string, readonly stored: Stored) { super(message); }
+}
+
 /** The group a label is listed in. */
 const groupOf = (entry: Slot): string => (entry.Category && GROUP_KEYS.has(entry.Category) ? entry.Category : 'other');
 
@@ -114,28 +119,32 @@ const imageUrl = (entry: Pick<Slot, 'Slug' | 'Version'>): string => apiClient().
 /** @param coloursOf The colours a quality tag's chip has now, as the editor above this card shows them. */
 export function installQualityImages(coloursOf: (label: string) => Colours): void {
     installSection((A: AdminTagsApi, JE) => {
-        /** The error text of a refused request. */
-        async function errorOf(response: Response): Promise<string> {
+        /** Why a request was refused. */
+        async function errorOf(response: Response): Promise<Error> {
             try {
                 const body: unknown = await response.json();
-                if (isObject(body) && typeof body.Error === 'string') return body.Error;
+                if (response.status === 409 && isObject(body)) return new Superseded(A.fmt('Changed elsewhere: {fields}', { fields: String(body.Label) }), storedOf(body));
+                if (isObject(body) && typeof body.Error === 'string') return new Error(body.Error);
             } catch { /* not JSON */ }
-            return A.fmt('The server refused the image ({status}).', { status: response.status });
+            return new Error(A.fmt('The server refused the image ({status}).', { status: response.status }));
         }
 
+        /** Where a slug's image is stored and removed; `expected`: only while the slot holds that version ('none': no image). */
+        const slotUrl = (slug: string, expected?: string): string => apiClient().getUrl(`${API}/${slug}`, expected ? { expected } : undefined);
+
         /** Upload a file or blob for a slug; resolves the stored entry. */
-        async function upload(slug: string, file: Blob): Promise<Stored> {
+        async function upload(slug: string, file: Blob, expected?: string): Promise<Stored> {
             const form = new FormData();
             form.append('file', file, 'image');
-            const response = await fetch(apiClient().getUrl(`${API}/${slug}`), { method: 'POST', body: form, headers: authHeaders() });
-            if (!response.ok) throw new Error(await errorOf(response));
+            const response = await fetch(slotUrl(slug, expected), { method: 'POST', body: form, headers: authHeaders() });
+            if (!response.ok) throw await errorOf(response);
             return storedOf(await response.json());
         }
 
         /** Remove a slug's image. */
-        async function remove(slug: string): Promise<null> {
-            const response = await fetch(apiClient().getUrl(`${API}/${slug}`), { method: 'DELETE', headers: authHeaders() });
-            if (!response.ok && response.status !== 404) throw new Error(await errorOf(response));
+        async function remove(slug: string, expected?: string): Promise<null> {
+            const response = await fetch(slotUrl(slug, expected), { method: 'DELETE', headers: authHeaders() });
+            if (!response.ok && response.status !== 404) throw await errorOf(response);
             return null;
         }
 
@@ -174,6 +183,7 @@ export function installQualityImages(coloursOf: (label: string) => Colours): voi
                 apply(ctx, slug, stored || { Version: null, Width: null, Height: null });
                 return true;
             } catch (err) {
+                if (ctx.isCurrent() && err instanceof Superseded) apply(ctx, slug, err.stored);
                 if (ctx.isCurrent()) ctx.snack(err instanceof Error && err.message ? err.message : A.fmt('The image could not be saved.'));
                 return false;
             } finally {
@@ -182,9 +192,9 @@ export function installQualityImages(coloursOf: (label: string) => Colours): voi
             }
         }
 
-        /** Put back what a slot held before a change (Undo). */
-        function restore(ctx: PageContext, slug: string, before: Blob | null): void {
-            void change(ctx, slug, () => (before ? upload(slug, before) : remove(slug)));
+        /** Put back what a slot held before a change (Undo), while it holds what that change left there. */
+        function restore(ctx: PageContext, slug: string, before: Blob | null, left: string): void {
+            void change(ctx, slug, () => (before ? upload(slug, before, left) : remove(slug, left)));
         }
 
         /** Upload a picked file to a slot, with Undo. */
@@ -201,9 +211,14 @@ export function installQualityImages(coloursOf: (label: string) => Colours): voi
             const replaces = !!entry.Version;
             const before = await snapshot(entry);
             if (!ctx.isCurrent()) return;
-            const ok = await change(ctx, entry.Slug, () => upload(entry.Slug, file));
+            let left = '';
+            const ok = await change(ctx, entry.Slug, async () => {
+                const stored = await upload(entry.Slug, file);
+                left = stored.Version || '';
+                return stored;
+            });
             // (An old image that could not be read cannot be put back: Undo would take the slot's image away.)
-            if (ok) ctx.snack(A.fmt(replaces ? '{name} image replaced' : '{name} now shows an image', { name: entry.Label }), replaces && !before ? null : () => restore(ctx, entry.Slug, before));
+            if (ok) ctx.snack(A.fmt(replaces ? '{name} image replaced' : '{name} now shows an image', { name: entry.Label }), replaces && !before ? null : () => restore(ctx, entry.Slug, before, left));
         }
 
         /** Remove a slot's image, with Undo. */
@@ -211,7 +226,7 @@ export function installQualityImages(coloursOf: (label: string) => Colours): voi
             const before = await snapshot(entry);
             if (!ctx.isCurrent()) return;
             const ok = await change(ctx, entry.Slug, () => remove(entry.Slug));
-            if (ok) ctx.snack(A.fmt('{name} shows its text again', { name: entry.Label }), before ? () => restore(ctx, entry.Slug, before) : null);
+            if (ok) ctx.snack(A.fmt('{name} shows its text again', { name: entry.Label }), before ? () => restore(ctx, entry.Slug, before, 'none') : null);
         }
 
         /** The tag as the editor above has it: its colours, the words an administrator gave it, dimmed when it is hidden. */

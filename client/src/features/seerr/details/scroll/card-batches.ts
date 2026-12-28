@@ -1,4 +1,4 @@
-import { cardsNeeded } from './seamless-scroll';
+import { cardsNeeded, reach } from './seamless-scroll';
 
 // A load can bring 80-160 cards, and building them in one go was one long task. The cards that
 // land where the viewer can see them (or within half a screen) are built and appended at once.
@@ -51,7 +51,7 @@ export function createCardBatches(JE: CardBatchHost) {
             if (!row || row.bottom <= 0 || row.top >= window.innerHeight) return 0;
             let last = container.lastElementChild;
             while (last && !last.classList.contains('card')) last = last.previousElementSibling;
-            const end = last ? last.getBoundingClientRect().right : rect.left;
+            const end = last ? reach(last.getBoundingClientRect()).to : reach(rect).from;
             const gapPx = window.innerWidth * 1.5 - end;
             return gapPx > 0 ? cardsNeeded(container, { deficitPx: gapPx, horizontal: true }, Infinity) : 0;
         }

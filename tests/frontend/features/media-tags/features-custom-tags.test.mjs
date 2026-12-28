@@ -381,6 +381,23 @@ test('the icon picker shows glyphs, saves the one clicked and closes on Escape',
   assert.equal(config.CustomTagRules[0].Icon, null);
 });
 
+// 229: the input method has the key. Safari sends it after the word has ended.
+for (const [browser, isComposing] of [['Chrome and Firefox', true], ['Safari', false]]) test(`Escape that only gives up a word an input method is writing leaves the icons of the rule open (${browser})`, t => {
+  const h = createHarness({ JE: { t: englishT } });
+  t.after(() => h.close());
+  h.JE.adminTags = {}; h.load('enhanced/admintags/custom-rules-editor.js');
+  h.document.body.innerHTML = h.JE.adminTags.CUSTOM_HTML;
+  h.JE.adminTags.createCustomTagRules(h.document.body).load({ CustomTagRules: [{ Match: 'tag', Value: 'Signed', Label: 'Signed', Icon: 'star' }] });
+  const panel = h.document.querySelector('.je-ct-icon-panel'), label = h.document.querySelector('.je-ct-label input');
+  h.document.querySelector('.je-ct-icon-button').click();
+  label.focus();
+  const escape = init => label.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...init }));
+  escape({ keyCode: 229, isComposing });
+  assert.deepEqual([panel.hidden, h.document.activeElement === label], [false, true]);
+  escape({ keyCode: 27 });
+  assert.equal(panel.hidden, true);
+});
+
 test('the rules table flags punctuation-only labels such as "*" and leaves them out of the save', t => {
   const h = createHarness({ JE: { t: englishT } });
   t.after(() => h.close());

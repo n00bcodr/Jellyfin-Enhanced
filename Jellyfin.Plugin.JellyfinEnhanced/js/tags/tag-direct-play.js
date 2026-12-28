@@ -1044,7 +1044,7 @@ ${name}=${value}`;
             if (visible.has(card)) {
               queue.delete(memoryKey);
               notifySoon(entry, loaded);
-            }
+            } else notifySoon(entry);
             cards.settle(card);
           }
           scheduleSlice();
@@ -1058,6 +1058,7 @@ ${name}=${value}`;
       let ids = pendingNotify.get(entry.onResult);
       if (!ids) pendingNotify.set(entry.onResult, ids = /* @__PURE__ */ new Set());
       ids.add(entry.id);
+      entry.told = true;
       if (more) for (const id of more) ids.add(id);
     }
     function persistSoon() {
@@ -1131,7 +1132,7 @@ ${name}=${value}`;
           const whereOnly = cards.takeRewatched(card);
           if (isIntersecting) {
             visible.add(card);
-            if (!whereOnly) enqueue(card);
+            if (!whereOnly) enqueue(card, true);
           } else {
             visible.delete(card);
             cards.settle(card);
@@ -1143,7 +1144,7 @@ ${name}=${value}`;
       observer = own;
       return observer;
     }
-    function enqueue(card) {
+    function enqueue(card, seen = false) {
       const entry = tracked.get(card);
       if (!entry) return;
       const key = `${current().hash}|${itemKey(entry)}`;
@@ -1155,7 +1156,7 @@ ${name}=${value}`;
       }
       if (!inFlight.has(key) && !due(key, media)) {
         counters.fromMemory++;
-        cards.settle(card);
+        if (!cards.settle(card) && seen && !entry.told) notifySoon(entry);
         return;
       }
       const job = queue.get(key) || { id: entry.id, source: entry.source || "", cards: /* @__PURE__ */ new Set(), media };
@@ -1166,7 +1167,7 @@ ${name}=${value}`;
     function track(card, itemId, onResult, media = "", source = "") {
       hookSession();
       const previous = tracked.get(card);
-      const entry = { id: itemId, onResult, media, source };
+      const entry = { id: itemId, onResult, media, source, told: !!peek(itemId, media, source) };
       tracked.set(card, entry);
       listen(true);
       prime();

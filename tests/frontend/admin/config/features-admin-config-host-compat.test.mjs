@@ -1,3 +1,4 @@
+// je-test: with admin-cfg-1
 // The configuration page's server warning, driven by the GET host-compat answer.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

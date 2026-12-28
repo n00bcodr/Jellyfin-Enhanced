@@ -13,7 +13,7 @@ const NOW = Date.UTC(2026, 9, 30), DAY = 24 * 60 * 60 * 1000;
 const ITEM = {
   Type: 'Movie', CommunityRating: 8.4, CriticRating: 91, OfficialRating: 'PG-13', Genres: ['Drama', 'Action'], AudioLanguages: ['eng', 'fra'], SubtitleLanguages: ['ger'],
   DateCreated: NOW - DAY, PremiereDate: NOW - 900 * DAY, CustomTags: ['r1'], Awards: { OscarWinner: true, EmmyWinner: true }, TmdbId: '7', Ratings: { imdb: 8.1 },
-  Logos: [{ Kind: 'studio', Name: 'Studio' }],
+  Logos: [{ Kind: 'studio', Name: 'Studio' }], Leaving: {},
   StreamData: { Sources: [], Streams: [{ Type: 'Video', Height: 2160, Codec: 'hevc' }, { Type: 'Audio', Codec: 'eac3', Channels: 6, Language: 'eng' }] },
 };
 const RULE = label => ({ Id: 'r1', Label: label, Icon: '' });
@@ -180,6 +180,56 @@ test('a setting pages are not told by name: the cards near the screen are asked 
   assert.match(page.chips('b').join(), /Comedy/i);
 });
 
+test('each such change is asked for, not only the first since the page was opened', async t => {
+  const page = await open(t, ['Genre']);
+  for (const genre of ['Comedy', 'Horror', 'Western']) {
+    page.library.b.Genres = [genre];
+    await page.set({}, { answers: true });
+    await page.settle();
+    assert.match(page.chips('b').join(), new RegExp(genre, 'i'));
+  }
+});
+
+test('such a change while the server cannot answer yet: it is asked again after a pause, though nobody touches the page', async t => {
+  const page = await open(t, ['Genre']), before = page.chips('b');
+  page.library.b.Genres = ['Horror'];
+  page.server.ready = false;
+  await page.set({}, { answers: true });
+  await page.answer(); page.server.ready = true;
+  await page.pass(29_000);
+  assert.deepEqual([page.asks(), page.chips('b')], [[], before], 'not at once');
+  await page.pass(1000);
+  assert.deepEqual(page.asks().map(({ ids }) => ids.sort()), [['a', 'b', 'c']]);
+  await page.settle();
+  assert.match(page.chips('b').join(), /Horror/);
+});
+
+// The server works these out from settings that pages are not told: a change says so, and names none of them.
+test('the source of "Leaving soon" is taken away and comes back: the badge follows before the next paint', async t => {
+  const page = await open(t, ['Status'], { settings: { statusTagsLeaving: true }, config: { LeavingSoonAvailable: true } });
+  const [leaving] = page.all('status'), node = page.node('a', 'status');
+  await page.set({}, { answers: true });
+  assert.equal(page.node('a', 'status'), node, 'another such change draws no badge again');
+  await page.set({ LeavingSoonAvailable: false }, { answers: true });
+  const without = page.chips('a', 'status').join(' ');
+  assert.notEqual(without, leaving);
+  await page.settle();
+  assert.deepEqual(page.all('status'), same(without));
+  await page.set({ LeavingSoonAvailable: true }, { answers: true });
+  assert.equal(page.chips('a', 'status').join(' '), leaving);
+});
+
+test('a TMDB key is set: the schedules of the series on the page are asked for', async t => {
+  const page = await open(t, ['Status'], { config: { StatusTagsEnabled: true }, library: { ...ITEM, Type: 'Series' } });
+  // The tags' own box is on the screen (the page's observer only knows the boxes of the cards' images).
+  page.window.IntersectionObserver = class { constructor(report) { this.report = report; } observe(target) { queueMicrotask(() => this.report([{ target, isIntersecting: true }], this)); } unobserve() {} disconnect() {} };
+  const schedules = () => page.requests.filter(({ path }) => path.includes('status-tags/series')).map(({ ids }) => ids.sort());
+  assert.deepEqual(schedules(), []);
+  await page.set({ TmdbEnabled: true }, { answers: true });
+  await page.settle(); await page.runTimers(1000); await page.settle();
+  assert.deepEqual(schedules(), [['a', 'b', 'c', 'd']]);
+});
+
 test('a setting that changes before the first posters of the page load are on the screen: nothing is drawn sooner for it, then every card has the new value', async t => {
   const shown = deferred();
   const page = await open(t, ['Quality', 'Genre'], { loader: { ensure: async () => {}, firstView: () => shown.promise } });
@@ -254,6 +304,260 @@ test('an administrator clears the tags every browser keeps: an open page reads i
   assert.ok(page.all('genre').slice(0, 3).every(text => /horror$/i.test(text)), page.all('genre').join());
 });
 
+/** A page whose server keeps no index: `data` is what it says of the items asked for by now (`item`: what is different about them from the start), `confirm` which of them the guard can hide later. */
+async function withoutIndex(t, types, { confirm = [], item = {}, ...options } = {}) {
+  const page = await open(t, types, { ...options, config: { TagCacheServerMode: false, ...options.config } });
+  page.server.stripRevision = confirm.length ? 'g2:x' : 'none';
+  const data = { ...ITEM, MediaStreams: ITEM.StreamData.Streams, ...item }, asked = [];
+  /** The server answers a question, with what it says `now` unless something else is given. */
+  const reply = async (request, now = data) => {
+    request.answered = true;
+    asked.push(request.ids.sort().join(''));
+    request.resolve({ StripRevision: confirm.length ? 'g2:x' : 'none', Confirm: confirm.map(idOf), Items: request.ids.map(label => ({ ...structuredClone(now), Id: idOf(label) })) });
+    await page.settle();
+  };
+  const settle = async () => {
+    for (let i = 0; i < 3; i++) {
+      await page.rest(); await page.runTimers(50);
+      for (const request of page.fallbacks()) await reply(request);
+    }
+  };
+  await settle();
+  asked.length = 0;
+  return Object.assign(page, { data, asked, answers: settle, reply });
+}
+/** What the server says once Spoiler Guard hides the item: unwatched again, on another device. */
+const WITHHELD = { Genres: [], CustomTags: null, AudioLanguages: [], SubtitleLanguages: [], CommunityRating: null, CriticRating: null, Ratings: null, StreamData: null, MediaStreams: null, Logos: null, Awards: null };
+
+/** Where tag data stands in for the entries of the server's index: it is off, or leaves the library out. */
+const BY_TAG_DATA = [['without the index of the server', {}], ['not in the index of the server', { config: { TagCacheServerMode: true }, library: null }]];
+for (const [what, options] of BY_TAG_DATA) test(`${what}, Spoiler Guard hides a title again: its next card shows nothing of what was kept`, async t => {
+  const hiding = ['Genre', 'Rating', 'Custom', 'Quality', 'Language', 'Logo', 'Awards'];
+  const page = await withoutIndex(t, hiding, { confirm: ['a', 'b', 'c', 'd'], ...options });
+  for (const group of ['genre', 'rating', 'custom', 'quality', 'language', 'logos', 'awards']) assert.notEqual(page.chips('a', group).length, 0, group);
+  Object.assign(page.data, WITHHELD);
+  // Home is built again on the way back.
+  page.document.querySelector('.page').remove();
+  await page.navigate('#/movies'); await page.navigate('#/home');
+  await page.add(`<div class="page" id="indexPage">${card('a')}${card('b', [200, 0, 180, 200])}</div>`);
+  await page.answers();
+  assert.deepEqual([page.asked, page.chips('a'), page.chips('b')], [['ab'], [], []]);
+});
+
+for (const [what, options] of BY_TAG_DATA) test(`${what}, Spoiler Guard hides a title again: a card that stayed is asked for as it comes near`, async t => {
+  const page = await withoutIndex(t, ['Genre', 'Rating', 'Custom'], { confirm: ['a', 'b', 'c'], ...options });
+  Object.assign(page.data, WITHHELD);
+  await page.scrollTo(4800); await page.answers();
+  page.asked.length = 0;
+  await page.scrollTo(0); await page.answers();
+  assert.deepEqual(page.asked, [], 'not again within seconds');
+  await page.scrollTo(4800); page.clock.now += 6000; await page.scrollTo(0);
+  assert.match(page.chips('a').join(' '), /drama/i, 'nothing goes while the server is asked');
+  await page.answers();
+  assert.deepEqual([page.asked, page.chips('a'), page.chips('b')], [['abc'], [], []]);
+});
+
+test('without the index of the server, Spoiler Guard hides a title again: a card drawn item by item, as the request for all had failed, is asked for as it comes near', async t => {
+  const page = await withoutIndex(t, ['Genre', 'Rating', 'Custom'], { confirm: ['a', 'b', 'c', 'd'] });
+  page.JE.helpers.getItemCached = async id => ({ ...structuredClone(page.data), Id: id });
+  await page.scrollTo(4800); page.clock.now += 6000; await page.scrollTo(0);
+  await page.rest(); await page.runTimers(50);
+  const [request] = page.fallbacks();
+  request.answered = true;
+  request.reject({ status: 500 });
+  await page.settle();
+  assert.match(page.chips('a').join(' '), /drama/i);
+  Object.assign(page.data, WITHHELD);
+  await page.scrollTo(4800); page.clock.now += 6000; await page.scrollTo(0); await page.answers();
+  assert.deepEqual([page.chips('a'), page.chips('b')], [[], []]);
+});
+
+test('without the index of the server, Spoiler Guard hides a title again: drawn again for one setting, it loses all that is hidden', async t => {
+  const page = await withoutIndex(t, ['Genre', 'Rating', 'Custom'], { confirm: ['a', 'b', 'c', 'd'] });
+  Object.assign(page.data, WITHHELD);
+  await page.set({ CustomTagRules: [RULE('Another')] });
+  await page.answers();
+  assert.deepEqual([page.chips('a'), page.chips('b')], [[], []]);
+});
+
+test('without the index of the server, Spoiler Guard hides a title again: its card on the page kept out of sight has no tags left once its own page was answered', async t => {
+  const page = await withoutIndex(t, ['Genre', 'Rating', 'Custom'], { confirm: ['a', 'b', 'c', 'd'] });
+  const kept = page.document.querySelector('.page'), b = page.chips('b');
+  const own = async () => {
+    kept.classList.add('hide');
+    await page.navigate('#/details'); await page.look();
+    await page.add(`<div class="page" id="own">${card('a')}</div>`);
+    await page.answers();
+    page.document.getElementById('own').remove();
+    kept.classList.remove('hide');
+    await page.navigate('#/movies');
+  };
+  await own();
+  assert.match(page.chips('a').join(' '), /drama/i, 'the same answer changes nothing');
+  Object.assign(page.data, WITHHELD, { RatingsRefreshAt: 7 });
+  await own();
+  assert.deepEqual([page.chips('a'), page.chips('b')], [[], b]);
+});
+
+/** Away from the first cards and back to them after more than five seconds: their tag data is asked for again. */
+async function lookAgain(page) {
+  await page.scrollTo(4800); page.clock.now += 6000; await page.scrollTo(0);
+  await page.rest(); await page.runTimers(50);
+}
+
+for (const [what, options] of BY_TAG_DATA) test(`${what}, the server says the same of a title that Spoiler Guard can hide: its tags are not drawn again`, async t => {
+  const page = await withoutIndex(t, ['Genre', 'Rating', 'Custom'], { confirm: ['a', 'b', 'c', 'd'], ...options });
+  const before = page.node('a', 'genre');
+  for (const time of [1, 2]) {
+    await lookAgain(page); await page.answers();
+    assert.deepEqual([page.asked.splice(0).length, page.node('a', 'genre') === before], [1, true], `asked ${time}`);
+  }
+});
+
+for (const [what, options] of BY_TAG_DATA) test(`${what}, the server is gone for a moment: the tags stay, and what Spoiler Guard hides by then goes with the next answer, without anybody scrolling`, async t => {
+  const page = await withoutIndex(t, ['Genre', 'Rating', 'Custom'], { confirm: ['a', 'b', 'c', 'd'], ...options });
+  page.JE.helpers.getItemCached = async () => { throw new Error('gone'); };
+  const before = page.all();
+  await lookAgain(page);
+  const [request] = page.fallbacks();
+  request.answered = true;
+  request.reject({ status: 503 });
+  await page.settle();
+  assert.deepEqual(page.all(), before, 'that it could not be asked says nothing of a title');
+  Object.assign(page.data, WITHHELD);
+  await page.scrollTo(200); await page.scrollTo(4800); await page.scrollTo(0); await page.rest(); await page.runTimers(50);
+  assert.ok(!page.fallbacks().some(({ ids }) => ids.includes('a')), 'not at every look');
+  await page.runTimers(30_000); await page.answers();
+  assert.deepEqual([page.chips('a'), page.chips('b')], [[], []]);
+});
+
+for (const seconds of [25, 60]) for (const [what, options] of BY_TAG_DATA) test(`${what}, a server that needs ${seconds} seconds for an answer is not asked again and again by a page nobody touches`, async t => {
+  const page = await withoutIndex(t, ['Genre', 'Rating', 'Custom'], { confirm: ['a', 'b', 'c', 'd'], ...options });
+  await lookAgain(page);
+  const [{ at }] = page.fallbacks(), minutes = [];
+  while (page.clock.now - at < 3_600_000) {
+    await page.pass(5000); await page.answerAll();
+    for (const request of page.fallbacks()) if (page.clock.now - request.at >= seconds * 1000) await page.reply(request);
+  }
+  for (const request of page.requests) if (request.path.startsWith('tag-data/') && request.at > at) minutes.push(Math.round((request.at - at) / 6000) / 10);
+  assert.ok(minutes.length <= 1, `asked again after ${minutes.join(', ')} minutes`);
+});
+
+test('without the index of the server, an answer that took longer than twenty seconds does not make the pauses short again', async t => {
+  const page = await withoutIndex(t, ['Genre'], { confirm: ['a', 'b', 'c', 'd'] });
+  await lookAgain(page); await page.pass(25_000);
+  await page.reply(page.fallbacks()[0]);
+  await page.pass(60_000);
+  assert.equal(page.fallbacks().length, 0);
+  await lookAgain(page);
+  const [request] = page.fallbacks();
+  request.answered = true; request.reject({ status: 503 });
+  await page.settle();
+  await page.pass(31_000);
+  assert.equal(page.fallbacks().length, 0);
+  await page.pass(30_000);
+  assert.equal(page.fallbacks().length, 1);
+});
+
+for (const drawn of [false, true]) for (const olderFirst of [true, false]) test(`without the index of the server, a card ${drawn ? 'with' : 'without'} tags whose first question took too long: what the answer to the second one says stands, when the first one is answered just ${olderFirst ? 'before' : 'after'} it`, async t => {
+  const page = await withoutIndex(t, ['Genre', 'Rating', 'Custom'], { confirm: ['a', 'b', 'c', 'd'] });
+  const shown = structuredClone(page.data), hidden = { ...shown, ...WITHHELD }, before = page.chips('a');
+  if (drawn) await lookAgain(page);
+  else {
+    page.document.querySelector('.page').remove();
+    await page.navigate('#/movies'); await page.navigate('#/home');
+    await page.add(`<div class="page" id="indexPage">${card('a')}</div>`);
+    await page.rest(); await page.pass(50);
+  }
+  await page.pass(51_000);
+  const [first, second] = page.fallbacks();
+  // The one without tags is hidden between the two, the one with tags was hidden for a moment.
+  const answers = [[first, drawn ? hidden : shown], [second, drawn ? shown : hidden]];
+  for (const [request, says] of olderFirst ? answers : answers.reverse()) await page.reply(request, says);
+  await page.rest();
+  assert.deepEqual(page.chips('a'), drawn ? before : []);
+});
+
+test('without the index of the server, a card that waits for an answer is asked for again, also when the one to an old question that says nothing new comes in between', async t => {
+  const page = await withoutIndex(t, ['Genre', 'Rating', 'Custom'], { confirm: ['a', 'b', 'c', 'd'] });
+  const before = page.chips('a');
+  await lookAgain(page); await page.pass(51_000);
+  const [first, second] = page.fallbacks();
+  await page.reply(second);
+  await lookAgain(page);
+  const third = page.fallbacks().at(-1);
+  assert.notEqual(third, first);
+  page.JE.helpers.getItemCached = async () => { throw new Error('gone'); };
+  third.answered = true; third.reject({ status: 503 });
+  await page.settle();
+  Object.assign(page.data, WITHHELD);
+  await page.reply(first, { ...page.data, Genres: ['Old'] });
+  assert.deepEqual([page.chips('a'), page.fallbacks()], [before, []]);
+  await page.pass(31_000);
+  assert.deepEqual(page.fallbacks().map(({ ids }) => ids.sort().join('')), ['abc']);
+  await page.answers();
+  assert.deepEqual([page.chips('a'), page.chips('b')], [[], []]);
+});
+
+test('without the index of the server, a card on a page kept out of sight is not touched by an answer that is older than the one it goes by', async t => {
+  const page = await withoutIndex(t, ['Genre', 'Rating', 'Custom'], { confirm: ['a', 'b', 'c', 'd'] });
+  const kept = page.document.querySelector('.page'), before = page.chips('a');
+  kept.classList.add('hide');
+  await page.navigate('#/details'); await page.look();
+  await page.add(`<div class="page" id="own">${card('a')}</div>`);
+  await page.rest(); await page.pass(51_000);
+  const [first, second] = page.fallbacks();
+  await page.reply(second); await page.reply(first, { ...page.data, ...WITHHELD });
+  page.document.getElementById('own').remove();
+  assert.deepEqual(page.chips('a'), before);
+});
+
+test('without the index of the server, an episode whose card on another page was answered, and that page left before its series was: it is asked for again as it comes near', async t => {
+  const page = await withoutIndex(t, ['Rating'], { confirm: ['a', 'b', 'c', 'd'], item: { Type: 'Episode', SeriesId: idOf('s'), CommunityRating: null, CriticRating: null } });
+  const kept = page.document.querySelector('.page');
+  kept.classList.add('hide');
+  await page.navigate('#/details'); await page.look(); await page.pass(6000);
+  await page.add(`<div class="page" id="own">${card('a')}</div>`);
+  await page.rest(); await page.pass(50);
+  await page.reply(page.fallbacks()[0]);
+  const [series] = page.fallbacks();
+  assert.deepEqual(series.ids, ['s']);
+  series.answered = true;
+  page.document.getElementById('own').remove();
+  kept.classList.remove('hide');
+  await page.navigate('#/movies');
+  await lookAgain(page);
+  assert.deepEqual(page.fallbacks().map(({ ids }) => ids.sort().join('')), ['abcd']);
+});
+
+for (const [what, options] of BY_TAG_DATA) test(`${what}, Spoiler Guard hides a title again: the card on the page kept out of sight, whose own question was given up as the title was opened, has no tags left`, async t => {
+  const page = await withoutIndex(t, ['Genre', 'Rating', 'Custom'], { confirm: ['a', 'b', 'c', 'd'], ...options });
+  const kept = page.document.querySelector('.page'), b = page.chips('b');
+  await lookAgain(page);
+  assert.equal(page.fallbacks().length, 1);
+  page.fallbacks()[0].answered = true;
+  Object.assign(page.data, WITHHELD);
+  kept.classList.add('hide');
+  await page.navigate('#/details'); await page.look();
+  await page.add(`<div class="page" id="own">${card('a')}</div>`);
+  await page.answers();
+  page.document.getElementById('own').remove();
+  kept.classList.remove('hide');
+  await page.navigate('#/movies');
+  assert.deepEqual([page.chips('a'), page.chips('b')], [[], b]);
+});
+
+test('without the index of the server, titles that nothing can hide are not asked for again', async t => {
+  const page = await withoutIndex(t, ['Genre', 'Rating', 'Custom']);
+  const before = page.all();
+  await page.scrollTo(4800); page.clock.now += 60_000; await page.scrollTo(0); await page.answers();
+  page.document.querySelector('.page').remove();
+  await page.navigate('#/movies'); await page.navigate('#/home');
+  await page.add(`<div class="page" id="indexPage">${card('a')}${card('b', [200, 0, 180, 200])}</div>`);
+  await page.answers();
+  assert.deepEqual([page.asked, page.chips('a').join(' '), page.chips('b').join(' ')], [[], before[0], before[1]]);
+});
+
 test('other words are on every tag', async t => {
   const page = await open(t, ['Status']), before = page.all('status');
   page.JE.t = key => `${key}!`;
@@ -269,4 +573,29 @@ test('another user: the switch itself draws everything, nothing is done twice fo
   await page.set({ genreTagsEnabled: true }, { user: true, answers: true });
   assert.deepEqual([redraws, page.asks().length], [0, 0]);
   assert.equal(labelOf(idOf('a')), 'a');
+});
+
+// "a" to "d" are watched episodes of a guarded series: the server shows their tags until they are marked as not watched, on
+// another device. It is asked again before one is drawn, and its answer comes late.
+const HIDDEN = { Type: ITEM.Type, DateCreated: ITEM.DateCreated, PremiereDate: ITEM.PremiereDate };
+for (const [what, setting] of [
+  ['of one kind of tag', { showResolutionTag: false }],
+  ['that brings a kind of tag for the first time', { genreTagsEnabled: true, GenreTagsEnabled: true }],
+  ['of where tags show', { tagGroupScopes: { status: { movies: false } } }],
+]) for (const [when, steps] of [
+  ['before it', ['unwatched', 'setting']],
+  ['while the server is asked', ['setting', 'unwatched']],
+  ['before it, and the answer comes while the row is off the page', ['unwatched', 'setting', 'away', 'answer', 'back']],
+]) test(`no poster keeps a tag that Spoiler Guard hides by now after a setting ${what}: marked as not watched ${when}`, async t => {
+  const page = await open(t, ['Rating', 'Quality', 'Status']), row = page.document.querySelector('.page');
+  const look = async () => { page.clock.now += 21_000; await page.scrollTo(4800); await page.settle(); await page.scrollTo(0); await page.settle(); };
+  Object.assign(page.server, { stripRevision: 'g2:x', confirm: ['a', 'b', 'c', 'd'] });
+  await look();
+  assert.match(page.all('rating').join(), /^([^,]*8\.4,?){4}$/, 'watched: every tag is there');
+  page.clock.now += 6_000;
+  const step = { unwatched() { for (const label of ['a', 'b', 'c', 'd']) page.library[label] = structuredClone(HIDDEN); }, setting: () => page.set(setting),
+    away: () => row.remove(), answer: () => page.answerAll(), back: () => page.document.body.append(row) };
+  for (const name of steps) { await step[name](); await page.rest(); }
+  await page.settle(); await look();
+  assert.deepEqual(['rating', 'quality', 'genre'].map(page.all), [same(''), same(''), same('')]);
 });

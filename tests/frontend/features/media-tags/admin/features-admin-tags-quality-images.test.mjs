@@ -221,3 +221,39 @@ for (const [readable, undo] of [[true, true], [false, false]]) test(`replacing a
   assert.match(h.$('.je-ta-snack').textContent, /DTS-HD HRA image replaced/);
   assert.equal(!!h.$('.je-ta-snack .je-ta-button'), undo);
 });
+
+for (const [what, slug, before] of [['a first image', 'dts-hd-ma', null], ['a replaced image', 'dts-hd-hra', 'v1'], ['a removed image', 'dts-hd-hra', 'v1']]) test(`Undo of ${what} puts back what was there, but leaves an image another administrator stored since`, async t => {
+  for (const other of [null, 'vB']) {
+    const { h, card, all } = await open(t);
+    all().click(); // a tag that is not a common one keeps its slot without an image
+    let stored = before, uploads = 0;
+    // The server: an upload or removal that names the image it belongs to is refused when another one is there.
+    h.window.fetch = async (url, options = {}) => {
+      const described = (status) => ({ ok: status < 400, status, json: async () => ({ Label: 'the tag', Slug: slug, Version: stored, Width: 90, Height: 30 }) });
+      if (!options.method) return { ok: true, status: 200, blob: async () => new h.window.Blob([stored], { type: 'image/png' }) };
+      const expected = new URL(url).searchParams.get('expected');
+      if (expected !== null && expected !== (stored ?? 'none')) return described(409);
+      if (options.method === 'DELETE') { stored = null; return { ok: true, status: 204 }; }
+      stored = `v${++uploads + 1}`;
+      return described(200);
+    };
+    const slot = () => card().querySelector(`[data-slug="${slug}"]`);
+    if (what === 'a removed image') slot().querySelectorAll('button')[1].click();
+    else {
+      const input = slot().querySelector('input[type="file"]');
+      Object.defineProperty(input, 'files', { value: [new h.window.File(['A'], 'a.png', { type: 'image/png' })] });
+      input.dispatchEvent(new h.window.Event('change'));
+    }
+    const undo = () => h.$('.je-ta-snack .je-ta-button');
+    for (let i = 0; i < 50 && !undo(); i++) await h.settle();
+    assert.notEqual(stored, before, 'the change is on the server');
+    if (other) stored = other;
+    undo().click();
+    for (let i = 0; i < 50 && slot()?.getAttribute('aria-busy') === 'true'; i++) await h.settle();
+    if (other) {
+      assert.equal(stored, other, 'the other administrator\'s image stays');
+      assert.ok(slot().querySelector('img').src.includes(other), 'and the page shows it');
+      assert.match(h.$('.je-ta-snack').textContent, /^Changed elsewhere: the tag$/);
+    } else assert.equal(!!stored, !!before, 'without a change in between, Undo works');
+  }
+});

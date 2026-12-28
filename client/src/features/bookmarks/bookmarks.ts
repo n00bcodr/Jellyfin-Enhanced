@@ -1,4 +1,4 @@
-import { bookmarksHost, type BookmarkHost } from './host';
+import { bookmarksHost, loadBookmarks, type BookmarkHost } from './host';
 import { createLifetime } from './lifetime';
 import { liveFeature } from '../shared/live-feature';
 import { createBookmarkState } from './state';
@@ -145,7 +145,11 @@ function install(JE: BookmarkHost) {
       const backfill = () => {
         if (backfilled === JE.userConfig) return;
         backfilled = JE.userConfig;
-        backfillEpisodeMetadata().catch(e => console.warn(`${logPrefix} Backfill failed:`, e));
+        // Bookmarks that did not come with the start-up answers are asked for once: their marks belong on the player's bar.
+        const there = JE.userConfig?.bookmarkRevision !== null ? Promise.resolve() : loadBookmarks(JE, getApi).then(loaded => {
+          if (loaded) document.dispatchEvent(new CustomEvent('je-bookmarks-updated', { detail: { reason: 'elsewhere' } }));
+        });
+        there.then(backfillEpisodeMetadata).catch(e => console.warn(`${logPrefix} Backfill failed:`, e));
       };
       backfill();
       document.addEventListener('je:user-data-loaded', backfill);

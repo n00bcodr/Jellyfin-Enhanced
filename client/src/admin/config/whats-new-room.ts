@@ -26,6 +26,9 @@ export function keepRoom(card: HTMLElement | null): void {
     if (card) Object.assign(card.style, height > 0 ? { display: '', boxSizing: 'border-box', minHeight: `${height}px` } : { display: 'none', minHeight: '' });
 }
 
+/** A release's dropdown was opened or closed here. The next visit draws them as before that: the first open, no other. */
+const TURNED = '.je-whats-new-release[open]:not(:first-child), .je-whats-new-release:first-child:not([open])';
+
 /** Follows the height of the card shown, also when its list is opened or closed; without a card there is nothing to keep room for. */
 export function rememberRoom(lifecycle: MountLifecycle) {
     let watched: ResizeObserver | null = null;
@@ -35,7 +38,7 @@ export function rememberRoom(lifecycle: MountLifecycle) {
         if (typeof ResizeObserver !== 'function') return;
         // Another tab of the page is open: the card has no height, and keeps the one it had.
         watched ??= lifecycle.track(new ResizeObserver(entries => {
-            for (const { target } of entries) if (target instanceof HTMLElement && target.offsetHeight) remember(target.offsetHeight);
+            for (const { target } of entries) if (target instanceof HTMLElement && target.offsetHeight && !target.querySelector(TURNED)) remember(target.offsetHeight);
         }));
         watched.observe(card);
     };

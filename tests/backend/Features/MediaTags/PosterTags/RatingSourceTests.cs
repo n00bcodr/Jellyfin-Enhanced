@@ -184,6 +184,26 @@ public sealed class RatingSourceTests : IDisposable
         }
     }
 
+    /// <summary>On a scale of five 59% and 60% are both "3.0": the second film still gets its own tomato, not the kept tile of the first.</summary>
+    [Theory]
+    [InlineData(59, 60)]
+    [InlineData(60, 59)]
+    public void ATomatoIsNotTakenFromAnotherFilmWithTheSameScore(double first, double second)
+    {
+        var settings = PosterTagSettings.FromUserSettings(new() { RatingTagsEnabled = true, RatingTagsSources = ["rtCritic"] },
+            new PluginConfiguration { MdblistRatingsScaleOnPosters = true, MdblistRatingsScale = "5" }, null);
+        PosterTagLayout Film(double score) => PosterTagResolver.Resolve(new() { Type = "Movie", Ratings = new() { RtCritic = score } }, settings, new("Movie", false, null, null, null), false)!;
+        using var source = new SkiaSharp.SKBitmap(360, 540); source.Erase(SkiaSharp.SKColors.Gray);
+        using var warm = new PosterTagRenderer();
+        using var cold = new PosterTagRenderer(0);
+        using var before = warm.Render(source, Film(first));
+        using var expected = cold.Render(source, Film(second));
+        using var actual = warm.Render(source, Film(second));
+        Assert.All([first, second], score => Assert.Equal("3.0", Assert.IsType<RatingTag>(Assert.Single(Assert.Single(Film(score).Groups).Tags)).Text));
+        Assert.False(before!.Pixels.SequenceEqual(expected!.Pixels), "the two tomatoes differ");
+        Assert.True(actual!.Pixels.SequenceEqual(expected.Pixels), $"the film at {second}% wears the tomato of the film at {first}%");
+    }
+
     [Fact]
     public async Task BatchesAreBoundedShareFreshCacheAndStopAtQuotaFloor()
     {

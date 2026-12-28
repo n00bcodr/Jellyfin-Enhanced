@@ -95,3 +95,59 @@ test('after a change of the Spoiler Guard the list has the names the guard allow
   films.window.dispatchEvent(new films.window.CustomEvent('je:spoiler-state-changed')); await settle();
   assert.equal(asked, 1);
 });
+
+// A film of the library has its picture from Jellyfin, under an address the guard makes new.
+for (const [title, change] of [['a film with a poster of its own', { posterPath: '/a.jpg' }], ['a film that is not in the library', { itemId: '', tmdbId: '900' }], ['a season', { type: 'Season' }]]) {
+  test(`after a change of the Spoiler Guard the list is asked for again when it has ${title}`, async t => {
+    let asked = 0;
+    const films = posterPath => ({ items: { [GONE]: { ...entry(GONE), posterPath: '', ...change, ...posterPath } }, settings: {} });
+    const h = setup(t, { stored: films(), read: () => { asked++; return films({ posterPath: '' }); } });
+    h.window.dispatchEvent(new h.window.CustomEvent('je:spoiler-state-changed')); await new Promise(resolve => { setImmediate(resolve); });
+    assert.deepEqual([asked, h.JE.hiddenContent.getAllHiddenItems()[0].posterPath], [1, '']);
+  });
+}
+
+// The management window, open while the list changes elsewhere.
+const shown = h => [...h.document.querySelectorAll('.je-hidden-management-overlay .je-hidden-item-name')].map(link => link.textContent);
+
+test('an open management window names an episode as the guard allows as soon as the list does, with its picture anew', async t => {
+  const settle = () => new Promise(resolve => { setImmediate(resolve); });
+  const episodes = name => ({ items: { [GONE]: { ...entry(GONE), type: 'Episode', name } }, settings: {} });
+  const h = setup(t, { stored: episodes('Who did it'), read: () => episodes('Season 1, Episode 2') });
+  h.JE.hiddenContent.showManagementPanel();
+  const picture = () => h.document.querySelector('.je-hidden-management-overlay img').src;
+  assert.deepEqual([shown(h), /_sbcb=/.test(picture())], [['Who did it'], false]);
+  h.window.dispatchEvent(new h.window.CustomEvent('je:spoiler-state-changed')); await settle();
+  assert.deepEqual(plain(h.JE.hiddenContent.getAllHiddenItems()).map(item => item.name), ['Season 1, Episode 2'], 'the list has the safe name');
+  assert.deepEqual(shown(h), ['Season 1, Episode 2'], 'the open window');
+  assert.match(picture(), /_sbcb=\d/, 'the browser may still have the picture from before the change');
+});
+
+test('an open management window follows the list, and the focus stays on its entry or on the one in its place', t => {
+  const [first, second, third] = [GONE, SHOWN, 'c'.repeat(32)], h = setup(t, { stored: list(first, second, third) });
+  const elsewhere = (...ids) => { h.change({ documents: ['hiddenContent'], stored: { hiddenContent: list(...ids) } }); };
+  const focused = () => { const { activeElement: at } = h.document; return [at.closest('.je-hidden-item-card')?.dataset.itemId, at.className]; };
+  h.JE.hiddenContent.showManagementPanel();
+  h.document.querySelector(`.je-hidden-item-card[data-item-id="${second}"] .je-hidden-item-name`).focus();
+  elsewhere(second, third);
+  assert.deepEqual([shown(h), h.document.querySelector('.je-hidden-management-header h2').textContent, focused()], [[second, third], 'hidden_content_manage_title (2)', [second, 'je-hidden-item-name']]);
+  elsewhere(third);
+  assert.deepEqual([shown(h), focused()], [[third], [third, 'je-hidden-item-unhide']]);
+  const search = h.document.querySelector('.je-hidden-management-search');
+  search.focus();
+  elsewhere(first, third);
+  assert.deepEqual([shown(h), h.document.activeElement === search], [[first, third], true], 'a search goes on');
+  h.document.querySelector(`.je-hidden-item-card[data-item-id="${first}"] .je-hidden-item-unhide`).click();
+  assert.deepEqual(shown(h), [third]);
+});
+
+test('a management window that is closed no longer follows the list', t => {
+  const h = setup(t), heard = new Set(), { addEventListener, removeEventListener } = h.window;
+  const watch = (target, note) => function (type, listener, ...rest) { if (type === 'je-hidden-content-changed') note(listener); target.call(this, type, listener, ...rest); };
+  h.window.addEventListener = watch(addEventListener, listener => heard.add(listener));
+  h.window.removeEventListener = watch(removeEventListener, listener => heard.delete(listener));
+  h.JE.hiddenContent.showManagementPanel();
+  assert.equal(heard.size, 1);
+  h.document.querySelector('.je-hidden-management-close').click();
+  assert.equal(heard.size, 0);
+});

@@ -24,10 +24,12 @@ export interface BrandingUpload {
     placeholderId: string;
     deleteId: string;
     dimensionsId: string;
+    /** A picture was sent to it since the page opened. */
+    uploaded?: boolean;
 }
 
 export type ConnectionStatus = 'ok' | 'error' | 'warn' | 'amber' | 'pending';
-export interface ConnectionTestResult { status: ConnectionStatus; detail: string; at: number; generation?: number }
+export interface ConnectionTestResult { status: ConnectionStatus; detail: string; at: number; of?: string; generation?: number }
 
 export interface WhatsNewSetting { id: string; tab: string; selector: string; title: string; version: string }
 export interface ChecklistRowState { state: ConnectionStatus; detail: string }

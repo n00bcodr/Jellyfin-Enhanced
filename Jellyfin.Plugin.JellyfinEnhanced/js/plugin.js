@@ -487,10 +487,13 @@
   function keptFor(live, mark) {
     const { owner, since } = live.kept;
     if (!mark || owner !== mark) live.kept = { owner: mark ?? owner, since: since || owner || !mark ? Date.now() : 0 };
-    const [whose, at] = localStorage.getItem(PAGES)?.split("\n") ?? [];
-    if (whose && (whose !== mark || Date.now() - +at >= KEEP_MS)) {
-      localStorage.removeItem(PAGES);
-      indexedDB.deleteDatabase(PAGES);
+    try {
+      const [whose, at] = localStorage.getItem(PAGES)?.split("\n") ?? [];
+      if (whose && (whose !== mark || Date.now() - +at >= KEEP_MS)) {
+        localStorage.removeItem(PAGES);
+        indexedDB.deleteDatabase(PAGES);
+      }
+    } catch {
     }
   }
 
@@ -1998,7 +2001,17 @@
     heading.textContent = title;
     sentence.setAttribute("role", "status");
     content.append(heading, sentence, JE.core.ui?.skeletonGrid?.(12, { label: title }) ?? "");
-    return { content, sentence };
+    const silent = () => {
+      sentence.textContent = JE.t("page_waits_for_jellyfin");
+    };
+    let answers2 = false;
+    window.setTimeout(async () => {
+      answers2 = content.isConnected && await serverAnswers();
+    }, SILENT_MS / 2);
+    window.setTimeout(() => {
+      if (!answers2) silent();
+    }, SILENT_MS);
+    return { content, silent };
   }
   function placeOfViews(views) {
     const { left, right } = views.getBoundingClientRect();
@@ -2014,7 +2027,6 @@
   var isAt = (page) => !!page.routes?.includes(currentRoute().path);
   function createPageFrame(JE, left) {
     let frame = null;
-    let timer = 0;
     let standing = new AbortController();
     let address = "";
     let under = null;
@@ -2023,7 +2035,6 @@
     let previous = "";
     let before = "";
     function close() {
-      window.clearTimeout(timer);
       standing.abort();
       frame?.remove();
       frame = null;
@@ -2089,12 +2100,8 @@
         frame.style.cssText = placeOfViews(views);
         const style = document.createElement("style");
         style.textContent = ".mainAnimatedPage, #displayPreferencesPage { visibility: hidden !important; opacity: 0 !important; }";
-        const { content, sentence } = pageToCome(JE, page);
-        frame.append(style, content);
+        frame.append(style, pageToCome(JE, page).content);
         views.append(frame);
-        timer = window.setTimeout(() => {
-          sentence.textContent = JE.t("page_waits_for_jellyfin");
-        }, SILENT_MS);
         standing = new AbortController();
         const { signal } = standing;
         for (const type of ["popstate", "hashchange"]) window.addEventListener(type, moved, { signal });
@@ -2332,20 +2339,30 @@
     }
     function waited() {
       const page = addressed();
-      return page && loader.groups()?.byId[page.group] && loader.state(page.group) !== "ready" ? page : void 0;
+      return page && loader.groups()?.byId[page.group] && !(begun && loader.state(page.group) === "ready") ? page : void 0;
     }
     let ownTitle = "";
-    let since = 0;
+    let silent = () => {
+    };
+    let begun = false;
+    const cover = document.createElement("style");
+    cover.textContent = `#${NOT_FOUND}>:not(.${TO_COME}){display:none}`;
     function shown(event) {
       if (event.target instanceof Element && event.target.id === NOT_FOUND) update();
     }
     const announce = (view) => {
       view.dispatchEvent(new CustomEvent("pageshow", { bubbles: true, detail: { type: "custom", isRestored: true, options: {} } }));
     };
-    function update() {
+    function update(started) {
+      begun || (begun = !!started);
       const page = waited();
-      if (page) document.addEventListener("viewshow", shown, true);
-      else document.removeEventListener("viewshow", shown, true);
+      if (page) {
+        document.addEventListener("viewshow", shown, true);
+        document.head.append(cover);
+      } else {
+        document.removeEventListener("viewshow", shown, true);
+        cover.remove();
+      }
       const view = document.getElementById(NOT_FOUND);
       if (!view) return;
       const hidden = view.classList.contains("hide");
@@ -2354,22 +2371,18 @@
         if (!note) return;
         note.remove();
         view.setAttribute("data-title", ownTitle);
-        for (const own of view.children) own.removeAttribute("hidden");
         if (!hidden && !addressed()) announce(view);
         return;
       }
       if (!note) {
         ownTitle = view.getAttribute("data-title") ?? "";
-        since = Date.now();
-        window.setTimeout(update, SILENT_MS);
-        for (const own of view.children) own.setAttribute("hidden", "");
-        note = pageToCome(JE, page).content;
+        ({ content: note, silent } = pageToCome(JE, page));
         view.append(note);
       }
-      const [heading, sentence] = note.children;
+      const [heading] = note.children;
       const title = pageTitle(JE, page);
       if (heading) heading.textContent = title;
-      if (sentence) sentence.textContent = loader.retryAt(page.group) || Date.now() - since >= SILENT_MS ? JE.t("page_waits_for_jellyfin") : "";
+      if (loader.retryAt(page.group)) silent();
       if (view.getAttribute("data-title") === title) return;
       view.setAttribute("data-title", title);
       announce(view);
@@ -2596,6 +2609,7 @@
       if (typeof onNavigate === "function") onNavigate(navigated2);
       else window.addEventListener("hashchange", navigated2);
       opener.moved();
+      wait.update(true);
       watchPlaceholders();
       if (isGroup("player") && !loader.state("player")) {
         const onVideo = (event) => {
@@ -2639,6 +2653,7 @@
             resolve();
           };
         }));
+        wait.update();
         return loader.ensure(neededGroups().filter((id) => !planned || planned.includes(id)), { pace: "boot", boot: true, view });
       },
       startLoadedFeatures,
@@ -3208,7 +3223,11 @@
       });
     }
     async function refresh() {
-      if (refreshing || !behind()) return;
+      if (!behind()) return;
+      if (refreshing) {
+        plan(RETRY_MS);
+        return;
+      }
       refreshing = true;
       const session = around.session(), heard = latest;
       const done = await target.refresh().catch(() => null);
@@ -3454,7 +3473,7 @@
           if (build2 && build2 !== String(getScriptVersion())) otherBuild(build2);
           await update.take(answer);
           askAgain();
-          return answer.Live.Stamp;
+          return !answer.UserSettings.SettingsRevision && JE.userConfig.settingsRevision ? null : answer.Live.Stamp;
         }
       }
     });
@@ -3867,19 +3886,21 @@
   var TRANSLATIONS_CLEARED_KEY = "JE_translations_cleared_ts";
   async function applyTranslationCacheClear(JE) {
     const serverClear = Number(JE.pluginConfig.ClearTranslationCacheTimestamp) || 0;
-    const localClear = parseInt(localStorage.getItem(TRANSLATIONS_CLEARED_KEY) || "0", 10);
-    if (serverClear <= localClear) return;
-    console.log(`🪼 Jellyfin Enhanced: Server-triggered translation cache clear (${new Date(serverClear).toISOString()})`);
     let removedAny = false;
-    for (let index = localStorage.length - 1; index >= 0; index--) {
-      const key = localStorage.key(index);
-      if (!key || !key.startsWith("JE_translation_")) continue;
-      const timestampKey = key.startsWith("JE_translation_ts_") ? key : `JE_translation_ts_${key.slice("JE_translation_".length)}`;
-      if (parseInt(localStorage.getItem(timestampKey) || "0", 10) > serverClear) continue;
-      localStorage.removeItem(key);
-      removedAny = true;
+    try {
+      if (serverClear <= parseInt(localStorage.getItem(TRANSLATIONS_CLEARED_KEY) || "0", 10)) return;
+      console.log(`🪼 Jellyfin Enhanced: Server-triggered translation cache clear (${new Date(serverClear).toISOString()})`);
+      for (let index = localStorage.length - 1; index >= 0; index--) {
+        const key = localStorage.key(index);
+        if (!key || !key.startsWith("JE_translation_")) continue;
+        const timestampKey = key.startsWith("JE_translation_ts_") ? key : `JE_translation_ts_${key.slice("JE_translation_".length)}`;
+        if (parseInt(localStorage.getItem(timestampKey) || "0", 10) > serverClear) continue;
+        localStorage.removeItem(key);
+        removedAny = true;
+      }
+      localStorage.setItem(TRANSLATIONS_CLEARED_KEY, serverClear.toString());
+    } catch {
     }
-    localStorage.setItem(TRANSLATIONS_CLEARED_KEY, serverClear.toString());
     if (removedAny) JE.translations = await loadTranslations(JE) || {};
   }
   async function loadWords(JE) {

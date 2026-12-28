@@ -766,6 +766,23 @@ test('an import and its Undo change the open section into exactly what a newly b
   assert.equal(h.document.body.classList.contains('je-tags-hide-on-hover'), false);
 });
 
+test('an imported lowest score that is none of the usual ones is shown in the open section, and stays when another rating option is changed', async t => {
+  const h = setup(t);
+  await h.open();
+  const minimum = h.$('[data-rating-minimum]'), listed = () => Array.from(minimum.options, o => o.value);
+  const usual = listed();
+  await importAndApply(h, { RatingTagsMinScore: 7.5 });
+  assert.equal(minimum.value, '7.5');
+  const color = h.$('[data-rating-color]');
+  color.checked = !color.checked;
+  color.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+  await h.settle(8);
+  assert.equal(h.server.settings.RatingTagsMinScore, 7.5);
+  h.click(h.$('[data-tp="undo"]'));
+  await h.settle(12);
+  assert.deepEqual([minimum.value, listed()], ['0', usual], 'Undo leads back to the usual ones');
+});
+
 test('an import is shown before the server has answered; refused, it is taken back, said, and offered again', async t => {
   const h = setup(t);
   await h.open();
@@ -819,6 +836,148 @@ test('an import undone while it was on its way leaves the settings as they were,
     assert.equal(h.$('input[name="jeTagLayout"]:checked').value, 'corners');
     assert.equal(h.$('[data-tp-undo]').hidden, true, 'nothing left to say');
     h.$('#closeSettingsPanel').click();
+  }
+});
+
+// ── Undo and what was chosen after the import ────────────────────────
+
+/** The stored value without its empty parts and whatever the spelling of its keys (the server and the panel write the same one differently). */
+function plain(value) {
+  if (Array.isArray(value)) return value.map(plain);
+  if (value === null || typeof value !== 'object') return value ?? null;
+  const parts = Object.entries(value).map(([key, part]) => [key[0].toLowerCase() + key.slice(1), plain(part)]).filter(([, part]) => part !== null);
+  return parts.length ? Object.fromEntries(parts) : null;
+}
+
+/** Use a control of the open section, as a person does. */
+async function use(h, selector, type, set = {}) {
+  const el = h.$(selector);
+  assert.ok(el, `${selector} exists`);
+  Object.assign(el, set);
+  el.dispatchEvent(new h.window.Event(type, { bubbles: true, cancelable: true }));
+  await h.settle(8);
+}
+const LIST_ROWS = '.je-mth-shape[data-shape="list"] [data-shape-action="enabled"]';
+const undoImport = async (h) => { h.click(h.$('[data-tp="undo"]')); await h.settle(12); };
+
+test('Undo of an import keeps the look chosen for list rows after it, and takes back the look for wide pictures', async t => {
+  const h = setup(t);
+  await h.open();
+  await importAndApply(h, { TagShapeOverrides: { Landscape: { Layout: 'bands' }, List: null } });
+  assert.deepEqual(plain(h.server.settings.TagShapeOverrides), { landscape: { layout: 'bands' } });
+  await use(h, LIST_ROWS, 'change', { checked: true });
+  const chosen = plain(h.server.settings.TagShapeOverrides).list;
+  assert.ok(chosen, 'the choice for list rows is stored');
+  await undoImport(h);
+  assert.deepEqual(plain(h.server.settings.TagShapeOverrides), { list: chosen });
+  assert.equal(h.$(LIST_ROWS).checked, true, 'and shown');
+});
+
+test('Undo of an import keeps the look chosen for list rows after it, beside the administrator\'s look for wide pictures', async t => {
+  const h = setup(t, { plugin: { TagShapeOverrides: { Landscape: { Layout: 'caption' } } } });
+  await h.open();
+  await importAndApply(h, { TagShapeOverrides: { Landscape: { Layout: 'bands' }, List: null } });
+  await use(h, LIST_ROWS, 'change', { checked: true });
+  const chosen = plain(h.server.settings.TagShapeOverrides).list;
+  await undoImport(h);
+  assert.deepEqual(plain(h.server.settings.TagShapeOverrides), { landscape: { layout: 'caption' }, list: chosen });
+});
+
+test('Undo of an import takes back each part of it, and leaves each part that was changed after it', async t => {
+  const h = setup(t, { stored: { TagGroupCaps: { Genre: 1 }, TagGap: 'tight' } });
+  await h.open();
+  await importAndApply(h, {
+    TagLayout: 'bands', TagGap: 'roomy', TagGroupCaps: { Genre: 2, Language: 2 }, TagGroupScopes: { Genre: { Episodes: false }, Language: { Episodes: false } },
+    TagLayouts: { Bands: { Groups: [{ Group: 'genre', Slot: 'top' }, { Group: 'language', Slot: 'top' }] } },
+    TagKindLooks: [{ Kind: 'resolution', Opacity: 50, Scale: 150 }, { Kind: 'genre', Opacity: 40, Scale: 100 }],
+  });
+  await use(h, '.je-tge-row[data-group="language"] .je-tge-step[data-step="1"]', 'click');
+  await use(h, '[data-je-scope-group="genre"][data-je-scope="movies"]', 'change', { checked: false });
+  await use(h, '.je-tge-row[data-group="language"] .je-tge-pill[data-slot="bottom"]', 'click');
+  await use(h, '[data-je-kind="genre"] input', 'change', { value: '60' });
+  await chooseLayout(h, 'caption');
+  await undoImport(h);
+  const now = h.server.settings;
+  assert.deepEqual(['TagLayout', 'TagGap', 'TagGroupCaps', 'TagGroupScopes', 'TagLayouts', 'TagKindLooks'].map((field) => plain(now[field])), [
+    'caption', 'tight', { genre: 1, language: 3 }, { genre: { movies: false } },
+    { bands: { groups: [{ group: 'language', slot: 'bottom' }] } }, [{ kind: 'genre', opacity: 60, scale: 100 }],
+  ]);
+});
+
+test('an Undo the server refused, tried again, keeps what was chosen in between', async t => {
+  const h = setup(t);
+  await h.open();
+  await importAndApply(h, { TagShapeOverrides: { Landscape: { Layout: 'bands' }, List: null }, TagGap: 'roomy' });
+  h.flags.failSave = true;
+  await undoImport(h);
+  h.flags.failSave = false;
+  await use(h, LIST_ROWS, 'change', { checked: true });
+  const chosen = plain(h.server.settings.TagShapeOverrides).list;
+  h.click(h.$('[data-tp="again"]'));
+  await h.settle(12);
+  assert.deepEqual(plain(h.server.settings.TagShapeOverrides), { list: chosen });
+  assert.notEqual(h.server.settings.TagGap, 'roomy');
+});
+
+/** Settings from before the layouts (version 0), which show none of the layout values they hold, and an administrator with looks of their own. */
+const BEFORE_LAYOUTS = { TagLayoutSettingsVersion: 0, TagLayout: 'summary', TagGap: 'roomy', TagGroupCaps: { Genre: 1 } };
+const ADMIN_LOOKS = {
+  TagScale: 'larger', TagGap: 'tight', TagEdgeSpacing: 'flush', TagGroupCaps: { Genre: 4 }, TagShapeOverrides: { Landscape: { Layout: 'caption' } },
+  TagKindLooks: [{ Kind: 'resolution', Opacity: 50, Scale: 150 }], TagLookRules: [{ Id: 'r', Enabled: true, When: [{ Field: 'type', Value: 'Movie' }], Layout: 'bands' }],
+};
+const builtIn = (file) => JSON.parse(readFileSync(new URL(`../../../Jellyfin.Plugin.JellyfinEnhanced/Assets/TagPresets/${file}.json`, import.meta.url), 'utf8')).settings;
+const pick = (choice, value) => (h) => use(h, `#jeTag${choice}Choice input[value="${value}"]`, 'change', { checked: true });
+for (const [what, choose, document] of [
+  ['another layout', (h) => chooseLayout(h, 'caption')],
+  ['a density', pick('Density', 'compact'), { TagLayout: 'bands', TagLayoutSettingsVersion: 1 }],
+  ['a size for all tags', pick('Scale', 'largest')],
+  ['a limit for one group', (h) => use(h, '.je-tge-row[data-group="language"] .je-tge-step[data-step="1"]', 'click'), { TagLayout: 'bands', TagGroupCaps: { Genre: 2 }, TagLayoutSettingsVersion: 1 }],
+  ['the size of one tag', async (h) => {
+    await use(h, '#jeKindLooksAdd', 'change', { value: 'genre' });
+    await use(h, '[data-je-kind="genre"] input', 'change', { value: '60' });
+  }],
+  ['a look for list rows', (h) => use(h, LIST_ROWS, 'change', { checked: true })],
+  ['a look for list rows, after a document without a version', (h) => use(h, LIST_ROWS, 'change', { checked: true }), { TagShapeOverrides: { Landscape: { Layout: 'bands' }, List: null }, TagGap: 'roomy' }],
+]) test(`settings from before the layouts: ${what} chosen after an import stays and shows after Undo, as if nothing had been imported`, async t => {
+  const outcome = [], byKind = (looks) => plain(looks ?? []).sort((a, b) => a.kind.localeCompare(b.kind));
+  for (const imports of [false, true]) {
+    const h = setup(t, { stored: BEFORE_LAYOUTS, plugin: ADMIN_LOOKS });
+    await h.open();
+    if (imports) await importAndApply(h, document ?? builtIn('2-minimal'));
+    await choose(h);
+    if (imports) await undoImport(h);
+    const { layout, density, tagScale, tagGap, edge, caps, order, shapes, kindLooks, slots } = h.JE.core.tagLayout.normalizeSettings(h.JE.currentSettings);
+    outcome.push({ shown: structuredClone({ layout, density, tagScale, tagGap, edge, caps, order, shapes, kindLooks, slots }), stored: plain({ ...h.server.settings, TagKindLooks: byKind(h.server.settings.TagKindLooks) }) });
+    h.click(h.$('#closeSettingsPanel'));
+    await h.settle();
+  }
+  assert.deepEqual(outcome[1].shown, outcome[0].shown);
+  assert.deepEqual(outcome[1].stored, outcome[0].stored);
+});
+
+test('settings from before the layouts are exactly the old ones again after Undo, when no layout setting was chosen after the import', async t => {
+  const h = setup(t, { stored: BEFORE_LAYOUTS, plugin: ADMIN_LOOKS });
+  await h.open();
+  await h.JE.saveUserSettings('settings.json', h.JE.currentSettings);
+  const before = structuredClone(h.server.settings);
+  await importAndApply(h, builtIn('2-minimal'));
+  assert.equal(h.server.settings.TagLayoutSettingsVersion, 1);
+  await undoImport(h);
+  assert.deepEqual(h.server.settings, before);
+  assert.equal(before.TagLayoutSettingsVersion, 0);
+});
+
+test('Undo leaves placements and limits as Reset put them after the import', async t => {
+  for (const plugin of [{}, { TagLayouts: { Bands: { Groups: [{ Group: 'genre', Slot: 'top' }] } }, TagGroupCaps: { Genre: 4 } }]) {
+    const h = setup(t, { stored: { TagLayouts: { Corners: { Groups: [{ Group: 'quality', Slot: 'bl' }] } }, TagGroupCaps: { Genre: 1 }, TagKindLooks: [{ Kind: 'genre', Opacity: 40, Scale: 100 }] }, plugin });
+    await h.open();
+    await importAndApply(h, { TagLayouts: { Bands: { Groups: [{ Group: 'language', Slot: 'top' }] } }, TagGroupCaps: { Language: 2 }, TagKindLooks: [{ Kind: 'resolution', Opacity: 50, Scale: 150 }] });
+    await use(h, '#jeTgeReset', 'click');
+    await undoImport(h);
+    assert.deepEqual([plain(h.server.settings.TagLayouts), plain(h.server.settings.TagGroupCaps)], [plain(plugin.TagLayouts), plain(plugin.TagGroupCaps)]);
+    assert.deepEqual(plain(h.server.settings.TagKindLooks), [{ kind: 'genre', opacity: 40, scale: 100 }], 'Reset leaves these alone: they are the old ones again');
+    h.click(h.$('#closeSettingsPanel'));
+    await h.settle();
   }
 });
 

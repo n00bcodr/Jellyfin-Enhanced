@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Jellyfin.Extensions.Json;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Persistence;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Settings;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
@@ -93,6 +94,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
             => Apply(plugin, changes, expected, new Contract(allowed, "is not a Media Tags setting; this endpoint saves only those.", TryRead, ComparesSecrets: false, MediaTagsPortable.IsSecret));
 
         private static Result Apply(JellyfinEnhanced plugin, IReadOnlyDictionary<string, JsonElement> changes, IReadOnlyDictionary<string, JsonElement>? expected, Contract contract)
+        {
+            try
+            {
+                return Write(plugin, changes, expected, contract);
+            }
+            catch (SettingsNotReadException ex)
+            {
+                return new Result { Error = ex.Message };
+            }
+        }
+
+        private static Result Write(JellyfinEnhanced plugin, IReadOnlyDictionary<string, JsonElement> changes, IReadOnlyDictionary<string, JsonElement>? expected, Contract contract)
         {
             var options = JsonDefaults.Options;
             var properties = new Dictionary<string, PropertyInfo>(StringComparer.Ordinal);
@@ -202,6 +215,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
 
             return new Result { Values = stored };
         }
+
+        /// <summary>Saves another list of the looks the administrator gave titles, as <see cref="Apply(JellyfinEnhanced, IReadOnlyDictionary{string, JsonElement}, IReadOnlyDictionary{string, JsonElement}?, IReadOnlySet{string})"/> does.</summary>
+        /// <param name="plugin">The plugin.</param>
+        /// <param name="change">Makes the new list of the stored one, which it leaves as it is; null when nothing changes, and nothing is saved.</param>
+        internal static void ChangeItemLooks(JellyfinEnhanced plugin, Func<IReadOnlyList<TagLookItemOverride>, List<TagLookItemOverride>?> change)
+            => plugin.UpdateConfiguration(current =>
+            {
+                if (change(current.TagLookItemOverrides ?? []) is not { } looks) return null;
+                var next = (PluginConfiguration)MemberwiseCloneMethod.Invoke(current, null)!;
+                next.TagLookItemOverrides = TagLookValidation.NormalizeItemOverrides(looks);
+                return next;
+            });
 
         /// <summary>Atomic per-entry updates; Expected names every affected id (null means absent).</summary>
         public sealed class ItemOverrideMutation

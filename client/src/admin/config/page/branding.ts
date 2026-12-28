@@ -23,6 +23,11 @@ async function brandingErrorText(response: Response): Promise<string> {
     }
 }
 
+/** The browser keeps a picture in memory for as long as it has an address: give it back once another takes its place, or the page is gone. */
+function releasePicture(preview: HTMLImageElement): void {
+    if (preview.src.startsWith('blob:')) URL.revokeObjectURL(preview.src);
+}
+
 export function createBranding(m: BrandingDeps) {
     const { ApiClient, lifecycle } = m.context;
 
@@ -35,7 +40,7 @@ export function createBranding(m: BrandingDeps) {
 
         // Setup branding file uploads and previews
         async function setupBrandingUploads() : Promise<void> {
-            const uploadConfigs = [
+            const uploadConfigs: BrandingUpload[] = [
                 { inputId: 'iconTransparentInput', dropZoneId: 'iconTransparentDropZone', statusId: 'iconTransparentStatus', fileName: 'icon-transparent.png', previewId: 'iconTransparentPreview', placeholderId: 'iconTransparentPlaceholder', deleteId: 'iconTransparentDelete', dimensionsId: 'iconTransparentDimensions' },
                 { inputId: 'faviconInput', dropZoneId: 'faviconDropZone', statusId: 'faviconStatus', fileName: 'favicon.ico', previewId: 'faviconPreview', placeholderId: 'faviconPlaceholder', deleteId: 'faviconDelete', dimensionsId: 'faviconDimensions' },
                 { inputId: 'bannerLightInput', dropZoneId: 'bannerLightDropZone', statusId: 'bannerLightStatus', fileName: 'banner-light.png', previewId: 'bannerLightPreview', placeholderId: 'bannerLightPlaceholder', deleteId: 'bannerLightDelete', dimensionsId: 'bannerLightDimensions' },
@@ -44,23 +49,6 @@ export function createBranding(m: BrandingDeps) {
                 { inputId: 'elsewhereIconInput', dropZoneId: 'elsewhereIconDropZone', statusId: 'elsewhereIconStatus', fileName: ELSEWHERE_ICON, previewId: 'elsewhereIconPreview', placeholderId: 'elsewhereIconPlaceholder', deleteId: 'elsewhereIconDelete', dimensionsId: 'elsewhereIconDimensions' }
             ];
 
-            // Which slots have a custom image, in one request, so we don't probe
-            // all six individually (and 404 on every empty one).
-            let brandingStatus = null;
-            try {
-                const token = ApiClient.accessToken ? ApiClient.accessToken() : '';
-                const statusResponse = await fetch(ApiClient.getUrl('/JellyfinEnhanced/BrandingStatus'), {
-                    headers: { 'Authorization': 'MediaBrowser Token="' + token + '"' }
-                });
-                if (statusResponse.ok) {
-                    brandingStatus = await statusResponse.json();
-                }
-            } catch (err) {
-                brandingStatus = null;
-            }
-            // The page was left meanwhile: the fields found now are those of a newer copy, which wires its own.
-            if (lifecycle.disposed) return;
-
             uploadConfigs.forEach(config => {
                 const input = asInput(document.getElementById(config.inputId));
                 const dropZone = asHtml(document.getElementById(config.dropZoneId));
@@ -68,6 +56,8 @@ export function createBranding(m: BrandingDeps) {
                 const deleteButton = asHtml(document.getElementById(config.deleteId));
 
                 if (!input || !dropZone || !statusDiv) return;
+                const preview = asImg(document.getElementById(config.previewId));
+                if (preview) lifecycle.onDispose(() => releasePicture(preview));
 
                 // Handle file selection
                 input.addEventListener('change', () => {
@@ -109,7 +99,29 @@ export function createBranding(m: BrandingDeps) {
                         deleteBrandingImage(config, statusDiv);
                     });
                 }
+            });
 
+            // Which slots have a custom image, in one request, so we don't probe
+            // all six individually (and 404 on every empty one).
+            let brandingStatus = null;
+            try {
+                const token = ApiClient.accessToken ? ApiClient.accessToken() : '';
+                const statusResponse = await fetch(ApiClient.getUrl('/JellyfinEnhanced/BrandingStatus'), {
+                    headers: { 'Authorization': 'MediaBrowser Token="' + token + '"' }
+                });
+                if (statusResponse.ok) {
+                    brandingStatus = await statusResponse.json();
+                }
+            } catch (err) {
+                brandingStatus = null;
+            }
+            // The page was left meanwhile: the fields found now are those of a newer copy, which asks for itself.
+            if (lifecycle.disposed) return;
+
+            uploadConfigs.forEach(config => {
+                // A picture chosen meanwhile is newer than the answer, and its upload reads the slot again.
+                if (config.uploaded) return;
+                const deleteButton = asHtml(document.getElementById(config.deleteId));
                 // Known-empty slots skip the network probe entirely.
                 if (brandingStatus && brandingStatus[config.fileName] === false) {
                     setElsewhereIconUploaded(config, false);
@@ -151,6 +163,8 @@ export function createBranding(m: BrandingDeps) {
                 return;
             }
 
+            config.uploaded = true;
+
             // Show image preview and dimensions
             const previewImg = asImg(document.getElementById(config.previewId));
             const dimensionsDiv = asHtml(document.getElementById(config.dimensionsId));
@@ -158,6 +172,7 @@ export function createBranding(m: BrandingDeps) {
 
             if (previewImg) {
                 const objectUrl = URL.createObjectURL(file);
+                releasePicture(previewImg);
                 previewImg.src = objectUrl;
                 previewImg.style.display = 'block';
                 if (placeholder) placeholder.style.display = 'none';
@@ -238,8 +253,9 @@ export function createBranding(m: BrandingDeps) {
                 }
 
                 const blob = await response.blob();
-                const objectUrl = URL.createObjectURL(blob);
-                previewImg.src = objectUrl;
+                if (!previewImg.isConnected) return; // The page was left meanwhile.
+                releasePicture(previewImg);
+                previewImg.src = URL.createObjectURL(blob);
                 previewImg.style.display = 'block';
                 if (placeholder) placeholder.style.display = 'none';
                 if (deleteButton) deleteButton.style.display = 'inline-block';

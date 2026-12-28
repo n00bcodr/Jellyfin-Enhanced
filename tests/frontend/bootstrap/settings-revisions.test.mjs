@@ -661,6 +661,14 @@ const PRESSES = {
     await wait(1000);
     for (const name of ['HideRatings', 'HideTags']) ctx.help.querySelector(`[data-pref="${name}"]`).click();
   }, stored => stored['user-prefs'], { HideRatings: false, HideTags: false }],
+  'two keys': [async h => {
+    Object.assign(h.JE, { state: { activeShortcuts: {} }, keyCombo: event => event.key });
+    h.JE.userConfig.shortcuts = { Shortcuts: [] };
+    const help = add(h, `<div>${['One', 'Two'].map(name => `<div style="display: flex; justify-content: space-between;"><div><span class="shortcut-key" tabindex="0" data-action="${name}"></span></div><div></div></div>`).join('')}</div>`);
+    h.load('enhanced/settingspanel/ui-panel-shortcut-editor.js');
+    h.JE.internals.enhancedUi.wireShortcutEditor({ help, pluginShortcuts: [] });
+    for (const [name, key] of [['One', 'q'], ['Two', 'f']]) help.querySelector(`[data-action="${name}"]`).dispatchEvent(new h.window.KeyboardEvent('keydown', { key, cancelable: true }));
+  }, stored => stored['shortcuts.json']?.Shortcuts.map(({ Name, Key }) => [Name, Key]), [['One', 'q'], ['Two', 'f']]],
   'two bookmarks': [async h => {
     h.JE.helpers = { ...h.JE.helpers, isActiveTabContainer: () => false };
     h.load('enhanced/bookmarks/bookmarks.js');

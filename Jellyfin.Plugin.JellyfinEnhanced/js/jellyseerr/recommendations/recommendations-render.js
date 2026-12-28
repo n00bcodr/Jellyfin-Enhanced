@@ -331,8 +331,10 @@
         recounted = false;
         measureAgain(scroller);
       }
-      const canLeft = scroller.scrollLeft > 4;
-      const canRight = !hasArrows(scroller) && scroller.scrollLeft < scroller.scrollWidth - scroller.clientWidth - 4;
+      const rtl = document.documentElement.dir === "rtl", gone = Math.abs(scroller.scrollLeft);
+      const back = gone > 4;
+      const on = !hasArrows(scroller) && gone < scroller.scrollWidth - scroller.clientWidth - 4;
+      const canLeft = rtl ? on : back, canRight = rtl ? back : on;
       const image = [...scroller.querySelectorAll(".cardScalable")].find((box) => box.getClientRects().length > 0)?.getBoundingClientRect();
       const middle = image ? image.top + image.height / 2 - section.getBoundingClientRect().top : null;
       return () => {
@@ -626,7 +628,8 @@
       return list ? build(list) : failedRow(title, signal, async () => {
         const again = await part(P, "fetchGenreSlider")(kind, true);
         if (!again) throw new Error("The genres could not be read");
-        if (!signal.aborted) P[kind === "movie" ? "MOVIE_GENRES" : "TV_GENRES"] = again;
+        if (signal.aborted) return null;
+        P[kind === "movie" ? "MOVIE_GENRES" : "TV_GENRES"] = again;
         onAgain(again);
         return build(again);
       });
@@ -636,6 +639,10 @@
       const { container } = owner;
       const superseded = () => signal.aborted || state.renders.get(container) !== owner;
       const gone = () => superseded() || wasConnected && !container.isConnected;
+      const filled = { ...owner, disposers: [] };
+      signal.addEventListener("abort", () => {
+        filled.disposers.splice(0).forEach((stop) => stop());
+      }, { once: true });
       JE.jellyseerrUI?.releasePosters?.(box);
       box.replaceChildren();
       if (JE.pluginConfig?.JellyseerrEnabled === false) {
@@ -690,8 +697,8 @@
       const places = new Map(part(P, "ROWS").filter((row) => shows(row.kind)).map((row) => [row, place(text(row.titleKey))]));
       const kinds = ["movie", "tv"].filter(shows);
       const genrePlaces = kinds.map((kind) => [kind, place(text(kind === "movie" ? "recommendations_movie_genres" : "recommendations_tv_genres"), true)]);
-      if (shows("movie")) place(text("recommendations_studios"), true)(() => rows.createTileRow(text("recommendations_studios"), part(P, "STUDIOS"), "studio", owner));
-      if (shows("tv")) place(text("recommendations_networks"), true)(() => rows.createTileRow(text("recommendations_networks"), part(P, "NETWORKS"), "network", owner));
+      if (shows("movie")) place(text("recommendations_studios"), true)(() => rows.createTileRow(text("recommendations_studios"), part(P, "STUDIOS"), "studio", filled));
+      if (shows("tv")) place(text("recommendations_networks"), true)(() => rows.createTileRow(text("recommendations_networks"), part(P, "NETWORKS"), "network", filled));
       const last = /* @__PURE__ */ new Map(), genresDrawn = /* @__PURE__ */ new Map();
       let round = 0, renewing = false, unread = true;
       let pressed = 0;
@@ -716,7 +723,7 @@
           return;
         }
         const anyway = renewing || asked === pressed;
-        places.get(result.row)?.((drawn) => drawn?.querySelector(".itemsContainer") && result.results.length > 0 ? correctRow(drawn, result.results, anyway) : drawRow(result, signal, owner, (results, at) => {
+        places.get(result.row)?.((drawn) => drawn?.querySelector(".itemsContainer") && result.results.length > 0 ? correctRow(drawn, result.results, anyway) : drawRow(result, signal, filled, (results, at) => {
           if (last.get(result.row) === result) last.set(result.row, { row: result.row, results, failed: false, at });
         }));
         titled || (titled = result.results.length > 0);
@@ -730,7 +737,7 @@
         genrePlaces.find(([of]) => of === kind)?.[1]((drawn) => {
           if (genresDrawn.get(kind) === read2 || !anyway && drawn?.querySelector(".itemsContainer")) return drawn;
           genresDrawn.set(kind, read2);
-          return drawGenres(kind, list, signal, owner, (again) => {
+          return drawGenres(kind, list, signal, filled, (again) => {
             genresDrawn.set(kind, JSON.stringify(again));
           });
         });

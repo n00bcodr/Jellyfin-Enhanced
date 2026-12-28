@@ -46,9 +46,9 @@
 
   // client/generated-shared/stub/client/src/features/shared/details-drawn.ts
   var shared4 = /* @__PURE__ */ sharedModule("features/shared/details-drawn");
-  var export02 = /* @__PURE__ */ sharedExport(shared4, "holdPlace");
-  var export22 = /* @__PURE__ */ sharedExport(shared4, "onDetailsDrawn");
-  var export42 = /* @__PURE__ */ sharedExport(shared4, "visibleDetailPage");
+  var export13 = /* @__PURE__ */ sharedExport(shared4, "holdPlace");
+  var export32 = /* @__PURE__ */ sharedExport(shared4, "onDetailsDrawn");
+  var export53 = /* @__PURE__ */ sharedExport(shared4, "visibleDetailPage");
 
   // client/src/features/shared/live-feature.ts
   function liveFeature(JE2, feature) {
@@ -62,7 +62,7 @@
 
   // client/generated-shared/stub/client/src/features/details-providers/links.ts
   var shared5 = /* @__PURE__ */ sharedModule("features/details-providers/links");
-  var export23 = /* @__PURE__ */ sharedExport(shared5, "pathSegment");
+  var export22 = /* @__PURE__ */ sharedExport(shared5, "pathSegment");
 
   // client/src/features/details-providers/provider-domain.ts
   async function resolveProviderTarget(item, allowPerson, seriesLookup) {
@@ -165,7 +165,7 @@
     async function fetchAwards(tmdbId, apiMediaType) {
       try {
         const cacheKey = `awards:/${apiMediaType}/${tmdbId}`;
-        const data = await JE.core.api.plugin(`/awards/${apiMediaType}/${export23(tmdbId)}`, { cacheKey });
+        const data = await JE.core.api.plugin(`/awards/${apiMediaType}/${export22(tmdbId)}`, { cacheKey });
         if (isUnconfirmed(data)) JE.core.api.manager.clearCacheMatching(cacheKey);
         return normalizeAwardsData(data);
       } catch (e) {
@@ -265,7 +265,7 @@
           return;
         }
         const insert = (banner) => insertBanner(visiblePage, banner);
-        const none = export02(visiblePage, ".je-awards-section", () => buildAwardsSection({ found: true, wins: 1, nominations: 0, awards: [] }), insert, opening);
+        const none = export13(visiblePage, ".je-awards-section", () => buildAwardsSection({ found: true, wins: 1, nominations: 0, awards: [] }), insert, opening);
         const awardsData = await fetchAwards(target.tmdbId, target.mediaType);
         if (!lease.current()) return;
         if (awardsData?.found && (awardsData.wins || awardsData.nominations)) insert(buildAwardsSection(awardsData));
@@ -275,7 +275,7 @@
       }
     }
     injectCss();
-    undo(export22(JE.helpers, (page, opening) => {
+    undo(export32(JE.helpers, (page, opening) => {
       void processPage(page, opening);
     }));
     undo(() => {
@@ -285,7 +285,7 @@
       });
     });
     return () => {
-      const page = export42();
+      const page = export53();
       if (page) void processPage(page);
     };
   }

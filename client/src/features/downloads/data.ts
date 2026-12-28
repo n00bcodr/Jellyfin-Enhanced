@@ -389,7 +389,7 @@ export function install(deps: Dependencies) {
       originalTitle: details.originalTitle || issue.media?.originalTitle,
       originalName: details.originalName || issue.media?.originalName,
       posterPath: posterPath || issue.media?.posterPath,
-      backdropPath: details.backdropPath || details.backdrop_path || issue.media?.backdropPath,
+      backdropPath: details.backdropPath || details.backdrop_path, // none in the answer: it may have been taken out
       releaseDate: releaseDate || issue.media?.releaseDate,
       firstAirDate: firstAirDate || issue.media?.firstAirDate,
       tmdbId: tmdbId || issue.media?.tmdbId,

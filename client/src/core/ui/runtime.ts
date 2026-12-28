@@ -4,6 +4,7 @@ import { pressOnce } from './held-key';
 import { messageLine } from './message-line';
 import { createTapTracker } from './tap-tracker';
 import { isTvBackKey } from './tv-back';
+import { createWindowSteps } from './window-step';
 
 /** How long nothing may have scrolled before the page counts as resting: longer than the pause between two turns of a wheel. */
 const SCROLL_REST_MS = 250;
@@ -339,7 +340,7 @@ export function createUi(host: UiHost) {
     }
 
     return { escapeHtml, toast, injectCss, removeCss, createSkeletonRows, skeletonGridHtml, skeletonGrid, isScrolling,
-        addTouchTapListener, addDelegatedTouchTapListener, isTvLayout, isTvBackKey, swallowTvBack, rememberFocus };
+        addTouchTapListener, addDelegatedTouchTapListener, isTvLayout, isTvBackKey, swallowTvBack, rememberFocus, ...createWindowSteps(host) };
 }
 export type Ui = ReturnType<typeof createUi>;
 

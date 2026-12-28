@@ -17,6 +17,11 @@ export function pageItemType(page: Element | null | undefined, itemId: string): 
     return shown === itemId || (versions().includes(itemId) && versions().includes(shown)) ? button.dataset.type || null : null;
 }
 
+/** Whether a detail page shows another item than the address names, which can be ahead of it: its ⋮ still opens the menu of the one that is leaving. */
+export function showsAnother(page: Element, itemId: string): boolean {
+    return !!page.querySelector('.btnPlaystate[data-id]') && !pageItemType(page, itemId);
+}
+
 /**
  * Whether a press says that the next menu is not about the item remembered from the press before. That of the song that is
  * playing (its button in the player bar and on the queue page) never is, also while a ⋮ pressed before still waits for its

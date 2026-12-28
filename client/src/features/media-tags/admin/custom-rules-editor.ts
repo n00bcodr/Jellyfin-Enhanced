@@ -11,7 +11,7 @@ import { pressOnce } from '../../../core/ui/held-key';
 import { fmt, type FmtParams } from './format';
 import type { CreateCustomRules, CustomRule } from './types';
 import type { Config } from './values';
-import { ICONS, MAX_LABEL, MAX_RULES, clean, collectRules, isReservedLabel, readRows, type Row } from './custom-rules-model';
+import { ICONS, MAX_LABEL, MAX_RULES, clean, collectRules, isDouble, isReservedLabel, readRows, type Row } from './custom-rules-model';
 
 const tr = fmt;
 const trHtml = (key: string, params?: FmtParams): string => escapeHtml(tr(key, params));
@@ -39,19 +39,37 @@ const createCustomTagRules: CreateCustomRules = (root, onChange = () => {}, isCu
     let rows: Row[] = [];
     let sourcesLoaded = false;
     let onLabels: (() => void) | null = null;
+    /** The rules as they were when the control being edited got focus. */
+    let kept: CustomRule[] = [];
+    /** The rules to save. Of two rows with the same match one would be lost: until they differ, the rules stay as they were. */
+    const toSave = (): CustomRule[] => (rows.some((r) => isDouble(rows, r)) ? kept : collectRules(rows));
 
     /** The distinct labels of the complete rows, in table order (Tag Styles' custom labels). */
     function labels(): string[] {
         const out: string[] = [];
-        collectRules(rows).forEach((r) => { if (out.indexOf(r.Label) < 0) out.push(r.Label); });
+        toSave().forEach((r) => { if (out.indexOf(r.Label) < 0) out.push(r.Label); });
         return out;
     }
 
     /** Tell the page (unsaved-changes check, Tag Styles) that the rules changed. */
     function changed(): void {
         if (!isCurrent()) return;
-        onChange(collectRules(rows));
+        mark();
+        onChange(toSave());
         if (typeof onLabels === 'function') onLabels();
+    }
+
+    /** Mark the names that are missing or there twice, and say below the table why nothing is saved. */
+    function mark(): void {
+        root.querySelectorAll('#customTagRuleRows .je-ct-value input').forEach((input, index) => {
+            const row = rows[index];
+            input.setAttribute('aria-invalid', String(!row || !clean(row.value) || isDouble(rows, row)));
+        });
+        const status = byId('customTagRulesStatus');
+        const text = rows.some((r) => isDouble(rows, r))
+            ? tr('Two rules match the same tag or collection. The rules are not saved until you change or remove one of them.')
+            : tr('{count} of {max} rules', { count: rows.length, max: MAX_RULES });
+        if (status && status.textContent !== text) status.textContent = text;
     }
 
     /** The library's tags and collections for the name suggestions, fetched once. */
@@ -151,9 +169,8 @@ const createCustomTagRules: CreateCustomRules = (root, onChange = () => {}, isCu
             value.placeholder = tr('e.g. 4K Remaster');
             value.setAttribute('list', r.match === 'collection' ? 'customTagCollectionOptions' : 'customTagTagOptions');
             value.setAttribute('aria-label', tr('Rule {n} tag or collection name', { n }));
-            value.setAttribute('aria-invalid', String(!clean(r.value)));
             value.addEventListener('focus', loadSources);
-            value.addEventListener('input', () => { r.value = value.value; value.setAttribute('aria-invalid', String(!clean(r.value))); changed(); });
+            value.addEventListener('input', () => { r.value = value.value; changed(); });
             cell('je-ct-value', value);
             const label = document.createElement('input');
             label.type = 'text';
@@ -233,7 +250,8 @@ const createCustomTagRules: CreateCustomRules = (root, onChange = () => {}, isCu
                 (selected as HTMLElement | null)?.focus();
             });
             row.addEventListener('keydown', (e) => {
-                if (e.key !== 'Escape' || choices.hidden) return;
+                // (229: an input method has the key, for the word being written.)
+                if (e.key !== 'Escape' || e.keyCode === 229 || choices.hidden) return;
                 e.preventDefault();
                 e.stopPropagation();
                 closeIcons();
@@ -271,26 +289,27 @@ const createCustomTagRules: CreateCustomRules = (root, onChange = () => {}, isCu
         }
         const add = findAs(root, '#customTagRuleAdd', HTMLButtonElement);
         if (add) add.disabled = rows.length >= MAX_RULES;
-        const status = byId('customTagRulesStatus');
-        if (status) status.textContent = tr('{count} of {max} rules', { count: rows.length, max: MAX_RULES });
+        mark();
     }
 
     /** Load the stored rules into the table. */
     /** Whether the stored rules are what the table already holds (incomplete rows excluded). */
-    const matches = (config: Config): boolean => JSON.stringify(collectRules(readRows(config.CustomTagRules))) === JSON.stringify(collectRules(rows));
+    const matches = (config: Config): boolean => JSON.stringify(collectRules(readRows(config.CustomTagRules))) === JSON.stringify(toSave());
 
     function load(config: Config): void {
         rows = readRows(config.CustomTagRules);
+        kept = collectRules(rows);
         render();
         if (typeof onLabels === 'function') onLabels();
     }
 
     /** Write the rules onto the configuration being saved. */
     function collect(config: Config): void {
-        const out: JsonValue = collectRules(rows).map((r: CustomRule) => ({ ...r }));
+        const out: JsonValue = toSave().map((r: CustomRule) => ({ ...r }));
         config.CustomTagRules = out;
     }
 
+    byId('customTagRuleRows')?.addEventListener('focusin', () => { kept = toSave(); });
     const add = byId('customTagRuleAdd');
     if (!add) throw new Error('The Custom rules table markup (CUSTOM_HTML) is missing');
     add.addEventListener('click', () => {
@@ -308,7 +327,7 @@ const createCustomTagRules: CreateCustomRules = (root, onChange = () => {}, isCu
         matches,
         collect,
         labels,
-        snapshot: () => JSON.stringify(collectRules(rows)),
+        snapshot: () => JSON.stringify(toSave()),
         onLabelsChanged: (fn) => { onLabels = fn; },
     };
 };

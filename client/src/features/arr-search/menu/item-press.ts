@@ -1,4 +1,4 @@
-import { pageItemType } from '../../shared/item-menu';
+import { pageItemType, showsAnother } from '../../shared/item-menu';
 import type { ArrSearchContext } from '../host';
 import { normalizeItemId } from '../core/item-id';
 import type { ArrSearchRuntime } from '../runtime';
@@ -57,7 +57,7 @@ export function createPressTracker(ctx: ArrSearchContext, runtime: ArrSearchRunt
         const page = more?.closest('#itemDetailPage');
         if (more && page) {
             const itemId = versionId(page);
-            if (!itemId) return null;
+            if (!itemId || showsAnother(page, itemId)) return null;
             const type = pageItemType(page, itemId);
             // Only an administrator's menu needs the item's type.
             const item = !type && runtime.searchEnabled() && runtime.isAdmin() ? readType(itemId) : null;

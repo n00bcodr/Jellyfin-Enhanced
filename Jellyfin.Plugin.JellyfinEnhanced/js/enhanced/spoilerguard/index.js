@@ -71,8 +71,22 @@
     });
   };
 
+  // client/src/features/spoiler-guard/seek-previews.ts
+  var { internal: internal2, host } = export0();
+  var sheet = /\bVideos\/[^/?]+\/Trickplay\//i;
+  var marked = /* @__PURE__ */ new WeakSet();
+  internal2.markSeekPreviews = function() {
+    const client = host.ApiClient, address = client?.getUrl;
+    if (!client || !address || marked.has(client)) return;
+    marked.add(client);
+    client.getUrl = function(name, params, ...rest) {
+      const list = sheet.test(name) ? internal2.listName() : "";
+      return address.call(this, name, list ? { ...params, jeGuarded: list } : params, ...rest);
+    };
+  };
+
   // client/src/features/spoiler-guard/index.ts
-  var { JE: JE2, internal: internal2, ctx } = export0();
+  var { JE: JE2, internal: internal3, ctx } = export0();
   var logPrefix = "🪼 Jellyfin Enhanced [SpoilerGuard]:";
   var init = liveFeature(JE2, {
     name: "spoiler-guard",
@@ -96,53 +110,58 @@
     enabled: () => JE2.pluginConfig?.SpoilerBlurEnabled === true,
     start(undo) {
       const open = JE2.initialized === true;
-      internal2.setIdentityCookie();
-      internal2.injectStyles();
+      internal3.setIdentityCookie();
+      internal3.injectStyles();
       undo(() => {
         document.getElementById("je-spoiler-guard-styles")?.remove();
         document.querySelectorAll(".je-spoiler-blur-btn, .je-spoiler-pending-btn").forEach((button) => {
           button.remove();
         });
       });
-      undo(internal2.endState);
+      undo(internal3.endState);
       try {
-        undo(internal2.installWatchedRefresh());
+        undo(internal3.installWatchedRefresh());
       } catch (e) {
         console.warn(`${logPrefix} watched-state integration failed:`, e);
       }
-      const read = internal2.startState(open);
-      if (open) void read.then(internal2.showOnOpenPage);
+      internal3.markSeekPreviews();
+      const read = internal3.startState(open);
+      if (open) void read.then(internal3.showOnOpenPage);
       return (change) => {
-        if (change.user) internal2.installWatchedRefresh();
+        if (change.user) {
+          internal3.installWatchedRefresh();
+          internal3.markSeekPreviews();
+        }
         const listed = change.documents.has("spoilerGuard") || change.user;
-        if (listed) internal2.takeState(change.stored.spoilerGuard);
-        if (change.config.size || change.answers && !listed) internal2.rulesChanged();
+        if (listed) internal3.takeState(change.stored.spoilerGuard);
+        if (change.config.size || change.answers && !listed) internal3.rulesChanged();
       };
     }
   });
   ctx.own.spoilerBlur = {
     init,
-    addSpoilerBlurButton: internal2.addSpoilerBlurButton,
-    isEnabledFor: internal2.isEnabledFor,
-    isMovieEnabledFor: internal2.isMovieEnabledFor,
-    isMovieInScope: internal2.isMovieInScope,
-    isCollectionEnabledFor: internal2.isCollectionEnabledFor,
-    enableForSeries: internal2.enableForSeries,
-    disableForSeries: internal2.disableForSeries,
-    enableForMovie: internal2.enableForMovie,
-    disableForMovie: internal2.disableForMovie,
-    enableForCollection: internal2.enableForCollection,
-    disableForCollection: internal2.disableForCollection,
-    isTmdbEnabled: internal2.isTmdbEnabled,
-    enableForTmdb: internal2.enableForTmdb,
-    disableForTmdb: internal2.disableForTmdb,
-    hasAnyState: internal2.hasAnyState,
-    whenLoaded: internal2.whenLoaded,
-    isLoadOk: internal2.isLoadOk,
-    isLoaded: internal2.isLoaded,
-    confirmDisableSpoiler: internal2.confirmDisableSpoiler,
-    getUserPrefs: internal2.getUserPrefs,
-    setUserPrefs: internal2.setUserPrefs,
+    addSpoilerBlurButton: internal3.addSpoilerBlurButton,
+    isEnabledFor: internal3.isEnabledFor,
+    isMovieEnabledFor: internal3.isMovieEnabledFor,
+    isMovieInScope: internal3.isMovieInScope,
+    isMovieWatched: internal3.isMovieWatched,
+    isCollectionEnabledFor: internal3.isCollectionEnabledFor,
+    enableForSeries: internal3.enableForSeries,
+    disableForSeries: internal3.disableForSeries,
+    enableForMovie: internal3.enableForMovie,
+    disableForMovie: internal3.disableForMovie,
+    enableForCollection: internal3.enableForCollection,
+    disableForCollection: internal3.disableForCollection,
+    isTmdbEnabled: internal3.isTmdbEnabled,
+    enableForTmdb: internal3.enableForTmdb,
+    disableForTmdb: internal3.disableForTmdb,
+    hasAnyState: internal3.hasAnyState,
+    whenLoaded: internal3.whenLoaded,
+    isLoadOk: internal3.isLoadOk,
+    isLoaded: internal3.isLoaded,
+    confirmDisableSpoiler: internal3.confirmDisableSpoiler,
+    getUserPrefs: internal3.getUserPrefs,
+    setUserPrefs: internal3.setUserPrefs,
     // For seerr's more-info modal and the settings panel (step C4). Read from the registry on each access, as
     // their `JE.internals.spoilerGuard?.<member>` reads did.
     get appendSeerrToggle() {

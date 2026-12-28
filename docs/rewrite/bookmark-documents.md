@@ -70,6 +70,16 @@ Explicit extension-field edits through `update` remain deliberate edits, rather
 than preservation of the old value. Ordinary edits retain existing field casing.
 Server modification times are UTC; copied creation time remains unchanged.
 
+The server moves records itself in one case: when a title's file was replaced
+(`KeptBookmarks.cs`, `Shared/Library/KeptThings.cs`). The record keeps its ID and gets the
+new item ID, the old one as `syncedFrom`, and a new modification time. Everything else
+stays, unknown fields too. This changes the revision, so a page that was open reads the
+document again before it saves, and can still change or remove the record. A player that is
+open on the old file goes on creating bookmarks under the old item ID: each save of the
+document is looked at for those, some seconds later. Until then, and for a bookmark that
+stays there because it was made beside another copy, the player of the new file finds it by
+its provider ID.
+
 ## Client queue and identity
 
 `state.ts` retains the per-owner mutation queue, rollback and public outcomes.

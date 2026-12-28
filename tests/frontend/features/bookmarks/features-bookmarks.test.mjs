@@ -2,6 +2,7 @@ import {installBookmarkPersistenceFixture} from '../../helpers/bookmark-persiste
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, plain } from '../../helpers/harness.mjs';
+import { checkPhoneBack } from '../../helpers/window-keys.mjs';
 
 /**
  * Loads the real settings saver and bookmarks. `save` answers each user-settings POST made through
@@ -43,6 +44,15 @@ test('bookmark lookup lists the item\'s own first, then those of its earlier fil
   assert.deepEqual(Array.from(result.bookmarks,b=>b.id),['exact','moved','other']);
   assert.equal(result.hasIdMismatch,false);
   assert.equal(result.providerMatches.length,3);
+});
+// The server moves what a person had on a file that was replaced. Two kinds stay under its id: one added in a player that is still open
+// on it, until the server has moved that too, and one made while another copy was there already.
+test('a bookmark that is still under the replaced file is in the list beside those that were moved from there, for films and episodes',t=>{
+  const at=(itemId,timestamp,createdAt,more={})=>({itemId,tmdbId:'42',timestamp,label:'',createdAt,...more}),S1E2={seasonNumber:1,episodeNumber:2};
+  const h=setup(t,{moved:at('new',5,'2026-01-01T10:00:00Z',{syncedFrom:'old'}),added:at('old',7,'2026-01-02T10:00:00Z'),copied:at('old',4,'2026-01-01T10:00:00Z'),
+    movedE:at('newE',5,'2026-01-01T10:00:00Z',{syncedFrom:'oldE',tmdbId:'7',...S1E2}),addedE:at('oldE',7,'2026-01-02T10:00:00Z',{tmdbId:'7',...S1E2})});
+  assert.deepEqual(Array.from(h.api.findForItem('new','42').bookmarks,b=>b.id),['moved','added']);
+  assert.deepEqual(Array.from(h.api.findForItem('newE','7',null,1,2).bookmarks,b=>b.id),['movedE','addedE']);
 });
 test('episode provider fallback excludes other episodes and seasons but retains legacy records',t=>{
   const h=setup(t,{same:{itemId:'old',tmdbId:'42',seasonNumber:2,episodeNumber:3},episode:{tmdbId:'42',seasonNumber:2,episodeNumber:4},season:{tmdbId:'42',seasonNumber:1,episodeNumber:3},legacy:{tvdbId:'tv42'}});
@@ -446,6 +456,10 @@ test('delete-all runs after queued mutations and restores them when its save fai
   assert.deepEqual(plain(h.JE.userConfig.bookmark.bookmarks),{b:{...saves.calls[1].data.bookmarks.b,updatedAt:h.JE.userConfig.bookmark.bookmarks.b.updatedAt}});
 });
 /** Loads the bookmarks library and renders it into a fresh `.sections.bookmarks` container. */
+for(const [name,open] of [['adding',h=>h.api.showModal('add')],['changing',h=>h.api.showModal('edit',{id:'one',...h.JE.userConfig.bookmark.bookmarks.one})]])test(`on a phone Back closes the window for ${name} a bookmark and the film stays`,async t=>{
+  const h=setup(t,{one:{itemId:'item',timestamp:5,label:'old'}});playing(h);h.window.history.replaceState({},'','#/video');
+  await checkPhoneBack(h,{open:()=>open(h),find:()=>h.document.querySelector('.je-bookmark-modal-overlay, .je-bookmark-modal')});
+});
 async function renderLibrary(h,picture=''){
   h.JE.helpers={getItemCached:async id=>({Id:id,Name:'Movie',Type:'Movie'}),isActiveTabContainer:()=>false};
   h.window.ApiClient.getImageUrl=()=>picture;
@@ -454,6 +468,11 @@ async function renderLibrary(h,picture=''){
   await h.JE.internals.bookmarksLibrary.renderBookmarksLibrary(container);
   return container;
 }
+test('on a phone Back answers no to "Delete all?" and the page stays',async t=>{
+  const h=setup(t,{a:{itemId:'one',mediaType:'movie',timestamp:1}}),container=await renderLibrary(h);
+  await checkPhoneBack(h,{open:()=>container.querySelector('.btnDeleteAllBookmarks').click(),find:()=>h.document.querySelector('.je-question-yes')});
+  assert.deepEqual(Object.keys(h.JE.userConfig.bookmark.bookmarks),['a']);
+});
 test('library delete-all reports a failed save and keeps every bookmark',async t=>{
   const h=setup(t,{a:{itemId:'one',mediaType:'movie',timestamp:1},b:{itemId:'two',mediaType:'movie',timestamp:2}},async()=>{throw new Error('offline');});
   h.expectConsoleError(/Failed to delete all bookmarks/);

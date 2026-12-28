@@ -44,13 +44,14 @@ const pages = { plain: sharedWindow({ open: () => openPage(false), leave }), loo
  * The modules are loaded once for the file; the page, JE's state and the server are each call's own, and a second call
  * in a test closes the panel of the first.
  * @param {import('node:test').TestContext} t
- * @param {{stored?: object, plugin?: object}} [options]
+ * @param {{stored?: object, plugin?: object, looks?: boolean, tv?: boolean}} [options]
  */
-function setup(t, { stored = {}, plugin = {}, looks = false } = {}) {
+function setup(t, { stored = {}, plugin = {}, looks = false, tv = false } = {}) {
   const writes = [], toasts = [], calls = [];
   closePanel();
   const h = (looks ? pages.looks : pages.plain)(t);
   h.document.body.innerHTML = page;
+  h.document.documentElement.classList.toggle('layout-tv', tv);
   Object.assign(h.JE, { pluginConfig: plugin, userConfig: { settings: { ...stored }, shortcuts: { Shortcuts: [] }, settingsRevision: 'fixture-loaded' }, currentSettings: {},
     toast: message => toasts.push(message), pauseScreenInstance: {} });
   h.window.ApiClient = createApiClient({
@@ -91,6 +92,26 @@ function setup(t, { stored = {}, plugin = {}, looks = false } = {}) {
     card: () => $('.je-mtp-sample[data-sample="movie"] .je-mtp-card'),
   };
 }
+
+// Jellyfin moves a remote's highlight itself, unless the press is taken from it, and only to what the Tab key could reach.
+test('position picker: a remote gets out of it and to every position, the keyboard goes round in it', async t => {
+  const h = setup(t);
+  const pills = () => Array.from(h.row('ageRating').querySelectorAll('.je-tge-pill'));
+  const press = key => { const event = new h.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }); h.document.activeElement.dispatchEvent(event); return event.defaultPrevented; };
+  pills().at(-1).focus();
+  assert.equal(press('ArrowDown'), true);
+  assert.equal(h.document.activeElement, pills()[0], 'the keyboard goes round');
+  assert.equal(pills().filter(pill => pill.tabIndex === 0).length, 1, 'and Tab stops once');
+
+  const tv = setup(t, { tv: true });
+  const positions = () => Array.from(tv.row('ageRating').querySelectorAll('.je-tge-pill'));
+  assert.ok(positions().every(pill => pill.tabIndex === 0), 'the remote reaches every position');
+  positions()[0].focus();
+  for (const key of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight']) assert.equal(press(key), false, `${key} is Jellyfin's`);
+  await tv.click(positions()[2]);
+  assert.equal(positions()[2].getAttribute('aria-pressed'), 'true');
+  assert.ok(positions().every(pill => pill.tabIndex === 0), 'also after one was chosen');
+});
 
 test('rows follow the default order for a document without one; moving writes the order and keeps focus', async t => {
   const h = setup(t);
@@ -466,6 +487,16 @@ test('rating source order, minimum and colour persist through the real hub and p
   await h.change(box.querySelector('[data-rating-source="letterboxd"]'), true);
   assert.deepEqual(h.saved().ratingTagsSources, ['tmdb', 'imdb', 'rtCritic', 'letterboxd']);
   assert.ok(h.preview().querySelector('[data-je-rating-source="letterboxd"] svg'));
+});
+
+test('a lowest score that is none of the usual ones is shown, and stays when another rating option is changed', async t => {
+  const h = setup(t, { stored: { ratingTagsEnabled: true, ratingTagsSources: ['imdb'], ratingTagsMinScore: 7.5, tagLayoutSettingsVersion: 1 } });
+  const box = h.row('rating'), minimum = box.querySelector('[data-rating-minimum]');
+  const listed = Array.from(minimum.options, o => o.value);
+  await h.change(box.querySelector('[data-rating-color]'), true);
+  assert.deepEqual([minimum.value, listed, h.saved().ratingTagsMinScore], ['7.5', ['0', '5', '6', '7', '7.5', '8'], 7.5]);
+  await h.change(minimum, '0');
+  assert.equal(h.saved().ratingTagsMinScore, 0, 'Off can still be chosen');
 });
 
 test('the four further MDBList sources can be chosen in the hub, and the preview draws each with a sample score', async t => {

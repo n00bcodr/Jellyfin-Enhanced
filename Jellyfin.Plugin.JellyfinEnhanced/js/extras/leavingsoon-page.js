@@ -468,6 +468,12 @@
     };
   }
 
+  // client/src/features/media-tags/editor/removal-name.ts
+  function removalName(name, year, ...parts) {
+    if (!name) return "";
+    return [year ? `${name} (${String(year)})` : name, ...parts].filter(Boolean).join(" · ");
+  }
+
   // client/src/features/media-tags/second-press.ts
   var DOUBLE_MS = 500;
   var NEAR_PX = 40;
@@ -787,6 +793,13 @@
       source: typeof data.source === "string" && data.source ? data.source : null,
       older: data.older === true
     };
+  }
+  function canMove(data, item) {
+    return data.actions && ["Movie", "Series", "Season"].includes(item.type);
+  }
+  function answeredList(value) {
+    if (!export52(value) || !Array.isArray(value.items)) throw new Error("no list of titles");
+    return listOf(value);
   }
   function requesterNote(note) {
     const text2 = (note ?? "").trim();
@@ -1129,7 +1142,7 @@
       return day(deleteAt) - day(Date.now());
     }
     function relativeDate(value) {
-      const date = new Date(value);
+      const date = utcDate(value);
       if (Number.isNaN(date.getTime())) return "";
       const diff = Date.now() - date.getTime();
       if (diff < 0) return shortDate(date);
@@ -1156,7 +1169,7 @@
     }
     async function load(opening = false) {
       const client = export0(), itemsKnown = moved.asking(), requestsKnown = decided.asking(), keep = last.keeper();
-      const list = listOf(await client.ajax({ type: "GET", url: client.getUrl("JellyfinEnhanced/leaving-soon/list", opening ? { last: true } : void 0), dataType: "json" }));
+      const list = answeredList(await client.ajax({ type: "GET", url: client.getUrl("JellyfinEnhanced/leaving-soon/list", opening ? { last: true } : void 0), dataType: "json" }));
       keep(list);
       return { list, itemsKnown, requestsKnown };
     }
@@ -1274,7 +1287,7 @@
       const poster = export0().getUrl(`Items/${encodeURIComponent(String(item.id))}/Images/Primary`, { maxHeight: 360, quality: 90 });
       const date = typeof item.deleteAt === "number" && Number.isFinite(item.deleteAt) ? shortDate(new Date(item.deleteAt)) : "";
       const when = [date ? t("leavingsoon_leaves_on", { date }) : "", formatSize(item.size)].filter(Boolean).join(" · ");
-      el.innerHTML = `<div class="je-ls-poster focusable" role="link" tabindex="0" aria-label="${esc(item.name)}"><span class="je-ls-fallback material-icons" aria-hidden="true">${item.type === "Movie" ? "movie" : "tv"}</span><img referrerpolicy="no-referrer" alt="" loading="lazy" src="${esc(poster)}"/></div><div class="je-ls-info"><div class="je-ls-head"><div class="je-ls-name" role="link" tabindex="0" title="${esc(item.name)}">${esc(item.name)}</div>` + (item.year ? `<span class="je-ls-year">(${esc(item.year)})</span>` : "") + "</div>" + (item.detail ? `<div class="je-ls-sub">${esc(item.detail)}</div>` : "") + `<div class="je-ls-badges"><span class="je-ls-chip ${esc(c.level)}">${esc(c.text)}</span>` + (item.versionOnly ? `<span class="je-ls-scope">${esc(t("leavingsoon_one_version"))}</span>` : "") + "</div>" + (when ? `<div class="je-ls-sub">${esc(when)}</div>` : "") + (data.actions ? '<div class="je-ls-actions"></div>' : "") + "</div>";
+      el.innerHTML = `<div class="je-ls-poster focusable" role="link" tabindex="0" aria-label="${esc(item.name)}"><span class="je-ls-fallback material-icons" aria-hidden="true">${item.type === "Movie" ? "movie" : "tv"}</span><img referrerpolicy="no-referrer" alt="" loading="lazy" src="${esc(poster)}"/></div><div class="je-ls-info"><div class="je-ls-head"><div class="je-ls-name" role="link" tabindex="0" title="${esc(item.name)}">${esc(item.name)}</div>` + (item.year ? `<span class="je-ls-year">(${esc(item.year)})</span>` : "") + "</div>" + (item.detail ? `<div class="je-ls-sub">${esc(item.detail)}</div>` : "") + `<div class="je-ls-badges"><span class="je-ls-chip ${esc(c.level)}">${esc(c.text)}</span>` + (item.versionOnly ? `<span class="je-ls-scope">${esc(t("leavingsoon_one_version"))}</span>` : "") + "</div>" + (when ? `<div class="je-ls-sub">${esc(when)}</div>` : "") + (canMove(data, item) ? '<div class="je-ls-actions"></div>' : "") + "</div>";
       const img = el.querySelector("img");
       img?.addEventListener("error", () => img.remove());
       linkTo(el, item.id);
@@ -1284,13 +1297,13 @@
         const keep = iconButton("keep", "shield", t("maintainerr_keep"));
         keep.addEventListener("click", () => {
           if (isIdle(keep)) return;
-          move({ id: item.id, kept: true }, () => (JE.removalMenu ?? JE.maintainerrMenu)?.act?.("unmark", { itemId: item.id }, "maintainerr_kept", reclaimerr ? null : { path: "mark", body: { itemId: item.id }, doneKey: "maintainerr_marked" }));
+          move({ id: item.id, kept: true }, () => (JE.removalMenu ?? JE.maintainerrMenu)?.act?.("unmark", { itemId: item.id }, "maintainerr_kept", reclaimerr ? null : { path: "mark", body: { itemId: item.id }, doneKey: "maintainerr_marked" }, data.provider));
         });
         const when2 = iconButton("date", "event", t(reclaimerr ? "reclaimerr_change_date" : "maintainerr_postpone"));
         when2.addEventListener("click", () => {
           if (!isIdle(when2)) (JE.removalMenu ?? JE.maintainerrMenu)?.postpone?.(
             item.id,
-            { Marked: true, DeleteAt: item.movesFrom ?? item.deleteAt ?? null },
+            { Marked: true, DeleteAt: item.movesFrom ?? item.deleteAt ?? null, Name: removalName(item.name, item.year, item.detail, item.versionOnly ? t("leavingsoon_one_version") : ""), Tool: data.provider },
             view && wayBack(view.leaving, when2, focusTop),
             "postpone",
             void 0,

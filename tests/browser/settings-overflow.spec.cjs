@@ -125,7 +125,7 @@ for (const surface of ['admin', 'hub', 'itemEditor']) {
       document.body.replaceChildren(frame);
     }), widths[0]);
     const frame = page.frames()[1];
-    await s.SURFACES[surface].load(frame, { theme: 'dark', painted: false });
+    await s.SURFACES[surface].load(frame, { theme: 'dark', painted: false, opened: true });
     for (const theme of ['dark', 'light']) {
       if (theme !== 'dark') await s.reopen(frame, surface, theme);
       failures.push(...(await sweep(frame, surface, widths)).map((f) => `${theme} ${f}`));
@@ -134,3 +134,36 @@ for (const surface of ['admin', 'hub', 'itemEditor']) {
     expect(failures).toEqual([]);
   });
 }
+
+// The marks beside a group's switch (per user, in the usage report) come once the server has said what the report sends.
+test('on a narrow phone the marks beside a tag group lie on no word, and its summary has most of the row', { tag: '@phone-only' }, async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await s.SURFACES.admin.load(page);
+  await page.locator('.je-tag-admin [role="tab"][data-tab="groups"]').click();
+  await page.evaluate(() => { document.querySelector('.content-primary').style.padding = '0 15px'; }); // Jellyfin's, on a phone
+  for (const width of [320, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    const seen = await page.evaluate(() => {
+      window.JellyfinEnhanced.adminTags.markAnalytics({ has: () => true }, () => Object.assign(document.createElement('a'), { className: 'material-icons jea-badge jea-analytics', textContent: 'insights' }));
+      const rectsOf = (element) => { const range = document.createRange(); range.selectNodeContents(element); return [...range.getClientRects()].filter((r) => r.width > 0); };
+      const wrong = [];
+      let marked = 0;
+      for (const row of document.querySelectorAll('.je-ta-grow')) {
+        const marks = [...row.querySelectorAll('.je-ta-grow-head > :is(.je-ta-peruser, .jea-analytics, .je-ta-grow-check, .je-ta-expand)')].map((mark) => mark.getBoundingClientRect());
+        marked += marks.length;
+        for (const part of row.querySelectorAll('.je-ta-grow-name, .je-ta-grow-sum')) {
+          const words = rectsOf(part);
+          if (words.some((w) => marks.some((m) => w.left < m.right - 1 && w.right > m.left + 1 && w.top < m.bottom - 1 && w.bottom > m.top + 1))) wrong.push(`${row.dataset.group}: "${part.textContent}" lies under a mark`);
+          const room = Math.round(part.getBoundingClientRect().width); // not its lines: they depend on the machine's fonts
+          if (part.matches('.je-ta-grow-sum') && room < row.offsetWidth * 0.6) wrong.push(`${row.dataset.group}: "${part.textContent}" has ${room} of ${row.offsetWidth} px`);
+        }
+        const edge = row.getBoundingClientRect().right;
+        if (marks.some((m) => m.right > edge)) wrong.push(`${row.dataset.group}: a control leaves the row`);
+      }
+      return { wrong, marked, row: document.querySelector('.je-ta-grow').offsetWidth };
+    });
+    expect(seen.marked).toBeGreaterThan(30);
+    expect(seen.row, 'as wide as in Jellyfin').toBe(width - 64);
+    expect(seen.wrong, `${width}px`).toEqual([]);
+  }
+});

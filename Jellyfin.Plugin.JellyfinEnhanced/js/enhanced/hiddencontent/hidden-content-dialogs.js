@@ -28,7 +28,9 @@
   function runtime(JE) {
     const internals = JE.internals ?? (JE.internals = {});
     if (internals.hiddenContentRuntime) return internals.hiddenContentRuntime;
-    const state = { modules: /* @__PURE__ */ new Set(), view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
+    const state = { modules: /* @__PURE__ */ new Set(), arrived() {
+      counted = location.href;
+    }, view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
     internals.hiddenContentRuntime = state;
     let counted = location.href;
     const invalidate = () => {
@@ -59,7 +61,8 @@
     return true;
   }
   function onDispose(JE, cleanup) {
-    const cleanups = runtime(JE).cleanups;
+    const { arrived, cleanups } = runtime(JE);
+    arrived();
     cleanups.add(cleanup);
     return () => cleanups.delete(cleanup);
   }
@@ -121,7 +124,7 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
   }
 
   // client/src/features/shared/modal-focus.ts
@@ -174,10 +177,12 @@
     };
     document.addEventListener("keydown", onKey2, true);
     window.addEventListener("popstate", onLeave);
+    const leaveStep = ui?.windowStep?.(dialog, close);
     focusWindow(JE, dialog);
-    return () => {
+    return (goesOn) => {
       document.removeEventListener("keydown", onKey2, true);
       window.removeEventListener("popstate", onLeave);
+      leaveStep?.(goesOn);
       dialog.removeAttribute("data-je-window");
       const active = document.activeElement;
       if (active && active !== document.body && !dialog.contains(active)) return;
@@ -408,7 +413,10 @@
       hideBtn.addEventListener("click", () => {
         if (suppress15Check.checked) {
           const until = new Date(Date.now() + SUPPRESS_DURATION_MS).toISOString();
-          localStorage.setItem(suppressStorageKey(), until);
+          try {
+            localStorage.setItem(suppressStorageKey(), until);
+          } catch {
+          }
         }
         closeDialog();
         onConfirm();

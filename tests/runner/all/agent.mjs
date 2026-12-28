@@ -8,6 +8,7 @@ import { availableParallelism } from 'node:os';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import v8 from 'node:v8';
+import stillness from '../../browser/runner/still.cjs';
 import frame from './frames.cjs';
 import { available, temporaryFolder, watchMemory } from './memory.mjs';
 import { leave, stopProcesses, stopSuite } from './processes.mjs';
@@ -36,12 +37,13 @@ const send = (type, id, data) => { if (!stopping) write(process.stdout, type, nu
  * `reports` are files that the program writes besides its output; what is in them goes back with its exit code. `stop` starts
  * nothing: it is a suite whose processes here have to end.
  */
-function open(id, { fork: module, command, args = [], execArgv = [], env = {}, reports = [], stop: suite }) {
+function open(id, { fork: module, command, args = [], execArgv = [], env = {}, still = false, reports = [], stop: suite }) {
   if (suite) { stopSuite(run, suite, line => send(TYPE.stderr, id, Buffer.from(line))).then(() => send(TYPE.exit, id, Buffer.from('{}'))); return; }
   for (const file of reports.map(here)) { mkdirSync(dirname(file), { recursive: true }); rmSync(file, { force: true }); }
   const options = { cwd: root, env: { ...process.env, ...here(env) } };
+  const through = still ? stillness.still() : {};
   const child = module
-    ? fork(here(module), here(args), { ...options, execArgv: here(execArgv), serialization: 'advanced', stdio: ['ignore', 'pipe', 'pipe', 'ipc'] })
+    ? fork(here(module), here(args), { ...options, ...through, execArgv: [...(through.execArgv ?? []), ...here(execArgv)], serialization: 'advanced', stdio: ['ignore', 'pipe', 'pipe', 'ipc'] })
     : spawn(here(command)[0], here(command).slice(1), { ...options, stdio: ['pipe', 'pipe', 'pipe'] });
   children.set(id, child);
   child.on('error', error => { if (!child.pid) { send(TYPE.stderr, id, Buffer.from(`${error.message}\n`)); ended(127, null); } });

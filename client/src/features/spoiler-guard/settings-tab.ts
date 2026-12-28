@@ -23,6 +23,8 @@ const owner = own(JE, 'settings-tab', false);
         box.checked = key === 'SkipDisableConfirm' ? !!value : value !== false;
     }
 
+    internal.paintPrefs = () => { document.querySelectorAll<HTMLInputElement>('input[id^="sbPref"][data-pref]').forEach(paint); };
+
     /** Every box answers at once and stays free; of several quick changes the last says it all. A closed panel saves too. */
     function save(box: HTMLInputElement) {
         const key = box.dataset.pref;

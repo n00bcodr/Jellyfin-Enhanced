@@ -56,3 +56,17 @@ test('a sideways row that Jellyfin moves is measured again for each further page
   for(const more of [20,40]){strip.append(...cards(20));await advance(50);assert.equal(knows,more+20);}
   h.P.cleanupInfiniteScroll(h.state);strip.replaceChildren(...cards(3));start();await advance(50);assert.equal(knows,3);
 });
+for(const dir of ['ltr','rtl'])test(`a sideways row holds the cards ahead that it needs, and loads further where the reading goes on (${dir})`,async t=>{
+  // From right to left the first card is at the right and each further one left of it.
+  const h=setup(t);h.section.innerHTML='<div class="emby-scroller"><div class="itemsContainer"></div></div>';h.document.documentElement.dir=dir;
+  const [row,strip]=[h.section.firstElementChild,h.section.querySelector('.itemsContainer')];let read=0,loads=0;
+  const box=(from,width)=>({left:dir==='rtl'?1000-from-width:from,right:dir==='rtl'?1000-from:from+width,width,top:0,bottom:200,height:200});
+  for(const element of [h.section,row,strip])element.getBoundingClientRect=()=>box(0,1000);
+  h.window.innerWidth=1000;
+  const add=count=>{for(let i=0;i<count;i++){const card=h.document.createElement('div'),at=strip.childElementCount;card.className='card';card.getBoundingClientRect=()=>box(at*150-read,150);strip.append(card);}};
+  add(8);assert.ok(h.P.cardsInView(strip,{horizontal:true})>0,'the next cards come into view');
+  h.P.setupInfiniteScroll(h.state,'#feed',async()=>{loads++;add(20);return {pages:1,rendered:20};},()=>true,()=>false,{horizontal:true});
+  await nextTurn();assert.equal(loads,1,'one page is enough for a row that nobody has touched');
+  assert.equal(h.P.cardsInView(strip,{horizontal:true}),0,'further cards are out of sight');
+  read=2000;row.dispatchEvent(new h.window.Event('wheel',{bubbles:true}));await nextTurn();assert.equal(loads,2,'read on: one more');
+});

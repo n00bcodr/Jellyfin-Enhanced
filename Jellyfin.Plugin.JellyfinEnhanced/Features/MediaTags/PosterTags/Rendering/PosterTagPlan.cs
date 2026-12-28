@@ -781,9 +781,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
             float textHeight = PosterTagCss.Lu(css.ChipFontSize);
             float width = (2 * PosterTagCss.Lu(css.ChipPaddingH)) + iconWidth + PosterTagCss.Lu(css.RatingInnerGap) + PosterTagCss.LuCeil(layout.Width);
             float height = Math.Max(iconHeight, textHeight) + (2 * PosterTagCss.Lu(css.ChipPaddingV));
-            var style = tag.Source == PosterRatingSource.Critic
-                ? (tag.Fresh ? "critic-fresh" : "critic-rotten")
-                : tag.Source.ToString();
+            // Rotten Tomatoes' two icons are two tiles: the scores beside them can read the same.
+            var style = tag.Source.ToString();
+            if (tag.Source is PosterRatingSource.Critic or PosterRatingSource.RtCritic) style += tag.Fresh ? "-fresh" : "-rotten";
             style += ":" + tag.ScoreColor + ":" + tag.Compact;
             var chipKey = tag.SourceId;
             var chip = styles.Resolve(TagStyleKeys.Rating, chipKey);

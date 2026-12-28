@@ -51,7 +51,7 @@ export interface StandalonePage {
     readonly opensBesideTab?: boolean;
     /** Whether an address is the page's own. */
     ownsAddress(hash: string, path: string): boolean;
-    /** Which address changes are kept from Jellyfin's router; omitted: none (the loader's address rule opens the page). */
+    /** Which address changes the entry answers itself; omitted: none (the loader's address rule opens the page). */
     intercepts?(hash: string, path: string): boolean;
 }
 
@@ -67,22 +67,30 @@ const pageHeading = (): HTMLElement | null => document.querySelector<HTMLElement
 const showsTitle = (name: string | null | undefined, heading: Element | null = pageHeading()): boolean =>
     !!name && document.title === name && (!heading || heading.textContent === name);
 
+/** Jellyfin's "Page not found": the view of its router at an address it does not know, for as long as the address is one of those. */
+const NOT_FOUND = 'fallbackPage';
+/** The views on the screen. (The Display settings of the modern layout are Jellyfin's one view without the class.) */
+const SHOWN = '.mainAnimatedPage:not(.hide), #displayPreferencesPage:not(.hide)';
+
 /**
  * The view on the screen that a page of JE's covers as it opens, or that shows already as it closes: Jellyfin's or another page
- * of JE's, but none of `own`, by id. (The Display settings of the modern layout are Jellyfin's one view without the class.)
+ * of JE's, but none of `own`, by id.
  */
 export function shownView(...own: readonly string[]): HTMLElement | null {
-    const shown = [':not(.hide)', ...own.map(id => `:not(#${id})`)].join('');
-    return document.querySelector<HTMLElement>(`.mainAnimatedPage${shown}, #displayPreferencesPage${shown}`);
+    return [...document.querySelectorAll<HTMLElement>(SHOWN)].find(view => !own.includes(view.id)) ?? null;
 }
 
 /**
  * What a page that opens over `covered` gives back when it closes: that view, or, when it is another of JE's pages,
  * Jellyfin's view behind it. A JE page that has been left is not to come back: Jellyfin does not know it, so nothing
  * would take it off the screen again. Also notes the Jellyfin view's current header name (`null` for the default logo).
+ *
+ * Jellyfin can have two views on the screen: one it was still bringing when the address changed comes beside that of the new
+ * address. Both go. While its "Page not found" is there, that is its view of this address, and the other one is not given back.
  */
 export function viewBehind<T extends Element>(page: Element, covered: T): T {
-    const behind = (covered as Covering<T>)[BEHIND] ?? covered;
+    for (const view of document.querySelectorAll(SHOWN)) if (view !== page && view !== covered) view.classList.add('hide');
+    const behind = document.querySelector<T>(`#${NOT_FOUND}`) ?? (covered as Covering<T>)[BEHIND] ?? covered;
     if (behind === covered) {
         const heading = pageHeading();
         (behind as Covering<T>)[TITLE] = heading?.classList.contains('pageTitleWithLogo') ? null : heading?.textContent ?? '';
@@ -97,7 +105,7 @@ export function viewBehind<T extends Element>(page: Element, covered: T): T {
  */
 export function restoreView(previous: Element, closing: Element | null, detail?: Record<string, unknown>): void {
     previous.classList.remove('hide');
-    const saved = (previous as Covering<Element>)[TITLE];
+    const saved = previous.id === NOT_FOUND ? previous.getAttribute('data-title') : (previous as Covering<Element>)[TITLE];
     if (saved !== undefined && showsTitle(closing?.getAttribute('data-title'))) {
         (window as Window & LibraryMenuHost).LibraryMenu?.setTitle(saved);
     }
@@ -181,15 +189,18 @@ export function createPageEntry(JE: StandaloneHost, page: StandalonePage, resolv
 
     const open = (): void => { void openPage(JE, page.group, resolveShow, at); };
     /**
-     * Hash and popstate changes to the page's address, before Jellyfin's router sees them. Nobody else hears them then, so a
-     * step in the history is told as 'je:popstate': Back closes a window over the page.
+     * Hash and popstate changes to the page's address. Jellyfin's router was there first and hears them too: its own Back (the
+     * header's arrow, a remote's) ends with that step, and all it is asked for next waits for it. So not in the capture phase,
+     * which Firefox and Safari call before it. Nobody who came later hears them, so a step in the history is told as
+     * 'je:popstate', and as 'je:hashchange' when it came from another page: Back closes a window over the page, and passes over
+     * the step that one has left.
      */
     function interceptNavigation(event: Event): void {
         const url = event instanceof HashChangeEvent && event.newURL ? new URL(event.newURL) : window.location;
         if (!page.intercepts?.(url.hash, url.pathname) || !opensAtAddress(page)) return;
         event.stopImmediatePropagation();
         event.preventDefault();
-        if (event instanceof PopStateEvent) window.dispatchEvent(new PopStateEvent('je:popstate', { state: event.state }));
+        window.dispatchEvent(event instanceof PopStateEvent ? new PopStateEvent('je:popstate', { state: event.state }) : new Event('je:hashchange'));
         open();
     }
     const ownLink = (): Element | null => document.querySelector(`.${page.link.className}`);
@@ -216,8 +227,8 @@ export function createPageEntry(JE: StandaloneHost, page: StandalonePage, resolv
             undo(leave);
             undo(() => { ownLink()?.remove(); });
             if (page.intercepts) for (const type of ['hashchange', 'popstate']) {
-                window.addEventListener(type, interceptNavigation, true);
-                undo(() => { window.removeEventListener(type, interceptNavigation, true); });
+                window.addEventListener(type, interceptNavigation);
+                undo(() => { window.removeEventListener(type, interceptNavigation); });
             }
             /** Plugin Pages draws its links later than this: ours goes when the page's is there. */
             let arrival: { unsubscribe(): void } | void;

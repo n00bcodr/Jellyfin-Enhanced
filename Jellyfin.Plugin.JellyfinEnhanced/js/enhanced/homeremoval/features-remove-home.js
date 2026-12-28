@@ -57,7 +57,9 @@
   function runtime(JE) {
     const internals = JE.internals ?? (JE.internals = {});
     if (internals.hiddenContentRuntime) return internals.hiddenContentRuntime;
-    const state = { modules: /* @__PURE__ */ new Set(), view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
+    const state = { modules: /* @__PURE__ */ new Set(), arrived() {
+      counted = location.href;
+    }, view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
     internals.hiddenContentRuntime = state;
     let counted = location.href;
     const invalidate = () => {
@@ -530,6 +532,7 @@
       }
     }
     const REMOVE_CONTEXT_TTL_MS = 5e3;
+    const ITEM_MENU_ROW = '[data-id="playallfromhere"], [data-id="resume"], [data-id="play"], [data-id="multiSelect"]';
     putStyle("je-home-hidden-style", ".je-hidden{display:none!important}");
     let sectionSurfaceCache = /* @__PURE__ */ new WeakMap();
     const HSS_ROW_CLASS_SURFACE = {
@@ -798,18 +801,35 @@
       return button;
     }
     const getActiveActionSheetScroller = () => newestShown(".actionSheetScroller");
+    const menusCame = /* @__PURE__ */ new WeakSet();
+    const isMenuOf = (itemId) => {
+      const now = Date.now();
+      let presses = (JE.state.removePresses ?? []).filter(({ ts }) => now - ts < 3e4), known = true;
+      for (const menu of document.querySelectorAll(".actionSheetScroller")) {
+        if (menusCame.has(menu) || !menu.querySelector(ITEM_MENU_ROW)) continue;
+        menusCame.add(menu);
+        const ready = presses.filter(({ ts }) => ts <= now);
+        known && (known = ready.length ? ready.every((press) => press.itemId === itemId) : !presses.length);
+        const done = ready.pop();
+        if (!known) for (const press of ready) press.itemId = null;
+        presses = presses.filter((press) => press !== done && !press.read);
+      }
+      JE.state.removePresses = presses;
+      return known;
+    };
     JE.addRemoveButton = () => {
       if (!JE.currentSettings.removeContinueWatchingEnabled) return;
       const scroller = getActiveActionSheetScroller();
       if (!scroller) return;
       noteMenu(scroller);
+      const ctx = JE.state.removeContext;
+      if (!isMenuOf(ctx?.itemId) && ctx) ctx.surface = null;
       const existing = scroller.querySelector('[data-id="remove-continue-watching"]');
       const insertionPoint = scroller.querySelector('[data-id="playallfromhere"]') || scroller.querySelector('[data-id="resume"]') || scroller.querySelector('[data-id="play"]');
       if (!insertionPoint) {
         if (existing) existing.remove();
         return;
       }
-      const ctx = JE.state.removeContext;
       if (!ctx || !ctx.itemId || Date.now() - (ctx.ts || 0) > REMOVE_CONTEXT_TTL_MS) return;
       const wantSurface = isHomeSurface(ctx.surface) ? ctx.surface : null;
       if (existing) {

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Jellyfin.Data;
 using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Activity.Services;
 using MediaBrowser.Controller.Entities;
@@ -55,6 +56,29 @@ public class ActivityFeedRouteTests
         // The series' only match is one the viewer may not open, so its review stays out.
         Assert.Equal(["Reviewed|Film|Great film"], lab.Feed());
         lab.Library.Verify(l => l.GetItemIds(It.Is<InternalItemsQuery>(q => q.IncludeItemTypes.Length == 0 && q.IncludeOwnedItems == false && q.TopParentIds.Length > 0)), Times.Once);
+    }
+
+    // Jellyfin hides an episode with a stricter rating or a blocked tag of its own from a child, and leaves its series open.
+    [Fact]
+    public void AReviewOfAnEpisodeHiddenFromAChildIsNotShownUnderItsSeries()
+    {
+        using var lab = new ActivitySpoilerGuardTests.Lab();
+        lab.Config.ActivityFeedShowWatched = false;
+        var reviews = lab.Plugin.Core.Manager;
+        reviews.UpsertReview(lab.Author.Id.ToString("N"), "tv", "1433:s1:e1", "A fine start", 4, "2026-11-01T12:01:00Z");
+        reviews.UpsertReview(lab.Author.Id.ToString("N"), "tv", "1433:s1:e2", "Not for children", 4, "2026-11-01T12:02:00Z");
+        lab.Library.Setup(l => l.GetItemById<BaseItem>(lab.Watched.Id, lab.Viewer)).Returns(lab.Watched);
+        string[] others = ["Reviewed|Show|A fine start", "Reviewed|Show|Shocked that the hero dies"];
+        lab.Viewer.SetPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.EnableAllFolders, true);
+        lab.Viewer.SetPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.EnableAllChannels, true);
+        Assert.Equal(["Reviewed|Film|Great film", "Reviewed|Show|Not for children", .. others], lab.Feed());
+
+        lab.Viewer.MaxParentalRatingScore = 10;
+        Assert.Equal(["Reviewed|Film|Great film", .. others], lab.Feed());
+
+        // Their own stand there as for an episode that is not here (the ninth): without them this one would be known to be.
+        foreach (var episode in new[] { "e2", "e9" }) reviews.UpsertReview(lab.Viewer.Id.ToString("N"), "tv", "1433:s1:" + episode, "My own of " + episode, 4, "2026-11-01T11:00:00Z");
+        Assert.Equal(["Reviewed|Film|Great film", .. others, "Reviewed|Show|My own of e2", "Reviewed|Show|My own of e9"], lab.Feed());
     }
 
     [Theory]

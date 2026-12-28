@@ -94,6 +94,8 @@ test('European text brings none of it, however long its own font takes, nor does
   await draw('Hello “Ünïcode”… – • 7:30\u202fPM ™ Καλημέρα 🥐 🏷️ ⋮ ب');
   await expect.poll(() => asked).toContain('latin.woff2');
   latin();
+  // Firefox asks for the Latin one for the line's height already, before the text is in it: only then comes the text's own Greek one.
+  await expect.poll(() => asked).toContain('greek.woff2');
   await expect.poll(() => page.evaluate(() => [...document.fonts].filter(face => face.status === 'loading').length)).toBe(0);
   expect(await page.evaluate(() => [...document.fonts].filter(face => /Noto Sans .|JE Signs/.test(face.family) && face.status !== 'unloaded').map(face => face.family))).toEqual([]);
   expect(asked).toEqual([SLIM, 'latin.woff2', 'greek.woff2']);

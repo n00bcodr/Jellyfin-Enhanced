@@ -31,9 +31,7 @@ public class IntegrationCalendarTests
             Opened++;
             Held?.Wait(Until.Hang);
             if (Locked) throw new InvalidOperationException("database is locked");
-            var locking = new Mock<IEntityFrameworkCoreLockingBehavior>();
-            locking.Setup(l => l.OnSaveChanges(It.IsAny<JellyfinDbContext>(), It.IsAny<Action>())).Callback<JellyfinDbContext, Action>((_, save) => save());
-            return new JellyfinDbContext(options, NullLogger<JellyfinDbContext>.Instance, Mock.Of<IJellyfinDatabaseProvider>(), locking.Object);
+            return new JellyfinDbContext(options, NullLogger<JellyfinDbContext>.Instance, SqliteDatabase.SharedProvider, SqliteDatabase.SharedLocking);
         }
         /// <summary>How often the titles of numbers were looked up; what is about users asks for its database in the other way.</summary>
         public int Lookups { get; private set; }
@@ -105,10 +103,35 @@ public class IntegrationCalendarTests
         Assert.Equal(new int?[] { 41, 42 }, events.Select(e => e.ShokoEpisodeId));
         Assert.Equal("Same anime", events[0].Title);
         Assert.Equal("Episode 1 - Title 1", events[0].Subtitle);
-        Assert.StartsWith("2026-10-10T00:00:00", events[0].ReleaseDate);
+        // A whole day is no moment: midnight in London is the evening before in New York.
+        Assert.Equal("2026-10-10", events[0].ReleaseDate);
         Assert.StartsWith("2026-10-10T15:30:00", events[1].ReleaseDate);
         Assert.False(events[0].HasFile);
         Assert.True(events[1].HasFile);
+    }
+
+    [Fact]
+    public async Task AnAirTimeAtMidnightInLondonStaysAMoment()
+    {
+        using var f = new ApiPluginFixture(); Configure(f);
+        var body = JsonSerializer.Serialize(new[] { new { Date = "2026-10-10", Episodes = new[] { Airing("Episode", 1, 41, "2026-10-10T00:00:00+00:00") } } });
+        using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response(body)));
+        var controller = Calendar(f.Core, transport, new CalendarDatabase());
+        controller.Request.QueryString = new QueryString("?start=2026-10-01&end=2026-11-01");
+        Assert.StartsWith("2026-10-10T00:00:00", Assert.Single(Unpack(await controller.GetCalendarEvents()).Events).ReleaseDate);
+    }
+
+    // Shoko 5 knows days only, whichever way it writes them.
+    [Theory]
+    [InlineData("2026-10-10")]
+    [InlineData("2026-10-10T00:00:00")]
+    public async Task Shoko5CalendarEntriesAreDays(string airDate)
+    {
+        using var f = new ApiPluginFixture(); Configure(f);
+        using var transport = Shoko5Transport((_, _) => Task.FromResult(IntegrationTransport.Response("[" + Episode("Episode", 1, 42).Replace("2026-10-10T12:00:00Z", airDate, StringComparison.Ordinal) + "]")));
+        var controller = Calendar(f.Core, transport, new CalendarDatabase());
+        controller.Request.QueryString = new QueryString("?start=2026-10-01&end=2026-11-01");
+        Assert.Equal("2026-10-10", Assert.Single(Unpack(await controller.GetCalendarEvents()).Events).ReleaseDate);
     }
 
     [Theory]

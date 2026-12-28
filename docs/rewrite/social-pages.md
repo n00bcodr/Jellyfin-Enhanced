@@ -41,7 +41,17 @@ each title (`core/answer-first.ts`). A swipe that is rewound before it was sent 
 sent. A failed swipe puts its title back behind the card on top, a failed rewind takes
 it away again, and both say so, also on another page. After a write whose answer did
 not come, the server is asked whether it happened; when it does not say, the swipe
-stays and can be rewound. Multi-season requests wait for every already-sent write to
+stays and can be rewound. Rewind reads each play state again before it writes and judges
+each title by itself. Jellyfin leaves a marked title marked while it is played, so of one that
+was only begun since, only the mark is taken back; one that was watched to its end since is
+left alone. The play date tells the two apart: the server's time is asked with the states before
+a swipe, the answer to a film has the very date, and a show has no mark from after its answer.
+Without that answer the marks are known by following each other. Where the mark was taken away by hand
+since, the place that the swipe cleared comes back, unless there is a new one. What cannot be told is
+left alone like what was watched, and a message says that it stays marked; Rewind has then finished.
+It has not when something could not be read. A film with several versions has a state for each; only
+then they are asked for. Where one request cannot put back a whole show, each season with nothing else in it
+takes one; nothing is cleared that is still to be put back, so this can break off anywhere. Multi-season requests wait for every already-sent write to
 settle; partial success is not presented as a reversible all-success entry. Piles are
 kept while the page is open, and what was watched meanwhile is taken out.
 Results from old identities never log or write into the next
@@ -60,7 +70,14 @@ and rendered private content are cleared on account change.
 The legacy `je-catchup-dismissed-<user>` array is retained. On first use, validated
 legacy data is copied to a server-qualified key and a legacy-server marker records
 its first migration owner. Subsequent writes use the server-qualified key.
-Existing mode and dock keys are unchanged. No server-side documents are modified.
+Existing mode and dock keys are unchanged. The server-qualified key with `:numbers`
+appended holds which title each dismissed id was, `{"<item id>": "movie:603"}`: Jellyfin
+gives a film whose file was replaced a new id, and a card with the number of a dismissed
+title is not shown. An entry counts only while its id is in the array, so the array alone
+says what is dismissed, a version that does not know the second key reads and writes it as
+before, and what that version takes back is shown again here. Entries without a number
+are looked up once per page load when the deck opens, 100 at a time; one whose title is
+gone by then, or has no TMDB ID (0 is none), keeps counting by its id alone. No server-side documents are modified.
 Because the old key contained no server identity, its historical server cannot be
 inferred; the first server using the migrated browser profile adopts it.
 

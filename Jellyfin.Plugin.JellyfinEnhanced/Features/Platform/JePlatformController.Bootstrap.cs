@@ -629,12 +629,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         public ActionResult GetBootstrap()
         {
-            var config = JellyfinEnhanced.Instance?.Configuration;
-            if (config == null)
-            {
-                return StatusCode(503);
-            }
-
             var userId = UserHelper.GetCurrentUserId(User);
             if (!userId.HasValue || userId.Value == Guid.Empty)
             {
@@ -647,6 +641,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
 
             // Before anything is read: what changes from here on makes the page ask again.
             var stamp = LiveState.Current.For(authorizedUserId);
+            var config = JellyfinEnhanced.Instance?.Configuration;
+            if (config == null)
+            {
+                return StatusCode(503);
+            }
+
             var answers = LiveState.Current.Answers(authorizedUserId, () => _userManager?.GetUserById(userId.Value) is { } account ? MediaTagsApi.TagCache.AccessFingerprint(account) : null);
             LiveState.Current.Opened(UserHelper.GetClaimValue(User, "Jellyfin-DeviceId"));
 

@@ -46,6 +46,8 @@ public class ActivityFeedHiddenItemsTests
 
         public Mock<ILibraryManager> Manager { get; } = new();
         public Dictionary<Guid, HashSet<Guid>> ViewerLibraries { get; } = new();
+        /// <summary>What a library holds, when that matters. Jellyfin's folder of playlists is a view of a user and no library.</summary>
+        public Dictionary<Guid, CollectionType> Kinds { get; } = new();
         public HashSet<Guid> ParentalBlocked { get; } = new();
         public HashSet<Guid> ReachableByName { get; } = new();
         public List<InternalItemsQuery> Queries { get; } = new();
@@ -58,7 +60,8 @@ public class ActivityFeedHiddenItemsTests
             Manager.Setup(x => x.ConfigureUserAccess(It.IsAny<InternalItemsQuery>(), It.IsAny<User>()))
                 .Callback<InternalItemsQuery, User>((query, user) => { if (query.ItemIds.Length == 0) query.TopParentIds = [.. LibrariesOf(user)]; });
             Manager.Setup(x => x.GetUserRootFolder()).Returns(new PlacedLibrary.Root(user => [.. (user == null ? _items.Values.Select(entry => entry.Library).OfType<Guid>().Distinct() : LibrariesOf(user))
-                .Select(library => new CollectionFolder { Id = Guid.NewGuid(), PhysicalFolderIds = [library] })]));
+                .Where(library => !Kinds.TryGetValue(library, out var kind) || kind != CollectionType.playlists)
+                .Select(library => new CollectionFolder { Id = Guid.NewGuid(), PhysicalFolderIds = [library], CollectionType = Kinds.TryGetValue(library, out var kind) ? kind : null })]));
             Manager.Setup(x => x.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns<InternalItemsQuery>(query =>
             {
                 Queries.Add(query);
@@ -88,7 +91,7 @@ public class ActivityFeedHiddenItemsTests
             {
                 if (!_items.TryGetValue(id, out var entry)) continue;
                 var kind = entry.Item.GetBaseItemKind();
-                if (query.IncludeItemTypes.Length > 0 && !query.IncludeItemTypes.Contains(kind)) continue;
+                if (query.IncludeItemTypes.Length > 0 ? !query.IncludeItemTypes.Contains(kind) : query.ExcludeItemTypes.Contains(kind)) continue;
                 if (ByNameKinds.Contains(kind) && query.IncludeItemTypes.Contains(kind))
                 {
                     // Jellyfin reads the flag InternalItemsQuery(user) copies from the user.
@@ -278,6 +281,33 @@ public class ActivityFeedHiddenItemsTests
 
         Assert.Equal(seen.Id.ToString("N"), CardId(Assert.Single(rows)));
         library.Manager.Verify(x => x.ConfigureUserAccess(It.IsAny<InternalItemsQuery>(), It.IsAny<User>()), Times.Never);
+    }
+
+    /// <summary>
+    /// Somebody's favourite collection is named to others only when they see it themselves: one of which they may open nothing
+    /// is hidden from them, whatever other collections they see. So is a playlist its owner has not shared.
+    /// </summary>
+    [Fact]
+    public void AFavoriteCollectionOrPlaylistIsNamedOnlyToWhoeverSeesIt()
+    {
+        using var env = new CoreFixture();
+        var library = new FakeLibrary();
+        Guid collections = Guid.NewGuid(), playlists = Guid.NewGuid();
+        (library.Kinds[collections], library.Kinds[playlists]) = (CollectionType.boxsets, CollectionType.playlists);
+        BaseItem[] items =
+        [
+            library.Add(new PlacedLibrary.BoxSet(shows: true) { Id = Guid.NewGuid(), Name = "Open collection" }, collections),
+            library.Add(new PlacedLibrary.BoxSet(shows: false) { Id = Guid.NewGuid(), Name = "Hidden collection" }, collections),
+            library.Add(new PlacedLibrary.Playlist(shows: true) { Id = Guid.NewGuid(), Name = "Shared playlist" }, playlists),
+            library.Add(new PlacedLibrary.Playlist(shows: false) { Id = Guid.NewGuid(), Name = "Own playlist" }, playlists),
+        ];
+        var author = Viewer(); var viewer = Viewer(allLibraries: false);
+        library.ViewerLibraries[viewer.Id] = [collections, playlists];
+        var entries = items.Select((item, i) => Entry(author, item.Id, "Favorited", $"2026-11-0{i + 1}T00:00:00Z")).ToArray();
+
+        var rows = Builder(library, env, null, author).Build(entries, [], viewer, false, new PluginConfiguration(), 10);
+
+        Assert.Equal("Shared playlist, Open collection", string.Join(", ", rows.Select(row => items.Single(item => item.Id.ToString("N") == CardId(row)).Name)));
     }
 
     [Fact]

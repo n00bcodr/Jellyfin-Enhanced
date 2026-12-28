@@ -2,7 +2,7 @@ const {test,expect}=require('@playwright/test');
 const {openPage,runScripts,sharedRuntime}=require('./helpers/shared-page.cjs');
 const {expectChosenShows}=require('./helpers/forced-colors.cjs');
 // canopy K1: ui-kit.js publishes featureContext in production; these fixtures load features without it.
-const scripts=[...sharedRuntime(),...['bookmarks','bookmarks-library-styles','bookmarks-library-render','bookmarks-library-items','bookmarks-library-modals'].map(name=>`enhanced/bookmarks/${name}.js`)];
+const scripts=[...sharedRuntime(),...['bookmarks','bookmarks-library-styles','bookmarks-library-render','bookmarks-library-items','bookmarks-library-modals','bookmarks-library-replacements'].map(name=>`enhanced/bookmarks/${name}.js`)];
 async function setup(page) {
  await openPage(page,'<button id="opener">Open bookmarks</button><div class="sections bookmarks"></div>');
  await page.evaluate(()=>{
@@ -60,4 +60,42 @@ test('forced colours: the chosen tab of the library shows',{ tag: '@chromium-onl
  await setup(page);
  await page.evaluate(()=>window.JellyfinEnhanced.internals.bookmarksLibrary.renderBookmarksLibrary(document.querySelector('.sections.bookmarks')));
  await expectChosenShows(page,'.je-tab.active','.je-tab:not(.active)');
+});
+for(const [width,height] of [[667,375],[812,375]]) test(`the windows for the time offset and for a replacement fit a phone held sideways (${width}x${height}), with every button in reach`,{ tag: '@desktop-only' },async({page})=>{
+ await setup(page);await page.setViewportSize({width,height});
+ const open={
+  showOffsetAdjustmentModal:()=>{const bookmarks=Array.from({length:10},(_,i)=>({id:'x'+i,itemId:'movie',timestamp:i*60,label:'Scene '+i,name:'Movie',mediaType:'movie',syncedFrom:'old'}));
+   window.JellyfinEnhanced.internals.bookmarksLibrary.showOffsetAdjustmentModal({details:{itemId:'movie',name:'Movie'},bookmarks});},
+  findAndOfferReplacement:()=>{const JE=window.JellyfinEnhanced;JE.core.api={fetch:async()=>({Items:Array.from({length:10},(_,i)=>({Id:'new'+i,Type:'Movie',Name:'Movie',ProviderIds:{Tmdb:'1'}}))})};
+   JE.internals.bookmarksLibrary.findAndOfferReplacement({type:'movie',details:{itemId:'movie',name:'Movie',tmdbId:'1',mediaType:'movie'},bookmarks:[{id:'a',itemId:'movie',timestamp:5}]});}
+ };
+ for(const [name,show] of Object.entries(open)){
+  await page.evaluate(show);const dialog=page.locator('.je-bm-library-modal-container');
+  if(name==='findAndOfferReplacement')await expect(dialog.locator('.replacement-option')).toHaveCount(10);
+  await expect(dialog,name).toBeInViewport({ratio:1});
+  for(const button of ['.je-bm-library-modal-close','.je-bookmark-btn-cancel','.btnApplyOffset, .je-bookmark-btn-submit']){await dialog.locator(button).scrollIntoViewIfNeeded();await expect(dialog.locator(button),`${name} ${button}`).toBeInViewport({ratio:1});}
+  await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);
+ }
+});
+// The words are the real ones, in a language in which neither row fits, and the icons are as wide as Jellyfin's font draws them.
+test('the buttons of the windows for the time offset and for a replacement stay inside them on the narrowest phone',{ tag: '@desktop-only' },async({page})=>{
+ const words=Object.assign({},...['en','es'].map(language=>require(`../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/${language}.json`)));
+ await setup(page);await page.setViewportSize({width:320,height:568});
+ await page.addStyleTag({content:'.material-icons{display:inline-block;width:1em;height:1em;overflow:hidden}'});
+ const open={
+  showOffsetAdjustmentModal:()=>window.JellyfinEnhanced.internals.bookmarksLibrary.showOffsetAdjustmentModal({details:{itemId:'movie',name:'Movie'},bookmarks:[{id:'x',itemId:'movie',timestamp:60,label:'Scene',name:'Movie',mediaType:'movie',syncedFrom:'old'}]}),
+  findAndOfferReplacement:()=>{const JE=window.JellyfinEnhanced;JE.core.api={fetch:async()=>({Items:[{Id:'new',Type:'Movie',Name:'Movie',ProviderIds:{Tmdb:'1'}}]})};
+   JE.internals.bookmarksLibrary.findAndOfferReplacement({type:'movie',details:{itemId:'movie',name:'Movie',tmdbId:'1',mediaType:'movie'},bookmarks:[{id:'a',itemId:'movie',timestamp:5}]});}
+ };
+ for(const letters of ['sans-serif','monospace']){
+  await page.addStyleTag({content:`.je-bm-library-modal-container button{font-family:${letters} !important}`});
+  await page.evaluate(w=>{window.JellyfinEnhanced.t=key=>w[key]??key;},words);
+  for(const [name,show] of Object.entries(open)){
+   await page.evaluate(show);const dialog=page.locator('.je-bm-library-modal-container');
+   await expect(dialog.locator('.je-bookmark-btn-cancel')).toBeVisible();
+   const outside=await dialog.evaluate(box=>{const {left,right}=box.getBoundingClientRect();return [...box.querySelectorAll('.je-bookmark-btn-cancel,.je-bookmark-btn-submit,.btnApplyOffset')].map(button=>button.getBoundingClientRect()).map(button=>Math.max(0,Math.ceil(left-button.left),Math.ceil(button.right-right)));});
+   expect(outside,`${name}, ${letters}: pixels of "Cancel" and of the other button outside the window`).toEqual([0,0]);
+   await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);
+  }
+ }
 });

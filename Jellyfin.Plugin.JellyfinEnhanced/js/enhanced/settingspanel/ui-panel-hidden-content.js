@@ -47,9 +47,11 @@
       const { resetAutoCloseTimer } = ctx;
       const hidden = JE.hiddenContent;
       if (!hidden) return;
+      const boxes = [];
       const onToggle = (id, key, handler) => {
         const el = inputById(id);
         if (!el) return;
+        boxes.push([el, key]);
         el.addEventListener("change", () => {
           try {
             hidden.updateSettings({ [key]: el.checked });
@@ -81,6 +83,18 @@
         resetAutoCloseTimer();
       });
       const manageBtn = document.getElementById("manageHiddenContentBtn");
+      let known = hidden.isLoadOk?.() ? hidden.getSettings() : null;
+      const follow = () => {
+        if (!hidden.isLoadOk?.()) return;
+        const stored = hidden.getSettings();
+        for (const [box, key] of boxes) if (!known || stored[key] !== known[key]) box.checked = stored[key] === true;
+        known = stored;
+        if (manageBtn) manageBtn.textContent = `${JE.t("hidden_content_manage_button")} (${hidden.getHiddenCount()})`;
+      };
+      window.addEventListener("je-hidden-content-changed", follow);
+      ctx.onClose?.(() => {
+        window.removeEventListener("je-hidden-content-changed", follow);
+      });
       if (manageBtn) {
         manageBtn.addEventListener("click", () => {
           ctx.closePanel();

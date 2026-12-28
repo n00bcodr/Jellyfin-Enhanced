@@ -6,7 +6,7 @@ using Xunit.Abstractions;
 
 namespace JE.Tests.Architecture;
 
-// Gate B (artifacts/restructure-plan/backend.md §3): Gate A cannot see the admin and current-user checks inside
+// Gate B: Gate A cannot see the admin and current-user checks inside
 // action bodies, so this counts, per action method, the IL calls to the auth helpers. A move that keeps bodies
 // verbatim keeps the counts; a helper that reads User moved into a service, or a "harmonised" resolver, changes them.
 //

@@ -64,7 +64,9 @@
   function runtime(JE) {
     const internals = JE.internals ?? (JE.internals = {});
     if (internals.hiddenContentRuntime) return internals.hiddenContentRuntime;
-    const state = { modules: /* @__PURE__ */ new Set(), view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
+    const state = { modules: /* @__PURE__ */ new Set(), arrived() {
+      counted = location.href;
+    }, view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
     internals.hiddenContentRuntime = state;
     let counted = location.href;
     const invalidate = () => {
@@ -95,7 +97,8 @@
     return true;
   }
   function onDispose(JE, cleanup) {
-    const cleanups = runtime(JE).cleanups;
+    const { arrived, cleanups } = runtime(JE);
+    arrived();
     cleanups.add(cleanup);
     return () => cleanups.delete(cleanup);
   }
@@ -128,8 +131,9 @@
   var export8 = /* @__PURE__ */ sharedExport(shared, "isGlobalHide");
   var export10 = /* @__PURE__ */ sharedExport(shared, "isSameItem");
   var export11 = /* @__PURE__ */ sharedExport(shared, "isSameTmdbTitle");
-  var export16 = /* @__PURE__ */ sharedExport(shared, "record");
-  var export19 = /* @__PURE__ */ sharedExport(shared, "tmdbKey");
+  var export12 = /* @__PURE__ */ sharedExport(shared, "kindText");
+  var export17 = /* @__PURE__ */ sharedExport(shared, "record");
+  var export20 = /* @__PURE__ */ sharedExport(shared, "tmdbKey");
 
   // client/src/features/hidden-content/page-model.ts
   var offeredUsers = ({ adminUsers, knownAdminUsers }) => adminUsers ?? knownAdminUsers ?? [];
@@ -174,7 +178,7 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
   }
 
   // client/src/features/shared/modal-focus.ts
@@ -227,10 +231,12 @@
     };
     document.addEventListener("keydown", onKey2, true);
     window.addEventListener("popstate", onLeave);
+    const leaveStep = ui?.windowStep?.(dialog, close);
     focusWindow(JE, dialog);
-    return () => {
+    return (goesOn) => {
       document.removeEventListener("keydown", onKey2, true);
       window.removeEventListener("popstate", onLeave);
+      leaveStep?.(goesOn);
       dialog.removeAttribute("data-je-window");
       const active = document.activeElement;
       if (active && active !== document.body && !dialog.contains(active)) return;
@@ -465,7 +471,7 @@
       if (listed.some((stored) => standsFor(stored, result))) {
         state.adminItems = listed.map((stored) => standsFor(stored, result) ? { ...stored, hideScope: "global" } : stored);
       } else {
-        const key = item.itemId || export19(Object.fromEntries(listed.map((stored) => [stored._key, stored])), item.tmdbId, item.type);
+        const key = item.itemId || export20(Object.fromEntries(listed.map((stored) => [stored._key, stored])), item.tmdbId, item.type);
         state.adminItems = listed.concat([{ ...item, _key: key }]);
         if (Array.isArray(state.adminUsers)) state.adminUsers = state.adminUsers.map((x) => x.userId === targetUserId ? { ...x, count: (x.count || 0) + 1 } : x);
       }
@@ -566,7 +572,7 @@
         const meta = document.createElement("div");
         meta.className = "je-hidden-item-meta";
         const sourceLabel = n.source === "seerr" ? JE.t("hidden_content_admin_add_source_seerr") : JE.t("hidden_content_admin_add_source_library");
-        meta.textContent = [n.type, n.year, sourceLabel].filter(Boolean).join(" · ");
+        meta.textContent = [export12(JE.t, n.type), n.year, sourceLabel].filter(Boolean).join(" · ");
         const btn = document.createElement("button");
         btn.className = "je-hidden-item-unhide";
         if (alreadyHidden) {
@@ -622,7 +628,7 @@
           ImageTypeLimit: 1,
           EnableImageTypes: "Primary"
         })).then((res) => {
-          const items = export16(res).Items;
+          const items = export17(res).Items;
           if (!Array.isArray(items)) throw new Error("Invalid item list");
           return items.map(export3);
         }).catch(searchFailed("library"));

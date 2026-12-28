@@ -3,7 +3,7 @@
  * configuration, what its control holds, and the control rows themselves.
  */
 import type { JsonValue } from '../../../contracts/generated';
-import { isDisabled } from './dom';
+import { activeElement, all, isDisabled } from './dom';
 import { fmt, type FmtParams } from './format';
 import type { FieldDef } from './types';
 import type { Config } from './values';
@@ -12,7 +12,7 @@ import type { Config } from './values';
 export interface TextKit {
     esc(value: unknown): string;
     tx(text: unknown, params?: FmtParams): string;
-    perUserMark(): string;
+    perUserMark(says?: string): string;
 }
 
 const checkbox = (f: FieldDef): boolean => f.type === 'switch' || f.type === 'enable' || f.type === 'ordered';
@@ -69,6 +69,29 @@ export function controlValue(f: FieldDef, el: Element, config: Config): JsonValu
  */
 const optionLabel = (kit: TextKit, label: string): string => (label.startsWith('=') ? kit.esc(label.slice(1)) : kit.tx(label));
 
+const isNumber = (value: string): boolean => value !== '' && Number.isFinite(Number(value));
+
+/** A list's choices. In a list of numbers the stored one has its place too when it is none of them: an import and the API take any. */
+function optionsHtml(kit: TextKit, f: FieldDef, value: string): string {
+    const usual = f.options || [];
+    const unusual = isNumber(value) && usual.every(([v]) => isNumber(String(v))) && !usual.some(([v]) => String(v) === value);
+    const choices = unusual ? [...usual, [value, `=${value}`] as const].sort(([a], [b]) => Number(a) - Number(b)) : usual;
+    return choices.map(([v, k]) => `<option value="${kit.esc(v)}" ${String(v) === value ? 'selected' : ''}>${optionLabel(kit, k)}</option>`).join('');
+}
+
+/**
+ * Show a value in a field's control that is on the page.
+ * @param kit
+ * @param f
+ * @param el - An input, a list or a text box; anything else is left alone.
+ * @param value
+ */
+export function showValue(kit: TextKit, f: FieldDef, el: Element, value: JsonValue | undefined): void {
+    const text = String(value ?? '');
+    if (el instanceof HTMLSelectElement && isNumber(text)) el.innerHTML = optionsHtml(kit, f, text);
+    if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) el.value = text;
+}
+
 /**
  * One field's markup.
  * @param kit
@@ -93,7 +116,7 @@ export function fieldHtml(kit: TextKit, f: FieldDef, config: Config): string {
             return `<label class="je-ta-switch${f.master ? ' je-ta-switch--master' : ''}" data-field-row="${esc(f.id)}"><input type="checkbox" id="${esc(f.id)}" ${data} ${value ? 'checked' : ''}${described}>${mark}${text}</label>`;
         case 'select':
             return `<div class="je-ta-field" data-field-row="${esc(f.id)}">${labelled}`
-                + `<span class="je-ta-field-control"><select id="${esc(f.id)}" ${data}${described}>${(f.options || []).map(([v, k]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${optionLabel(kit, k)}</option>`).join('')}</select></span></div>`;
+                + `<span class="je-ta-field-control"><select id="${esc(f.id)}" ${data}${described}>${optionsHtml(kit, f, String(value))}</select></span></div>`;
         case 'number':
         case 'text':
             return `<div class="je-ta-field" data-field-row="${esc(f.id)}">${labelled}`
@@ -109,6 +132,39 @@ export function fieldHtml(kit: TextKit, f: FieldDef, config: Config): string {
     }
 }
 
+/** Ordered fields as their order keys rank them (ties: declaration order). */
+function rankedFields(fields: readonly FieldDef[], config: Config): FieldDef[] {
+    return fields.map((f, i) => {
+        // A field the server left out is null here: it has its default place.
+        const stored = f.orderKey === undefined ? undefined : config[f.orderKey] ?? undefined;
+        return { f, i, n: Number.isFinite(Number(stored)) ? Number(stored) : Number(f.defaultOrder) };
+    }).sort((a, b) => (a.n - b.n) || (Number(a.f.defaultOrder) - Number(b.f.defaultOrder)) || (a.i - b.i)).map(({ f }) => f);
+}
+
+/** Number an ordered list's rows; the first cannot move up, the last not down. */
+export function numberRows(list: Element): void {
+    Array.from(list.children).forEach((row, i) => {
+        const rank = row.querySelector('.je-ta-rank');
+        if (rank) rank.textContent = String(i + 1);
+        row.querySelector('[data-move="-1"]')?.toggleAttribute('disabled', i === 0);
+        row.querySelector('[data-move="1"]')?.toggleAttribute('disabled', i === list.children.length - 1);
+    });
+}
+
+/** Put the rows of the ordered lists where the configuration has them by now (an import, an undo, another administrator's order). */
+export function syncOrder(root: HTMLElement, fieldOf: (id: string) => FieldDef | undefined, config: Config): void {
+    for (const list of all(root, '[data-ordered-list]')) {
+        const rows = new Map(all(list, 'li[data-ordered]').flatMap((li) => { const f = fieldOf(li.dataset.ordered || ''); return f ? [[f, li] as const] : []; }));
+        const ranked = rankedFields(Array.from(rows.keys()), config).flatMap((f) => rows.get(f) || []);
+        if (ranked.every((li, i) => li === list.children[i])) continue;
+        const focused = activeElement();
+        list.append(...ranked);
+        numberRows(list);
+        // A moved element loses the focus.
+        if (focused && list.contains(focused)) focused.focus({ preventScroll: true });
+    }
+}
+
 /**
  * The ordered fields of a section as one reorderable list, sorted by their
  * order keys (ties: declaration order).
@@ -119,13 +175,10 @@ export function fieldHtml(kit: TextKit, f: FieldDef, config: Config): string {
  */
 function orderedHtml(kit: TextKit, fields: readonly FieldDef[], config: Config): string {
     const { esc, tx } = kit;
-    const ranked = fields.map((f, i) => {
-        const stored = f.orderKey === undefined ? undefined : config[f.orderKey];
-        return { f, i, n: Number.isFinite(Number(stored)) ? Number(stored) : Number(f.defaultOrder) };
-    }).sort((a, b) => (a.n - b.n) || (Number(a.f.defaultOrder) - Number(b.f.defaultOrder)) || (a.i - b.i));
+    const ranked = rankedFields(fields, config);
     // Phone: the order buttons show only in reorder mode (the button above the list).
     return `<button type="button" class="je-ta-button je-ta-reorder" data-order-reorder aria-pressed="false"><span class="material-icons" aria-hidden="true">swap_vert</span><span>${tx('Reorder categories')}</span></button>`
-        + `<ol class="je-ta-order" data-ordered-list>${ranked.map(({ f }, i) => {
+        + `<ol class="je-ta-order" data-ordered-list>${ranked.map((f, i) => {
             const name = fmt(f.label);
             return `<li data-ordered="${esc(f.id)}"><span class="je-ta-rank" aria-hidden="true">${i + 1}</span>`
                 + `<label><input type="checkbox" id="${esc(f.id)}" data-je-field="${esc(f.key)}" data-je-setting-id="${esc(f.id)}" ${config[f.key] === true ? 'checked' : ''}><span class="je-ta-order-name" data-je-label>${esc(name)}</span></label>`

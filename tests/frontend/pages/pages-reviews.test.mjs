@@ -81,6 +81,15 @@ test('AniList reviews of an anime with an AniList id render as cards with score,
   assert.equal(tmdb.querySelector('.je-review-source-logo').getAttribute('src'),'/cdn/mdblist-logos/tmdb.png');
   assert.equal(tmdb.querySelector('a.je-review-source').href,'https://www.themoviedb.org/review/9');
 });
+test('an anime that only AniList knows has its AniList reviews, and nothing that needs a TMDB number',async t=>{
+  const h=await setup(t,{item:{Id:'item',Type:'Series',ProviderIds:{AniList:'113415'}},config:{ShowAnilistReviews:true},anilist:{Reviews:[{Author:'Kai',Content:'Body text',Score:85}]}});
+  assert.deepEqual(h.calls.map(url=>url.replace(/^.*JellyfinEnhanced/,'')),['/anilist/reviews?anilistId=113415']);
+  assert.deepEqual([h.document.querySelectorAll('.tmdb-review-card').length,h.document.querySelectorAll('.je-anilist-review-card').length,h.document.querySelector('.je-review-write-btn')],[1,1,null]);
+});
+test('a film neither TMDB nor AniList has a number for shows no reviews and asks for none',async t=>{
+  const h=await setup(t,{item:{Id:'item',Type:'Movie',ProviderIds:{Imdb:'tt1'}},config:{ShowAnilistReviews:true}});
+  assert.deepEqual([h.calls,h.document.querySelector('.tmdb-reviews-section')],[[],null]);
+});
 test('AniList reviews are not requested without an AniList id',async t=>{
   const h=await setup(t,{config:{ShowAnilistReviews:true}});
   assert.ok(!h.calls.some(url=>url.includes('/anilist/reviews')));
@@ -119,6 +128,11 @@ test('the buttons of the review form that show only an icon say what they do',as
   assert.deepEqual(nameless(form).filter(control=>control.startsWith('<button')),[]);
   assert.equal(form.querySelector('.je-star-clear-btn').getAttribute('aria-label'),'reviews_stars 0','it takes the stars away, beside those that set 1 to 5');
   assert.deepEqual(['.je-review-submit-btn','.je-review-cancel-btn'].map(button=>form.querySelector(button).title),['elsewhere_settings_save','elsewhere_settings_cancel']);
+});
+test('the text field of the review form has a name for a screen reader',async t=>{
+  const h=await setup(t);
+  h.document.querySelector('.je-review-write-btn').click();
+  assert.deepEqual(nameless(h.document.querySelector('.je-review-form')),[]);
 });
 test('review star picker supports half stars and rating-only submissions',async t=>{
   const h=await setup(t);const mutations=[];

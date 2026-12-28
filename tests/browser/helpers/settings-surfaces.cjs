@@ -17,9 +17,11 @@ const { controlTime, fastForward } = require('./fast-forward.cjs');
 /**
  * Shared JE globals and an ApiClient whose answers come from small fixtures.
  * `painted: false` is for a test that only measures: see `unpainted` in shared-page.cjs.
+ * `opened: true`: `page` is a frame whose document has just loaded the bare page. (Playwright's Firefox can lose a
+ * `goto` that follows the frame's first load at once, and then waits for it for good.)
  */
-async function base(page, { plugin = {}, settings = {}, admin = true, theme = 'dark', painted = true } = {}) {
-  await page.goto('/tests/browser/bare.html');
+async function base(page, { plugin = {}, settings = {}, admin = true, theme = 'dark', painted = true, opened = false } = {}) {
+  if (!opened) await page.goto('/tests/browser/bare.html');
   await controlTime(page);
   if (!painted) await unpainted(page);
   await runScripts(page, ['english', 'noto', 'loader']);

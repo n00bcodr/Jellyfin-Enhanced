@@ -76,6 +76,8 @@ export function createPluginIcons(JE: PluginIconsBridge) {
     /** Server/user that owns the cached CustomPluginLinks: plugin config is per server (CHR-ICONS-2). */
     let renderedOwner: ReturnType<typeof captureIdentity> | null = null;
     let cache: { owner: ReturnType<typeof captureIdentity>; plugins: CustomPlugin[] } | null = null;
+    /** Raised by each refresh: a reply asked for before it is shown until the next one, and not kept. */
+    let refreshes = 0;
 
     function injectCSS(): void {
         if (document.getElementById(STYLE_ID)) return;
@@ -102,7 +104,7 @@ export function createPluginIcons(JE: PluginIconsBridge) {
         const preview = testPlugins(host.testCustomPluginLinks);
         if (preview) return preview;
         const client = host.ApiClient;
-        const owner = captureIdentity(JE.session, client);
+        const owner = captureIdentity(JE.session, client), asked = refreshes;
         if (cache && isSameOwner(cache.owner, owner)) return cache.plugins;
         try {
             if (!client) return undefined;
@@ -111,7 +113,7 @@ export function createPluginIcons(JE: PluginIconsBridge) {
             const plugins = parseCustomPluginLinks(links || '');
             // A reply for an account/server that is no longer signed in is discarded.
             if (!isSameOwner(owner, captureIdentity(JE.session, host.ApiClient))) return null;
-            cache = { owner, plugins };
+            if (asked === refreshes) cache = { owner, plugins };
             return plugins;
         } catch (error) {
             console.warn('Failed to load custom plugins from server:', error);
@@ -316,6 +318,7 @@ export function createPluginIcons(JE: PluginIconsBridge) {
     }
     /** The links are no part of the configuration a page has: read again. */
     function refresh(): void {
+        refreshes++;
         cache = null;
         void processPluginIcons();
     }

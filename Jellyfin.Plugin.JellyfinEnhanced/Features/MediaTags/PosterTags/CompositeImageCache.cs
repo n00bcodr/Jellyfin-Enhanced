@@ -57,7 +57,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
 
         private readonly ConcurrentDictionary<string, Lazy<Task<byte[]>>> _inFlight = new(StringComparer.Ordinal);
 
-        private long _diskBytes = -1; // -1 until the first scan
+        // What lies on disk is the sum of these two: everything written since the start, and what the last look at the folder
+        // found beyond it (negative once a cleanup took files away). A poster written during a look is counted whether or not
+        // the look saw its file, so the sum can only be too high, and only until the next look.
+        private const long NotMeasured = long.MinValue;
+        private long _diskWritten;
+        private long _diskBeyondWritten = NotMeasured;
         private int _diskMaintenanceRunning;
 
         public CompositeImageCache(IApplicationPaths applicationPaths, Logger logger)
@@ -103,6 +108,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             }
         }
 
+        /// <summary>Gets what the cleanup has found in the folder, in bytes, on its thread and before it deletes anything.</summary>
+        internal Action<long>? DiskMeasuredForTest { get; set; }
+
         /// <summary>Memory-tier lookup only (no I/O).</summary>
         public bool TryGetMemory(string key, out byte[] value)
         {
@@ -126,12 +134,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
         /// <paramref name="factory"/> (run once for all concurrent callers of the same key, under the render
         /// concurrency limit). <paramref name="waitToken"/> only stops THIS caller waiting. Exceptions from
         /// the factory (and a render-slot timeout) propagate to every waiter and are not cached.
+        /// A disk copy that <paramref name="isWhole"/> refuses is a miss: the new result replaces it.
         /// </summary>
-        public async Task<byte[]> GetOrCreateAsync(string key, string extension, Func<Task<byte[]>> factory, CancellationToken waitToken)
+        public async Task<byte[]> GetOrCreateAsync(string key, string extension, Func<Task<byte[]>> factory, CancellationToken waitToken, Func<byte[], bool>? isWhole = null)
         {
             if (TryGetMemory(key, out var hit)) return hit;
 
-            var mine = new Lazy<Task<byte[]>>(() => LoadOrRenderAsync(key, extension, factory), LazyThreadSafetyMode.ExecutionAndPublication);
+            var mine = new Lazy<Task<byte[]>>(() => LoadOrRenderAsync(key, extension, factory, isWhole), LazyThreadSafetyMode.ExecutionAndPublication);
             var leader = _inFlight.GetOrAdd(key, mine);
             var task = leader.Value;
             if (ReferenceEquals(leader, mine))
@@ -146,10 +155,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             return await task.WaitAsync(waitToken).ConfigureAwait(false);
         }
 
-        private async Task<byte[]> LoadOrRenderAsync(string key, string extension, Func<Task<byte[]>> factory)
+        private async Task<byte[]> LoadOrRenderAsync(string key, string extension, Func<Task<byte[]>> factory, Func<byte[], bool>? isWhole)
         {
             var fromDisk = await TryReadDiskAsync(key, extension).ConfigureAwait(false);
-            if (fromDisk != null)
+            if (fromDisk != null && isWhole?.Invoke(fromDisk) != false)
             {
                 AddToMemory(key, fromDisk);
                 return fromDisk;
@@ -222,7 +231,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
 
         // Atomic (temp file + move), so a reader never sees a partial file.
         // Passthrough is never written (TryReadDiskAsync still accepts an
-        // existing zero-length file as passthrough).
+        // existing zero-length file as passthrough, unless isWhole refuses it).
         private async Task WriteDiskAsync(string key, string extension, byte[] value)
         {
             if (value.Length == 0) return;
@@ -234,7 +243,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 await File.WriteAllBytesAsync(temp, value).ConfigureAwait(false);
                 File.Move(temp, path, overwrite: true);
-                if (Interlocked.Read(ref _diskBytes) >= 0) Interlocked.Add(ref _diskBytes, DiskCost(value.LongLength));
+                Interlocked.Add(ref _diskWritten, DiskCost(value.LongLength));
                 MaybeRunDiskMaintenance();
             }
             catch (Exception ex)
@@ -249,14 +258,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
         // running total crosses the cap. One run at a time, off the request path.
         private void MaybeRunDiskMaintenance()
         {
-            var known = Interlocked.Read(ref _diskBytes);
-            if (known >= 0 && known <= _diskBudget) return;
+            var beyond = Interlocked.Read(ref _diskBeyondWritten);
+            if (beyond != NotMeasured && beyond + Interlocked.Read(ref _diskWritten) <= _diskBudget) return;
             if (Interlocked.CompareExchange(ref _diskMaintenanceRunning, 1, 0) != 0) return;
             _ = Task.Run(() =>
             {
+                var written = Interlocked.Read(ref _diskWritten);
+                var measured = false;
                 try
                 {
-                    TrimDisk();
+                    TrimDisk(written);
+                    measured = true;
                 }
                 catch (Exception ex)
                 {
@@ -266,10 +278,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
                 {
                     Interlocked.Exchange(ref _diskMaintenanceRunning, 0);
                 }
+
+                // A poster written meanwhile found this run under way and started none of its own.
+                if (measured && Interlocked.Read(ref _diskWritten) != written) MaybeRunDiskMaintenance();
             });
         }
 
-        private void TrimDisk()
+        private void TrimDisk(long writtenBefore)
         {
             if (_diskDirectory == null || !Directory.Exists(_diskDirectory)) return;
             var files = new List<FileInfo>();
@@ -288,6 +303,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
                 total += DiskCost(file.Length);
             }
 
+            DiskMeasuredForTest?.Invoke(total);
             if (total > _diskBudget)
             {
                 var target = _diskBudget * 8 / 10;
@@ -299,7 +315,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
                 }
             }
 
-            Interlocked.Exchange(ref _diskBytes, total);
+            Interlocked.Exchange(ref _diskBeyondWritten, total - writtenBefore);
         }
 
         private static long DiskCost(long length) => Math.Max(length, DiskFileCharge);

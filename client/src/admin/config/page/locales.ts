@@ -42,7 +42,8 @@ export function createLocales(m: LocalesDeps) {
             try {
                 const [localeList, cultures] = await Promise.all([
                     ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl('/JellyfinEnhanced/locales'), dataType: 'json' }),
-                    culturesPromise
+                    // Only the names: without them a language goes by its code.
+                    culturesPromise.catch((err: unknown) => { console.warn('Jellyfin Enhanced: Failed to load the names of the languages:', err); })
                 ]);
                 if (lifecycle.disposed) return;
                 // The choices are the plugin's embedded locales only (BUG-014): the list never

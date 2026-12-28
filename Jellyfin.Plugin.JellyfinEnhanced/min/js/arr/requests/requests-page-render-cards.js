@@ -101,7 +101,7 @@
             ${T}
             <span>${r(c)}</span>
             ${e?.createdAt?`<span>&#8226;</span><span>${r(I(e.createdAt))}</span>`:""}
-            <button class="je-issue-view-btn ${j?"":"is-disabled"}" type="button" aria-label="${r(t.t?.("requests_view_issue")||"View issue")}" ${j?`data-issue-tmdb-id="${r(m)}" data-issue-media-type="${r(b)}" data-issue-title="${r(a)}" data-issue-backdrop="${r(z("w1280",e?.media?.backdropPath))}"`:"disabled"}>
+            <button class="je-issue-view-btn ${j?"":"is-disabled"}" type="button" aria-label="${r(t.t?.("requests_view_issue")||"View issue")}" ${j?`data-issue-tmdb-id="${r(m)}" data-issue-media-type="${r(b)}" data-issue-title="${r(a)}" data-issue-backdrop="${z("w1280",e.media?.backdropPath)}"`:"disabled"}>
               <span class="material-icons" aria-hidden="true">visibility</span>
             </button>
           </div>

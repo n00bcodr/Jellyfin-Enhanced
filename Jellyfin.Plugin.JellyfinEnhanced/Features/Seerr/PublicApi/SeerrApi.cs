@@ -1,7 +1,7 @@
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.PublicApi
 {
     /// <summary>
-    /// The Seerr feature's surface for other features (artifacts/restructure-plan/backend.md §7.7). Another feature
+    /// The Seerr feature's surface for other features. Another feature
     /// may reference this namespace and nothing else in Features.Seerr (FeatureBoundaryTests). Forwarding only: each
     /// member calls the existing implementation, with no logic of its own.
     /// </summary>

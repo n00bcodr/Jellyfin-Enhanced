@@ -30,6 +30,7 @@ export interface SpoilerSurface {
     noteMovieVersions: (ids: readonly string[]) => void;
     isCollectionEnabledFor: (id: unknown) => boolean;
     isMovieInScope: (id: unknown) => Promise<boolean>;
+    isMovieWatched: (id: unknown) => Promise<boolean>;
     isEnabledForKind: (kind: string, id: unknown) => boolean;
     /** The guard of one title, for answer-first.ts: 'series', 'movie' (all its versions), 'collection', or 'tmdb' with a pending key. */
     guardKey: (kind: string, id: unknown) => string;
@@ -57,6 +58,10 @@ export interface SpoilerSurface {
      * more, for a picture that was on its way.
      */
     refreshSpoilerableImages: (concerned?: (itemId: string, tag: string) => boolean, stays?: (itemId: string) => boolean, again?: { around: Element; at: number }) => void;
+    /** Names the list for an address: the same as long as the same titles are guarded, '' when none is. */
+    listName: () => string;
+    /** Has the player of Jellyfin ask for seek previews under an address that names the list. */
+    markSeekPreviews: () => void;
     /** Takes the list over as the server has it (undefined: it could not say, so it is read). */
     takeState: (stored: unknown) => void;
     /** The guard is on from here: its list is not known until it is read. */
@@ -76,6 +81,8 @@ export interface SpoilerSurface {
     appendSeerrToggle: (mount: Element | null, data: unknown, mediaType: string, onClose?: (callback: () => void) => void) => void;
     buildSettingsHtml: (ctx: SettingsContext) => string;
     wireSettings: (ctx: SettingsContext) => void;
+    /** Shows the preferences as they are now in the settings, should these be open. */
+    paintPrefs: () => void;
 }
 export interface SpoilerHost {
  internals?: { spoilerGuard?: Partial<SpoilerSurface> };
@@ -88,7 +95,7 @@ export interface SpoilerHost {
  helpers?: { getItemCached?(id: string): Promise<unknown> };
  t(key: string): string; toast?(value: string, duration?: number, options?: { failed?: boolean }): void;
  icon(name: string): string; IconName: { BLUR_ON: string };
- spoilerBlur?: Pick<SpoilerSurface, 'addSpoilerBlurButton' | 'isEnabledFor' | 'isMovieEnabledFor' | 'isMovieInScope' | 'isCollectionEnabledFor' | 'enableForSeries' | 'disableForSeries' | 'enableForMovie' | 'disableForMovie' | 'enableForCollection' | 'disableForCollection' | 'isTmdbEnabled' | 'enableForTmdb' | 'disableForTmdb' | 'hasAnyState' | 'whenLoaded' | 'isLoadOk' | 'isLoaded' | 'confirmDisableSpoiler' | 'getUserPrefs' | 'setUserPrefs'> & { init(): void } & SpoilerBlurForwards;
+ spoilerBlur?: Pick<SpoilerSurface, 'addSpoilerBlurButton' | 'isEnabledFor' | 'isMovieEnabledFor' | 'isMovieInScope' | 'isMovieWatched' | 'isCollectionEnabledFor' | 'enableForSeries' | 'disableForSeries' | 'enableForMovie' | 'disableForMovie' | 'enableForCollection' | 'disableForCollection' | 'isTmdbEnabled' | 'enableForTmdb' | 'disableForTmdb' | 'hasAnyState' | 'whenLoaded' | 'isLoadOk' | 'isLoaded' | 'confirmDisableSpoiler' | 'getUserPrefs' | 'setUserPrefs'> & { init(): void } & SpoilerBlurForwards;
 }
 /**
  * The `JE.spoilerBlur` members other features call (step C4): read from the `JE.internals.spoilerGuard` registry on
@@ -103,7 +110,7 @@ export interface SpoilerPeers {
 }
 export type SpoilerContext = FeatureContext<SpoilerOwn, SpoilerPeers, SpoilerHost>;
 export function spoilerHost() {
- const host: Window & { JellyfinEnhanced?: SpoilerHost; ApiClient?: { getCurrentUserId(): string | null; serverAddress?(): string; getJSON?(url: string): Promise<unknown>; subscribe?(types: string[], callback: (message: unknown) => void): unknown }; Dashboard?: { confirm(html: string, title: string, callback: (ok: boolean) => void): void } } = window;
+ const host: Window & { JellyfinEnhanced?: SpoilerHost; ApiClient?: { getCurrentUserId(): string | null; serverAddress?(): string; getJSON?(url: string): Promise<unknown>; getUrl?(name: string, params?: Record<string, unknown>, ...rest: unknown[]): string; ajax?(request: { type: string; url: string }): Promise<unknown>; subscribe?(types: string[], callback: (message: unknown) => void): unknown }; Dashboard?: { confirm(html: string, title: string, callback: (ok: boolean) => void): void } } = window;
  const JE = host.JellyfinEnhanced;
  if (!JE) throw new Error('Spoiler Guard loaded before Jellyfin Enhanced');
  const ctx: SpoilerContext = featureContext<SpoilerOwn, SpoilerPeers, SpoilerHost>('spoiler-guard', JE, {
@@ -136,6 +143,7 @@ export function spoilerHost() {
   get noteMovieVersions() { return required("noteMovieVersions"); }, set noteMovieVersions(value) { registry.noteMovieVersions = value; },
   get isCollectionEnabledFor() { return required("isCollectionEnabledFor"); }, set isCollectionEnabledFor(value) { registry.isCollectionEnabledFor = value; },
   get isMovieInScope() { return required("isMovieInScope"); }, set isMovieInScope(value) { registry.isMovieInScope = value; },
+  get isMovieWatched() { return required("isMovieWatched"); }, set isMovieWatched(value) { registry.isMovieWatched = value; },
   get isEnabledForKind() { return required("isEnabledForKind"); }, set isEnabledForKind(value) { registry.isEnabledForKind = value; },
   get guardKey() { return required("guardKey"); }, set guardKey(value) { registry.guardKey = value; },
   get enableForSeries() { return required("enableForSeries"); }, set enableForSeries(value) { registry.enableForSeries = value; },
@@ -156,6 +164,8 @@ export function spoilerHost() {
   get injectStyles() { return required("injectStyles"); }, set injectStyles(value) { registry.injectStyles = value; },
   get installWatchedRefresh() { return required("installWatchedRefresh"); }, set installWatchedRefresh(value) { registry.installWatchedRefresh = value; },
   get refreshSpoilerableImages() { return required("refreshSpoilerableImages"); }, set refreshSpoilerableImages(value) { registry.refreshSpoilerableImages = value; },
+  get listName() { return required("listName"); }, set listName(value) { registry.listName = value; },
+  get markSeekPreviews() { return required("markSeekPreviews"); }, set markSeekPreviews(value) { registry.markSeekPreviews = value; },
   get takeState() { return required("takeState"); }, set takeState(value) { registry.takeState = value; },
   get startState() { return required("startState"); }, set startState(value) { registry.startState = value; },
   get endState() { return required("endState"); }, set endState(value) { registry.endState = value; },
@@ -169,7 +179,16 @@ export function spoilerHost() {
   get appendSeerrToggle() { return required("appendSeerrToggle"); }, set appendSeerrToggle(value) { registry.appendSeerrToggle = value; },
   get buildSettingsHtml() { return required("buildSettingsHtml"); }, set buildSettingsHtml(value) { registry.buildSettingsHtml = value; },
   get wireSettings() { return required("wireSettings"); }, set wireSettings(value) { registry.wireSettings = value; },
+  get paintPrefs() { return required("paintPrefs"); }, set paintPrefs(value) { registry.paintPrefs = value; },
  };
- const ApiClient = { getCurrentUserId: () => host.ApiClient?.getCurrentUserId() ?? null };
+ const ApiClient = {
+  getCurrentUserId: () => host.ApiClient?.getCurrentUserId() ?? null,
+  /** The whole answer, with its headers. */
+  async read(path: string): Promise<unknown> {
+   const client = host.ApiClient;
+   if (!client?.ajax || !client.getUrl) throw new Error('ApiClient not available');
+   return client.ajax({ type: 'GET', url: client.getUrl(`${path}?_=${Date.now()}`) });
+  }
+ };
  return { JE, internal, ApiClient, host, ctx };
 }

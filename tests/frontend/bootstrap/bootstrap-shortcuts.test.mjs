@@ -49,6 +49,35 @@ for (const [label, press, expected] of [['rebinding', 'q', 'Q'], ['disabling', '
   });
 }
 
+test('shortcuts that did not come with the start-up answers are asked for once, and work without the settings being opened', async t => {
+  const mine = { Shortcuts: [{ Name: 'GoToHome', Key: 'Q' }] }, turn = () => new Promise(resolve => setTimeout(resolve, 0));
+  async function start(shortcuts, answer) {
+    const asked = [], h = setup(t); h.load('tags/rating-sources.js'); h.load('enhanced/config.js');
+    Object.assign(h.window.ApiClient ??= {}, { getCurrentUserId: () => 'user-a', getUrl: path => path, ajax: request => { asked.push(request.url.replace(/\?.*/, '')); return answer(); } });
+    h.JE.pluginConfig.Shortcuts = [{ Name: 'GoToHome', Key: 'H' }]; h.JE.userConfig = { shortcuts }; h.JE.state.activeShortcuts = {}; h.JE.toast = () => {};
+    h.JE.initializeShortcuts(); h.JE.initializeEnhancedScript(); await turn();
+    h.JE.initializeEnhancedScript(); await turn();
+    return { ...h, asked, home: () => h.JE.state.activeShortcuts.GoToHome };
+  }
+  const there = await start(mine, async () => mine);
+  assert.deepEqual([there.home(), there.asked], ['Q', []], 'they came: nobody is asked');
+  const missing = await start(null, async () => mine);
+  assert.deepEqual(missing.asked, ['/JellyfinEnhanced/user-settings/user-a/shortcuts.json']);
+  assert.equal(missing.press(missing.document.body, 'q').defaultPrevented, true); assert.equal(missing.window.location.hash, '#/home.html');
+  assert.deepEqual(plain(missing.JE.userConfig.shortcuts), mine, 'the editor has them too');
+  for (const answer of [async () => { throw new Error('unreadable'); }, async () => ({ Shortcuts: null }), async () => null]) {
+    const damaged = await start(null, answer);
+    assert.deepEqual([damaged.home(), damaged.asked.length, damaged.JE.userConfig.shortcuts], ['H', 1, null], 'the administrator\'s keys, and none can be saved over the others');
+  }
+  // Somebody else has signed in before the answer; theirs did not come either.
+  let give; const left = await start(null, () => new Promise(resolve => { give = resolve; })), late = give;
+  left.JE.userConfig = { shortcuts: null }; left.document.dispatchEvent(new left.window.CustomEvent('je:user-data-loaded'));
+  late(mine); await turn();
+  assert.deepEqual([left.home(), left.JE.userConfig.shortcuts, left.asked.length], ['H', null, 2]);
+  give({ Shortcuts: [{ Name: 'GoToHome', Key: 'X' }] }); await turn();
+  assert.equal(left.home(), 'X');
+});
+
 test('actual player capture listener suppresses host defaults and ignores track auto-repeat', t => {
   const h = setup(t); let hostCalls = 0;
   h.document.addEventListener('keydown', () => hostCalls++);

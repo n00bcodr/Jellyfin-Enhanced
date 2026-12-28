@@ -37,11 +37,11 @@ public class UnreadableReviewsTests
 
     [Theory]
     [MemberData(nameof(Routes))]
-    public void EveryRouteOfTheReviewsReportsAFailureAndLeavesTheFileAlone(string route)
+    public async Task EveryRouteOfTheReviewsReportsAFailureAndLeavesTheFileAlone(string route)
     {
         using var plugin = new ApiPluginFixture();
         var path = Damage(plugin.Core);
-        Assert.Equal(500, StatusOf(route, plugin));
+        Assert.Equal(500, await StatusOf(route, plugin));
         Assert.Equal(Damaged, File.ReadAllText(path));
     }
 
@@ -49,15 +49,15 @@ public class UnreadableReviewsTests
     [Theory]
     [MemberData(nameof(Routes))]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    public void EveryRouteOfTheReviewsReportsAFolderThatDoesNotOpen(string route)
+    public async Task EveryRouteOfTheReviewsReportsAFolderThatDoesNotOpen(string route)
     {
         using var plugin = new ApiPluginFixture();
         Directory.CreateDirectory(plugin.Core.ConfigRoot);
         using var closed = new ClosedFolder(plugin.Core.ConfigRoot);
-        if (!ClosedFolder.OpensAnyway) Assert.Equal(500, StatusOf(route, plugin));
+        if (!ClosedFolder.OpensAnyway) Assert.Equal(500, await StatusOf(route, plugin));
     }
 
-    private static int StatusOf(string route, ApiPluginFixture plugin)
+    private static async Task<int> StatusOf(string route, ApiPluginFixture plugin)
     {
         var config = plugin.Plugin.Configuration;
         (config.ShowUserReviews, config.ActivityFeedEnabled, config.ActivityFeedShowReviewed) = (true, true, true);
@@ -75,9 +75,9 @@ public class UnreadableReviewsTests
         var reviews = Controller<JeDetailsProvidersController>();
         return Status(route switch
         {
-            "item" => reviews.GetItemReviews("movie", "603"),
-            "ratings" => reviews.GetReviewRatings("movie:603"),
-            "post" => reviews.UpsertReview("movie", "603", new() { Content = "New", Rating = 4 }),
+            "item" => await reviews.GetItemReviews("movie", "603"),
+            "ratings" => await reviews.GetReviewRatings("movie:603"),
+            "post" => await reviews.UpsertReview("movie", "603", new() { Content = "New", Rating = 4 }),
             "delete" => reviews.DeleteReview("movie", "603"),
             "admin list" => reviews.AdminListReviews(),
             _ => Controller<JeActivityController>().GetActivityFeed()

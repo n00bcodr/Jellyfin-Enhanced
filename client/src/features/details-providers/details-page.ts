@@ -153,14 +153,16 @@ function addHideContentButton(hidden: HiddenContentFacade, itemId: string, showI
             event.stopPropagation();
             if (!buttonLease.current()) return;
             const clickLease = detailsLease(JE.session, itemId, visiblePage);
-            const nameEl = visiblePage.querySelector('.itemName, h1, h2, [class*="itemName"]');
-            const itemName = nameEl?.textContent?.trim() ?? '';
+            // On the page of a season or an episode the first heading is that of its show.
+            const nameEl = visiblePage.querySelector('.itemName') ?? visiblePage.querySelector('h1, h2, [class*="itemName"]');
+            let itemName = nameEl?.textContent?.trim() ?? '';
 
             // Full item data for TMDb ID and episode/series metadata
             let tmdbId = '', seriesId = '', seriesName = '';
             let seasonNumber: number | null = null, episodeNumber: number | null = null;
             try {
                 const item = await lookupDetailsItem(JE.helpers, itemId, true);
+                itemName = item?.Name || itemName;
                 tmdbId = item?.ProviderIds.Tmdb || '';
                 seriesId = item?.SeriesId || '';
                 seriesName = item?.SeriesName || '';
@@ -211,10 +213,8 @@ function addHideContentButton(hidden: HiddenContentFacade, itemId: string, showI
         if (button.isConnected && buttonLease.current() && nowHiddenAs() !== hiddenAs) showState();
     };
 
-    // Keep Jellyfin's overflow menu (three-dots) as the last action button.
-    const moreButton = buttonContainer.querySelector('.btnMoreCommands');
-    if (moreButton) buttonContainer.insertBefore(button, moreButton);
-    else buttonContainer.appendChild(button);
+    // Before "Report issue" or the room kept for it, which can be there first, and Jellyfin's overflow menu (three-dots).
+    buttonContainer.insertBefore(button, buttonContainer.querySelector('.je-report-room, .jellyseerr-report-issue-icon, .jellyseerr-report-unavailable-icon, .btnMoreCommands'));
 }
 
 /** A chip that was switched on later is placed behind the others: it goes where a page opened now would have it. */

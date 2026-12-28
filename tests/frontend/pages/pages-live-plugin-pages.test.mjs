@@ -78,8 +78,8 @@ test('other words draw the pages anew whose features do not do so themselves', a
 test('Activity: another section draws the page anew, other answers only bring it up to date', async t => {
     const { calls, set } = await opened(t, 'ActivityPage');
     calls.length = 0;
-    for (const name of ['ActivityFeedShowActiveStreams', 'ActivityFeedShowWatched', 'ActivityFeedShowFavorited', 'ActivityFeedShowReviewed', 'ActiveStreamsEnabled']) await set({ [name]: true });
-    assert.deepEqual(calls, Array(5).fill('drawn'));
+    for (const name of ['ActivityFeedShowActiveStreams', 'ActivityFeedShowWatched', 'ActivityFeedShowFavorited', 'ActivityFeedShowReviewed', 'ShowUserReviews', 'ActiveStreamsEnabled']) await set({ [name]: true });
+    assert.deepEqual(calls, Array(6).fill('drawn'));
     calls.length = 0;
     await set({}, { answers: true });
     assert.deepEqual(calls, ['brought up to date']);

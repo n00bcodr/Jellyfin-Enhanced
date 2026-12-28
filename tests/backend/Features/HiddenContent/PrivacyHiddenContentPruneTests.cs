@@ -2,7 +2,9 @@ using System.Collections.Concurrent;
 using System.Runtime.Versioning;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using Moq;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent;
@@ -57,7 +59,7 @@ public class PrivacyHiddenContentPruneTests
             {
                 if (Volatile.Read(ref _countSaves) && file == HiddenFile) Saves.AddOrUpdate(Guid.Parse(user), 1, (_, n) => n + 1);
             };
-            Hook = new ContinueWatchingLibraryHook(Library.Object, Manager, userManager.Object, Core.Logger);
+            Hook = new ContinueWatchingLibraryHook(Library.Object, Manager, userManager.Object, Core.Logger) { TryAgainAfter = TimeSpan.FromMilliseconds(1) };
         }
 
         public static async Task<Harness> StartAsync(int users, bool holdFirstPass = false)
@@ -78,8 +80,17 @@ public class PrivacyHiddenContentPruneTests
             foreach (var id in ids) Raise(new Movie { Id = id });
         }
 
-        public void Raise(Movie? item)
+        public void Raise(BaseItem? item)
             => Library.Raise(l => l.ItemRemoved += null, Library.Object, new ItemChangeEventArgs { Item = item! });
+
+        public void Add(BaseItem item) => Library.Raise(l => l.ItemAdded += null, Library.Object, new ItemChangeEventArgs { Item = item });
+
+        /// <summary>Jellyfin has read an item in, and with it which title it is.</summary>
+        public void ReadIn(BaseItem item, string? tmdb = null)
+        {
+            if (tmdb != null) item.ProviderIds["Tmdb"] = tmdb;
+            Library.Raise(l => l.ItemUpdated += null, Library.Object, new ItemChangeEventArgs { Item = item });
+        }
 
         /// <summary>The handler the hook subscribed to ItemRemoved, which Jellyfin invokes from whichever thread removes an item.</summary>
         public EventHandler<ItemChangeEventArgs> Handler
@@ -230,21 +241,23 @@ public class PrivacyHiddenContentPruneTests
         Assert.Equal(new[] { "kept" }, h.Read(user).Items.Keys);
     }
 
-    // A removal whose user listing fails is lost for every user, as before batching; later removals still prune.
+    // A removal whose user listing fails was lost for every user once, and with it the entry of a film that only got a better file.
     [Fact]
-    public async Task AFailedUserListingLosesThatRemovalAndLaterRemovalsStillPrune()
+    public async Task WhatHappensWhileTheUsersCannotBeListedIsPrunedAndMovedLater()
     {
         await using var h = await Harness.StartAsync(users: 1);
         h.FailListing = 1;
         var user = h.Users[0];
-        Guid r1 = Guid.NewGuid(), r2 = Guid.NewGuid();
-        h.Save(user, Doc(("r1", Entry(r1.ToString())), ("r2", Entry(r2.ToString()))));
+        var removed = Guid.NewGuid();
+        var (old, better) = (new Movie { Id = Guid.NewGuid(), Path = "/films/Film/Film WEBDL.mkv" }, new Movie { Id = Guid.NewGuid(), Path = "/films/Film/Film Bluray.mkv" });
+        h.Save(user, Doc(("removed", Entry(removed.ToString())), ("film", Entry(old.Id.ToString())), ("kept", Entry(Guid.NewGuid().ToString()))));
 
-        h.Remove(r1);
+        h.Remove(removed);
+        h.Raise(old);
+        h.Add(better);
         await WaitUntil(() => h.LogLines("CW: orphan-prune background task failed:") == 1, "the failure warning");
-        h.Remove(r2);
-        await WaitUntil(() => !h.Read(user).Items.ContainsKey("r2"), "the second removal");
-        Assert.Equal(new[] { "r1" }, h.Read(user).Items.Keys);
+        await WaitUntil(() => !h.Read(user).Items.ContainsKey("removed") && h.Read(user).Items.GetValueOrDefault("film")?.ItemId == better.Id.ToString(), "the next try");
+        Assert.Equal(["film", "kept"], h.Read(user).Items.Keys.Order());
     }
 
     // Before batching each removal listed the users itself, so a listing that failed once lost one removal. When
@@ -447,6 +460,276 @@ public class PrivacyHiddenContentPruneTests
             await WaitUntil(() => h.Read(user).Items.Count == 1, "every removed entry to be pruned");
             Assert.Equal(new[] { "kept" }, h.Read(user).Items.Keys);
         }
+    }
+
+    private static Movie Film(string path, string? tmdb = null)
+    {
+        var film = new Movie { Id = Guid.NewGuid(), Path = path };
+        if (tmdb != null) film.ProviderIds["Tmdb"] = tmdb;
+        return film;
+    }
+
+    // Radarr or Sonarr replaces a file by a better one: a new id for Jellyfin, and the old one is removed, in either order.
+    [Theory]
+    [InlineData("film", false)]
+    [InlineData("film", true)]
+    [InlineData("film without a number", false)]
+    [InlineData("film without a number", true)]
+    [InlineData("film in a renamed folder", false)]
+    [InlineData("film in a renamed folder", true)]
+    [InlineData("episode", false)]
+    [InlineData("episode", true)]
+    [InlineData("series in a renamed folder", false)]
+    [InlineData("series in a renamed folder", true)]
+    [InlineData("season in a renamed folder", false)]
+    [InlineData("season in a renamed folder", true)]
+    public async Task AHiddenTitleWhoseFileIsReplacedStaysHiddenForWhoHidIt(string title, bool addedFirst)
+    {
+        await using var h = await Harness.StartAsync(users: 2);
+        var (owner, other) = (h.Users[0], h.Users[1]);
+        var series = Guid.NewGuid();
+        var tmdb = title.Contains("without") || title == "episode" || title.StartsWith("season", StringComparison.Ordinal) ? null : "603";
+        (BaseItem Old, BaseItem New) files = title switch
+        {
+            "episode" => (new Episode { Path = "/shows/Show/Season 1/Show S01E02 WEBDL.mkv", SeriesId = series, ParentIndexNumber = 1, IndexNumber = 2 }, new Episode { Path = "/shows/Show/Season 1/Show S01E02 Bluray.mkv" }),
+            "season in a renamed folder" => (new Season { Path = "/shows/Show/Season 01", SeriesId = series, IndexNumber = 1 }, new Season { Path = "/shows/Show/Season 1", SeriesId = series, IndexNumber = 1 }),
+            "series in a renamed folder" => (new Series { Path = "/shows/Show" }, new Series { Path = "/shows/Show (2020)" }),
+            "film in a renamed folder" => (Film("/films/Film/Film.mkv"), Film("/films/Film (2020)/Film.mkv")),
+            _ => (Film("/films/Film/Film WEBDL.mkv"), Film("/films/Film/Film Bluray.mkv")),
+        };
+        foreach (var item in new[] { files.Old, files.New }) item.Id = Guid.NewGuid();
+        if (tmdb != null) files.Old.ProviderIds["Tmdb"] = tmdb;
+        var (id, stays) = (files.Old.Id, Guid.NewGuid());
+        h.Save(owner, Doc((id.ToString(), Entry(id.ToString())), ("row", Entry(id.ToString("N"), "continuewatching")), ("stays", Entry(stays.ToString()))));
+        h.Save(other, Doc(("stays", Entry(stays.ToString()))));
+
+        if (addedFirst)
+        {
+            h.Add(files.New);
+            // Its own folder says enough. Of any other it is known which title it is once Jellyfin has read it in.
+            if (title.Contains("renamed")) h.ReadIn(files.New, tmdb);
+        }
+
+        h.Raise(files.Old);
+        if (!addedFirst)
+        {
+            await WaitUntil(() => h.Read(owner).Items.Count == 1, "the entries of the old file to go");
+            h.Add(files.New);
+        }
+
+        // Which title the new file is comes only now.
+        if (files.New is Episode episode) (episode.SeriesId, episode.ParentIndexNumber, episode.IndexNumber) = (series, 1, 2);
+        h.ReadIn(files.New, tmdb);
+        h.ReadIn(files.New, tmdb);
+        await h.Hook.StopAsync(CancellationToken.None);
+
+        var (now, after) = (files.New.Id, h.Read(owner).Items);
+        Assert.Equal(new[] { now.ToString(), "row", "stays" }.Order(), after.Keys.Order());
+        Assert.Equal((now.ToString(), "Title " + id, "Movie", "global", "2026-01-02T03:04:05Z"),
+            (after[now.ToString()].ItemId, after[now.ToString()].Name, after[now.ToString()].Type, after[now.ToString()].HideScope, after[now.ToString()].HiddenAt));
+        Assert.Equal((now.ToString("N"), "continuewatching"), (after["row"].ItemId, after["row"].HideScope));
+        Assert.Equal(new[] { "stays" }, h.Read(other).Items.Keys);
+    }
+
+    // The entries of a deleted title go. They are back with the title itself, for as long as that may be a scan or a download.
+    [Fact]
+    public async Task TheEntriesOfADeletedTitleComeBackOnlyWithTheSameTitle()
+    {
+        await using var h = await Harness.StartAsync(users: 1);
+        var user = h.Users[0];
+        var old = Film("/films/Film/Film.mkv", "603");
+        h.Save(user, Doc((old.Id.ToString(), Entry(old.Id.ToString()))));
+        h.Raise(old);
+        await WaitUntil(() => h.Read(user).Items.Count == 0, "the entry to go");
+
+        foreach (var film in new[] { Film("/films/Film/Another film.mkv", "604"), Film("/films/Unknown/Film.mkv") })
+        {
+            h.Add(film);
+            h.ReadIn(film);
+        }
+
+        h.Add(old);
+        await WaitUntil(() => h.Read(user).Items.Count != 0, "the entry to come back");
+        await h.Hook.StopAsync(CancellationToken.None);
+        Assert.Equal(new[] { old.Id.ToString() }, h.Read(user).Items.Keys);
+    }
+
+    // The same film in another library. One that came after the user hid the film can be the one they mean, and one they knew then
+    // is as they left it.
+    [Theory]
+    [InlineData("a better file in the same folder", true)]
+    [InlineData("a better file in a renamed folder", true)]
+    [InlineData("a better file in the same folder, hidden when the copy was there", false)]
+    [InlineData("a better file in a renamed folder, hidden when the copy was there", false)]
+    [InlineData("deleted", true)]
+    [InlineData("deleted, hidden when the copy was there", false)]
+    public async Task OnlyACopyTheUserKnewWhenTheyHidTheFilmStaysVisible(string happens, bool copyToo)
+    {
+        await using var h = await Harness.StartAsync(users: 1);
+        var user = h.Users[0];
+        var (old, copy) = (Film("/films/Film/Film WEBDL.mkv", "603"), Film("/films-4k/Film/Film.mkv", "603"));
+        h.Add(copy);
+        var entry = Entry(old.Id.ToString());
+        if (happens.Contains("when the copy")) entry.HiddenAt = DateTime.UtcNow.ToString("o");
+        h.Save(user, Doc((old.Id.ToString(), entry), ("stays", Entry(Guid.NewGuid().ToString()))));
+        h.Raise(old);
+        await WaitUntil(() => !h.Read(user).Items.ContainsKey(old.Id.ToString()), "the entry of the old file to go");
+        var better = Film(happens.Contains("renamed") ? "/films/Film (2020)/Film Bluray.mkv" : "/films/Film/Film Bluray.mkv", "603");
+        if (!happens.StartsWith("deleted")) h.Add(better);
+        h.ReadIn(copy, "603");
+        await h.Hook.StopAsync(CancellationToken.None);
+        List<string> hidden = ["stays"];
+        if (copyToo) hidden.Add(copy.Id.ToString());
+        if (!happens.StartsWith("deleted")) hidden.Add(better.Id.ToString());
+        Assert.Equal(hidden.Order(), h.Read(user).Items.Keys.Order());
+    }
+
+    // An entry can be stored under a key that does not name the title, and there is only one of those.
+    [Fact]
+    public async Task AnEntryUnderAnotherKeyHidesEveryNewCopy()
+    {
+        await using var h = await Harness.StartAsync(users: 1);
+        var user = h.Users[0];
+        var (old, first, second) = (Film("/films/Film/Film.mkv", "603"), Film("/films/Film (2020)/Film.mkv", "603"), Film("/films-4k/Film/Film.mkv", "603"));
+        h.Save(user, Doc(("film", Entry(old.Id.ToString("N"))), ("stays", Entry(Guid.NewGuid().ToString()))));
+        h.Raise(old);
+        h.Add(first);
+        h.Add(second);
+        await h.Hook.StopAsync(CancellationToken.None);
+        var items = h.Read(user).Items;
+        Assert.Equal(new[] { "film", second.Id.ToString("N"), "stays" }.Order(), items.Keys.Order());
+        Assert.Equal((first.Id.ToString("N"), second.Id.ToString("N")), (items["film"].ItemId, items[second.Id.ToString("N")].ItemId));
+    }
+
+    // A film is copied to another disk, and the old folder goes in a later scan. What the user decides from then on counts, also
+    // when Jellyfin has read more about the film, and when the old folder is back.
+    [Fact]
+    public async Task ATitleTheUserShowedAgainStaysVisible()
+    {
+        await using var h = await Harness.StartAsync(users: 2);
+        var (owner, other) = (h.Users[0], h.Users[1]);
+        var (old, moved) = (new Series { Id = Guid.NewGuid(), Path = "/disk1/Show" }, new Series { Id = Guid.NewGuid(), Path = "/disk2/Show" });
+        foreach (var show in new[] { old, moved }) show.ProviderIds["Tmdb"] = "603";
+        foreach (var user in h.Users) h.Save(user, Doc((old.Id.ToString(), Entry(old.Id.ToString())), ("stays", Entry(Guid.NewGuid().ToString()))));
+        h.Add(moved);
+        h.Raise(old);
+        await WaitUntil(() => h.Users.All(user => h.Read(user).Items.ContainsKey(moved.Id.ToString())), "the entry to follow");
+
+        var shown = h.Read(owner);
+        shown.Items.Remove(moved.Id.ToString());
+        h.Save(owner, shown);
+        h.ReadIn(moved);
+        h.Add(old);
+        await h.Hook.StopAsync(CancellationToken.None);
+        Assert.Equal(["stays"], h.Read(owner).Items.Keys);
+        // Who decided nothing has both hidden.
+        Assert.Equal(new[] { old.Id.ToString(), moved.Id.ToString(), "stays" }.Order(), h.Read(other).Items.Keys.Order());
+    }
+
+    // A folder is used again for another film, and Jellyfin finds out which one it is only after it has reported it.
+    [Fact]
+    public async Task AnotherFilmInTheSameFolderIsNotHidden()
+    {
+        await using var h = await Harness.StartAsync(users: 1);
+        var user = h.Users[0];
+        var (old, other) = (Film("/films/New/Film.mkv", "603"), Film("/films/New/Other film.mkv"));
+        h.Save(user, Doc((old.Id.ToString(), Entry(old.Id.ToString())), ("stays", Entry(Guid.NewGuid().ToString()))));
+        h.Raise(old);
+        h.Add(other);
+        await WaitUntil(() => h.Read(user).Items.ContainsKey(other.Id.ToString()), "it could be the same film");
+        h.ReadIn(other, "604");
+        await WaitUntil(() => h.Read(user).Items.Count == 1, "the entry to go again");
+        // The film itself is hidden wherever it comes back.
+        var back = Film("/films/Film/Film.mkv", "603");
+        h.Add(back);
+        await h.Hook.StopAsync(CancellationToken.None);
+        Assert.Equal(new[] { back.Id.ToString(), "stays" }.Order(), h.Read(user).Items.Keys.Order());
+    }
+
+    // The disk is full, or a backup program holds the file, just when the entry is to be put back.
+    [Fact]
+    public async Task AnEntryThatCouldNotBePutBackIsPutBackLater()
+    {
+        await using var h = await Harness.StartAsync(users: 1);
+        var user = h.Users[0];
+        var (old, better) = (Film("/films/Film/Film WEBDL.mkv"), Film("/films/Film/Film Bluray.mkv"));
+        h.Save(user, Doc((old.Id.ToString(), Entry(old.Id.ToString())), ("stays", Entry(Guid.NewGuid().ToString()))));
+        h.Raise(old);
+        await WaitUntil(() => h.Read(user).Items.Count == 1, "the entry of the old file to go");
+        using (new FileStream(Path.Combine(h.Dir(user), HiddenFile), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            h.Add(better);
+            await WaitUntil(() => h.LogLines($"CW: orphan-prune failed for user {user.Id}") > 0, "the failure");
+        }
+
+        await WaitUntil(() => h.Read(user).Items.ContainsKey(better.Id.ToString()), "the entry to come back");
+    }
+
+    // Both files were there for a while, and the user hid the new one in one row only.
+    [Theory]
+    [InlineData("global", "continuewatching", "global")]
+    [InlineData("nextup", "continuewatching", "homesections")]
+    public async Task WhatIsHiddenOfBothFilesIsAddedUp(string ofTheOld, string ofTheNew, string scope)
+    {
+        await using var h = await Harness.StartAsync(users: 1);
+        var user = h.Users[0];
+        var (old, better) = (Film("/films/Film/Film WEBDL.mkv", "603"), Film("/films/Film/Film Bluray.mkv", "603"));
+        h.Add(better);
+        h.Save(user, Doc((old.Id.ToString(), Entry(old.Id.ToString(), ofTheOld)), (better.Id.ToString(), Entry(better.Id.ToString(), ofTheNew))));
+        h.Raise(old);
+        await h.Hook.StopAsync(CancellationToken.None);
+        var entry = Assert.Single(h.Read(user).Items);
+        Assert.Equal((better.Id.ToString(), better.Id.ToString(), scope), (entry.Key, entry.Value.ItemId, entry.Value.HideScope));
+    }
+
+    // Playing a title that is hidden in both rows takes it back into Continue Watching. The next better file of that day leaves it
+    // there, also when another copy was not played.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ATitlePlayedSinceItsFileWasReplacedStaysInContinueWatchingWithTheNextFile(bool copy)
+    {
+        await using var h = await Harness.StartAsync(users: 1);
+        var user = h.Users[0];
+        var (old, better, best) = (Film("/films/Film/Film WEBDL.mkv", "603"), Film("/films/Film/Film Bluray.mkv", "603"), Film("/films/Film/Film Remux.mkv", "603"));
+        var other = Film("/films-4k/Film/Film.mkv", "603");
+        h.Save(user, Doc((old.Id.ToString(), Entry(old.Id.ToString(), "homesections"))));
+        h.Raise(old);
+        h.Add(better);
+        if (copy) h.Add(other);
+        await WaitUntil(() => h.Read(user).Items.Count == (copy ? 2 : 1) && h.Read(user).Items.ContainsKey(better.Id.ToString()), "the entry to follow");
+
+        var played = h.Read(user);
+        played.Items[better.Id.ToString()].HideScope = "nextup";
+        h.Save(user, played);
+        h.Raise(better);
+        h.Add(best);
+        await h.Hook.StopAsync(CancellationToken.None);
+        Assert.Equal("nextup", h.Read(user).Items[best.Id.ToString()].HideScope);
+        if (copy) Assert.Equal("homesections", h.Read(user).Items[other.Id.ToString()].HideScope);
+        Assert.Equal(copy ? 2 : 1, h.Read(user).Items.Count);
+    }
+
+    // Nor does it come out again when the copy that was not played goes.
+    [Fact]
+    public async Task ATitlePlayedSinceItsFileWasReplacedStaysInContinueWatchingWhenAnotherCopyGoes()
+    {
+        await using var h = await Harness.StartAsync(users: 1);
+        var user = h.Users[0];
+        var (old, better, other) = (Film("/films/Film/Film WEBDL.mkv", "603"), Film("/films/Film/Film Bluray.mkv", "603"), Film("/films-4k/Film/Film.mkv", "603"));
+        h.Save(user, Doc((old.Id.ToString(), Entry(old.Id.ToString(), "homesections"))));
+        h.Raise(old);
+        h.Add(better);
+        h.Add(other);
+        await WaitUntil(() => h.Read(user).Items.Count == 2 && h.Read(user).Items.ContainsKey(better.Id.ToString()), "the entry to follow");
+
+        var played = h.Read(user);
+        played.Items[better.Id.ToString()].HideScope = "nextup";
+        h.Save(user, played);
+        h.Raise(other);
+        await h.Hook.StopAsync(CancellationToken.None);
+        var entry = Assert.Single(h.Read(user).Items);
+        Assert.Equal((better.Id.ToString(), "nextup"), (entry.Key, entry.Value.HideScope));
     }
 
     // StopAsync unsubscribes, but Jellyfin can already be raising ItemRemoved with the hook's handler in hand.

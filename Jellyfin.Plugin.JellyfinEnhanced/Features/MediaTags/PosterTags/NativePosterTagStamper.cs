@@ -146,7 +146,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
 
             if (dto.ImageTags != null && dto.ImageTags.TryGetValue(ImageType.Primary, out var primary) && !string.IsNullOrEmpty(primary))
             {
-                // Only the item's own poster knows the viewer has watched all of it.
+                // Only the item's own images know that the viewer has watched all of it.
                 var stamped = StampField(dto, primary, dto.Id, dto.Type.ToString(), seriesIdN, topRight, session, dto.UserData?.Played == true);
                 if (!ReferenceEquals(stamped, primary)) dto.ImageTags[ImageType.Primary] = stamped;
             }
@@ -155,7 +155,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             // picks the landscape layout from the image's aspect.
             if (dto.ImageTags != null && dto.ImageTags.TryGetValue(ImageType.Thumb, out var thumb) && !string.IsNullOrEmpty(thumb))
             {
-                var stampedThumb = StampField(dto, thumb, dto.Id, dto.Type.ToString(), seriesIdN, topRight, session, imageType: ImageType.Thumb);
+                var stampedThumb = StampField(dto, thumb, dto.Id, dto.Type.ToString(), seriesIdN, topRight, session, dto.UserData?.Played == true, ImageType.Thumb);
                 if (!ReferenceEquals(stampedThumb, thumb)) dto.ImageTags[ImageType.Thumb] = stampedThumb;
             }
 

@@ -1116,9 +1116,12 @@
         pointer-events: none;
       }
 
+
       .je-calendar-sidebar.is-collapsed .je-calendar-legend {
+        display: none;
         padding: 0;
         border-width: 0;
+        transition: display 0.25s allow-discrete;
       }
     }
   `;(function(){"use strict";let{JE:a,P:e}=d(),r=g;function n(i=!0){document.getElementById("je-calendar-styles")||a.core.ui.injectCss("je-calendar-styles",r),i&&!document.getElementById("je-calendar-theme-colors")&&t()}function t(){let o=(a.themer?.getThemeVariables()||{}).primaryAccent||"#00a4dc";a.core.ui.injectCss("je-calendar-theme-colors",`

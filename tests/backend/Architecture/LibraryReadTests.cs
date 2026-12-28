@@ -28,11 +28,10 @@ public partial class LibraryReadTests
     public void NoReadOfTheLibraryAsksForEverything()
     {
         List<string> found = [];
-        foreach (var file in Directory.EnumerateFiles(Arch.PluginSource, "*.cs", SearchOption.AllDirectories))
+        foreach (var (name, raw, _) in SourceFolders.RawSources)
         {
-            var name = Path.GetRelativePath(Arch.PluginSource, file).Replace('\\', '/');
-            if (name.StartsWith("obj/", StringComparison.Ordinal) || name.StartsWith("bin/", StringComparison.Ordinal) || Allowed.ContainsKey(name)) continue;
-            var source = Comments().Replace(File.ReadAllText(file), string.Empty);
+            if (Allowed.ContainsKey(name)) continue;
+            var source = Comments().Replace(raw, string.Empty);
             var reads = Read().Matches(source);
             foreach (Match read in reads)
             {
@@ -52,10 +51,9 @@ public partial class LibraryReadTests
     [Fact]
     public void AStateOfAPersonIsSavedByNobodyButSavedMarks()
     {
-        var found = Directory.EnumerateFiles(Arch.PluginSource, "*.cs", SearchOption.AllDirectories)
-            .Select(file => Path.GetRelativePath(Arch.PluginSource, file).Replace('\\', '/'))
-            .Where(name => !name.StartsWith("obj/", StringComparison.Ordinal) && !name.StartsWith("bin/", StringComparison.Ordinal))
-            .Where(name => Comments().Replace(File.ReadAllText(Path.Combine(Arch.PluginSource, name)), string.Empty).Contains(".SaveUserData(", StringComparison.Ordinal));
+        var found = SourceFolders.RawSources
+            .Where(s => Comments().Replace(s.Text, string.Empty).Contains(".SaveUserData(", StringComparison.Ordinal))
+            .Select(s => s.Path);
         Assert.Equal(["Shared/Library/SavedMarks.cs"], found);
     }
 

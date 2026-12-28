@@ -242,6 +242,9 @@
     };
   }
 
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
+
   // client/src/features/details-providers/media-info.ts
   var JE = export1("Media info chips");
   var ctx = export5(JE);
@@ -338,6 +341,18 @@
     settings.watchProgressMode = mode;
     if (typeof JE.saveUserSettings === "function") JE.saveUserSettings("settings.json", settings);
   }
+  function makeButton(chip, press) {
+    chip.classList.add("focusable");
+    chip.setAttribute("role", "button");
+    chip.tabIndex = 0;
+    chip.style.cursor = "pointer";
+    chip.addEventListener("click", press);
+    chip.addEventListener("keydown", (event) => {
+      if (!isPressKey(event)) return;
+      event.preventDefault();
+      if (!event.repeat) press();
+    });
+  }
   async function displayWatchProgress(itemId, container, mediaSourceId = null) {
     watchUserData();
     if (container.classList.contains("hide")) container.classList.remove("hide");
@@ -352,14 +367,13 @@
     const now = Date.now();
     const cached = watchProgressCache.get(itemId);
     const placeholder = document.createElement("div");
-    placeholder.className = "mediaInfoItem mediaInfoItem-watchProgress focusable";
+    placeholder.className = "mediaInfoItem mediaInfoItem-watchProgress";
     placeholder.dataset.itemId = itemId;
     placeholder.title = JE.t("watch_progress_tooltip");
     placeholder.style.display = "flex";
     placeholder.style.verticalAlign = "middle";
     placeholder.style.alignItems = "center";
-    placeholder.style.cursor = "pointer";
-    const cycle = () => {
+    makeButton(placeholder, () => {
       const watchProgress = watchProgressCache.get(itemId);
       if (!watchProgress) return;
       const div = placeholder.querySelector(".mediaInfoItem-watchProgress-value");
@@ -369,14 +383,6 @@
       div.dataset.format = timeFormat();
       div.innerHTML = watchProgressText(watchProgress, newMode, timeFormat());
       persistWatchProgressMode(newMode);
-    };
-    placeholder.addEventListener("click", cycle);
-    placeholder.setAttribute("role", "button");
-    placeholder.tabIndex = 0;
-    placeholder.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
-      event.preventDefault();
-      cycle();
     });
     placeholder.innerHTML = LOADING_HTML;
     container.appendChild(placeholder);
@@ -395,17 +401,15 @@
       placeholder.innerHTML = progressIconSvg(watchProgress.progress);
       placeholder.appendChild(valueElement(watchProgress));
     };
-    const renderUnavailable = () => render({ progress: 0, totalPlaybackTicks: 0, totalRuntimeTicks: 0 });
+    const renderUnavailable = () => {
+      placeholder.innerHTML = `${progressIconSvg(0)}-`;
+    };
     const useCached = !!(cached && now - cached.ts < WATCHPROGRESS_CACHE_TTL);
     const statsPromise = useCached ? null : fetchItemStats(itemId, mediaSourceId);
     statsPromise?.catch(() => {
     });
     const performFetch = async (answer, redrawn = false) => {
       if (cached && useCached && !redrawn) {
-        if (!cached.progress) {
-          renderUnavailable();
-          return;
-        }
         render(cached);
         return;
       }
@@ -554,8 +558,7 @@
     bitrateChips.set(chip, () => {
       if (chip.dataset.type !== chosen()) render(chosen());
     });
-    chip.style.cursor = "pointer";
-    chip.addEventListener("click", () => {
+    makeButton(chip, () => {
       const next = modes[(modes.indexOf(chip.dataset.type) + 1) % modes.length] ?? "video";
       render(next);
       const settings = JE.currentSettings ?? (JE.currentSettings = {});
@@ -756,7 +759,7 @@
         scrollContainer.style.overflowY = "hidden";
         scrollContainer.addEventListener("wheel", (event) => {
           if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
-            scrollContainer.scrollLeft += event.deltaY;
+            scrollContainer.scrollLeft += document.documentElement.dir === "rtl" ? -event.deltaY : event.deltaY;
             event.preventDefault();
           }
         }, { passive: false });

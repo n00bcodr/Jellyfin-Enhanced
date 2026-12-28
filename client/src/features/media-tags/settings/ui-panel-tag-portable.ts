@@ -21,11 +21,11 @@ import { pressOnce } from '../../../core/ui/held-key';
 import { isTvBackKey } from '../../../core/ui/tv-back';
 import { closestTarget, focusElement, queryButton, queryElement, queryElements, setDisabled } from '../../shared/dom';
 import { flashLabel, whileDisabled } from './button-feedback';
-import { decodePresets, decodePreview, exportedParts, isPresetSource, refusal, savedPreset, statusOf, withinLimit, type PortableChange, type Preset, type PresetList, type PresetSource } from './portable-model';
+import { decodePresets, decodePreview, exportedParts, isPresetSource, LAYOUT_FIELDS, refusal, savedPreset, statusOf, takenBack, withinLimit, type PortableChange, type Preset, type PresetList, type PresetSource } from './portable-model';
 import { copyText, download, readFile, stamp } from './portable-files';
 import { isJson } from '../../shared/settings-values';
 
-type Deps = Pick<PanelBridge, 'internals' | 'core' | 'currentSettings' | 'userConfig' | 'escapeHtml' | 't' | 'session' | 'toCamelCase'
+type Deps = Pick<PanelBridge, 'internals' | 'core' | 'pluginConfig' | 'currentSettings' | 'userConfig' | 'escapeHtml' | 't' | 'session' | 'toCamelCase'
     | 'isSettingInherited' | 'setSettingInherited' | 'saveUserSettings' | 'reinitializeTagLayout' | 'initializeTagStyles' | 'toast'
     | 'reinitializeQualityTags' | 'reinitializeGenreTags' | 'reinitializeLanguageTags' | 'reinitializeRatingTags' | 'reinitializeAgeRatingTags'
     | 'reinitializeStatusTags' | 'reinitializeAwardsTags' | 'reinitializeLogoTags' | 'reinitializeCustomTags'>;
@@ -80,8 +80,8 @@ export interface TagPortableTools {
     injectDialogCss(): void;
     stamp(): string;
 }
-/** An import (or an Undo) that was applied: what it changed, until when Undo is offered, whether its session lasts. */
-interface Applied { changes: PortableChange[]; until: number; isCurrent: () => boolean; undoes: Applied | null; undone: boolean; refused: boolean }
+/** An import (or an Undo) that was applied: what it changed, the layout settings before it, until when Undo is offered, whether its session lasts. */
+interface Applied { changes: PortableChange[]; before: Record<string, unknown>; until: number; isCurrent: () => boolean; undoes: Applied | null; undone: boolean; refused: boolean }
 export type WireTagPortable = (hub: HTMLElement, ctx: Partial<Pick<PanelContext, 'help' | 'resetAutoCloseTimer' | 'onShowAgain' | 'whenWanted'>>, hooks: { announce(message: string): void }) => () => void;
 
 function installUiPanelTagPortable(JE: Deps): void {
@@ -657,16 +657,14 @@ function installUiPanelTagPortable(JE: Deps): void {
             return { document: await ajax({ type: 'GET', url: userUrl('export'), dataType: 'json' }) };
         };
 
-        /**
-         * The panel's values of some fields (with their inherited state), to see
-         * whether they changed since a preview compared them.
-         */
-        const clientSnapshot = (fields: readonly unknown[]) => JSON.stringify(fields.map((field) => {
-            const key = clientKey(field);
-            const settings = JE.currentSettings || {};
-            return [settings[key] ?? null, JE.isSettingInherited?.(settings, key) === true,
-                key === 'useNativePosterTags' ? JE.userConfig?.settings?.useNativePosterTags ?? null : null];
-        }));
+        /** What the user chose for a field; null while it follows the administrator. */
+        const chosen = (field: unknown): JsonValue => {
+            const key = clientKey(field), settings = JE.currentSettings || {};
+            if (key === 'useNativePosterTags') return JE.userConfig?.settings?.useNativePosterTags ?? null;
+            return JE.isSettingInherited?.(settings, key) === true ? null : settings[key] ?? null;
+        };
+        /** Some fields as chosen, to see whether they changed since a preview compared them. */
+        const clientSnapshot = (fields: readonly unknown[]) => JSON.stringify(fields.map(chosen));
 
         /** Show or hide a dialog's loading line (hidden while its status says why nothing loads). */
         const showLoading = (d: PortableDialog, on: boolean) => {
@@ -882,7 +880,7 @@ function installUiPanelTagPortable(JE: Deps): void {
          */
         const apply = (changes: readonly PortableChange[], undoes: Applied | null = null) => {
             if (!live()) return;
-            const made: Applied = { changes: changes.slice(), until: Date.now() + UNDO_MS, isCurrent: sessionCheck(), undoes, undone: false, refused: false };
+            const made: Applied = { changes: changes.slice(), before: Object.fromEntries(LAYOUT_FIELDS.map((field) => [field, chosen(field)])), until: Date.now() + UNDO_MS, isCurrent: sessionCheck(), undoes, undone: false, refused: false };
             refused = null;
             lastImport = undoes ? null : made;
             const saved = writeChanges(changes, made.isCurrent, () => !!undoes?.refused);
@@ -924,16 +922,16 @@ function installUiPanelTagPortable(JE: Deps): void {
             if (!offer.refused) undoTimer = setTimeout(() => { if (!disposed) drawUndo(); }, left);
         };
 
-        const undo = () => {
-            const last = lastImport;
-            if (!last || !last.isCurrent() || !live()) return;
+        /** Take an import back, except what was chosen since. */
+        const undo = (last: Applied | null) => {
+            const L = JE.core?.tagLayout;
+            if (!last?.isCurrent() || !live()) return;
             last.undone = true;
-            apply(last.changes.map((c) => ({ field: c.field, from: c.to, to: c.from })), last);
+            const inherited = (field: string) => (field === 'TagShapeOverrides' ? L?.shapesToWire(L.normalizeSettings({ tagLayoutSettingsVersion: 1 }).shapes) : JE.pluginConfig?.[field]);
+            apply(takenBack(last.changes, last.before, { chosen, inherited, promote: (settings) => { L?.promoteLegacySettings(settings); } }), last);
         };
         /** The refused one once more: an Undo as an Undo. */
-        const again = () => {
-            if (refused?.isCurrent()) apply(refused.changes, refused.undoes);
-        };
+        const again = () => { if (refused?.undoes) undo(refused.undoes); else if (refused?.isCurrent()) apply(refused.changes); };
 
         // ── Presets ──
         const presetOf = (button: HTMLElement): { preset: Preset; source: PresetSource } | null => {
@@ -1089,7 +1087,7 @@ function installUiPanelTagPortable(JE: Deps): void {
             touch(); pressOnce(); // Undo gives the focus to Import, for example: held too long it does not press that.
             if (action === 'export') openExport();
             else if (action === 'import') openSource({ titleKey: 'tag_portable_import_title', hintKey: 'tag_portable_import_desc', onDocument: (d, doc, back) => showPreview(d, doc, back) });
-            else if (action === 'undo') undo();
+            else if (action === 'undo') undo(lastImport);
             else if (action === 'again') again();
             else if (action === 'save-preset') openSavePreset();
             else if (action === 'import-preset') openImportPreset();

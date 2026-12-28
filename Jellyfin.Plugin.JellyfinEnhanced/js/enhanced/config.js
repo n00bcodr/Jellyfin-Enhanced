@@ -28,8 +28,9 @@
         const value = JE.pluginConfig?.ToastDuration;
         return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 1500;
       },
+      // A second at least: 15, meant as seconds, closed the panel the moment it opened.
       get HELP_PANEL_AUTOCLOSE_DELAY() {
-        return JE.pluginConfig && JE.pluginConfig.HelpPanelAutocloseDelay || 15e3;
+        return Math.max(1e3, Number(JE.pluginConfig?.HelpPanelAutocloseDelay) || 15e3);
       }
     };
     JE.state = JE.state || {

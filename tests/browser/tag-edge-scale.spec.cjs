@@ -45,7 +45,8 @@ for (const edge of ['tight', 'flush']) for (const [scale, gap, size, spacing] of
       if (['tl', 'ml', 'bl'].includes(r.slot)) expect(r.left).toBeCloseTo(inset, 1);
       if (['tr', 'mr', 'br'].includes(r.slot)) expect(r.right).toBeCloseTo(inset, 1);
       if (['tl', 'tc'].includes(r.slot)) expect(r.top).toBeCloseTo(inset, 1);
-      if (r.slot === 'tr') expect(r.top).toBeCloseTo(inset + 30 * size, 1);
+      // Below the count: 30px at the tags' own size, and never less than the count of Jellyfin takes at this page's 16px text.
+      if (r.slot === 'tr') expect(r.top).toBeCloseTo(Math.max(inset + 30 * size, 2 * 16 + 2), 1);
       if (r.slot === 'bc') expect(r.progressBottom).toBeCloseTo(edge === 'flush' ? 4 : Math.max(inset, 4 + 4 * size * spacing), 1);
       if (edge === 'flush') { expect(r.clipped).toBe('hidden'); expect(r.radius).toBe('8px'); }
     }

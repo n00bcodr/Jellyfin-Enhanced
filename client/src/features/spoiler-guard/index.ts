@@ -1,6 +1,7 @@
 import { liveFeature } from '../shared/live-feature';
 import { spoilerHost } from './host';
 import './page-follow';
+import './seek-previews';
 const { JE, internal, ctx } = spoilerHost();
     const logPrefix = '🪼 Jellyfin Enhanced [SpoilerGuard]:';
 
@@ -25,10 +26,14 @@ const { JE, internal, ctx } = spoilerHost();
             undo(internal.endState);
             try { undo(internal.installWatchedRefresh()); }
             catch (e) { console.warn(`${logPrefix} watched-state integration failed:`, e); }
+            internal.markSeekPreviews();
             const read = internal.startState(open);
             if (open) void read.then(internal.showOnOpenPage);
             return change => {
-                if (change.user) internal.installWatchedRefresh();
+                if (change.user) {
+                    internal.installWatchedRefresh();
+                    internal.markSeekPreviews();
+                }
                 const listed = change.documents.has('spoilerGuard') || change.user;
                 if (listed) internal.takeState(change.stored.spoilerGuard);
                 // A list that was saved counts as an answer that may be different, too.
@@ -43,6 +48,7 @@ const { JE, internal, ctx } = spoilerHost();
         isEnabledFor: internal.isEnabledFor,
         isMovieEnabledFor: internal.isMovieEnabledFor,
         isMovieInScope: internal.isMovieInScope,
+        isMovieWatched: internal.isMovieWatched,
         isCollectionEnabledFor: internal.isCollectionEnabledFor,
         enableForSeries: internal.enableForSeries,
         disableForSeries: internal.disableForSeries,

@@ -92,15 +92,15 @@ export function createTagStyles(JE: TagRuntimeBridge) {
      * of its group (buildCss), so those, coming later, win field by field;
      * !important beats the tag modules' own colours. Flags keep theirs.
      * @param P - Scope prefix ('' or '#id ').
-     * @param [groups] - The groups under the Poster preset (all of them when omitted).
+     * @param groups - The groups under the Poster preset (null: all of them).
+     * @param whole - Whether the whole design is Poster.
      * */
-    function posterRules(P: string, groups?: readonly unknown[]): string[] {
+    function posterRules(P: string, groups: readonly unknown[] | null, whole: boolean): string[] {
         const M = `${P}[data-je-poster-colour]`;
         const fill = 'background: var(--je-tag-bg) !important; color: var(--je-tag-fg) !important;';
         const edge = 'border-color: var(--je-tag-border) !important;';
         const ringed = 'outline: 1px solid var(--je-tag-border) !important; outline-offset: -1px !important; --je-tag-ring-color: var(--je-tag-border) !important; outline-color: var(--je-tag-ring-outline, var(--je-tag-border)) !important;';
-        const all = !groups;
-        const on = (g: string) => all || groups.includes(g);
+        const on = (g: string) => !groups || groups.includes(g);
         const table: ReadonlyArray<readonly [string, string]> = [
             // (0,4,0): over the quality module's !important label rules, level with the "*" override.
             ['quality', `${M} .quality-overlay-container.quality-overlay-container .quality-overlay-label { ${fill} ${edge} }`],
@@ -117,7 +117,7 @@ export function createTagStyles(JE: TagRuntimeBridge) {
         ];
         const byGroup = table.filter(([g]) => on(g)).map(([, rule]) => rule);
         // The "+N" pill belongs to no group: it follows the preset for the whole design only.
-        return all ? [
+        return whole ? [
             ...byGroup,
             `${M} .je-tag-pill { background: var(--je-tag-bg); border-color: var(--je-tag-border); color: var(--je-tag-fg); }`,
             `${M} .je-tag-pill .je-tag-pill-glyph { color: inherit; }`,
@@ -125,13 +125,13 @@ export function createTagStyles(JE: TagRuntimeBridge) {
     }
 
     /**
-     * The groups the server model puts under the Poster preset (all of them when the whole design is).
+     * The groups the server model puts under the Poster preset. Under a Poster design a group with a preset of its own is not among them.
      * @param styles - The server's web model.
-     * @returns null when the whole design is Poster, [] when none is.
+     * @returns null (all of them) when the design is Poster and the model has no list, [] when none is.
      */
     function posterGroupsOf(styles: JsonRecord): readonly unknown[] | null {
-        if (styles.preset === 'poster') return null;
-        return Array.isArray(styles.posterGroups) ? styles.posterGroups : [];
+        if (Array.isArray(styles.posterGroups)) return styles.posterGroups;
+        return styles.preset === 'poster' ? null : [];
     }
 
     /**
@@ -158,7 +158,8 @@ export function createTagStyles(JE: TagRuntimeBridge) {
         const add = (selectors: string | readonly string[], body: string) => push(rules, (typeof selectors === 'string' ? [selectors] : selectors).map((sel) => (scope ? sel : sel + OUTSIDE_SCOPES)).join(', '), body);
         // Poster preset: the artwork's colours first, every override after them.
         const posterGroups = posterGroupsOf(styles);
-        if (!posterGroups || posterGroups.length) rules.push(...posterRules(P, posterGroups || undefined).map((rule) => scope ? rule : rule.replace(/ (\{)/, OUTSIDE_SCOPES + ' $1')));
+        const wholePoster = styles.preset === 'poster';
+        if (wholePoster || posterGroups?.length) rules.push(...posterRules(P, posterGroups, wholePoster).map((rule) => scope ? rule : rule.replace(/ (\{)/, OUTSIDE_SCOPES + ' $1')));
         const quality = record(styles.quality);
         const allQuality = record(quality['*']);
         // Beat category rules (including editions) regardless of reinjection order.
@@ -320,8 +321,8 @@ export function createTagStyles(JE: TagRuntimeBridge) {
             if (!css) JE.core.ui.removeCss(styleId);
             else if (css !== document.getElementById(styleId)?.textContent) JE.core.ui.injectCss(styleId, css);
             // Poster preset: cards take their artwork's colours from here on.
-            const posterGroups = posterGroupsOf(record(styles));
-            JE.tagPosterColours?.setActive(!posterGroups || posterGroups.length > 0);
+            const model = record(styles);
+            JE.tagPosterColours?.setActive(model.preset === 'poster' || !!posterGroupsOf(model)?.length);
         } catch (e) {
             console.warn(`${logPrefix} Could not load tag style overrides.`, e);
         }

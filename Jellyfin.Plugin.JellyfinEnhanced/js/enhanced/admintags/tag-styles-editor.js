@@ -313,7 +313,7 @@
           const back = el("a", "je-ta-link je-ts-inline-link", T2("Groups › {group}", { group: GROUPS.find((x) => x.key === g)?.title || g }));
           back.href = "#";
           back.dataset.jeGoto = "groups:" + g;
-          line.append(T2("Hiding works per tag. To turn the whole group off for new users, see "), back, ".");
+          line.append(T2(g === "awards" ? "Hiding works per tag. To turn the whole group off for everyone, see " : "Hiding works per tag. To turn the whole group off for new users, see "), back, ".");
           box.appendChild(line);
           if (texts && TEXT_GROUPS.includes(g)) box.appendChild(el("p", "je-ts-hide-none", T2("To change the words a tag shows, choose it in the list: its Text field is at the top of its settings.")));
           return;
@@ -392,7 +392,12 @@
     function openGroup(group) {
       if (!GROUPS.some((g) => g.key === group)) return;
       const first = store ? h.labelsOf(group).find((l) => isHidden(group, l.key)) : null;
-      h.open(group, first ? first.key : ALL);
+      if (!h.open(group, first ? first.key : ALL)) {
+        root.addEventListener("je-tag-colours", () => {
+          if (h.current() === group) openGroup(group);
+        }, { once: true });
+        return;
+      }
       const tab = find(root, "#tagStyleTab-" + group);
       (tab && tab.offsetParent ? tab : find(root, "#tagStyleGroupSelect") || find(root, "#tagStyleTabs"))?.scrollIntoView?.({ block: "start" });
       (find(root, '#tagStyleTargets .je-ts-target[tabindex="0"]') || tab)?.focus?.({ preventScroll: true });
@@ -626,6 +631,7 @@
           renderTabs();
           renderGroup();
         }
+        return !!cat;
       }
     });
     const fieldsOf = (g) => g === "language" && target === "flag" ? FIELDS.filter(([f]) => f === "border") : FIELDS;

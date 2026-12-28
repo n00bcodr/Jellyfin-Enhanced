@@ -134,6 +134,42 @@ public class WebFontSheetTests
         Assert.Equal(304, (await web.Ask(Asked, "HEAD", kept: head.Response.Headers.ETag)).Response.StatusCode);
     }
 
+    /// <summary>Jellyfin takes the folder in any letters, and tells the capitals of a file's name apart where the computer does. Nobody has to sign in for these
+    /// files: however the address is written, each is read, taken apart and packed once.</summary>
+    [Fact]
+    public async Task HoweverTheFolderIsWrittenEachFileIsMadeOnce()
+    {
+        await using var web = Web();
+        var read = 0;
+        web.Another = async (context, next) =>
+        {
+            await next();
+            if (context.Response.StatusCode == 200) read++;
+        };
+        string[] bases = ["/", "/jellyfin/"], files = ["index.html", Name + "?je-slim", Name + "?je-signs"];
+        var first = new Dictionary<string, (int, string, string, string, string, string)>();
+        foreach (var file in files)
+            foreach (var at in bases) first[file] = Head(await web.Ask($"{at}web/{file}"));
+        Assert.Equal(files.Length * bases.Length, read);
+
+        for (var letters = 0; letters < 16; letters++)
+        {
+            var folder = string.Concat("web".Select((letter, at) => (letters >> at & 1) == 1 ? char.ToUpperInvariant(letter) : letter));
+            foreach (var file in files)
+            {
+                foreach (var at in bases) Assert.Equal(first[file], Head(await web.Ask($"{(letters < 8 ? at : at.ToUpperInvariant())}{folder}/{file}")));
+                if (file != "index.html") Assert.Equal(first[file], Head(await web.Ask($"/{folder}/{file}", "HEAD")));
+                // What Jellyfin does not have stays unknown, and takes nobody's place.
+                Assert.Equal(404, (await web.Ask($"/made/up/{letters}/{folder}/{file}")).Response.StatusCode);
+            }
+        }
+
+        Assert.Equal(files.Length * bases.Length, read);
+        if (File.Exists(Path.Combine(web.Folder, Name.ToUpperInvariant()))) return;
+        Assert.Equal(404, (await web.Ask($"/web/{Name.ToUpperInvariant()}?je-slim")).Response.StatusCode);
+        Assert.Equal(404, (await web.Ask("/web/INDEX.HTML")).Response.StatusCode);
+    }
+
     [Fact]
     public async Task WhoAsksForAPartGetsAllOfIt()
     {

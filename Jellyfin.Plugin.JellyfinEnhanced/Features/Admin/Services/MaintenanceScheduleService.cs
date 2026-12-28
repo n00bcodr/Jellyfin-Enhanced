@@ -17,7 +17,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin.Services
     ///   - an active window whose EndsAt has passed is disabled (manual or scheduled);
     ///   - schedule off  + active scheduled window  -> disable (this is how an admin ends a window early);
     ///   - schedule on   + inside the window        -> enable as "schedule" unless a manual window is
-    ///                                                 already active (manual always wins);
+    ///                                                 already active (manual always wins), or the
+    ///                                                 stored choice of users cannot be read;
     ///   - schedule on   + outside the window       -> disable only if the active window is scheduled.
     /// Times are server-local, so a window of 22:00-06:00 crosses midnight as expected. In the night the server's clock is
     /// changed, a time it shows twice is meant the first time, and one it skips is meant when it jumps.
@@ -31,6 +32,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin.Services
         private Timer? _timer;
         private int _ticking;
         private string? _lastInvalidWindowWarned;
+        private string? _lastInvalidUsersReported;
 
         public MaintenanceScheduleService(MaintenanceModeService maintenance, Logger logger)
         {
@@ -59,7 +61,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin.Services
             try
             {
                 var cfg = JellyfinEnhanced.Instance?.Configuration;
-                if (cfg == null) return;
+                if (cfg == null || cfg.IsStandIn) return; // Whether there is a schedule is unknown: a window stays as it is.
 
                 var state = await _maintenance.ExpireIfDueAsync().ConfigureAwait(false);
 
@@ -96,11 +98,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin.Services
                 // A manual window (toggle or API) takes precedence over the schedule.
                 if (state.IsActive && state.Source != "schedule") return;
 
+                if (!MaintenanceModeService.TryParseAffectedUsersSetting(cfg.MaintenanceModeAffectedUsers, out var affectedUserIds))
+                {
+                    if (_lastInvalidUsersReported != cfg.MaintenanceModeAffectedUsers)
+                    {
+                        _lastInvalidUsersReported = cfg.MaintenanceModeAffectedUsers;
+                        _logger.Error("[Maintenance] The stored choice of affected users cannot be read, so the scheduled window does not start. Choose the users again under Admin, Maintenance Mode.");
+                    }
+                    return;
+                }
+
                 var started = await _maintenance.EnableScheduledAsync(
                     cfg.MaintenanceScheduleMessage,
                     cfg.MaintenanceScheduleNotificationMessage,
                     string.IsNullOrWhiteSpace(cfg.MaintenanceScheduleAction) ? "none" : cfg.MaintenanceScheduleAction,
-                    MaintenanceModeService.ParseAffectedUsersSetting(cfg.MaintenanceModeAffectedUsers),
+                    affectedUserIds,
                     window.Value.End).ConfigureAwait(false);
 
                 if (started)

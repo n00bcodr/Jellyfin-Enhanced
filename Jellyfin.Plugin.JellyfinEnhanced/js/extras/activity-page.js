@@ -600,10 +600,12 @@
 .je-activity-icon.je-activity-favorited { color: #e0457b; }
 .je-activity-icon.je-activity-reviewed { color: #f2b01e; }
 .je-activity-body { flex: 1 1 auto; min-width: 0; }
-.je-activity-line { font-size: 17px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: rgba(var(--je-ink) / 0.92); }
+/* (The padding, taken back by the margin, is room for the ring of the link: what is outside of it is cut off.) */
+.je-activity-line { font-size: 17px; line-height: 1.4; padding: 4px; margin: -4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: rgba(var(--je-ink) / 0.92); }
 .je-activity-user { font-weight: 700; }
 .je-activity-item-name { font-weight: 700; color: inherit; text-decoration: none; cursor: pointer; }
 .je-activity-item-name:hover { text-decoration: underline; }
+.je-activity-item-name:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 .je-activity-time { font-size: 13px; opacity: 0.65; margin-top: 4px; }
 .je-activity-content {
   font-size: 15px; opacity: 0.85; margin-top: 6px; line-height: 1.4;
@@ -636,7 +638,7 @@
   border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 6px;
   padding: 6px 10px; font: inherit; font-size: 14px; min-width: 0; max-width: 100%;
 }
-.je-activity-filter[hidden] { display: none; }
+.je-activity-filter[hidden], .je-activity-type-filter[hidden] { display: none; }
 .je-activity-filter option, .je-activity-type-filter option { color: #000; }
 .je-activity-day {
   font-size: 13px; font-weight: 600; letter-spacing: 0.02em; opacity: 0.65;
@@ -947,7 +949,8 @@
     const feedAhead = headStart(lease, readFeedNow);
     const streamsAhead = headStart(lease, readStreamsNow);
     const showsStreams = () => !!(JE.pluginConfig?.ActiveStreamsEnabled && JE.pluginConfig.ActivityFeedShowActiveStreams);
-    const showsFeed = () => !!(JE.pluginConfig?.ActivityFeedShowWatched || JE.pluginConfig?.ActivityFeedShowFavorited || JE.pluginConfig?.ActivityFeedShowReviewed);
+    const showsReviews = () => !!(JE.pluginConfig?.ActivityFeedShowReviewed && JE.pluginConfig.ShowUserReviews);
+    const showsFeed = () => !!(JE.pluginConfig?.ActivityFeedShowWatched || JE.pluginConfig?.ActivityFeedShowFavorited || showsReviews());
     function prepare() {
       if (showsFeed()) feedAhead.start();
       if (showsStreams()) streamsAhead.start();
@@ -1049,16 +1052,19 @@
       const filters = document.createElement("select");
       filters.className = "je-activity-type-filter";
       filters.setAttribute("aria-label", translate("activity_filter", "Activity type"));
-      for (const [value, label2] of [["", translate("activity_filter_all", "All activity")], ["Watched", translate("activity_section_watch_history", "Watch history")], ["Reviewed", translate("panel_settings_spoiler_guard_override_reviews", "Reviews")], ["Favorited", translate("activity_filter_favorites", "Favorites")]]) {
+      const shows = { "": true, Watched: config.ActivityFeedShowWatched, Reviewed: showsReviews(), Favorited: config.ActivityFeedShowFavorited };
+      for (const [value = "", label2 = ""] of [["", translate("activity_filter_all", "All activity")], ["Watched", translate("activity_section_watch_history", "Watch history")], ["Reviewed", translate("panel_settings_spoiler_guard_override_reviews", "Reviews")], ["Favorited", translate("activity_filter_favorites", "Favorites")]]) {
+        if (!shows[value]) continue;
         const option = document.createElement("option");
-        option.value = value || "";
-        option.textContent = label2 || "";
+        option.value = value;
+        option.textContent = label2;
         filters.append(option);
       }
+      filters.hidden = filters.options.length < 3;
       container.prepend(pageHeader({ title: translate("activity_title", "Activity"), icon: "history" }, userSelect, filters, refresh));
       let userFilter = chosen?.user ?? "";
-      const shows = { Watched: config.ActivityFeedShowWatched, Reviewed: config.ActivityFeedShowReviewed, Favorited: config.ActivityFeedShowFavorited };
-      if (chosen && shows[chosen.type]) filters.value = chosen.type;
+      let typeFilter = chosen?.type ?? "";
+      if (shows[typeFilter]) filters.value = typeFilter;
       let feed = [];
       let feedRequest = 0;
       let feedError = false;
@@ -1075,7 +1081,7 @@
         watch = renderSection(container, JE.t("activity_section_watch_history") || "Watch History", "history");
       }
       let reviews = null;
-      if (config.ActivityFeedShowFavorited || config.ActivityFeedShowReviewed) {
+      if (config.ActivityFeedShowFavorited || showsReviews()) {
         reviews = renderSection(
           container,
           JE.t("panel_settings_spoiler_guard_override_reviews") || "Reviews",
@@ -1092,16 +1098,15 @@
         const listed = JSON.stringify([...users].sort());
         if (listed === listedUsers) return;
         listedUsers = listed;
-        if (userFilter && !users.has(userFilter)) userFilter = "";
         userSelect.textContent = "";
         userSelect.appendChild(new Option(translate("activity_all_users", "All users"), ""));
         [...users].sort((a, b) => a[1].localeCompare(b[1])).forEach(([id, name]) => userSelect.appendChild(new Option(name, id)));
-        userSelect.value = userFilter;
+        userSelect.value = users.has(userFilter) ? userFilter : "";
         userSelect.hidden = users.size < 2;
       }
       function paintFeed() {
-        const selected = filters.value;
-        const mine = feed.filter((i) => !userFilter || personOf(i) === userFilter);
+        const selected = filters.value, person = userSelect.value;
+        const mine = feed.filter((i) => !person || personOf(i) === person);
         let room = window.innerHeight;
         if (watch && watchRows) {
           watch.section.hidden = !!selected && selected !== "Watched";
@@ -1125,7 +1130,10 @@
         userFilter = userSelect.value;
         repaintFromStart();
       });
-      filters.onchange = repaintFromStart;
+      filters.onchange = () => {
+        typeFilter = filters.value;
+        repaintFromStart();
+      };
       let streamRows = /* @__PURE__ */ new Map();
       const notice = (html) => ({ key: html, make: () => {
         const row = document.createElement("div");
@@ -1201,7 +1209,7 @@
         await Promise.all(tasks);
         return succeeded && current() && request === feedRequest;
       }
-      return { container, current, chosen: () => ({ user: userFilter, type: filters.value }), load: () => loadAll(true), enter() {
+      return { container, current, chosen: () => ({ user: userFilter, type: typeFilter }), load: () => loadAll(true), enter() {
         generation = pollGeneration;
       }, streams() {
         const shown = activeSection;

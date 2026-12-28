@@ -70,19 +70,20 @@ export type OthersEntries = Record<string, number>;
  *  - wanted, entry exists: leave it, keep the owned flag (an entry the administrator made stays theirs).
  *  - not wanted, entry exists and owned: remove it.
  *  - otherwise: leave the list alone, not owned.
- * Content is all that tells an entry, so `others` is noted when an entry is known to be ours, and read when the list is
- * looked at again: ours is there as long as there are more than those.
+ * Content tells an entry, so `others` is noted when an entry is known to be ours, and read when the list is looked at
+ * again: ours is there as long as there are more than those. Which one it is only the title tells, unless it is the only
+ * one (the administrator can have given it another title); where nothing tells, all of them stay.
  */
 export function planCustomTabsSync(cfg: CustomTabsConfig, saved: AdminConfig, others: OthersEntries = {}): { changed: boolean; ownedUpdates: OwnedFlagUpdate[] } {
     let changed = false;
     const ownedUpdates: OwnedFlagUpdate[] = [];
     CUSTOM_TAB_MANAGED_ENTRIES.forEach(entry => {
         const shouldExist = wantsEntry(entry, saved);
-        const index = cfg.Tabs.findIndex(tab => tab.ContentHtml === entry.html);
         const same = cfg.Tabs.filter(tab => tab.ContentHtml === entry.html).length;
+        const index = cfg.Tabs.findIndex(tab => tab.ContentHtml === entry.html && (same === 1 || tab.Title === entry.title));
         if (saved[entry.ownedKey] === true) others[entry.ownedKey] ??= Math.max(0, same - 1);
         const isOwned = same > (others[entry.ownedKey] ?? same);
-        if (shouldExist && index === -1) {
+        if (shouldExist && !same) {
             cfg.Tabs.push({ Title: entry.title, ContentHtml: entry.html });
             changed = true;
             ownedUpdates.push({ ownedKey: entry.ownedKey, value: true });

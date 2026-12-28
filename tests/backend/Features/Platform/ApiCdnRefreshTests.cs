@@ -107,4 +107,65 @@ public class ApiCdnRefreshTests
         Assert.Equal(0, transport.Calls);
         Assert.Null(await service.GetAsync(source, "not-bundled.png", false, CancellationToken.None));
     }
+
+    // Without the internet the older copies stay in use, and the log says so.
+    [Fact]
+    public async Task ARefreshThatFetchedNothingSaysSoAndHowManyOldCopiesStay()
+    {
+        using var f = new CoreFixture();
+        var away = false;
+        using var transport = new IntegrationTransport((request, _) => away
+            ? throw new HttpRequestException("the internet is away")
+            : Task.FromResult(IntegrationTransport.Response("x", type: Path.GetExtension(request.RequestUri!.AbsolutePath).ToLowerInvariant() switch {
+                ".svg" => "image/svg+xml", ".css" => "text/css", ".ico" => "image/x-icon", ".jpg" or ".jpeg" => "image/jpeg", ".txt" => "text/plain", _ => "image/png" })));
+        var service = new CdnAssetService(f.Logger, transport, f.Paths.Object);
+        string[] Said() => Directory.GetFiles(f.Root, "*.log", SearchOption.AllDirectories).SelectMany(path =>
+        {
+            using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+            return reader.ReadToEnd().Split('\n');
+        }).Where(line => line.Contains("[CDN] Refreshed")).ToArray();
+        await service.RefreshKnownAsync(null, CancellationToken.None);
+        var all = CdnAssetService.KnownAssets.Count;
+        Assert.EndsWith($"Refreshed {all}/{all} known assets into the local cache.", Assert.Single(Said()).TrimEnd());
+        away = true;
+        await service.RefreshKnownAsync(null, CancellationToken.None);
+        Assert.Contains($"Refreshed 0/{all} known assets into the local cache; {all} ", Said()[^1]);
+    }
+
+    private static IntegrationTransport Icons() => new((_, _) => Task.FromResult(IntegrationTransport.Response("<svg/>", type: "image/svg+xml")));
+
+    [Fact]
+    public async Task AWriteThatFailedLeavesNoFileBehind()
+    {
+        using var f = new CoreFixture();
+        var path = "svg/regression-" + Guid.NewGuid().ToString("N") + ".svg";
+        using var transport = Icons();
+        var service = new CdnAssetService(f.Logger, transport, f.Paths.Object);
+        Assert.NotNull(await service.GetAsync("selfhst", path, true, CancellationToken.None));
+        // The file cannot take its place this time.
+        var stored = Directory.GetFiles(f.Root, "*.bin", SearchOption.AllDirectories).Single();
+        File.Delete(stored);
+        Directory.CreateDirectory(stored);
+        Assert.NotNull(await service.GetAsync("selfhst", path, true, CancellationToken.None));
+        Assert.Empty(Directory.GetFiles(f.Root, "*.tmp", SearchOption.AllDirectories));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("<sv")]
+    [InlineData("<SVG/>")] // As long as it was: of another version than its note.
+    public async Task AStoredIconThatIsNotWhatWasFetchedIsFetchedAgain(string left)
+    {
+        using var f = new CoreFixture();
+        var path = "svg/regression-" + Guid.NewGuid().ToString("N") + ".svg";
+        using var transport = Icons();
+        var service = new CdnAssetService(f.Logger, transport, f.Paths.Object);
+        Assert.NotNull(await service.GetAsync("selfhst", path, false, CancellationToken.None));
+        File.WriteAllText(Directory.GetFiles(f.Root, "*.bin", SearchOption.AllDirectories).Single(), left);
+        // As after a restart: nothing of it is in memory.
+        var hot = typeof(CdnAssetService).GetField("_hot", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+        hot.GetType().GetMethod("Remove", [typeof(string)])!.Invoke(hot, ["selfhst/" + path]);
+        var served = await new CdnAssetService(f.Logger, transport, f.Paths.Object).GetAsync("selfhst", path, false, CancellationToken.None);
+        Assert.Equal("<svg/>", System.Text.Encoding.UTF8.GetString(served!.Content));
+    }
 }

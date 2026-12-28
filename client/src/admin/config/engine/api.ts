@@ -48,7 +48,8 @@ export interface AdminEngine {
      */
     load(config: AdminConfig, only?: ReadonlySet<string> | null): void;
     collect(config: AdminConfig): AdminConfig;
-    markApplied(): void;
+    /** @param properties The settings every user has now, when that is not all of them: the others are still offered. */
+    markApplied(properties?: readonly string[]): void;
     /** Settings were held or let go: their linked copies follow, and so does what is shown only with them. */
     followHeld(): void;
     setPerUser(properties: readonly string[]): void;

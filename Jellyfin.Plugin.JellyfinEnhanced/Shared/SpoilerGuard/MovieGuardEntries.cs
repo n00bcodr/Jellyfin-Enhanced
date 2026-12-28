@@ -49,14 +49,43 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 if (!string.IsNullOrEmpty(entry?.MovieName) && !string.IsNullOrEmpty(entry.EnabledAt)) stored.Add((entry.MovieName, entry.EnabledAt));
             }
 
-            if (stored.Count == 0) return removed;
-            foreach (var (key, entry) in state.Movies.ToList())
-            {
-                if (entry == null || !stored.Contains((entry.MovieName, entry.EnabledAt)) || !Guid.TryParse(key, out var id) || exists(id)) continue;
-                state.Movies.Remove(key);
-                removed.Add(key);
-            }
+            foreach (var (name, enabledAt) in stored) removed.AddRange(RemoveGone(state, name, enabledAt, exists));
+            return removed;
+        }
 
+        /// <summary>
+        /// Gives entries, films' or series', one name and time: then who switches the guard off under one title switches it off
+        /// under those that have gone as well (<see cref="RemoveGone"/>).
+        /// </summary>
+        /// <param name="state">The user's guards.</param>
+        /// <param name="keys">The titles; one without an entry is left out.</param>
+        /// <param name="name">The name.</param>
+        /// <param name="enabledAt">The time.</param>
+        public static void Join(UserSpoilerBlur state, IEnumerable<string> keys, string name, string enabledAt)
+        {
+            foreach (var key in keys)
+            {
+                if (state.Movies.TryGetValue(key, out var film) && film != null) (film.MovieName, film.EnabledAt) = (name, enabledAt);
+                if (state.Series.TryGetValue(key, out var series) && series != null) (series.SeriesName, series.EnabledAt) = (name, enabledAt);
+            }
+        }
+
+        /// <summary>
+        /// Removes what is still stored of a guard that was switched off, a film's or a series', under titles that have gone:
+        /// were one to return, or its file to be replaced, its entry would switch the guard on again.
+        /// </summary>
+        /// <param name="state">The user's guards.</param>
+        /// <param name="name">The name the guard was stored with.</param>
+        /// <param name="enabledAt">The time it was stored with.</param>
+        /// <param name="exists">Whether the library still has a title; true when that is unknown.</param>
+        /// <returns>The keys that had one.</returns>
+        public static List<string> RemoveGone(UserSpoilerBlur state, string? name, string? enabledAt, Func<Guid, bool> exists)
+        {
+            if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(enabledAt)) return [];
+            var removed = state.Movies.Where(entry => (entry.Value?.MovieName, entry.Value?.EnabledAt) == (name, enabledAt)).Select(entry => entry.Key)
+                .Concat(state.Series.Where(entry => (entry.Value?.SeriesName, entry.Value?.EnabledAt) == (name, enabledAt)).Select(entry => entry.Key))
+                .Where(key => Guid.TryParse(key, out var id) && !exists(id)).ToList();
+            foreach (var key in removed) if (!state.Movies.Remove(key)) state.Series.Remove(key);
             return removed;
         }
     }

@@ -396,6 +396,11 @@ public class ApiMediaTagsPortableTests
         signIn(false);
         Assert.IsType<ForbidResult>(ApiAssetTests.SiblingOf<JeMediaTagsController>(controller).ExportAdminMediaTags());
         Assert.IsType<ForbidResult>(ApiAssetTests.SiblingOf<JeMediaTagsController>(controller).PreviewAdminMediaTags(Json(text)));
+
+        // What stands in for settings that cannot be read is no backup of them.
+        signIn(true);
+        global::Jellyfin.Plugin.JellyfinEnhanced.JellyfinEnhanced.Instance!.Configuration.ClearTranslationCacheTimestamp = PluginConfiguration.InPlaceOfTheStored;
+        Assert.Equal(503, Assert.IsAssignableFrom<ObjectResult>(ApiAssetTests.SiblingOf<JeMediaTagsController>(controller).ExportAdminMediaTags()).StatusCode);
     }
 
     [Fact]

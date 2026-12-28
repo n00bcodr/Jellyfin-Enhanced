@@ -5,7 +5,7 @@ using Xunit.Abstractions;
 
 namespace JE.Tests.Architecture;
 
-// Guardrail §7.2 (artifacts/restructure-plan/backend.md), FAILING for every feature from S3 (S0–S2 enforced it per
+// Guardrail, FAILING for every feature from S3 (S0–S2 enforced it per
 // feature through an "enforced" list in feature-dependencies.json, now retired). Reflection only: for every
 // type declared under Features/<A>/, the types it references through constructor/method parameters, return types,
 // fields, properties, base types and IL member/type tokens (the Gate B decoder). An edge Features.<A> → Features.<B>

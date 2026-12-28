@@ -892,6 +892,26 @@ public class ApiSeerrUserLookupTests
         Assert.Equal([false, false, false, false, true], rows.Select(r => r.GetProperty("linked").GetBoolean()));
     }
 
+    // The audit and the request dialog (user-status) go by one rule.
+    [Theory]
+    [InlineData(JellyseerrPermission.REQUEST, false, false)]
+    [InlineData(JellyseerrPermission.REQUEST | JellyseerrPermission.REQUEST_ADVANCED, false, true)]
+    [InlineData(JellyseerrPermission.REQUEST | JellyseerrPermission.MANAGE_REQUESTS, false, true)]
+    [InlineData(JellyseerrPermission.REQUEST, true, true)] // an administrator of Jellyfin
+    public async Task TheAuditCallsTheAdvancedOptionsHiddenOnlyForWhoIsNotOfferedThem(JellyseerrPermission permissions, bool admin, bool offered)
+    {
+        using var f = new Fixture();
+        var alice = JellyfinUser("alice");
+        alice.Permissions.Add(new(Jellyfin.Database.Implementations.Enums.PermissionKind.IsAdministrator, admin));
+        f.SetJellyfinUsers(alice);
+        f.Plugin.Plugin.Configuration.JellyseerrShowAdvanced = true;
+        f.Lists["seerr-a.invalid"].Add((alice.Id.ToString("N"), 27, permissions));
+
+        Assert.Equal(offered, Status(await f.Controller(alice.Id, admin).GetJellyseerrUserStatus()).GetProperty("canRequestAdvanced").GetBoolean());
+        var issues = Assert.Single(Audit(await f.Controller(Guid.NewGuid(), admin: true).GetPermissionAudit())).GetProperty("issues").EnumerateArray().Select(issue => issue.GetString()!);
+        Assert.Equal(offered ? [] : ["Advanced request options are hidden for this user (missing REQUEST_ADVANCED)"], issues.Where(issue => issue.StartsWith("Advanced")));
+    }
+
     [Fact]
     public async Task TheAuditDownloadsEachUrlOnceAndOnlyWhenAUserNeedsIt()
     {
@@ -1068,12 +1088,11 @@ public class ApiSeerrUserLookupTests
         var admin = Guid.NewGuid();
         f.ListAnswer = (_, _) => IntegrationTransport.Response(UserPage(5000, [(admin, 27), .. Enumerable.Range(100, 999).Select(id => (Guid.NewGuid(), id))]));
         f.LaterPage = (_, _) => IntegrationTransport.Response(FullPage(5000));
-        var (hangs, givenUp) = (new TaskCompletionSource(), new TaskCompletionSource());
+        var hangs = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         f.BeforeLaterPage = async (skip, ct) =>
         {
             if (skip < 2000) return;
-            using var end = ct.Register(() => givenUp.TrySetResult());
-            hangs.TrySetResult();
+            hangs.TrySetResult(ct);
             await Task.Delay(Timeout.InfiniteTimeSpan, ct);
         };
         if (nothingKept) f.Holds[("seerr-a.invalid", 3)] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1082,7 +1101,8 @@ public class ApiSeerrUserLookupTests
         await (nothingKept ? f.WaitForListCalls(3) : hangs.Task.WaitAsync(Until.Hang));
         f.Clock.Advance(TimeSpan.FromSeconds(10));
 
-        Assert.True(nothingKept || givenUp.Task.IsCompleted, "the part that hangs is still waited for");
+        // (The token itself: a callback on it is taken away unheard when the part ends on another thread first.)
+        Assert.True(nothingKept || (await hangs.Task).IsCancellationRequested, "the part that hangs is still waited for");
         using var list = JsonDocument.Parse(Assert.IsType<ContentResult>(await asked.WaitAsync(Until.Hang)).Content!);
         Assert.Equal(users, list.RootElement.GetProperty("results").GetArrayLength());
         Assert.Equal(5000, list.RootElement.GetProperty("pageInfo").GetProperty("results").GetInt32());

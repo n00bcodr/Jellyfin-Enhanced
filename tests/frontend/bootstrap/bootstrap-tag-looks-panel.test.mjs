@@ -533,3 +533,56 @@ test('a lock kept or changed elsewhere (the item editor) shows in the locked lis
   assert.equal(text().length, 2);
   assert.equal(h.mount().querySelector('[data-je-row="locked"] .je-tag-looks-count').textContent, '2');
 });
+
+/** The open rule form while the user's libraries and genres are still on their way; `arrive` lets them in. */
+async function openEarly(t, settings = {}) {
+  const h = setup(t, { settings: { tagLookRules: [], ...settings }, html: '<button id="elsewhere"></button>' });
+  const late = deferred(), ajax = h.window.ApiClient.ajax;
+  h.window.ApiClient.ajax = async (request) => { if (/\/(UserViews|Genres)$/.test(new URL(request.url).pathname)) await late.promise; return ajax(request); };
+  await h.open();
+  const part = (name) => h.form().querySelector(`[data-je-${name}]`);
+  return { ...h, part,
+    choose: (name, value) => { const el = part(name); el.value = value; el.dispatchEvent(new h.window.Event('change', { bubbles: true })); },
+    names: () => Array.from(part('cond-value').options, (o) => o.textContent),
+    async arrive() { late.resolve(); await h.settle(); await h.settle(); await h.settle(); } };
+}
+
+test('libraries and genres that arrive late leave the rule being written as it is', async t => {
+  const h = await openEarly(t);
+  h.choose('cond-field', 'type');
+  h.choose('cond-value', 'Movie');
+  h.choose('rule-layout', 'bands');
+  h.document.getElementById('elsewhere').focus();
+  await h.arrive();
+  assert.deepEqual(['cond-field', 'cond-value', 'rule-layout'].map((name) => h.part(name).value), ['type', 'Movie', 'bands']);
+});
+
+test('libraries that arrive late are in the list that has the focus', async t => {
+  const h = await openEarly(t);
+  const list = h.part('cond-value');
+  list.focus();
+  await h.arrive();
+  assert.deepEqual(h.names(), ['tag_looks_choose', 'Kids', 'Movies']);
+  assert.equal(h.document.activeElement, h.part('cond-value'), 'the focus stays');
+  assert.equal(h.part('cond-value').value, '', 'nothing is chosen for the user');
+});
+
+test('a rule opened for a change before the libraries arrive names its library once they are there', async t => {
+  const h = await openEarly(t, { tagLookRules: [kidsRule] });
+  h.click(h.buttonIn(h.mount().querySelector('[data-je-rule-id="kids"]'), 'reviews_edit'));
+  assert.equal(h.part('cond-value').selectedOptions[0].textContent, 'tag_looks_unknown_library');
+  await h.arrive();
+  assert.equal(h.part('cond-value').value, KIDS);
+  assert.deepEqual(h.names(), ['tag_looks_choose', 'Kids', 'Movies']);
+});
+
+for (const typing of [true, false]) test(`genres that arrive late ${typing ? 'leave the genre alone while it is typed' : 'become a list with the genre that was typed'}`, async t => {
+  const h = await openEarly(t);
+  h.choose('cond-field', 'genre');
+  h.choose('cond-value', 'drama');
+  if (typing) h.part('cond-value').focus();
+  await h.arrive();
+  const value = h.part('cond-value');
+  if (typing) assert.deepEqual([value.tagName, value.value, h.document.activeElement === value], ['INPUT', 'drama', true]);
+  else assert.deepEqual([value.value, h.names()], ['Drama', ['tag_looks_choose', 'Animation', 'Drama']]);
+});

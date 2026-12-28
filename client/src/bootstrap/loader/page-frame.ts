@@ -1,6 +1,7 @@
 import type { LoaderNamespace } from '../../host/bootstrap-pages-host';
 import { FEATURE_PAGES, type FeaturePage } from './page-rules';
 import { currentRoute } from './route';
+import { serverAnswers } from './script-loader';
 
 const FRAME = 'je-page-frame';
 /**
@@ -9,7 +10,7 @@ const FRAME = 'je-page-frame';
  */
 const ELSEWHERE = 'a[href]:not([href="#"]), .emby-tab-button, [role="tab"], .headerHomeButton, .headerBackButton, #je-native-tabs-group button';
 /** A server that is gone may leave a request without any answer for long: said after this. */
-export const SILENT_MS = 3000;
+const SILENT_MS = 3000;
 
 /** A page's name in the user's language. */
 export function pageTitle(JE: LoaderNamespace, page: FeaturePage): string {
@@ -18,14 +19,21 @@ export function pageTitle(JE: LoaderNamespace, page: FeaturePage): string {
 }
 
 export const TO_COME = 'je-page-wait';
-/** What stands for a page that is still coming: its name, an empty sentence and grey blocks where its rows will be, as the user's screen reader names them. */
-export function pageToCome(JE: LoaderNamespace, page: FeaturePage): { content: HTMLElement; sentence: HTMLElement } {
+/**
+ * What stands for a page that is still coming: its name, an empty sentence and grey blocks where its rows will be, as the user's screen reader names them.
+ * The sentence says that Jellyfin is not answering (`silent`) once it has been silent for long. On a slow line a page takes as long: it is asked meanwhile.
+ */
+export function pageToCome(JE: LoaderNamespace, page: FeaturePage): { content: HTMLElement; silent: () => void } {
     const content = document.createElement('div'), heading = document.createElement('h1'), sentence = document.createElement('p'), title = pageTitle(JE, page);
     content.className = `${TO_COME} padded-left padded-right`;
     heading.textContent = title;
     sentence.setAttribute('role', 'status');
     content.append(heading, sentence, JE.core.ui?.skeletonGrid?.(12, { label: title }) ?? '');
-    return { content, sentence };
+    const silent = (): void => { sentence.textContent = JE.t('page_waits_for_jellyfin'); };
+    let answers = false;
+    window.setTimeout(async () => { answers = content.isConnected && await serverAnswers(); }, SILENT_MS / 2);
+    window.setTimeout(() => { if (!answers) silent(); }, SILENT_MS);
+    return { content, silent };
 }
 
 /** The place of Jellyfin's views on the screen, below its header with all its rows. */
@@ -60,7 +68,6 @@ const isAt = (page: FeaturePage): boolean => !!page.routes?.includes(currentRout
  */
 export function createPageFrame(JE: LoaderNamespace, left: () => void) {
     let frame: HTMLElement | null = null;
-    let timer = 0;
     let standing = new AbortController();
     /** The address while the frame stands: the page's. */
     let address = '';
@@ -75,7 +82,6 @@ export function createPageFrame(JE: LoaderNamespace, left: () => void) {
     let before = '';
 
     function close(): void {
-        window.clearTimeout(timer);
         standing.abort();
         frame?.remove();
         frame = null;
@@ -150,10 +156,8 @@ export function createPageFrame(JE: LoaderNamespace, left: () => void) {
             const style = document.createElement('style');
             // (Opacity: a part of the view that is `visible` by itself, as the column of letters in a library, shows otherwise.)
             style.textContent = '.mainAnimatedPage, #displayPreferencesPage { visibility: hidden !important; opacity: 0 !important; }';
-            const { content, sentence } = pageToCome(JE, page);
-            frame.append(style, content);
+            frame.append(style, pageToCome(JE, page).content);
             views.append(frame);
-            timer = window.setTimeout(() => { sentence.textContent = JE.t('page_waits_for_jellyfin'); }, SILENT_MS);
             // JE's navigation says nothing of a way back to the address it saw last: it has not heard of the page's.
             standing = new AbortController();
             const { signal } = standing;

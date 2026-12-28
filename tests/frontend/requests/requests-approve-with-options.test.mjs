@@ -77,7 +77,7 @@ async function page(t, { admin = true, canApprove = true, approve = async () => 
           calls.push([url, plain(opts ?? {})]);
           if (url === '/arr/requests/3/options') { if (current instanceof Error) throw current; return current; }
           if (url === '/arr/requests/3/approve') return approve();
-          return { requests: [pendingMovie], totalPages: 1, canApproveRequests: canApprove };
+          return { items: [], requests: [pendingMovie], totalPages: 1, canApproveRequests: canApprove };
         } } } },
     apiClient: { getUrl: path => path }, expectedConsoleErrors });
   t.after(() => h.close());

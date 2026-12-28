@@ -35,6 +35,19 @@ test('a hidden film does not hide the show with the same TMDB number, nor the re
   }
 });
 
+test('a hidden film leaves the download of the show with the same TMDB number on the Requests page, and the reverse', async t => {
+  // As the server sends them: a row of the queue names the service it is from.
+  const queue = [['Sonarr', 'The show'], ['Radarr', 'The film']].map(([source, title], id) => ({ id, source, title, tmdbId: 1396, status: 'downloading' }));
+  for (const [type, left] of [['Movie', 'The show'], ['Series', 'The film']]) {
+    const h = setup(t, entries(['tmdb-1396', type]), { html: '<div id="je-downloads-container"></div>',
+      JE: { helpers: { hydrateAvatarImages() {} }, core: { api: { plugin: async () => ({ items: queue, errors: [], requests: [] }) }, ui: { injectCss() {}, skeletonGridHtml: () => '' } } },
+      scripts: ['styles', 'data', 'render-helpers', 'render-cards', 'render'].map(name => `arr/requests/requests-page-${name}.js`) });
+    await h.JE.internals.requestsPage.loadAllData();
+    assert.deepEqual(Array.from(h.document.querySelectorAll('.je-download-title'), title => title.textContent), [left]);
+    assert.match(h.document.querySelector('.je-downloads-tab').textContent, /1/, 'its tab counts it');
+  }
+});
+
 test('the TMDB number of a hidden episode, season or person hides no film or show', t => {
   const { hc } = setup(t, entries(['e', 'Episode'], ['s', 'Season'], ['p', 'Person']));
   assert.deepEqual(plain(hc.filterJellyseerrResults([film, show], 'discovery')), [film, show]);
@@ -126,6 +139,20 @@ for (const [what, choice, hiddenId] of [['a film', 0, 'film'], ['an episode', 0,
   button.click(); await settle();
   [...h.document.querySelectorAll('.je-hide-confirm-hide')].at(choice).click(); await settle();
   assert.equal(h.hc.isHidden(hiddenId), true);
+});
+
+test('a browser whose store is full hides the title all the same when "Don\'t ask again for 15 minutes" is ticked', async t => {
+  const items = { film: { Id: 'film', Type: 'Movie', ProviderIds: {} } }, debounced = {};
+  const h = setup(t, {}, { url: 'http://jellyfin.test/web/index.html#/details?id=film', getItem: async (_user, id) => items[id], scripts: ['enhanced/itemdetails/features-details-page.js'],
+    html: '<div id="itemDetailPage"><h1 class="itemName">Heat</h1><div class="itemMiscInfo itemMiscInfo-primary"><div class="mediaInfoItem">1995</div></div><div class="detailButtons"></div></div>',
+    JE: { helpers: { debounce: (fn, wait) => { debounced[wait] = fn; return () => {}; }, onBodyMutation() {}, onViewPage() {} }, core: { navigation: { onViewPage() {}, onNavigate() {} } } } });
+  h.window.localStorage.clear();
+  h.window.Storage.prototype.setItem = () => { throw new h.window.DOMException('full', 'QuotaExceededError'); };
+  debounced[100](); await settle();
+  h.document.querySelector('.je-detail-hide-btn').click(); await settle();
+  h.document.querySelector('.je-hide-confirm-options input').checked = true;
+  h.document.querySelector('.je-hide-confirm-hide').click(); await settle();
+  assert.deepEqual([h.document.querySelector('.je-hide-confirm-overlay'), h.hc.isHidden('film')], [null, true]);
 });
 
 test('a Hidden button on a card shows the item again under whichever ID it was stored', t => {

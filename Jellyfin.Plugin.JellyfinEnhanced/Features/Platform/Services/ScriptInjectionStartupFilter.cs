@@ -48,7 +48,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
     /// by default. The page holds no secret and reflects no request input, so
     /// compressing it is BREACH-safe.
     ///
-    /// The injected representations are cached per request path, keyed by the
+    /// The injected representations are cached per request path in any letters, keyed by the
     /// source's ETag/Last-Modified and the script tag. A warm request turns the
     /// client's conditional request into a validator-only request for the source
     /// (the cached source ETag/Last-Modified), so an unchanged index.html costs the
@@ -70,15 +70,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         /// <summary>Largest injected page kept in the cache (jellyfin-web's index.html is about 5 KB).</summary>
         internal const int MaxCacheableBytes = 512 * 1024;
 
-        /// <summary>Most cached entries (one per path spelling: /web/, /web/index.html, the two font sheets, base-url variants).</summary>
-        internal const int MaxCachedEntries = 4;
+        /// <summary>
+        /// Most cached entries. Jellyfin has four addresses for them (/web/, /web/index.html, the two font sheets), behind its base address when it has
+        /// one, and nothing at any other: the rest is room for a page of another plugin whose address ends in /web/.
+        /// </summary>
+        internal const int MaxCachedEntries = 8;
 
         // The page is small and rewritten once per source version: the slowest levels cost well under a millisecond.
         private static readonly ServedFile.Levels IndexLevels = new(11, 0, CompressionLevel.SmallestSize);
 
         private readonly Logger _logger;
         private readonly object _cacheLock = new();
-        private readonly Dictionary<string, Entry> _cache = new(StringComparer.Ordinal);
+        // Jellyfin takes /web, and on some systems the file's name, in any letters: a page made for each way to write it would push out the others, and all would be made anew.
+        private readonly Dictionary<string, Entry> _cache = new(StringComparer.OrdinalIgnoreCase);
         private readonly WebFontSheet _fonts = new();
         private long _sequence;
         private int _loggedOnce;

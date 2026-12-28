@@ -37,8 +37,8 @@ with `--experimental-strip-types`, as some tests import the client's TypeScript)
 
 | Variable | Effect |
 | --- | --- |
-| `JE_TEST_CONCURRENCY` | number of processes; otherwise one less than the machine's cores, or fewer when less than 1.3 GB of memory is free for each |
-| `JE_TEST_STUCK_AFTER`, `JE_TEST_MAX_MEMORY` | when a process is stopped (below): seconds of CPU time without a test starting or ending (120), and MB of memory (2500) |
+| `JE_TEST_CONCURRENCY` | number of processes; otherwise one less than the machine's cores (at least 4, at most 8; in a full run as many as its share of the cores), or fewer when less than 1.3 GB of memory is free for each |
+| `JE_TEST_STUCK_AFTER`, `JE_TEST_MAX_MEMORY` | when a process is stopped (below): seconds of CPU time without a test starting or ending (120), and MB of memory (2500; 4000 while coverage is counted) |
 | `JE_TEST_POOL=0` | plain `node --test`, one process per file, to rule out the pool |
 | `JE_STOCK_JSDOM=1` | jsdom as published (below), to rule out its patches |
 | `JE_ADMIN_PAGES` | `new`: a new settings page for every test of `admin/config/`; `check`: compare every page handed on with a new one (below) |

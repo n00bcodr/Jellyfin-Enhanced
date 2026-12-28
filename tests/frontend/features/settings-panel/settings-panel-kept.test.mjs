@@ -91,6 +91,24 @@ test('on a TV the first control has the focus, never the whole panel, from which
   }
 });
 
+// (Like Firefox, the browser of these tests sends no "blur" when what has the focus leaves the page. Chromium sends one.)
+test('on a TV the subtitle position is not held any more when the settings were left with Back and are opened again', async t => {
+  const h = panelHarness(t);
+  h.document.documentElement.classList.add('layout-tv');
+  // The section itself, not this file's stand-in.
+  for (const file of ['tags/rating-sources.js', 'enhanced/icons.js', 'enhanced/helpers.js', 'enhanced/player/subtitles.js', 'enhanced/settingspanel/ui-panel-settings.js', 'enhanced/settingspanel/ui-panel-template.js']) h.load(file);
+  Object.assign(h.JE.currentSettings, { subtitleHorizontalPosition: 50, subtitleVerticalPosition: 90 });
+  const press = (key, keyCode) => { h.document.activeElement.dispatchEvent(new h.window.KeyboardEvent('keydown', { key, keyCode, bubbles: true, cancelable: true })); };
+  const first = await h.open();
+  h.on('subtitlePositionGrid').focus();
+  press('Enter', 13); press('Escape', 27);
+  assert.equal(h.panel(), null);
+  assert.equal(await h.open(), first, 'the same panel is shown again');
+  h.on('subtitlePositionGrid').focus();
+  press('ArrowDown', 40);
+  assert.equal(h.JE.currentSettings.subtitleVerticalPosition, 90, 'the arrow leads on to the next control');
+});
+
 test('OK held too long on Close does not press what opened the panel', async t => {
   const h = panelHarness(t);
   let pressed = 0;
@@ -102,6 +120,19 @@ test('OK held too long on Close does not press what opened the panel', async t =
   assert.deepEqual([h.panel(), h.document.activeElement.id], [null, 'opener']);
   pressEnter(h, true);
   assert.equal(pressed, 0);
+});
+
+// Typing Japanese, for example: the first Escape gives up the word being written. (229: the input method has the key. Safari sends it after the word has ended.)
+for (const [browser, isComposing] of [['Chrome and Firefox', true], ['Safari', false]]) test(`Escape that only gives up a word an input method is writing leaves the settings and their search open (${browser})`, async t => {
+  const h = panelHarness(t);
+  await h.open();
+  search(h);
+  const escape = given => { h.document.activeElement.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...given })); };
+  const seen = () => [!!h.panel(), h.on('jePanelSearch').value];
+  escape({ keyCode: 229, isComposing });
+  assert.deepEqual(seen(), [true, 'interf']);
+  escape({ keyCode: 27 });
+  assert.notDeepEqual(seen(), [true, 'interf'], 'the next Escape is the page\'s again');
 });
 
 /** Back on a TV: the keys of remotes, and a step back in the history, which the browsers of TVs and some apps take instead. */
@@ -541,6 +572,51 @@ test('a setting changed in the panel stays as it was left when the panel is open
   await h.shut();
   assert.equal(await h.open(), first);
   assert.equal(h.on('autoPauseToggle').checked, true);
+});
+
+/** What another tab or device has stored arrives here, as the loader takes it over and tells it. */
+function elsewhere(h, settings) {
+  h.live.change({ settings: [...h.JE.adoptSettings({ settings: { ...h.JE.userConfig.settings, ...settings }, settingsRevision: `other-${JSON.stringify(settings)}` })] });
+}
+/** A press on the switch, as the section answers it. */
+function press(h, on) {
+  h.on('autoPauseToggle').checked = h.JE.currentSettings.autoPauseEnabled = on;
+  return h.JE.saveUserSettings('settings.json', h.JE.currentSettings);
+}
+
+test('what was set in the open panel and is taken back in another tab goes back in the panel', async t => {
+  const h = panelHarness(t), box = () => h.on('autoPauseToggle').checked;
+  await h.open();
+  for (const start of [false, true]) {
+    await press(h, !start);
+    elsewhere(h, { autoPauseEnabled: start });
+    assert.deepEqual([h.JE.currentSettings.autoPauseEnabled, box()], [start, start]);
+    elsewhere(h, { autoPauseEnabled: !start });
+    assert.equal(box(), !start, 'and follows from then on');
+  }
+  // Under a save that is on its way the press stands, and is stored over what the other one saved.
+  const answer = deferred();
+  h.answers = request => (request.type === 'POST' ? answer.promise : undefined);
+  const saved = press(h, true);
+  elsewhere(h, { autoPauseEnabled: false });
+  assert.deepEqual([h.live.retry(), box()], [0, true]);
+  answer.resolve(); h.answers = undefined;
+  await saved;
+  assert.deepEqual([h.live.retry(), box(), h.posts().at(-1).AutoPauseEnabled ?? h.posts().at(-1).autoPauseEnabled], [0, true, true]);
+  elsewhere(h, { autoPauseEnabled: false });
+  assert.equal(box(), false);
+});
+
+test('a switch whose save was refused follows the next change of another tab', async t => {
+  const h = panelHarness(t), box = () => h.on('autoPauseToggle').checked;
+  await h.open();
+  h.expectConsoleError(/Failed to save settings.json/);
+  h.answers = request => { if (request.type === 'POST') throw { status: 500 }; };
+  await press(h, true);
+  assert.equal(box(), true, 'it goes along with the next save');
+  elsewhere(h, { autoPauseEnabled: true });
+  elsewhere(h, { autoPauseEnabled: false });
+  assert.deepEqual([h.JE.currentSettings.autoPauseEnabled, box()], [false, false]);
 });
 
 test('the keys can be changed in the next panel when they arrive after the panel was closed', async t => {

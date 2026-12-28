@@ -1,4 +1,4 @@
-import { releaseDate, releaseDate as parseReleaseDate, dateKey } from './domain';
+import { releaseDate, releaseDate as parseReleaseDate, dateKey, hasTime } from './domain';
 import { calendarHost } from './host';
 import type { CalendarEvent } from './types';
 import { parseHttpUrl } from '../../core/http-url';
@@ -35,6 +35,7 @@ import { dateLocale } from '../shared/date-locale';
 
     if (viewMode === "month") {
       start.setDate(1);
+      start.setHours(0, 0, 0, 0); // (The day it was opened on may begin at 1:00: the clocks go forward at midnight in some places.)
       const end = new Date(
         start.getFullYear(),
         start.getMonth() + 1,
@@ -50,6 +51,7 @@ import { dateLocale } from '../shared/date-locale';
       const currentDayIndex = start.getDay();
       const diff = (currentDayIndex - firstDayIndex + 7) % 7;
       start.setDate(start.getDate() - diff);
+      start.setHours(0, 0, 0, 0);
 
       const end = new Date(start);
       end.setDate(start.getDate() + 6);
@@ -127,12 +129,7 @@ import { dateLocale } from '../shared/date-locale';
 
   // Format event time for display
   function formatEventTime(releaseDate: string | undefined) {
-    if (!releaseDate) return null;
-    const date = parseReleaseDate(releaseDate);
-    if (Number.isNaN(date.getTime())) return null;
-
-    if (date.getHours() === 0 && date.getMinutes() === 0) return null;
-    return clock().format(date);
+    return releaseDate && hasTime(releaseDate) ? clock().format(parseReleaseDate(releaseDate)) : null;
   }
 
   let clockNow: Intl.DateTimeFormat | undefined;
@@ -303,8 +300,7 @@ import { dateLocale } from '../shared/date-locale';
   // after time-stamped events landing on the same day instead of at the (misleadingly early)
   // midnight position a plain date sort would give them.
   function eventHasTime(event: CalendarEvent) {
-    const date = parseReleaseDate(event.releaseDate);
-    return !Number.isNaN(date.getTime()) && (date.getHours() !== 0 || date.getMinutes() !== 0);
+    return hasTime(event.releaseDate);
   }
 
   function compareEventsWithinDay(a: CalendarEvent, b: CalendarEvent) {

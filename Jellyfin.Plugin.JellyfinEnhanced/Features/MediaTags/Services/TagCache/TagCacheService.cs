@@ -68,8 +68,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         // v54 gives a collection kept as a folder the languages of its films, and a season whose last file names an end
         // below its own number the right finale. Jellyfin saves neither again by itself, so both need the build.
         // v55 gives a season without genres of its own its series' genres, not its first episode's.
+        // v56 notes which further files the facts of a title were read from (OtherFileIds; a collection's also from which members
+        // without an entry, and their episodes) and whether its genres are those of an episode (GenresFromEpisode): who may not
+        // open those is told nothing of them.
         // A schema mismatch discards the stale cache so it can be rebuilt.
-        internal const int CurrentCacheSchemaVersion = 55;
+        internal const int CurrentCacheSchemaVersion = 56;
 
         // The snapshot's SchemaVersion now that it stores each distinct StatusEpisodeIds
         // list once (TagCacheDiskFormat.StatusLists) instead of inside every entry: the
@@ -89,8 +92,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         // adds or changes a field deciding who may see what (Spoiler Guard, parental limits, Hidden Content, the
         // contributor lists of Status), or that makes old values wrong rather than missing.
         // v52 -> v53 only added the bitrate of a version; v54 adds missing languages and moves a finale badge; v55 names a
-        // season's genres after its series.
-        internal const int OldestServableSchemaVersion = 52;
+        // season's genres after its series. v56 adds the notes of whose files and genres the facts are: without them an entry tells everybody everything.
+        internal const int OldestServableSchemaVersion = 56;
+
+        /// <summary>The oldest entry schema this cache shows (<see cref="OldestServableSchemaVersion"/>; tests of an update that keeps showing them lower it).</summary>
+        internal int OldestServable { get; set; } = OldestServableSchemaVersion;
 
         // The schema of entries whose file turned out damaged (OnSavedTracksDamaged): shown until the full build that follows,
         // and refused by a start that finds them saved before it ended.

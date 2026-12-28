@@ -137,7 +137,8 @@ export function createOverviewCards(m: OverviewCardsDeps) {
                 var el = asControl(document.getElementById(id));
                 return el ? (el.value || '').trim() : '';
             }
-            const arrConfigured = anyArrInstance(false);
+            // The server asks nothing of an instance that is switched off.
+            const arrConfigured = anyArrInstance(true);
             function seerrConfigured() {
                 return !!val('jellyseerrUrls') && !!val('JellyseerrApiKey');
             }
@@ -151,7 +152,7 @@ export function createOverviewCards(m: OverviewCardsDeps) {
             // Display
             feat('Remove from Continue Watching', bool('removeContinueWatchingEnabled'), 'display', 'Enabled');
             var tagCount = ['QualityTagsEnabled','GenreTagsEnabled','LanguageTagsEnabled','RatingTagsEnabled','AgeRatingTagsEnabled','StatusTagsEnabled','AwardsTagsEnabled','LogoTagsEnabled','CustomTagsEnabled','PeopleTagsEnabled'].filter(function (k) { return m.displayCards._jeMediaTagsConfig && m.displayCards._jeMediaTagsConfig[k] === true; }).length;
-            feat('Media Tags', tagCount > 0, 'display', tagCount + ' tag type(s) enabled');
+            feat('Media Tags', tagCount > 0, 'media-tags', tagCount + ' tag type(s) enabled');
             feat('Random Button', bool('randomButtonEnabled'), 'display', 'Enabled');
 
             // Playback
@@ -184,11 +185,11 @@ export function createOverviewCards(m: OverviewCardsDeps) {
             feat('Hidden Content', bool('hiddenContentEnabled'), 'pages',
                 hcWarn ? 'Missing required integration plugin' : 'Enabled',
                 hcWarn);
-            var reqWarn = bool('downloadsPageEnabled') && !seerrConfigured() && !arrConfigured;
+            var reqWarn = bool('downloadsPageEnabled') && !m.dependencies.hasJellyseerrConfigured() && !arrConfigured;
             feat('Requests Page', bool('downloadsPageEnabled'), 'pages',
                 reqWarn ? 'Enabled but neither Seerr nor *arr is configured' : 'Enabled',
                 reqWarn);
-            var calWarn = bool('calendarPageEnabled') && !arrConfigured;
+            var calWarn = bool('calendarPageEnabled') && !arrConfigured && !(val('shokoUrl') && val('shokoApiKey'));
             feat('Calendar Page', bool('calendarPageEnabled'), 'pages',
                 calWarn ? 'Enabled but no *arr instance is configured' : 'Enabled',
                 calWarn);
@@ -222,18 +223,18 @@ export function createOverviewCards(m: OverviewCardsDeps) {
             // need KefinTweaks to actually render the watchlist UI in Jellyfin;
             // the feature writes the data either way, but the user can't see
             // it without KefinTweaks.
-            var watchlistAny = bool('addRequestedMediaToWatchlist') || bool('syncJellyseerrWatchlist');
+            var watchlistAny = bool('jellyseerrEnabled') && (bool('addRequestedMediaToWatchlist') || bool('syncJellyseerrWatchlist') || bool('syncJellyfinWatchlistToSeerr'));
             var watchlistWarn = watchlistAny && m.plugins.hasKefinTweaks !== true;
             feat('Watchlist sync', watchlistAny, 'seerr',
                 watchlistWarn ? 'Enabled but KefinTweaks plugin not installed (watchlist UI won\'t render)' : 'Enabled',
                 watchlistWarn);
 
             // *arr
-            var arrLinksWarn = bool('arrLinksEnabled') && !arrConfigured;
+            var arrLinksWarn = bool('arrLinksEnabled') && !arrConfigured && !val('bazarrUrl'); // a link to Bazarr needs only its address
             feat('*arr detail-page links', bool('arrLinksEnabled'), 'arr',
                 arrLinksWarn ? 'Enabled but no *arr instance is configured' : 'Enabled',
                 arrLinksWarn);
-            var arrSearchWarn = bool('arrSearchEnabled') && !anyArrInstance(true);
+            var arrSearchWarn = bool('arrSearchEnabled') && !arrConfigured;
             feat('*arr Search & Manage', bool('arrSearchEnabled'), 'arr',
                 arrSearchWarn ? 'Enabled but no *arr instance is configured' : 'Enabled',
                 arrSearchWarn);

@@ -128,9 +128,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads.Services
                     using var message = SeerrHttpHelper.BuildRequest(HttpMethod.Get, uri, _apiKey, UserHeader(asUser));
                     using var response = await _client.SendAsync(message, _mayStart.Token).ConfigureAwait(false);
                     var (json, error) = await SeerrHttpHelper.ReadDocumentAsync(response, uri, "id").ConfigureAwait(false);
+                    var request = error == null ? JObject.Parse(json!) : null;
+                    // One about another request says nothing of this one, whose it is least of all.
+                    if (request != null && request["id"]!.ToString() != requestId.ToString(CultureInfo.InvariantCulture)) error = SeerrError.UnusableReadAnswer((int)response.StatusCode, uri);
                     if (error == null)
                     {
-                        var request = JObject.Parse(json!);
                         _title = SeerrCaches.TitleOf(json);
                         _addresses = [address];
                         return (request, null);

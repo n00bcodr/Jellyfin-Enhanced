@@ -112,8 +112,8 @@ function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)): void {
         if (JE.userConfig.shortcuts || !opened) return;
         try {
             const stored: unknown = await client.ajax({ type: 'GET', url: client.getUrl(`/JellyfinEnhanced/user-settings/${userId}/shortcuts.json?_=${Date.now()}`), dataType: 'json' });
-            if (!isCurrent() || JE.userConfig.shortcuts) return;
-            takeShortcuts(stored);
+            if (!isCurrent()) return;
+            if (!JE.userConfig.shortcuts) takeShortcuts(stored); // (The page may have asked as well, and have them by now.)
             dropKept(); // Closed meanwhile: its keys cannot be changed.
             if (shown?.isOpen()) shown.renew();
         } catch (e) {
@@ -454,6 +454,8 @@ function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)): void {
         /** What the panel's markup is made from, as it is now. */
         const partsNow = (colours: PanelTheme = theme): PanelContext => ({ ...ctx, ...colours, pluginShortcuts: pluginShortcutList(JE.pluginConfig.Shortcuts), mediaTagsPending: placeholder });
         const builtHtml = internal.buildPanelHtml?.(partsNow()) ?? '', builtSettings = JSON.stringify(JE.currentSettings);
+        /** How often the settings were saved here. Once something was set in the panel, it shows other values than it was built with. */
+        const savesNow = () => JE.getSettingsSaveState?.().version, builtSaves = savesNow();
         help.innerHTML = builtHtml;
         const coloursNow = (): PanelTheme => { const { blur: _, ...now } = readTheme(); return now; };
         const markupNow = () => internal.buildPanelHtml?.(partsNow(coloursNow())) ?? '';
@@ -630,7 +632,7 @@ function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)): void {
             dispose,
             inUse: () => open && help.isConnected && (!!JE.getSettingsSaveState?.().pending || use.inUse()),
             outdated: ({ config, settings, documents, words }) => words || documents.size > 0
-                || ([...settings].some(name => name !== 'lastOpenedTab') && builtSettings !== JSON.stringify(JE.currentSettings))
+                || ([...settings].some(name => name !== 'lastOpenedTab') && (builtSaves !== savesNow() || builtSettings !== JSON.stringify(JE.currentSettings)))
                 || (config.size > 0 && (!ctx.mediaTagsPending || builtHtml !== internal.buildPanelHtml?.(partsNow()))),
             again() {
                 const place = this.place();

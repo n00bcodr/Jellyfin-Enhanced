@@ -14,7 +14,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Shared.Reviews;
 namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http
 {
     /// <summary>
-    /// Shared base of the JE controllers (artifacts/restructure-plan/backend.md §3 "Shared base"). No class-level
+    /// Shared base of the JE controllers. No class-level
     /// authorization, so anonymous routes stay anonymous. The helpers read <c>User</c> or <see cref="IsAdminUser"/> and
     /// must stay controller members; their bodies were moved verbatim from JellyfinEnhancedController.
     /// </summary>
@@ -73,6 +73,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http
         /// else's. It allows nothing: a page's stamp speaks of the caller's own data only.
         /// </summary>
         private string? _callersOwn;
+
+        /// <summary>For a route that names no user and is always about the caller: whose data it is, in the same way.</summary>
+        /// <param name="caller">The caller, as the request's own claims say it.</param>
+        /// <returns>The caller's ID as the user files are named.</returns>
+        protected string CallersOwn(Guid caller) => _callersOwn = caller.ToString("N");
 
         /// <summary>
         /// Before a document is read that the page saves whole (docs/rewrite/live.md): the answer says how current it is as of now. What
@@ -247,8 +252,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http
         /// accepts. Only keys with at least one counted rating are yielded.
         /// Shared by <see cref="GetReviewRatings"/> and the tag-cache payload so
         /// a poster chip shows the same average whichever way it was resolved.
+        /// Of the keys <paramref name="ownOnly"/> accepts only what the viewer gave
+        /// counts: those about something in the library they cannot open, which then
+        /// read like something that is not here. None would tell that it is.
         /// </summary>
-        protected IEnumerable<(string Key, double Sum, int Count)> AggregateVisibleReviewRatings(AllReviewsStore store, ReviewVisibilityContext ctx, Func<string, bool> wanted)
+        protected IEnumerable<(string Key, double Sum, int Count)> AggregateVisibleReviewRatings(AllReviewsStore store, ReviewVisibilityContext ctx, Func<string, bool> wanted, Func<string, bool>? ownOnly = null)
         {
             var totals = new Dictionary<string, (double Sum, int Count)>(StringComparer.Ordinal);
 
@@ -279,6 +287,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http
 
                     try
                     {
+                        if (ownOnly?.Invoke(itemKey) == true && !string.Equals(review.UserId, ctx.ViewerUserIdN, StringComparison.OrdinalIgnoreCase)) continue;
                         if (!IsReviewVisibleToViewer(review, ctx, itemKey, out _)) continue;
 
                         // Mirror the client's historical `filter(r => r.rating)`: only

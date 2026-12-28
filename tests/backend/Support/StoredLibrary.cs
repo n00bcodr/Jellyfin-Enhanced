@@ -34,6 +34,9 @@ internal sealed class StoredLibrary
     /// <summary>Runs once, while the next save of a state waits for the database: what somebody else saves first. It gets the film that waits.</summary>
     public Action<Guid>? WhileASaveWaits { get; set; }
 
+    /// <summary>Runs once, when the next save of a state is stored and Jellyfin has not said so yet.</summary>
+    public Action? BeforeItIsSaid { get; set; }
+
     /// <summary>Runs once, when the next save of a state is through and its caller has not gone on yet.</summary>
     public Action? RightAfterASave { get; set; }
     public int StatesSaved { get; private set; }
@@ -84,6 +87,9 @@ internal sealed class StoredLibrary
                 first?.Invoke(film.Id);
                 film.UserData = _stored[film.Id].UserData = state is { Rating: null, IsFavorite: false, Played: false, PlaybackPositionTicks: 0 } ? [] : [Row(film.Id, state)];
                 _kept[film.Id] = state;
+                var untold = BeforeItIsSaid;
+                BeforeItIsSaid = null;
+                untold?.Invoke();
                 WatchStates.Raise(d => d.UserDataSaved += null, new UserDataSaveEventArgs { UserId = user.Id, Item = film, UserData = state, SaveReason = reason, Keys = [state.Key] });
                 var then = RightAfterASave;
                 RightAfterASave = null;
@@ -143,6 +149,12 @@ internal sealed class StoredLibrary
         if (_kept.TryGetValue(film, out var kept)) kept.AudioStreamIndex = kept.SubtitleStreamIndex = null;
     }
 
+    /// <summary>
+    /// The film was deleted and is back, and Jellyfin stores what the viewer had of it. It says so to nobody: what it remembers,
+    /// and the object it keeps of the film, are from before.
+    /// </summary>
+    public void GiveBack(Guid film, UserItemData state) => _stored[film].UserData = [Row(film, state)];
+
     /// <summary>The library scan reads the film anew: from now on a lookup by its id gives another object.</summary>
     public void Scan(Guid film) => _lookedUp[film] = Copy(_stored[film], new());
 
@@ -172,6 +184,8 @@ internal sealed class StoredLibrary
         Tags = film.Tags,
         CommunityRating = film.CommunityRating,
         CriticRating = film.CriticRating,
+        DateLastSaved = film.DateLastSaved,
+        DateLastRefreshed = film.DateLastRefreshed,
         ProviderIds = asked.ContainsField(ItemFields.ProviderIds) ? new(film.ProviderIds) : [],
         LockedFields = asked.ContainsField(ItemFields.Settings) ? film.LockedFields : [],
         ImageInfos = asked.EnableImages ? film.ImageInfos : [],

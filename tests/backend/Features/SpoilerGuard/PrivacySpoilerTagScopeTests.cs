@@ -5,6 +5,7 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Dto;
@@ -19,8 +20,10 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
+using SkiaSharp;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Rendering;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard;
@@ -28,6 +31,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolution;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard;
 using static JE.Tests.Features.SpoilerGuard.PrivacySpoilerCollectionScopeTests;
 
@@ -53,7 +57,7 @@ public class PrivacySpoilerTagScopeTests
     }
 
     private static Dictionary<string, TagCacheEntry> Entries(IEnumerable<BaseItem> movies)
-        => movies.ToDictionary(m => m.Id.ToString("N"), _ => new TagCacheEntry { Type = "Movie", Genres = ["Secret"], LastUpdated = 100 });
+        => movies.ToDictionary(m => m.Id.ToString("N"), m => new TagCacheEntry { Type = m.GetBaseItemKind().ToString(), Genres = ["Secret"], OfficialRating = m.OfficialRating, LastUpdated = 100 });
 
     private static bool Stripped(TagCacheEntry entry) => entry.Genres is { Length: 0 };
 
@@ -164,6 +168,52 @@ public class PrivacySpoilerTagScopeTests
         }
     }
 
+    /// <summary>The whole answer of POST /tag-data. A plain video and an episode ask Jellyfin's own services for their files.</summary>
+    private static JsonElement AnswerOf(Endpoint endpoint, params Guid[] ids)
+    {
+        endpoint.SignIn();
+        var (recordings, sources, segments) = (Video.RecordingsManager, BaseItem.MediaSourceManager, BaseItem.MediaSegmentManager);
+        var media = new Mock<IMediaSourceManager> { DefaultValue = DefaultValue.Empty };
+        (Video.RecordingsManager, BaseItem.MediaSourceManager, BaseItem.MediaSegmentManager) = (Mock.Of<MediaBrowser.Controller.LiveTv.IRecordingsManager>(), media.Object, Mock.Of<MediaBrowser.Controller.MediaSegments.IMediaSegmentManager>());
+        try
+        {
+            return JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(endpoint.Controller.GetTagData(endpoint.Viewer.Id, ids.Select(id => id.ToString()).ToArray()).GetAwaiter().GetResult()).Value);
+        }
+        finally
+        {
+            (Video.RecordingsManager, BaseItem.MediaSourceManager, BaseItem.MediaSegmentManager) = (recordings, sources, segments);
+        }
+    }
+
+    // The browser keeps what it was told of a title. A watched mark, or a film that joins a guarded collection, changes what
+    // is hidden of it, and the strip revision does not say so.
+    [Fact]
+    public void ATagDataBatchNamesTheTitlesWhoseTagsCanBeHiddenOrShownLater()
+    {
+        using var library = new CollectionLibrary();
+        var (film, other) = (library.AddMovie(), library.AddMovie());
+        var show = library.Add(new Series { Id = Guid.NewGuid(), Name = "Show" });
+        var season = library.Add(new Season { Id = Guid.NewGuid(), SeriesId = show.Id, IndexNumber = 2, Name = "Season 2" });
+        var episode = library.Add(new Episode { Id = Guid.NewGuid(), SeriesId = show.Id, SeasonId = season.Id, ParentIndexNumber = 2, IndexNumber = 1, Name = "One" });
+        BaseItem[] all = [film, other, show, season, episode];
+        Guid[] ToConfirm(UserSpoilerBlur state)
+        {
+            using var endpoint = new Endpoint(library, [film, other], state);
+            var sent = AnswerOf(endpoint, all.Select(item => item.Id).ToArray());
+            Assert.Equal(all.Length, sent.GetProperty("Items").GetArrayLength());
+            return sent.GetProperty("Confirm").EnumerateArray().Select(id => id.GetGuid()).Order().ToArray();
+        }
+
+        Assert.Empty(ToConfirm(new UserSpoilerBlur()));
+        // A guarded show's own tags are hidden whatever was watched.
+        var guarded = new UserSpoilerBlur();
+        guarded.Movies[film.Id.ToString("N")] = new();
+        guarded.Series[show.Id.ToString("N")] = new();
+        Assert.Equal(new[] { film.Id, season.Id, episode.Id }.Order(), ToConfirm(guarded));
+        // The other film may be put into the collection at any time.
+        Assert.Equal(new[] { film.Id, other.Id }.Order(), ToConfirm(Opt(library.AddBox(film))));
+    }
+
     // POST /tag-data takes any id: the second file of a split film is a plain video with the film's genres and paths.
     [Theory]
     [InlineData(true)]
@@ -177,20 +227,7 @@ public class PrivacySpoilerTagScopeTests
         var state = new UserSpoilerBlur();
         if (guarded) state.Movies[film.Id.ToString("N")] = new();
         using var endpoint = new Endpoint(library, [film], state);
-        endpoint.SignIn();
-        // A plain video asks Jellyfin's own services for its files.
-        var (recordings, sources, segments) = (Video.RecordingsManager, BaseItem.MediaSourceManager, BaseItem.MediaSegmentManager);
-        var media = new Mock<IMediaSourceManager> { DefaultValue = DefaultValue.Empty };
-        (Video.RecordingsManager, BaseItem.MediaSourceManager, BaseItem.MediaSegmentManager) = (Mock.Of<MediaBrowser.Controller.LiveTv.IRecordingsManager>(), media.Object, Mock.Of<MediaBrowser.Controller.MediaSegments.IMediaSegmentManager>());
-        JsonElement sent;
-        try
-        {
-            sent = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(endpoint.Controller.GetTagData(endpoint.Viewer.Id, [part.Id.ToString()]).GetAwaiter().GetResult()).Value).GetProperty("Items")[0];
-        }
-        finally
-        {
-            (Video.RecordingsManager, BaseItem.MediaSourceManager, BaseItem.MediaSegmentManager) = (recordings, sources, segments);
-        }
+        var sent = AnswerOf(endpoint, part.Id).GetProperty("Items")[0];
 
         Assert.Equal(part.Id, sent.GetProperty("Id").GetGuid());
         if (guarded) Assert.Equal(["Id", "Type"], sent.EnumerateObject().Select(field => field.Name).Order());
@@ -199,20 +236,22 @@ public class PrivacySpoilerTagScopeTests
 
     // A daily show's episodes and unsorted specials have no season or episode number to be named by.
     [Theory]
-    [InlineData(1, 4, "Season 1, Episode 4")]
-    [InlineData(null, null, "Spoiler Guard activated")]
-    [InlineData(2, null, "Spoiler Guard activated")]
-    public void TheTagDataOfAGuardedEpisodeNamesItAsEveryListDoes(int? season, int? number, string name)
+    [InlineData("Episode", 1, 4, "Season 1, Episode 4")]
+    [InlineData("Episode", null, null, "Spoiler Guard activated")]
+    [InlineData("Episode", 2, null, "Spoiler Guard activated")]
+    [InlineData("Season", null, null, "Spoiler Guard activated")]
+    public void TheTagDataOfAGuardedEpisodeOrSeasonNamesItAsEveryListDoes(string kind, int? season, int? number, string name)
     {
         using var library = new CollectionLibrary();
-        var episode = new MediaBrowser.Controller.Entities.TV.Episode { Id = Guid.NewGuid(), SeriesId = Guid.NewGuid(), ParentIndexNumber = season, IndexNumber = number, Name = "The hero dies" };
-        library.Library.Setup(l => l.GetItemById(episode.Id)).Returns(episode);
-        library.Library.Setup(l => l.GetItemById<BaseItem>(episode.Id, It.IsAny<User>())).Returns(episode);
+        var series = Guid.NewGuid();
+        BaseItem item = kind == "Season" ? new Season { SeriesId = series } : new Episode { SeriesId = series };
+        (item.Id, item.ParentIndexNumber, item.IndexNumber, item.Name) = (Guid.NewGuid(), season, number, "The hero dies");
+        library.Add(item);
         var state = new UserSpoilerBlur();
-        state.Series[episode.SeriesId.ToString("N")] = new();
+        state.Series[series.ToString("N")] = new();
         using var endpoint = new Endpoint(library, [], state);
         endpoint.SignIn();
-        var sent = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(endpoint.Controller.GetTagData(endpoint.Viewer.Id, [episode.Id.ToString()]).GetAwaiter().GetResult()).Value).GetProperty("Items")[0];
+        var sent = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(endpoint.Controller.GetTagData(endpoint.Viewer.Id, [item.Id.ToString()]).GetAwaiter().GetResult()).Value).GetProperty("Items")[0];
         Assert.Equal(name, sent.GetProperty("Name").GetString());
     }
 
@@ -338,6 +377,32 @@ public class PrivacySpoilerTagScopeTests
         Assert.All(delta.Items.Values, entry => Assert.DoesNotContain("Secret", entry, StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// An episode Jellyfin has listed and not read in yet: it names no series, only the folder it lies in does. Its own age
+    /// rating is not the one of its series.
+    /// </summary>
+    private static (Season Season, Episode Episode, UserSpoilerBlur Guard) NotReadIn(CollectionLibrary library)
+    {
+        var series = library.Add(new Series { Id = Guid.NewGuid(), OfficialRating = "TV-PG" });
+        var season = library.Add(new Season { Id = Guid.NewGuid(), ParentId = series.Id, OfficialRating = "TV-MA" });
+        var episode = library.Add(new Episode { Id = Guid.NewGuid(), ParentId = season.Id, OfficialRating = "TV-MA" });
+        var guard = new UserSpoilerBlur();
+        guard.Series[series.Id.ToString("N")] = new();
+        return (season, episode, guard);
+    }
+
+    [Fact]
+    public async Task TheTagCacheHidesTheAgeRatingOfANewEpisodeBeforeItsSeriesIsKnown()
+    {
+        using var library = new CollectionLibrary();
+        var (season, episode, guard) = NotReadIn(library);
+        var (otherSeason, other, _) = NotReadIn(library);
+        using var endpoint = new Endpoint(library, [season, episode, otherSeason, other], guard);
+        var sent = (await endpoint.Read()).Items;
+        var shown = new BaseItem[] { season, episode, otherSeason, other }.Select(item => sent[item.Id.ToString("N")].Contains("TV-MA", StringComparison.Ordinal));
+        Assert.Equal([false, false, true, true], shown);
+    }
+
     private static Dictionary<Guid, JsonElement> TagData(Endpoint endpoint, IEnumerable<BaseItem> movies)
     {
         endpoint.SignIn();
@@ -449,6 +514,58 @@ public class PrivacySpoilerTagScopeTests
         await StampNativePosters(library, NewViewer(), Opt(boxes), new QueryResult<BaseItemDto> { Items = dtos, TotalRecordCount = dtos.Length });
         Assert.Equal(boxes.Length, library.CollectionLookups - before);
         Assert.Equal(Enumerable.Range(0, movies.Length).Select(i => (bool?)(i < 30)), dtos.Select(ScopedPoster));
+    }
+
+    [Fact]
+    public async Task TheNativePosterOfANewEpisodeIsScopedBeforeItsSeriesIsKnown()
+    {
+        using var library = new CollectionLibrary();
+        var (_, episode, guard) = NotReadIn(library);
+        var dto = Poster(episode);
+        dto.Type = BaseItemKind.Episode;
+        await StampNativePosters(library, NewViewer(), guard, dto);
+        Assert.Equal((bool?)true, ScopedPoster(dto));
+    }
+
+    // The address was made before the series was guarded, so only the title itself says that it is.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheDrawnPosterOfANewEpisodeIsGuardedBeforeItsSeriesIsKnown(bool hideRatings)
+    {
+        using var library = new CollectionLibrary();
+        var (_, episode, guard) = NotReadIn(library);
+        using var endpoint = new Endpoint(library, [episode], guard);
+        var (core, viewer) = (endpoint.Fixture.Core, endpoint.Viewer);
+        var config = endpoint.Fixture.Plugin.Configuration;
+        config.NativePosterTagsEnabled = config.AgeRatingTagsEnabled = true;
+        config.SpoilerStripRatings = hideRatings;
+        config.SpoilerStripTags = config.SpoilerReplaceTitle = config.SpoilerStripOverview = false;
+        core.Manager.SaveUserConfiguration(viewer.Id.ToString("N"), "settings.json", new JellyfinEnhancedUserSettings { AgeRatingTagsEnabled = true, TagLayoutSettingsVersion = 1, TagLayout = "corners" });
+        var users = Mock.Of<IUserManager>(u => u.GetUserById(viewer.Id) == viewer);
+        var userCache = new PosterTagUserCache(users);
+        using var settings = new PosterTagSettingsProvider(core.Manager, userCache);
+        var identity = new RequestIdentityService(Mock.Of<ISessionManager>(), users, null!, core.Logger);
+        using var resolver = new SpoilerUserResolver(core.Manager, library.Library.Object, core.Logger, identity);
+        var stripper = SeriesProgressFake.Stripper(library.Library.Object, Mock.Of<IUserDataManager>(), resolver);
+        using var data = new PosterTagDataProvider(endpoint.Cache, library.Library.Object, stripper, resolver, new PosterTagReviewRatings(core.Manager, userCache, core.Logger), core.Logger);
+        using var renderer = new PosterTagRenderer();
+        using var services = new ServiceCollection().AddSingleton(renderer).AddSingleton(new PosterTagStatusProvider(null!, data, library.Library.Object)).BuildServiceProvider();
+        var composites = CompositeImageCache.Create(null, 1 << 24, 0, 1, TimeSpan.FromSeconds(1), _ => { });
+        var tokens = PosterTagVariantToken.CreateForPath(Path.Combine(core.Root, "native-key"), _ => { });
+        var filter = new PosterTagImageFilter(identity, settings, tokens, data, new PosterTagComposer(data, composites, services), resolver, stripper, library.Library.Object, userCache, core.Logger);
+        var address = "base-jet" + tokens.Mint(viewer.Id, episode.Id, settings.Get(viewer.Id).DigestAt(TimeProvider.System.GetUtcNow()), PosterTagComposer.PixelVersion, PosterTagVariantFlags.None, data.GetPinnedDataHash(episode.Id, viewer));
+        using var bitmap = new SKBitmap(640, 360);
+        using var plain = bitmap.Encode(SKEncodedImageFormat.Jpeg, 100);
+        endpoint.SignIn();
+        var http = endpoint.Controller.HttpContext;
+        http.Request.Method = "GET";
+        var action = new ActionContext(http, new RouteData(), new ActionDescriptor { RouteValues = new Dictionary<string, string?> { ["controller"] = "Image", ["action"] = "GetItemImage" } });
+        var asked = new ActionExecutingContext(action, [], new Dictionary<string, object?> { ["itemId"] = episode.Id, ["imageType"] = "Primary", ["tag"] = address }, new object());
+        var answer = new ActionExecutedContext(action, [], new object()) { Result = new FileContentResult(plain.ToArray(), "image/jpeg") };
+        await filter.OnActionExecutionAsync(asked, () => Task.FromResult(answer));
+        var untouched = Assert.IsType<FileContentResult>(answer.Result).FileContents.AsSpan().SequenceEqual(plain.AsSpan());
+        Assert.Equal((hideRatings, true), (untouched, http.Response.Headers.CacheControl.ToString().Contains("no-store", StringComparison.Ordinal)));
     }
 
     [Fact]

@@ -165,7 +165,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             // One whose entries only lack something harmless is shown until then
             // (OldestServableSchemaVersion). Both layouts load (see SnapshotSchemaVersion).
             var entrySchema = data.SchemaVersion >= SnapshotLayout ? data.SchemaVersion - SnapshotLayout : data.SchemaVersion;
-            if (entrySchema is < OldestServableSchemaVersion or > CurrentCacheSchemaVersion)
+            if (entrySchema < OldestServable || entrySchema > CurrentCacheSchemaVersion)
             {
                 _logger.Info($"[TagCache] On-disk cache schema v{data.SchemaVersion} != current v{CurrentCacheSchemaVersion}; discarding {data.Items.Count} entries and rebuilding on next scan.");
                 return null;

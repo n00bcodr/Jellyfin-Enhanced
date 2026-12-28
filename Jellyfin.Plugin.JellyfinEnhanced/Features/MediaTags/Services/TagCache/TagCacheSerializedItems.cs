@@ -1,3 +1,5 @@
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
+
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 {
     /// <summary>
@@ -10,7 +12,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// Identifies the content of a shareable serialized <c>items</c> object:
         /// the generation (version/timestamp) and mutation epoch of the cache
         /// state it was serialized from, the access digest of the entries
-        /// that state's filter excluded, and the form it was written in (default
+        /// that state's filter excluded with that of the hidden sources outside the index (see <see cref="HiddenOutside"/>), and the form it was written in (default
         /// or lean, see TagCacheLeanWire). Only for responses without a Spoiler
         /// Guard strip (strip state "none"), the only ones that are shared.
         /// Issued by the service only for a walk that saw its state unchanged
@@ -123,6 +125,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             var signs = SignsFor(user, access);
             accessRevision = ResolveAccessDigest(access, generation) + CollectionAccessSuffix(access.Ids) + LeavingAccessSuffix(access.Ids, signs, generation.Cache);
             // Until the entries are stamped with what leaves now, an answer is for whoever asked.
+            var shared = accessRevision + HiddenOutside(user, access, generation);
             if (signs.Unstamped.Length > 0 || !IsUnchangedSince(generation)) return false;
 
             shareable = true;
@@ -130,7 +133,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             {
                 foreach (var entry in _serializedItems)
                 {
-                    if (entry.Key.Matches(generation.Version, generation.Timestamp, generation.Epoch, accessRevision, lean))
+                    if (entry.Key.Matches(generation.Version, generation.Timestamp, generation.Epoch, shared, lean))
                     {
                         entry.LastUsedTicks = DateTime.UtcNow.Ticks;
                         KeepSerializedItems();
@@ -142,6 +145,55 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             }
 
             return false;
+        }
+
+        // What the entries of one state draw facts from without the index knowing it (see HiddenOutside).
+        private sealed record OutsideSources(long Epoch, string[] Ids);
+
+        private volatile OutsideSources? _outsideSources;
+
+        /// <summary>
+        /// Which items the user may not open that the index has no entry for and that its entries draw facts from: members of
+        /// collections in a library left out of the index, their episodes and further files. The access digest counts entries
+        /// only, so two users it calls alike can still be told different things. Part of what a finished list is filed under,
+        /// not of the revision a client compares by. The ids are the same for everybody and are read once for each state.
+        /// </summary>
+        private string HiddenOutside(JUser user, UserAccess access, in CacheGeneration generation)
+        {
+            if (VisibleItems.SeesEverything(_libraryManager, user)) return string.Empty;
+            var outside = _outsideSources;
+            if (outside == null || outside.Epoch != generation.Epoch)
+            {
+                var cache = generation.Cache;
+                var ids = new HashSet<string>(StringComparer.Ordinal);
+                // One list is shared by all episodes of a season: each distinct one is read once.
+                var lists = new HashSet<string[]>();
+                void Note(string? id)
+                {
+                    if (id != null && !cache.ContainsKey(id)) ids.Add(id);
+                }
+
+                void NoteAll(string[]? list)
+                {
+                    if (list != null && lists.Add(list)) Array.ForEach(list, Note);
+                }
+
+                foreach (var (_, entry) in cache)
+                {
+                    Note(entry.LatestEpisodeId);
+                    Note(entry.VersionOf);
+                    NoteAll(entry.QualityEpisodeIds);
+                    NoteAll(entry.OtherFileIds);
+                    NoteAll(entry.StatusEpisodeIds);
+                }
+
+                outside = new OutsideSources(generation.Epoch, ids.ToArray());
+                if (IsUnchangedSince(generation)) _outsideSources = outside;
+            }
+
+            var opens = access.Opens;
+            var hidden = outside.Ids.Where(id => !opens.Contains(id)).ToList();
+            return hidden.Count == 0 ? string.Empty : ";o" + FormatAccessRevision(hidden.Count, hidden.Aggregate(0UL, (sum, id) => unchecked(sum + StableKeyHash(id))));
         }
 
         /// <summary>

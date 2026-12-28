@@ -38,7 +38,7 @@ export interface NativeTabsBridge extends HeaderButtons {
     core: {
         dom: { afterNextPaint(callback: () => void): unknown };
         navigation: { onNavigate(callback: () => void): unknown; onViewPage(callback: () => void, options: { fetchItem: boolean }): unknown };
-        ui?: { isTvLayout?(): boolean; swallowTvBack?(): void; skeletonGrid?(count: number): HTMLElement };
+        ui?: { isTvLayout?(): boolean; onWindowStep?(): boolean; swallowTvBack?(): void; skeletonGrid?(count: number): HTMLElement };
         lifecycle?: { register(name: string): { track<T>(resource: T): T } };
     };
     nativeTabs?: NativeTabsFacade;
@@ -67,7 +67,7 @@ type AppBack = ((this: unknown, ...args: unknown[]) => unknown) & { jeTabsBack?:
 const OWN_ID_PREFIX = 'je-native-tab-';
 const RESERVED_ID_PREFIX = 'je-native-tab-reserved-';
 const DEEP_LINK_PARAM = 'jeTab';
-/** Windows with a history entry at the page's address, which close on popstate: Seerr's More Info and, on a TV or a phone, JE's settings. */
+/** Windows with a history entry at the page's address, which close on popstate: Seerr's More Info and, on a TV or a phone, JE's settings. (The smaller ones: window-step.ts.) */
 const ON_POPSTATE = '.je-more-info-modal, .layout-tv #jellyfin-enhanced-panel, .layout-mobile #jellyfin-enhanced-panel';
 /** The open Recommendations category page's back arrow. */
 const CATEGORY_BACK = '#je-recommendations-category-page:not(.hide) #je-recommendations-category-back';
@@ -709,7 +709,7 @@ export function createNativeTabs(JE: NativeTabsBridge, readClient: () => NativeT
         const router = host.Emby?.Page;
         if (typeof router?.canGoBack === 'function' && router.canGoBack()) return false;
         // They close on popstate, but this Back never reaches history on a Home URL.
-        if (document.querySelector(ON_POPSTATE)) { history.back(); return true; }
+        if (JE.core.ui?.onWindowStep?.() || document.querySelector(ON_POPSTATE)) { history.back(); return true; }
         // The category page closes by its own back arrow, which returns to the tab on a page its address opened.
         const category = document.querySelector<HTMLElement>(CATEGORY_BACK);
         if (category) { category.click(); return true; }

@@ -13,9 +13,7 @@
     "L1-unbounded-cache createLoad wired": 1
   },
   "client/src/admin/config/page/service-status.ts": {
-    "L1-unbounded-cache createServiceStatus _jeMissingSelectorsWarned": 1,
-    "L1-unbounded-cache createServiceStatus _jeUsage": 1,
-    "L1-unbounded-cache createServiceStatus _jeUsageAt": 1
+    "L1-unbounded-cache createServiceStatus _jeMissingSelectorsWarned": 1
   },
   "client/src/admin/config/page/tabs.ts": {
     "L1-unbounded-cache createTabs _jeTabScroll": 1

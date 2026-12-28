@@ -101,7 +101,8 @@ export function createLiveLoader({ JE, contracts, config, groups, identity, upda
                 if (build && build !== String(getScriptVersion())) otherBuild(build);
                 await update.take(answer);
                 askAgain();
-                return answer.Live.Stamp;
+                // The user's settings, which this page has, could not be read this time: it is asked again.
+                return !answer.UserSettings.SettingsRevision && JE.userConfig.settingsRevision ? null : answer.Live.Stamp;
             }
         }
     });

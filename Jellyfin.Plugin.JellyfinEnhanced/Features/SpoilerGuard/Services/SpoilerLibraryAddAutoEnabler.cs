@@ -273,6 +273,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
 
         private void Flush()
         {
+            // Whether new titles are to be guarded is unknown while the settings cannot be read: they stay guarded in memory until then.
+            if (JellyfinEnhanced.Instance?.Configuration is { IsStandIn: true })
+            {
+                if (_stopped && !_queue.IsEmpty) _logger.Warning($"SpoilerAutoEnableOnLibraryAdd: Jellyfin stops before its settings could be read; \"apply to existing titles\" arms the {_queue.Count} library change(s) of this time");
+                else if (!_queue.IsEmpty) ScheduleFlush();
+                return;
+            }
+
             // An item both added and updated was added.
             var batch = new Dictionary<Guid, bool>();
             while (_queue.TryDequeue(out var queued))
@@ -352,7 +360,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                 if (candidate != null) candidates.Add(candidate);
             }
 
-            foreach (var (id, added) in batch) Collect(id, added && cfg.SpoilerAutoEnableOnLibraryAdd);
+            // An old title with a better file has the guards it had: who switched it off does not get it again.
+            foreach (var (id, added) in batch) Collect(id, added && cfg.SpoilerAutoEnableOnLibraryAdd && !users.TrueForAll(user => _spoilerResolver.Arriving.WasThereBefore(id, user.Id)));
             // The versions that were there before say whether their film's guard is already the user's choice.
             foreach (var id in candidates.SelectMany(c => c.Versions).Distinct().Where(id => !batch.ContainsKey(id)).ToList()) Collect(id, added: false);
             candidates.RemoveAll(c => c.Standing != SpoilerAutoEnableArmer.Standing.Arm && c.Versions.Count == 0);
@@ -362,7 +371,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             var usersWritten = 0;
 
             // With nothing to arm, only a user who guards one of these films gets anything.
-            var completesOnly = !candidates.Exists(c => c.Standing == SpoilerAutoEnableArmer.Standing.Arm);
+            var arms = candidates.Where(c => c.Standing == SpoilerAutoEnableArmer.Standing.Arm).Select(c => c.Id).ToHashSet();
+            var completesOnly = arms.Count == 0;
             var films = candidates.SelectMany(c => c.Versions).Distinct().ToArray();
 
             var visibleCandidates = new SpoilerAutoEnableArmer.VisibleCandidates(_libraryManager, candidates);
@@ -380,7 +390,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                     // batch. Existing entries are left alone (never clobber
                     // an EnabledAt, never re-add something the user removed
                     // in the settle window).
-                    result = SpoilerAutoEnableArmer.ArmForUser(_configManager, userKey, visible, skip: null, dryRun: false, enabledAt: now);
+                    // A title can be new only for those whose guard for the file before could not be written.
+                    result = SpoilerAutoEnableArmer.ArmForUser(_configManager, userKey, visible, KnownBefore, dryRun: false, enabledAt: now);
+                    SpoilerAutoEnableArmer.SkipReason KnownBefore(SpoilerAutoEnableArmer.Candidate title)
+                        => title.Versions.Append(title.Id).Any(id => arms.Contains(id) && _spoilerResolver.Arriving.WasThereBefore(id, user.Id))
+                            ? SpoilerAutoEnableArmer.SkipReason.KnownBefore : SpoilerAutoEnableArmer.SkipReason.None;
                 }
                 catch (Exception ex) when (ex is InvalidDataException or Newtonsoft.Json.JsonException)
                 {

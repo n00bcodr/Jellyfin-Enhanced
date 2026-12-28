@@ -4,7 +4,7 @@ using System.Text;
 
 namespace JE.Tests.Architecture;
 
-// Base-anchored snapshots (lane L-G, artifacts/restructure-plan/step-logs/lane-lg.md). A `*.base.json` expected file is
+// Base-anchored snapshots. A `*.base.json` expected file is
 // written ONLY from a build of the tag `restructure-base` (the tree before step 1), never from the tree under test, so
 // a passing test proves the current tree still matches the pre-restructure plugin in that area:
 //   JE_ARCH_PLUGIN_DLL=<path>  analyse that Jellyfin.Plugin.JellyfinEnhanced.dll (loaded in its own AssemblyLoadContext;

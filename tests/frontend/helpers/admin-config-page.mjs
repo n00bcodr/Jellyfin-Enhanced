@@ -149,7 +149,8 @@ export function bootGenerated({ engine = 'ok', saved = {}, getConfig, ajax, getJ
 
 /** Counts what a window has waiting: `timeouts` (animation frames too) and `intervals`; those in `paused` do nothing. */
 function trackTimers(window) {
-    const timeouts = new Set(), intervals = new Set(), tracked = { timeouts, intervals, paused: null };
+    const timeouts = new Set(), intervals = new Set(), intervalMap = new Map();
+    const tracked = { timeouts, intervals, paused: null };
     for (const [start, stop] of [['setTimeout', 'clearTimeout'], ['requestAnimationFrame', 'cancelAnimationFrame']]) {
         const starts = window[start], stops = window[stop], kind = start + ' ';
         window[start] = (callback, ...rest) => {
@@ -161,11 +162,36 @@ function trackTimers(window) {
     }
     const { setInterval, clearInterval } = window;
     window.setInterval = (callback, ...rest) => {
-        const id = setInterval.call(window, (...args) => { if (!tracked.paused?.has(id)) callback.apply(window, args); }, ...rest);
+        let id;
+        const fn = (...args) => { if (!tracked.paused?.has(id)) callback.apply(window, args); };
+        const raw = setInterval.call(window, fn, ...rest);
+        id = raw;
+        intervalMap.set(id, { fn, rest, raw });
         intervals.add(id);
         return id;
     };
-    window.clearInterval = id => { intervals.delete(id); clearInterval.call(window, id); };
+    window.clearInterval = id => {
+        const entry = intervalMap.get(id);
+        if (entry) {
+            if (entry.raw !== null) clearInterval.call(window, entry.raw);
+            intervalMap.delete(id);
+        } else {
+            clearInterval.call(window, id);
+        }
+        intervals.delete(id);
+    };
+    tracked.suspend = keep => {
+        for (const id of keep) {
+            const entry = intervalMap.get(id);
+            if (entry && entry.raw !== null) { clearInterval.call(window, entry.raw); entry.raw = null; }
+        }
+    };
+    tracked.resume = keep => {
+        for (const id of keep) {
+            const entry = intervalMap.get(id);
+            if (entry && entry.raw === null) entry.raw = setInterval.call(window, entry.fn, ...entry.rest);
+        }
+    };
     return tracked;
 }
 
@@ -208,27 +234,36 @@ function rememberDocument(document) {
     (function add(node) {
         const children = [];
         for (let child = node.firstChild; child !== null; child = child.nextSibling) children.push(child);
-        nodes.push({ node, children, text: node._data, attributes: node._attributeList?.map(({ _qualifiedName, _value }) => [_qualifiedName, _value]) });
+        nodes.push({
+            node, children, text: node._data, version: node._version, attrVer: node._jeAttrVer || 0,
+            attributes: node._attributeList?.map(({ _qualifiedName, _value }) => [_qualifiedName, _value]),
+        });
         for (const child of children) add(child);
     })(implForWrapper(document.documentElement));
     for (const element of document.querySelectorAll('input:not([type="file"]), select, textarea')) controls.push([element, element.value, element.checked]);
     return () => {
-        for (const { node, children, text, attributes } of nodes) {
+        for (let idx = 0; idx < nodes.length; idx++) {
+            const entry = nodes[idx], { node, children, text, attributes } = entry;
             if (text !== undefined) { if (node._data !== text) node.data = text; continue; }
-            let at = node.firstChild, i = 0;
-            while (at !== null && at === children[i]) { at = at.nextSibling; i++; }
-            if (at !== null || i < children.length) {
-                const kept = new Set(children);
-                for (let child = node.firstChild, next; child !== null; child = next) { next = child.nextSibling; if (!kept.has(child)) node.removeChild(child); }
-                at = node.firstChild;
-                for (const child of children) if (child === at) at = at.nextSibling; else node.insertBefore(child, at);
+            if (node._version !== entry.version) {
+                let at = node.firstChild, i = 0;
+                while (at !== null && at === children[i]) { at = at.nextSibling; i++; }
+                if (at !== null || i < children.length) {
+                    const kept = new Set(children);
+                    for (let child = node.firstChild, next; child !== null; child = next) { next = child.nextSibling; if (!kept.has(child)) node.removeChild(child); }
+                    at = node.firstChild;
+                    for (const child of children) if (child === at) at = at.nextSibling; else node.insertBefore(child, at);
+                }
+                entry.version = node._version;
             }
-            if (attributes === undefined) continue;
+            if (attributes === undefined || (node._jeAttrVer || 0) === entry.attrVer) continue;
             const now = node._attributeList;
-            if (now.length === attributes.length && attributes.every(([name, value], n) => now[n]._value === value && now[n]._qualifiedName === name)) continue;
-            const element = wrapperForImpl(node), then = new Map(attributes);
-            for (const name of element.getAttributeNames()) if (!then.has(name)) element.removeAttribute(name);
-            for (const [name, value] of then) if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+            if (now.length !== attributes.length || !attributes.every(([name, value], n) => now[n]._value === value && now[n]._qualifiedName === name)) {
+                const element = wrapperForImpl(node), then = new Map(attributes);
+                for (const name of element.getAttributeNames()) if (!then.has(name)) element.removeAttribute(name);
+                for (const [name, value] of then) if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+            }
+            entry.attrVer = node._jeAttrVer || 0;
         }
         for (const [element, value, checked] of controls) {
             if (element.value !== value) element.value = value;
@@ -249,7 +284,7 @@ export function rememberPage(h) {
     document.addEventListener('je-media-tags-store', ({ detail }) => { labelled ||= detail?.type === 'saved'; }, true);
     // The Media Tags and Docs tabs are drawn once, when they are first opened, and stay: such a page is not handed on.
     const once = ['media-tags', 'docs'].map(id => document.getElementById(id)).map(element => [element, element.innerHTML]);
-    return async () => {
+    const reset = async () => {
         // The answers and host functions a test gave are gone first, so nothing it left waiting can use them.
         for (const restore of restores) restore();
         for (const name of Object.keys(h.answers)) h.answers[name] = undefined;
@@ -299,6 +334,8 @@ export function rememberPage(h) {
         window.history.replaceState(null, '', ADDRESS);
         return true;
     };
+    reset.checks = checks;
+    return reset;
 }
 
 /** All of a document that can be seen or read: every element with its attributes and state, and every text. */
@@ -351,6 +388,9 @@ async function differencesFromNew(start, options, now) {
     return [...counts].filter(([, n]) => n).map(([line, n]) => `${n > 0 ? '+' : ''}${n} ${line}`.slice(0, 400));
 }
 
+/** Drawn pages parked cleanly between test files in the same worker, keyed by start configuration. */
+const pooledPages = new Map();
+
 /**
  * A settings page this file's tests hand on. Call it once, outside the tests; the function it returns gives a test the
  * page, shown with `saved` loaded.
@@ -363,24 +403,49 @@ async function differencesFromNew(start, options, now) {
  * `getConfig`, `ajax`, `getJSON`, `getUsers`, `onPut` (see bootGenerated), `prepare(window)` for anything else to set
  * before the show, and `wait`, the virtual milliseconds after it. A test may ask again, for other settings.
  */
-export function sharePage(start = {}) {
+export function sharePage(start = {}, { poolKey = Object.keys(start).length === 0 ? 'bare' : null } = {}) {
     let current = null;
     const close = () => { current?.h.close(); current = null; };
-    after(close);
+    after(async () => {
+        if (!current) return;
+        if (poolKey && process.env.JE_ADMIN_PAGES !== 'new' && !pooledPages.has(poolKey)) {
+            const ok = current.clean || await current.reset();
+            if (ok) {
+                current.lastDate = clock.dateNow();
+                current.h.timers.suspend(current.reset.checks);
+                current.clean = true;
+                pooledPages.set(poolKey, current);
+                current = null;
+                return;
+            }
+        }
+        close();
+    });
     return async (t, options = {}) => {
         if (current?.user && current.user !== t) throw new Error('this page is still in use by another test');
-        if (process.env.JE_ADMIN_PAGES === 'new') close();
+        if (process.env.JE_ADMIN_PAGES === 'new') {
+            close();
+            if (poolKey && pooledPages.has(poolKey)) { pooledPages.get(poolKey).h.close(); pooledPages.delete(poolKey); }
+        }
         if (current?.user !== t) t.after(() => {
             // The page of a failed test is not handed on.
-            if (!t.passed) close(); else current.user = null;
+            if (!t.passed) close(); else if (current) current.user = null;
         });
-        if (current && !await current.reset()) close();
+        if (!current && poolKey && pooledPages.has(poolKey)) {
+            current = pooledPages.get(poolKey);
+            pooledPages.delete(poolKey);
+            const jump = current.lastDate + 10 * 60_000 - clock.dateNow();
+            if (jump > 0) clock.skip(jump);
+            current.h.timers.resume(current.reset.checks);
+        }
+        if (current && !current.clean && !await current.reset()) close();
         const used = current !== null;
         if (!used) {
             const h = await drawPage(start);
             h.started = { ...h.calls };
-            current = { h, reset: rememberPage(h) };
+            current = { h, reset: rememberPage(h), clean: false, lastDate: 0 };
         }
+        current.clean = false;
         current.user = t;
         const { h } = current;
         await showPage(h, options);

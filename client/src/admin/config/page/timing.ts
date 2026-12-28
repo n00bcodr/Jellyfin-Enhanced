@@ -26,15 +26,6 @@ export function createTiming(m: TimingDeps) {
             var panelInput = asInput(document.getElementById('HelpPanelAutocloseDelay'));
             var toastInput = asInput(document.getElementById('ToastDuration'));
 
-            // Clamp to a sane window: at least 200 ms (anything shorter is a flash
-            // that the user can't see), at most 120 s (prevents stuck overlays
-            // from fat-fingered values). Fallback if the field is blank/invalid.
-            function readMs(input: HTMLInputElement | null, fallback: number): number {
-                var raw = parseInt(input ? input.value : '', 10);
-                if (!Number.isFinite(raw) || raw < 200) return fallback;
-                return Math.min(raw, 120000);
-            }
-
             function fmtSeconds(ms: number): string {
                 return (ms / 1000).toFixed(1) + 's';
             }
@@ -54,7 +45,8 @@ export function createTiming(m: TimingDeps) {
                     // the DOM node.
                     if (_activePanelPreviewCleanup) _activePanelPreviewCleanup();
 
-                    var ms = readMs(panelInput, 15000);
+                    // Same rule as the real panel (HELP_PANEL_AUTOCLOSE_DELAY): blank or 0 is 15 s, and it stays for a second at least.
+                    var ms = Math.max(1000, parseInt(panelInput ? panelInput.value : '', 10) || 15000);
                     var overlay = document.createElement('div');
                     overlay.className = 'je-preview-panel-overlay';
 
@@ -147,7 +139,7 @@ export function createTiming(m: TimingDeps) {
                     });
                     // Same rule as the real toast: 0 means toasts are off, any other value is used as typed.
                     var rawToastMs = parseInt(toastInput ? toastInput.value : '', 10);
-                    var toastMs = Number.isFinite(rawToastMs) && rawToastMs >= 0 ? Math.min(rawToastMs, 120000) : 3000;
+                    var toastMs = Number.isFinite(rawToastMs) && rawToastMs >= 0 ? Math.min(rawToastMs, 120000) : 1500;
                     var toastOff = toastMs === 0;
                     var ms = toastOff ? 3000 : toastMs;
                     var toast = document.createElement('div');

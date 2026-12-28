@@ -1629,13 +1629,24 @@ ${scoped} {${original}}` : rule;
       const bottomRow = host.height - bottom - centreRowLimit(host.height, bottom);
       topReserve = Math.max(topReserve, crossing(["bl", "br"], top, topRow));
       const bottomReserve = Math.max(width(["bl", "br"]), crossing(["tl", "tr"], bottomRow, host.height - bottom));
+      const mark = scalable?.querySelector(".countIndicator, .playedIndicator")?.getBoundingClientRect();
+      const markBottom = mark?.height ? mark.bottom - host.top : 0;
+      const shiftOf = (el, above, below, highest = above) => {
+        const chip = slotChips(el)[0]?.getBoundingClientRect().height || 0;
+        const room = Math.max(0, host.height - 2 * Math.max(above, below)), from = (host.height - room) / 2;
+        if (chip <= room || highest + chip > host.height - below) return 0;
+        return Math.min(Math.max(from, highest), host.height - below - chip) - from;
+      };
       return centres.map((el) => {
         const slot = el.dataset.jeSlot;
-        return { el, top, bottom, reserve: slot === "tc" ? topReserve : slot === "bc" ? bottomReserve : slot === "ml" ? height(["tl", "bl"]) : slot === "mr" ? height(["tr", "br"]) : edge };
+        const shift = slot === "ml" ? shiftOf(el, height(["tl"]), height(["bl"])) : slot === "mr" ? shiftOf(el, height(["tr"]), height(["br"]), Math.max(height(["tr"]), markBottom)) : 0;
+        return { el, top, bottom, shift, reserve: slot === "tc" ? topReserve : slot === "bc" ? bottomReserve : slot === "ml" ? height(["tl", "bl"]) : slot === "mr" ? height(["tr", "br"]) : edge };
       });
     }
     function applyAnchors(anchors) {
-      for (const { el, reserve, top, bottom } of anchors) {
+      for (const { el, reserve, top, bottom, shift } of anchors) {
+        if (shift) el.style.setProperty("--je-anchor-shift", `${shift}px`);
+        else el.style.removeProperty("--je-anchor-shift");
         el.style.setProperty("--je-anchor-reserve", `${reserve}px`);
         el.style.setProperty("--je-anchor-top", `${top}px`);
         el.style.setProperty("--je-anchor-bottom", `${bottom}px`);
@@ -3216,9 +3227,9 @@ ${scoped} {${original}}` : rule;
     }
     function land({ host, settings, css }, scalable) {
       const ctrl = s.controllers.get(host);
-      const overlay = childrenOf(scalable).find((child) => child.classList.contains("cardOverlayContainer"));
+      const overlay = childrenOf(scalable).find((child) => child.classList.contains("cardOverlayContainer")) ?? null;
       deps.currentSettings();
-      if (!ctrl || !overlay || host.isConnected || settings !== s.settingsRevision || deps.findHost(scalable) || deps.cardIdentity(scalable) !== ctrl.itemId) return false;
+      if (!ctrl || host.isConnected || settings !== s.settingsRevision || deps.findHost(scalable) || deps.cardIdentity(scalable) !== ctrl.itemId) return false;
       scalable.insertBefore(host, overlay);
       const conf = deps.resolveLayout(ctrl);
       if (conf.layout !== ctrl.layout || conf.lookKey !== ctrl.lookKey) deps.presentAll(ctrl);
@@ -3433,6 +3444,7 @@ ${scoped} {${original}}` : rule;
         } else if (group === "genre") {
           text = T.of(group, chip.dataset.jeGenre);
           target = chip.querySelector(".genre-text");
+          if (text) chip.title = text;
         } else if (group === "status") {
           text = T.of(group, chip.dataset.jeStatus);
           target = chip;
@@ -3440,6 +3452,10 @@ ${scoped} {${original}}` : rule;
         } else if (group === "awards") {
           text = T.of(group, chip.dataset.jeAward);
           target = chip.lastElementChild;
+          if (text) {
+            chip.title = [text, ...chip.title.split(" · ").slice(1)].join(" · ");
+            chip.setAttribute("aria-label", chip.title);
+          }
         }
         if (text && target) target.textContent = text;
       }
@@ -3508,7 +3524,7 @@ ${scoped} {${original}}` : rule;
           const labels = Array.from(master.querySelectorAll(".quality-overlay-label"));
           const resolution = labels.find((l) => l.classList.contains("resolution"))?.textContent || "";
           const range = labels.map((l) => l.dataset.quality || "").find((q) => s.DYNAMIC_RANGE.includes(q)) || "";
-          const text = [resolution, range ? compactQualityLabel(range) : ""].filter(Boolean).join(" ") || labels[0]?.textContent || "";
+          const text = [resolution, range ? JE.core.tagText?.of("quality", range) || compactQualityLabel(range) : ""].filter(Boolean).join(" ") || labels[0]?.textContent || "";
           return text ? { text } : null;
         }
         case "rating": {

@@ -37,8 +37,8 @@ for (let i = 0; i < argv.length; i++) {
 for (const name of options.reporter) if (!['list', 'line', 'dot', 'json'].includes(name)) process.exit(stock(argv));
 
 const { browserDir, loadSpec, suitesOf, tests, titles } = require('./runner/api.cjs');
+const { still } = require('./runner/still.cjs');
 const config = require('./playwright.config.cjs');
-const shared = require('../runner/all/link.cjs').connect('test:browser');    // a full run's budget and machines; alone, a stand-in
 
 const HANG_GUARD = config.timeout, EXPECT_TIMEOUT = config.expect.timeout;    // only a hang gets near them, on any machine
 
@@ -81,6 +81,8 @@ if (focused) for (let i = jobs.length; i--;) if (!jobs[i].test.only) { jobs[i].t
 const label = job => `[${job.project.name}] › tests/browser/${job.name}:${job.test.line}:${job.test.column} › ${job.title}`;
 if (options.list) { for (const job of jobs) console.log(`  ${label(job)}`); console.log(`Total: ${jobs.length} tests in ${suites.length} files`); process.exit(0); }
 if (!jobs.length) { console.error('Error: No tests found'); process.exit(1); }
+const few = jobs.length <= 8 || (options.files.length > 0 && options.files.length <= 8);
+const shared = require('../runner/all/link.cjs').connect('test:browser', few ? 'little' : 'much');    // a full run's budget and machines; alone, a stand-in
 
 // ------------------------------------------------------------------------------------------------- the order
 // Longest first, from the last run's durations on this machine (only the order depends on them; without them, file
@@ -105,14 +107,18 @@ function shares(engines) {
   if (engines.every(e => known(e).length > queues[e].length / 2)) return Object.fromEntries(engines.map(e => [e, known(e).reduce((a, b) => a + b) / known(e).length * queues[e].length]));
   return Object.fromEntries(engines.map(e => [e, queues[e].length * (e === 'firefox' ? 1.6 : 1)]));    // no last run: Firefox takes longer per test
 }
+const DEFAULT_SLOTS = { chromium: 8, firefox: 3 };
+const DEFAULT_MAX = { chromium: 8, firefox: 3 };
 function layout(inFlight) {
   const engines = Object.keys(queues);
   const weight = shares(engines);
   const total = engines.reduce((sum, e) => sum + weight[e], 0);
+  const customWorkers = Boolean(options.workers || process.env.JE_BROWSER_WORKERS);
   const plan = [];
   for (const engine of engines) {
-    const share = Math.min(queues[engine].length || 1, Math.max(1, Math.round(inFlight * weight[engine] / total)));
-    const each = Number(process.env[`JE_BROWSER_${engine.toUpperCase()}_SLOTS`]) || 3;
+    const cap = Number(process.env[`JE_BROWSER_${engine.toUpperCase()}_MAX`]) || (customWorkers || shared.shared ? Infinity : DEFAULT_MAX[engine] || Infinity);
+    const share = Math.min(queues[engine].length || 1, cap, Math.max(1, Math.round(inFlight * weight[engine] / total)));
+    const each = Number(process.env[`JE_BROWSER_${engine.toUpperCase()}_SLOTS`]) || DEFAULT_SLOTS[engine] || 3;
     const processes = Math.ceil(share / each);
     for (let i = 0; i < processes; i++) plan.push({ engine, slots: Math.floor(share / processes) + (i < share % processes ? 1 : 0) });
   }
@@ -149,7 +155,7 @@ const left = engine => queues[engine].reduce((sum, job) => sum + Math.min(job.ex
 /** A test process on `host`, as soon as there is memory for it; `baseURL` is that machine's fixture server. */
 function runProcess(host, baseURL, { engine, slots }) {
   const queue = queues[engine], running = ask({ host, mb: MEMORY[engine], seconds: 1 }, memory => memory && queue.length
-    ? ask({ host, cpu: 1, seconds: 1000 }, start => start && queue.length ? serve(host, baseURL, { engine, slots: Math.min(slots, queue.length) }, start) : start?.free()).finally(() => memory.free())
+    ? ask({ host, cpu: 1, seconds: 1000, starts: true }, start => start && queue.length ? serve(host, baseURL, { engine, slots: Math.min(slots, queue.length) }, start) : start?.free()).finally(() => memory.free())
     : memory?.free());
   processes.add(running);
   running.finally(() => processes.delete(running));
@@ -159,8 +165,8 @@ function serve(host, baseURL, { engine, slots }, start) {
     const index = count++;
     atWork[engine] += slots;
     const settings = { engine, slots, outputDir, baseURL, guard: HANG_GUARD, expectTimeout: EXPECT_TIMEOUT, updateSnapshots: 'none' };
-    const file = path.join(__dirname, 'runner/worker.cjs'), options = { cwd: root, env: process.env };
-    const child = host.local ? fork(file, [JSON.stringify(settings)], options) : shared.fork(host, file, [JSON.stringify(settings)], { ...options, env: { ...process.env, TMPDIR: host.temporary } });
+    const file = path.join(__dirname, 'runner/worker.cjs'), options = { cwd: root, env: { ...process.env, JE_BROWSER_RUNNER: '1' } };
+    const child = host.local ? fork(file, [JSON.stringify(settings)], { ...options, ...(engine === 'chromium' ? still() : {}) }) : shared.fork(host, file, [JSON.stringify(settings)], { still: engine === 'chromium', env: { ...options.env, TMPDIR: host.temporary } });
     if (!host.local) for (const stream of ['stdout', 'stderr']) child[stream].on('data', text => process[stream].write(text));
     const held = new Map();    // slot -> the job it runs
     const cores = new Map();   // slot -> its share of the machine
@@ -168,11 +174,11 @@ function serve(host, baseURL, { engine, slots }, start) {
     const queue = queues[engine];
     child.on('message', ({ slot, last, fatal: error }) => {
       if (error) { fatal.push(error); return; }
-      start?.free(); start = null;    // the browser is up
-      cores.get(slot)?.free(); cores.delete(slot);
+      const after = cores.get(slot) ?? start;    // the test is done, or the browser is up
+      cores.delete(slot); if (after === start) start = null;
       if (last) { const job = held.get(slot); held.delete(slot); report(job, { ...last, workerIndex: index, parallelIndex: index }); }
-      if (!queue.length) { child.send({ slot, job: null }); noMore(); return; }
-      ask({ host, cpu: CORE, seconds: left(engine) }, core => {
+      if (!queue.length) { after?.free(); child.send({ slot, job: null }); noMore(); return; }
+      ask({ host, cpu: CORE, seconds: left(engine), after }, core => {
         // Prefer a test whose browser context the slot already has, unless a clearly longer one is waiting.
         const mine = contexts.get(slot);
         let at = mine === undefined ? 0 : queue.findIndex(j => j.context === mine);
@@ -239,13 +245,15 @@ const json = () => {
 function diagnose(failed) {
   const some = failed.slice(0, 6);
   console.log(`\nDiagnosis only: ${some.length < failed.length ? `the first ${some.length} of ${failed.length}` : 'the'} failed test(s) once more under Playwright Test, with a trace. They stay failed.`);
+  // A page whose time a test holds can stop the snapshots of a trace, for good: then the trace ends there.
   const filters = [...new Set(some.map(j => `${j.name}:${j.test.line}`))], names = [...new Set(some.map(j => j.project.name))];
   spawnSync(process.execPath, [path.join(root, 'node_modules/@playwright/test/cli.js'), 'test', '--config', path.join(__dirname, 'playwright.config.cjs'), ...filters, ...names.map(n => `--project=${n}`),
-    '--trace=on', '--reporter=line', '--workers=2', `--output=${path.join(path.dirname(outputDir), 'traced')}`], { cwd: root, stdio: 'inherit', timeout: 300000, env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: '' } });
+    '--trace=on', '--reporter=line', '--workers=2', '--timeout=30000', `--output=${path.join(path.dirname(outputDir), 'traced')}`], { cwd: root, stdio: 'inherit', timeout: 300000, killSignal: 'SIGKILL', env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: '' } });
   console.log(`Traces: npx playwright show-trace artifacts/browser/traced/<test>/trace.zip`);
 }
 
 (async () => {
+  await shared.turn;
   require('./runner/temp.cjs').ownTemp(path.dirname(outputDir));
   fs.rmSync(outputDir, { recursive: true, force: true });
   let server;
@@ -261,8 +269,9 @@ function diagnose(failed) {
     if (host.local) local = host;
     const url = host.local ? config.use.baseURL : await serverOn(host);
     if (!url) { console.log(`No browser tests on ${host.name}: its browsers or its fixture server did not start (above).`); return; }
-    const some = shared.shared ? Math.ceil(host.cores / CORE) : inFlight, plan = layout(some);
-    console.log(`Running ${jobs.length} tests, ${host.local ? '' : `on ${host.name} too, `}${some} at a time (${plan.map(p => `${p.engine}×${p.slots}`).join(' ')})`);
+    const some = shared.shared ? Math.min(inFlight, Math.ceil(host.cores / CORE)) : inFlight, plan = layout(some);
+    const totalSlots = plan.reduce((n, p) => n + p.slots, 0);
+    console.log(`Running ${jobs.length} tests, ${host.local ? '' : `on ${host.name} too, `}${totalSlots} at a time (${plan.map(p => `${p.engine}×${p.slots}`).join(' ')})`);
     for (const each of plan) runProcess(host, url, each);
     resolve();
   }));

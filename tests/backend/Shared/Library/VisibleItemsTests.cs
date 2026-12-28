@@ -100,6 +100,59 @@ public class VisibleItemsTests
     }
 
     /// <summary>
+    /// A collection of which the viewer may open nothing is not in Jellyfin's lists, and does not open. It says so itself: that
+    /// another collection shows, asked about beside it or not, makes no difference.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(20)]
+    public void ACollectionTheViewerMayNotSeeStaysHiddenBesideOneTheySee(int? rating)
+    {
+        var (library, user) = (new PlacedLibrary(), PlacedLibrary.Viewer(everyLibrary: false, rating));
+        var (open, closed) = (library.In(PlacedLibrary.Collections, adult: false), library.Hidden = library.In(PlacedLibrary.Collections, adult: true));
+        library.Library.Setup(l => l.GetItemById<BaseItem>(closed!.Id, user)).Returns((BaseItem?)null);
+
+        Assert.Equal([open.Id], Ask(library, user, open.Id, closed!.Id));
+        Assert.Empty(Ask(library, user, closed.Id));
+        Assert.Equal([open.Id], VisibleItems.Openable(library.Library.Object, user, [open.Id, closed.Id]));
+        Assert.Equal(library.SeenBy(user).ToHashSet(), Ask(library, user, library.Titles.Select(title => title.Id)));
+        // A collection that is hidden is an answer: nothing is left for which Jellyfin would read every collection.
+        library.Library.Invocations.Clear();
+        Assert.Empty(Ask(library, user, closed.Id));
+        library.AssertNarrow(questions: 3);
+    }
+
+    /// <summary>A page of collections asks about the films in them too: only a collection of which none is seen reads what is in it.</summary>
+    [Fact]
+    public void ACollectionIsAskedOnlyWhenNoFilmInItIsSeen()
+    {
+        var (library, user) = (new PlacedLibrary(), PlacedLibrary.Viewer(everyLibrary: false, rating: 10));
+        var collection = new CountingBoxSet { Id = library.In(PlacedLibrary.Collections, adult: false).Id };
+        library.Library.Setup(l => l.GetItemById(collection.Id)).Returns(collection);
+        void Holds(PlacedLibrary.Item film, bool shows, int asked)
+        {
+            (collection.LinkedChildren, collection.Asked) = ([new LinkedChild { ItemId = film.Id }], 0);
+            Assert.Equal((shows, asked), (Ask(library, user, film.Id, collection.Id).Contains(collection.Id), collection.Asked));
+        }
+
+        Holds(library.In(PlacedLibrary.Films, adult: false), shows: true, asked: 0);
+        Holds(library.In(PlacedLibrary.Films, adult: true), shows: false, asked: 1);
+        Holds(library.In(PlacedLibrary.Closed, adult: false), shows: false, asked: 1);
+        Holds(library.In(PlacedLibrary.Channel, adult: false), shows: false, asked: 1); // a channel is no library: Jellyfin decides
+    }
+
+    private sealed class CountingBoxSet : MediaBrowser.Controller.Entities.Movies.BoxSet
+    {
+        public int Asked { get; set; }
+
+        public override bool IsVisible(Jellyfin.Database.Implementations.Entities.User user, bool skipAllowedTagsCheck = false)
+        {
+            Asked++;
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Films and series come from libraries and from channels; each is given and blocked on its own. A library that is switched
     /// off is in nobody's lists.
     /// </summary>

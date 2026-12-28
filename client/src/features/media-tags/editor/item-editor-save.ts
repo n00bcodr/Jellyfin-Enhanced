@@ -68,9 +68,12 @@ export function createLookSaver(JE: TagRuntimeBridge, escapeHtml: (value: unknow
             return false;
         });
         // One save for the whole personal change (the series' lock replaces a season's or episode's own).
+        const personal = !mine || done(look.editLocks(mine === 'keep' ? { [target]: change.look } : {}, mine === 'keep' ? lockIds.slice(1) : lockIds));
+        // Everyone's look goes only once the person's own part is stored: a failure then has changed nothing.
+        const ready = everyone !== 'remove' || (await personal && isCurrent());
         const [forMe, forAll] = await Promise.all([
-            !mine || done(look.editLocks(mine === 'keep' ? { [target]: change.look } : {}, mine === 'keep' ? lockIds.slice(1) : lockIds)),
-            !everyone || done(look.saveItemOverride(target, everyone === 'keep' ? change.look : null, everyone === 'keep' && change.ownOverride ? { remove: [change.ownOverride] } : {})),
+            personal,
+            !everyone || (ready && done(look.saveItemOverride(target, everyone === 'keep' ? change.look : null, everyone === 'keep' && change.ownOverride ? { remove: [change.ownOverride] } : {}))),
         ]);
         if (!isCurrent()) return;
         const undo: Array<{ text: string; press(): Promise<boolean> }> = [];
@@ -88,7 +91,7 @@ export function createLookSaver(JE: TagRuntimeBridge, escapeHtml: (value: unknow
         }
         const both = !!mine && !!everyone;
         say({
-            text: JE.t(both && forMe ? 'tag_item_editor_error_everyone_only' : both && forAll ? 'tag_item_editor_error_personal_only' : 'tag_item_editor_error'),
+            text: JE.t(both && forMe && mine === 'keep' ? 'tag_item_editor_error_everyone_only' : both && forAll ? 'tag_item_editor_error_personal_only' : 'tag_item_editor_error'),
             button: JE.t('panel_media_tags_retry'), host, ms: FAILURE_MS, failed: true,
             press: () => { void save({ ...change, mine: forMe ? null : mine, everyone: forAll ? null : everyone }, removed); },
         });

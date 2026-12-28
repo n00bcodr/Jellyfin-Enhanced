@@ -238,7 +238,7 @@ Use the file reference below to locate the data you want to back up. Follow [Bac
     | `<user-id>/elsewhere.json` | Personal Elsewhere preferences. |
     | `<user-id>/hidden-content.json` | Hidden items and personal filters. |
     | `<user-id>/spoilerblur.json` | Spoiler Guard lists and preference overrides. |
-    | `<user-id>/processed-watchlist-items.json` | Watchlist-monitor processing state. |
+    | `<user-id>/processed-watchlist-items.json` | Watchlist-monitor processing state, and titles that came back and still wait for their place on the watchlist. |
     | `<user-id>/requests-seen.json` | Last-seen statuses of the user's own Seerr requests (server-only, for the Requests tab updates badge). |
     | `reviews.json` | Shared user reviews. |
     | `activity.json` | Shared watched/favorite activity records. |

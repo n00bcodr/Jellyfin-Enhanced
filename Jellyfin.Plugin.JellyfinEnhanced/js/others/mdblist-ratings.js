@@ -57,13 +57,13 @@
 
   // client/generated-shared/stub/client/src/features/shared/details-drawn.ts
   var shared4 = /* @__PURE__ */ sharedModule("features/shared/details-drawn");
-  var export02 = /* @__PURE__ */ sharedExport(shared4, "holdPlace");
-  var export22 = /* @__PURE__ */ sharedExport(shared4, "onDetailsDrawn");
+  var export14 = /* @__PURE__ */ sharedExport(shared4, "holdPlace");
+  var export32 = /* @__PURE__ */ sharedExport(shared4, "onDetailsDrawn");
 
   // client/generated-shared/stub/client/src/features/details-providers/links.ts
   var shared5 = /* @__PURE__ */ sharedModule("features/details-providers/links");
-  var export03 = /* @__PURE__ */ sharedExport(shared5, "externalLink");
-  var export23 = /* @__PURE__ */ sharedExport(shared5, "pathSegment");
+  var export02 = /* @__PURE__ */ sharedExport(shared5, "externalLink");
+  var export22 = /* @__PURE__ */ sharedExport(shared5, "pathSegment");
 
   // client/src/core/http-url.ts
   function parseHttpUrl(value, base) {
@@ -336,7 +336,7 @@
         const badgeTitle = `${badge.label}: ${badge.score}${votesText}`;
         const iconHtml = badge.logo ? `<img class="je-mdblist-logo" src="${escapeHtml(JE.cdn.url("mdblist-logos", badge.logo))}" alt="${escapeHtml(badge.label)}" loading="lazy">` : `<span class="je-mdblist-source">${escapeHtml(badge.label)}</span>`;
         const badgeHtml = `${iconHtml}<span>${escapeHtml(badge.scoreText)}</span>`;
-        const element = badge.link ? export03(JE.helpers, badge.link, { className: "je-mdblist-badge", title: badgeTitle, resetStyle: true, setup: (anchor) => {
+        const element = badge.link ? export02(JE.helpers, badge.link, { className: "je-mdblist-badge", title: badgeTitle, resetStyle: true, setup: (anchor) => {
           anchor.innerHTML = badgeHtml;
         } }) : Object.assign(document.createElement("span"), { className: "je-mdblist-badge", title: badgeTitle, innerHTML: badgeHtml });
         wrap2.appendChild(element);
@@ -383,7 +383,7 @@
     async function fetchRatings(tmdbId, apiMediaType) {
       try {
         const cacheKey = `mdblist-ratings:/${apiMediaType}/${tmdbId}`;
-        const data = await JE.core.api.plugin(`/mdblist-ratings/${apiMediaType}/${export23(tmdbId)}`, { cacheKey });
+        const data = await JE.core.api.plugin(`/mdblist-ratings/${apiMediaType}/${export22(tmdbId)}`, { cacheKey });
         if (isUnconfirmed(data)) JE.core.api.manager.clearCacheMatching(cacheKey);
         return decodeMdblistEntry(data);
       } catch (e) {
@@ -408,7 +408,7 @@
         const type = item?.Type;
         const title = type === "Season" || type === "Episode" ? item?.SeriesName || item?.Name : item?.Name;
         const insert = (section2) => insertSection(visiblePage, section2);
-        const none = export02(visiblePage, `.${sectionClass}`, () => buildSection(unanswered(), target.mediaType, title), insert, opening);
+        const none = export14(visiblePage, `.${sectionClass}`, () => buildSection(unanswered(), target.mediaType, title), insert, opening);
         const entry = await fetchRatings(target.tmdbId, target.mediaType);
         if (!current()) return;
         const section = entry && buildSection(entry, target.mediaType, title);
@@ -435,7 +435,7 @@
       const page = export6();
       if (page) void processPage(page);
     }
-    undo(export22(JE.helpers, (page, opening) => {
+    undo(export32(JE.helpers, (page, opening) => {
       void processPage(page, opening);
     }));
     undo(() => {

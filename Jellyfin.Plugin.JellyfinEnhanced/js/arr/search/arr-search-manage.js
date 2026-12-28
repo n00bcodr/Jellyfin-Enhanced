@@ -483,9 +483,10 @@
         const buttons = [];
         if (context.targets.length) buttons.push(search);
         if (isPartial(context) || isUnresolved(context)) buttons.push(tryAgain);
-        if (runtime2.downloadsAvailable() && queue.rows.length) buttons.push(viewDownloads);
+        if (queue.rows.length) buttons.push(viewDownloads);
         const focused = buttons.find((button) => button === document.activeElement);
         handle.foot.replaceChildren(...buttons);
+        handle.followDownloads();
         focused?.focus();
       }
       function focusFirst(preferred) {

@@ -2,6 +2,7 @@
 Each test runs it in a small checkout of its own, with the suites of fixtures/full-run-suites.mjs and a stand-in for ssh."""
 import json
 import os
+import select
 import shutil
 import signal
 import subprocess
@@ -11,13 +12,15 @@ import time
 import unittest
 import urllib.parse
 from pathlib import Path
+from unittest import mock
 
 import limited
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = Path(__file__).resolve().parent / 'fixtures'
 GIT = ['git', '-c', 'user.name=t', '-c', 'user.email=t@localhost', '-c', 'init.defaultBranch=main']
-HANG = 60  # seconds; nothing here takes one
+HANG = limited.HANG
+machine = limited.machine
 
 # Runs the command on this machine, in a shell that keeps PATH.
 SSH = '''#!/usr/bin/env bash
@@ -48,6 +51,8 @@ class FullRunTests(unittest.TestCase):
         (root / 'tests/runner').mkdir(parents=True)
         shutil.copy(ROOT / 'tests/all.mjs', root / 'tests')
         shutil.copytree(ROOT / 'tests/runner/all', root / 'tests/runner/all')
+        (root / 'tests/browser/runner').mkdir(parents=True)
+        shutil.copy(ROOT / 'tests/browser/runner/still.cjs', root / 'tests/browser/runner')
         shutil.copy(FIXTURES / 'full-run-suites.mjs', root / 'tests/runner/all/suites.mjs')
         shutil.copy(FIXTURES / 'full-run-split.cjs', root / 'tests/runner/all/split.cjs')
         (root / 'package.json').write_text('{"scripts": {}}')
@@ -59,7 +64,8 @@ class FullRunTests(unittest.TestCase):
         return root
 
     def start(self, *args, root=None, environment={}):
-        return limited.Program(['node', 'tests/all.mjs', *args], cwd=root or self.template, env=self.environment | environment, text=True,
+        environment = {name: value for name, value in (self.environment | environment).items() if value is not None}
+        return limited.Program(['node', 'tests/all.mjs', *args], cwd=root or self.template, env=environment, text=True,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
     def run_suites(self, only, *args, **kwargs):
@@ -94,6 +100,91 @@ class FullRunTests(unittest.TestCase):
         folder.mkdir()
         code, text = self.run_suites('good,split', environment={'TMPDIR': str(folder), 'JE_FIXTURE_HOSTS': '1'})
         self.assertEqual(0, code, text)
+
+    def full_line(self):
+        """A keeper of its own, and runs that have all its places."""
+        keeper, others = {'JE_TEST_MACHINE': f'test-{os.getpid()}-{time.monotonic_ns()}'}, []
+        self.enterContext(mock.patch.dict(os.environ))  # a run that is let in, and one that ends, change it
+        with mock.patch.dict(os.environ, keeper):
+            machine.keep_one()
+            places = machine.whole_runs(machine.look()['cores'])
+        for number in range(places):
+            others.append(self.asks(keeper, number))
+            while not others[-1].inside:
+                self.hears(keeper, others[-1])
+        return keeper, others
+
+    def asks(self, keeper, number):
+        with mock.patch.dict(os.environ, keeper):  # where it has its place
+            os.environ.pop(machine.PLACE, None)
+            share = machine.Share(f'/{number}', 64, line='much')
+        self.addCleanup(share.close)
+        return share
+
+    def hears(self, keeper, share):
+        clock = machine.Clock()
+        while not select.select([share], [], [], 1)[0]:
+            self.assertLess(clock(), HANG)
+        with mock.patch.dict(os.environ, keeper):
+            share.read()
+
+    def test_one_that_is_stopped_while_it_waits_and_comes_again_keeps_its_turn(self):
+        keeper, others = self.full_line()
+        waits, start = 'Waits for its turn: it is the next one.\n', lambda: self.start('--only', 'good,split', environment={**keeper, machine.PLACE: None, 'JE_FIXTURE_HOSTS': '1'})
+        with start() as process:
+            self.assertEqual(waits, process.reads(process.stdout.readline))
+            process.kill()
+        later = self.asks(keeper, 'later')
+        while later.before != 0:
+            self.hears(keeper, later)
+        with start() as process:
+            self.assertEqual(waits, process.reads(process.stdout.readline))
+            others[0].close()
+            text = process.output(HANG)[0]
+        self.assertEqual(0, process.returncode, text)
+        while not later.inside:
+            self.hears(keeper, later)
+        with start() as process:  # it had its turn: this is another ask
+            self.assertEqual(waits, process.reads(process.stdout.readline))
+            again = self.asks(keeper, 'again')
+            process.kill()
+        asked = self.template / 'artifacts/all/asked-much'
+        os.utime(asked, (time.time() - 3600,) * 2)  # an hour ago
+        while again.before != 0:
+            self.hears(keeper, again)
+        with start() as process:
+            self.assertEqual('Waits for its turn: 1 run is before this one.\n', process.reads(process.stdout.readline))
+
+    def test_a_note_of_the_last_ask_that_cannot_be_read_gives_no_turn(self):
+        keeper, others = self.full_line()
+        later, asked = self.asks(keeper, 'later'), self.template / 'artifacts/all/asked-much'
+        while later.before != 0:
+            self.hears(keeper, later)
+        asked.parent.mkdir(parents=True, exist_ok=True)
+        for note in ('', '{"since":', '{"since": 17', 'much 17', '{"since": null}', '{"since": "soon"}', f'{{"since": {time.time() + 9e9}}}', '[]', 'null'):
+            asked.write_text(note)
+            with self.subTest(note), self.start('--only', 'good,split', environment={**keeper, machine.PLACE: None, 'JE_FIXTURE_HOSTS': '1'}) as process:
+                self.assertEqual('Waits for its turn: 1 run is before this one.\n', process.reads(process.stdout.readline))
+                self.assertLessEqual(json.loads(asked.read_text())['since'], time.time())
+                if note != 'null':
+                    process.kill()
+                    continue
+                asked.unlink()  # somebody tidies up while it waits
+                later.close()
+                others[0].close()
+                text = process.output(HANG)[0]
+                self.assertEqual(0, process.returncode, text)
+
+    def test_one_that_waits_for_its_turn_has_started_nothing(self):
+        keeper, others = self.full_line()
+        with self.start('--only', 'good,split', environment={**keeper, machine.PLACE: None, 'JE_FIXTURE_HOSTS': '1'}) as process:
+            self.assertEqual('Waits for its turn: it is the next one.\n', process.reads(process.stdout.readline))
+            children = Path(f'/proc/{process.pid}/task/{process.pid}/children')
+            self.assertEqual('', children.read_text() if children.exists() else '')
+            others[0].close()
+            text = process.output(HANG)[0]
+        self.assertEqual(0, process.returncode, text)
+        self.assertRegex(text, r'passed good 2 passed')
 
     def test_ends_with_its_suites_and_not_with_what_they_leave_running(self):
         code, text = self.run_suites('good,leaves-server')
@@ -238,7 +329,8 @@ class FullRunTests(unittest.TestCase):
         self.assertRegex(text, r'other joined: \d+ cores, the same tree')
         log = (root / 'artifacts/all/split.log').read_text()
         self.assertEqual({'here', 'there'}, {line.split()[0] for line in log.splitlines()} - {'PASS', 'part'})
-        self.assertIn('part of split', log)  # by this mark all of a suite's processes are found there when it has to be stopped
+        self.assertIn('part of split\n', log)  # by this mark all of a suite's processes are found there when it has to be stopped
+        self.assertNotIn('hears of the network', log)
         self.assertEqual(['not committed\n'], [file.read_text() for file in there.glob('*/tree/tests/new-file')])
         self.assertEqual('', limited.run([*GIT, 'diff', '--cached', '--name-only'], cwd=root, capture_output=True, text=True).stdout)
 

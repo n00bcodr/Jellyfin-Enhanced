@@ -80,6 +80,8 @@ export function createDialogs(ctx: ArrSearchContext, gates: Gates, toastText: Re
         applyAccent(dialog, JE.themer?.getThemeVariables?.().primaryAccent);
         const picker = createTvPicker(JE, dialog);
         const closeCallbacks: (() => void)[] = [];
+        /** The links to the Downloads page that are out while there is none, by what holds their place. */
+        const out = new Map<Comment, Element>();
         let closing: Promise<void> | null = null;
 
         function finish(takeBack: boolean): Promise<void> {
@@ -150,6 +152,17 @@ export function createDialogs(ctx: ArrSearchContext, gates: Gates, toastText: Re
                 }
             },
             clearStatus() { if (!closing) { status.className = 'je-as-status'; status.replaceChildren(); } },
+            followDownloads() {
+                if (gates.downloadsAvailable()) {
+                    for (const [place, link] of out) place.replaceWith(link);
+                    out.clear();
+                } else for (const link of dialog.querySelectorAll('.je-as-to-downloads')) {
+                    if (link === document.activeElement) dialog.focus();
+                    const place = document.createComment('');
+                    out.set(place, link);
+                    link.replaceWith(place);
+                }
+            },
             close: () => finish(true),
             onClose(callback) { if (closing) callback(); else closeCallbacks.push(callback); },
         };
@@ -182,11 +195,7 @@ export function createDialogs(ctx: ArrSearchContext, gates: Gates, toastText: Re
         name: 'arr-search-dialogs', config: ['ArrSearchEnabled', 'ArrSearchManageEnabled', 'DownloadsPageEnabled', 'ShowDownloadsInRequests'],
         apply() {
             for (const [handle, allowed] of [...open]) {
-                if (!allowed()) void handle.close();
-                else if (!gates.downloadsAvailable()) for (const link of handle.dialog.querySelectorAll('.je-as-to-downloads')) {
-                    if (link === document.activeElement) handle.dialog.focus();
-                    link.remove();
-                }
+                if (!allowed()) void handle.close(); else handle.followDownloads();
             }
         }
     });

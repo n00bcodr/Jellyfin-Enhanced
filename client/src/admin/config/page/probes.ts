@@ -1,6 +1,7 @@
 import type { PageModules } from './modules';
 import { asObject } from '../domain/config';
 import { requestFailureWithBody } from '../domain/http';
+import { testedWith } from './connections';
 import { asHtml, closestTo, needControl, needHtml, release } from './dom';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
@@ -15,6 +16,24 @@ export function createProbes(m: ProbesDeps) {
 
             const tmdbStatusIndicator = asHtml(document.getElementById('tmdbStatusIndicator'));
 
+        const marks = new Map<HTMLElement | null, () => boolean>();
+        /** What a test runs with, and whether the boxes still hold that: if not, the mark and the words beside them are cleared. */
+        function testOf(service: Parameters<typeof testedWith>[0], mark: HTMLElement | null, words: HTMLElement | null = null) {
+            const made = testedWith(service);
+            const stillTested = (): boolean => {
+                if (marks.get(mark) !== stillTested) return false; // Cleared before, or they belong to a later test.
+                if (testedWith(service) === made) return true;
+                marks.delete(mark);
+                if (mark) mark.textContent = '';
+                if (words) words.textContent = '\u00a0';
+                return false;
+            };
+            marks.set(mark, stillTested);
+            return { made, stillTested };
+        }
+        /** A box can get another value without an event too: by Discard, or by a key stored in another tab. */
+        function clearOldMarks(): void { for (const stillTested of marks.values()) stillTested(); }
+
         async function testJellyseerrConnection() : Promise<void> {
             const urls = (needControl(document.querySelector('#jellyseerrUrls')).value || '').split('\n').map(u => u.trim()).filter(Boolean);
             const apiKey = (needControl(document.querySelector('#JellyseerrApiKey')).value || '').trim();
@@ -25,6 +44,7 @@ export function createProbes(m: ProbesDeps) {
             }
 
             const _testToken = m.connections.beginConnectionTest();
+            const { made, stillTested } = testOf('seerr', jellyseerrStatusIndicator);
             testJellyseerrBtn.disabled = true;
             jellyseerrStatusIndicator.textContent = 'sync';
             jellyseerrStatusIndicator.classList.add('status-check');
@@ -52,16 +72,17 @@ export function createProbes(m: ProbesDeps) {
 
             release(testJellyseerrBtn);
             jellyseerrStatusIndicator.classList.remove('status-check');
+            if (!stillTested()) return;
 
             if (validated) {
                 jellyseerrStatusIndicator.textContent = 'check_circle';
                 jellyseerrStatusIndicator.style.color = 'var(--je-good-text)';
-                try { m.connections.setConnectionTestResult('seerr', 'ok', 'Connected', _testToken); } catch (e) { /* cache is best-effort */ }
+                try { m.connections.setConnectionTestResult('seerr', made, 'ok', 'Connected', _testToken); } catch (e) { /* cache is best-effort */ }
                 m.connections.jeTestAlert({ title: 'Success', message: 'Successfully connected to Seerr!' });
             } else {
                 jellyseerrStatusIndicator.textContent = 'error';
                 jellyseerrStatusIndicator.style.color = 'var(--je-bad-text)';
-                try { m.connections.setConnectionTestResult('seerr', 'error', (lastError && lastError.length < 80) ? lastError : 'Connection failed', _testToken); } catch (e) { /* cache is best-effort */ }
+                try { m.connections.setConnectionTestResult('seerr', made, 'error', (lastError && lastError.length < 80) ? lastError : 'Connection failed', _testToken); } catch (e) { /* cache is best-effort */ }
                 m.connections.jeTestAlert({ title: 'Connection Failed', message: lastError || 'Could not connect to any provided URL.' });
             }
         }
@@ -87,19 +108,22 @@ export function createProbes(m: ProbesDeps) {
             statusIndicator.textContent = 'sync';
             statusIndicator.classList.add('status-check');
             statusIndicator.style.color = 'var(--primary-accent-color, #00a4dc)';
+            const { made, stillTested } = testOf('tmdb', statusIndicator);
 
             try {
                 // The key goes in a header, out of the logged request line.
                 await ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl('/JellyfinEnhanced/tmdb/validate'), headers: { 'X-Arr-ApiKey': apiKey } });
+                if (!stillTested()) return;
 
                 statusIndicator.textContent = 'check_circle';
                 statusIndicator.style.color = 'var(--je-good-text)';
-                try { m.connections.setConnectionTestResult('tmdb', 'ok', 'API key valid', _testToken); } catch (err) { /* cache is best-effort */ }
+                try { m.connections.setConnectionTestResult('tmdb', made, 'ok', 'API key valid', _testToken); } catch (err) { /* cache is best-effort */ }
                 m.connections.jeTestAlert({ title: 'Success', message: 'Successfully connected to TMDB!' });
 
             } catch (e) {
                 console.error('TMDB validation failed:', e);
                 const failure = await requestFailureWithBody(e);
+                if (!stillTested()) return;
                 const status = failure.status;
                 // The server says when something else answered in TMDB's place: the key may be fine.
                 const answered = failure.body?.code === 'NotTmdb' && typeof failure.body.message === 'string' ? failure.body.message : '';
@@ -125,7 +149,7 @@ export function createProbes(m: ProbesDeps) {
                         : troubled ? 'TMDB error ' + status
                         : (status === 500 || status === 0 || !status) ? 'Unreachable'
                         : 'Error ' + status;
-                    m.connections.setConnectionTestResult('tmdb', 'error', shortDetail, _testToken);
+                    m.connections.setConnectionTestResult('tmdb', made, 'error', shortDetail, _testToken);
                 } catch (err) { /* cache is best-effort */ }
                 m.connections.jeTestAlert({ title: 'Connection Failed', message: errorMessage });
             } finally {
@@ -143,8 +167,10 @@ export function createProbes(m: ProbesDeps) {
     }
 
     return {
+        clearOldMarks,
         testJellyseerrBtn,
         testJellyseerrConnection,
+        testOf,
         testTmdbConnection,
     };
 }

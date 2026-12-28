@@ -1417,3 +1417,76 @@ test('the streaming row follows the user\'s Seerr streaming region when the admi
   assert.equal(offAsked, 0);
   assert.deepEqual(streamingRow(off), { region: 'US', names: ['US Stream'] });
 });
+
+/**
+ * More Info on a show whose second season has a name that tells the end, until `guard()` switches Spoiler Guard on. `seasons` answers
+ * Jellyfin's lookup of the seasons, `details` can hold up Seerr's of the title. `named` is what Seerr calls the season, `bare` leaves the rest of it out.
+ */
+async function telling(t, { seasons = async items => ({ Items: items }), details = async title => title, title = {}, named, bare = false, api = {}, ratings } = {}) {
+  const { live, change } = liveFixture();
+  let guarded = false;
+  const name = () => (guarded ? 'Season 2' : 'The Death of Bob'), rest = bare ? {} : { airDate: '2020-01-01', posterPath: '/s.jpg', overview: 'o' };
+  const h = moreInfoHarness(t, { je: { live }, config: { JellyseerrEnabled: true }, api, ratings: ratings && (() => ratings(guarded)), details: () => details(show(1, { jeSpoilerGuard: guarded,
+    mediaInfo: { status: 4, jellyfinMediaId: 'lib', seasons: [{ seasonNumber: 1, status: 5 }, { seasonNumber: 2, status: 5 }] },
+    seasons: [{ seasonNumber: 1, episodeCount: 8, name: 'Season 1', ...rest }, { seasonNumber: 2, episodeCount: 8, name: named ?? name(), ...rest }], ...title }), guarded) });
+  h.window.ApiClient.ajax = () => seasons([{ Id: 'jf-s1', IndexNumber: 1, Name: 'Season 1' }, { Id: 'jf-s2', IndexNumber: 2, Name: name() }], guarded);
+  h.internal.checkForUnrequestedSeasons = async () => true;
+  await h.P.open(1, 'tv');
+  await h.settle();
+  const { settle } = h;
+  return Object.assign(Object.create(h, { modal: { get: () => h.modal } }), {
+    names: () => [...h.modal.querySelectorAll('.season-name')].map(season => season.textContent),
+    async guard() { guarded = true; change({ answers: true }); await settle(); }
+  });
+}
+const never = () => new Promise(() => {});
+
+for (const [how, answer] of [['answers', async items => ({ Items: items })], ['is slow', never], ['does not answer', async () => { throw Object.assign(new Error('offline'), { status: 503 }); }]])
+test(`once Spoiler Guard is switched on, More Info does not put back the name of a season that it hides, when Jellyfin ${how}`, async t => {
+  const h = await telling(t, { seasons: (items, guarded) => (guarded ? answer(items) : Promise.resolve({ Items: items })) });
+  assert.deepEqual(h.names(), ['Season 1', 'The Death of Bob'], 'before');
+  await h.guard();
+  assert.deepEqual(h.names(), ['Season 1', 'Season 2']);
+});
+
+test('a title that is guarded already loses the names and the ratings that Spoiler Guard hides from now on too', async t => {
+  const h = await telling(t, { title: { jeSpoilerGuard: true }, named: 'Season 2', seasons: (items, guarded) => (guarded ? never() : Promise.resolve({ Items: items })),
+    ratings: async guarded => (guarded ? {} : { criticsScore: 81 }) });
+  const rated = () => /81%/.test(h.modal.querySelector('[data-mount="ratings"]').textContent);
+  assert.deepEqual([h.names()[1], rated()], ['The Death of Bob', true], 'before');
+  await h.guard();
+  assert.deepEqual([h.names()[1], rated()], ['Season 2', false]);
+});
+
+test('what Jellyfin was asked before Spoiler Guard was switched on names no season after it', async t => {
+  const before = deferred(), title = deferred();
+  const h = await telling(t, { seasons: (items, guarded) => (guarded ? never() : before.promise.then(() => ({ Items: items }))), details: async (answer, guarded) => { if (guarded) await title.promise; return answer; } });
+  await h.guard();
+  before.resolve(); // While the window waits for the title as it is now.
+  await h.settle();
+  title.resolve();
+  await h.settle();
+  assert.deepEqual(h.names(), ['Season 1', 'Season 2']);
+});
+
+test('what bare seasons were to be filled in with before Spoiler Guard was switched on does not come after it', async t => {
+  const before = deferred();
+  let asked = 0;
+  const h = await telling(t, { bare: true, api: { fetchTvSeasonDetails: (_id, seasonNumber) => (asked++ < 2 ? before.promise.then(() => ({ seasonNumber, name: `The Death of Bob ${seasonNumber}`, overview: 'Bob dies.' })) : never()) } });
+  await h.guard();
+  before.resolve();
+  await h.settle();
+  assert.deepEqual([h.names(), h.modal.querySelectorAll('.season-overview').length], [['Season 1', 'Season 2'], 0]);
+});
+
+test('a Refresh pressed before Spoiler Guard was switched on hands no name on to the window that asks for seasons', async t => {
+  const before = deferred();
+  let asked = 0;
+  const h = await telling(t, { details: async (answer, guarded) => { if (!guarded && asked++) await before.promise; return answer; } }), refresh = () => h.modal.querySelector('.modal-refresh');
+  refresh().click();
+  await h.guard();
+  before.resolve();
+  await h.settle();
+  h.modal.querySelector('.jellyseerr-request-button').click();
+  assert.deepEqual([h.seasonPicks[0][3].seasons[1].name, refresh().disabled, refresh().classList.contains('loading')], ['Season 2', false, false]);
+});

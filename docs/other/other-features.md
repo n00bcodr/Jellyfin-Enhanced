@@ -297,7 +297,7 @@ Every option and default is in [Other settings → Timeout Settings](other-setti
 
     Hover clears the panel timer; leaving restarts it. Movement, clicks, scrolling, and dragging reset timing. The number inputs have no declared minimum/maximum. Zero uses the corresponding client default and does not disable panel auto-close.
 
-    The admin toast help text says 3000 ms, but this release's server default and client fallback are 1500 ms. Previews have their own fallback/cap behavior, described in [Other Settings](other-settings.md#timeout-settings). Hidden Content's eight-second Undo toast and broadcast timeouts are independent.
+    Previews have their own fallback/cap behavior, described in [Other Settings](other-settings.md#timeout-settings). Hidden Content's eight-second Undo toast and broadcast timeouts are independent.
 
 ## Letterboxd Integration
 
@@ -707,9 +707,11 @@ Check that maintenance has restored the account access you expected.
 
 ??? note "Details"
 
-    JE journals successfully applied policy changes and absolute end times in `maintenance-state.json` under `<Jellyfin plugins directory>/configurations/Jellyfin.Plugin.JellyfinEnhanced/`.
+    JE journals policy changes and absolute end times in `maintenance-state.json` under `<Jellyfin plugins directory>/configurations/Jellyfin.Plugin.JellyfinEnhanced/`. Each change is written there before Jellyfin is asked to make it, so a server that stops in between still knows whose access to restore.
 
-    Restoration can partially fail. JE retries with backoff capped at one hour. It continues restoration on the disable/expiry path even if a journal write fails.
+    An account an administrator enables in Jellyfin during the window comes off that list, so a later ban stays. Somebody made an administrator during the window gets their access back at once.
+
+    Restoration can partially fail. JE retries with backoff capped at one hour, also while a later window is open that does not restrict the same people. The same holds for an account that could not be restricted when a window opened. It continues restoration on the disable/expiry path even if a journal write fails.
 
     If the journal is unreadable or corrupt, enabling is blocked, and disabling reports an error because JE cannot tell whose access to restore. JE attempts to preserve corrupt content in a `.corrupt-<timestamp>` backup, but backup creation can fail. Preserve the journal and any backup, inspect logs and affected user policies, and reconcile outstanding restoration before repairing or removing the file.
 

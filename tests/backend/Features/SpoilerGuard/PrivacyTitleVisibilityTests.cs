@@ -39,7 +39,7 @@ public class PrivacyTitleVisibilityTests
     [InlineData(false, 10)]
     public void TheListHoldsWhatTheUserSeesOfTheWholeLibrary(bool everyLibrary, int? rating)
     {
-        var (server, user) = (new PlacedLibrary(), PlacedLibrary.Viewer(everyLibrary, rating));
+        var (server, user) = (new PlacedLibrary { FilmsOnly = true }, PlacedLibrary.Viewer(everyLibrary, rating));
         var gone = Guid.NewGuid().ToString("N");
         var stored = server.Titles.Select(title => title.Id.ToString("N")).Append(gone).ToArray();
         // Without limits nothing is left out, not even what is no longer there.
@@ -62,7 +62,7 @@ public class PrivacyTitleVisibilityTests
     [Fact]
     public void ABlockedLibraryLimitsSomebodyWithThePermissionForAllOfThem()
     {
-        var (server, user) = (new PlacedLibrary(), PlacedLibrary.Viewer(everyLibrary: true, rating: null));
+        var (server, user) = (new PlacedLibrary { FilmsOnly = true }, PlacedLibrary.Viewer(everyLibrary: true, rating: null));
         Assert.True(VisibleItems.SeesEveryLibrary(user));
         user.SetPreference(PreferenceKind.BlockedMediaFolders, [Guid.NewGuid().ToString("N")]);
         Assert.False(VisibleItems.SeesEveryLibrary(user));
@@ -74,7 +74,7 @@ public class PrivacyTitleVisibilityTests
     [InlineData(false, null)]
     public void OnlyTheListedTitlesAreAskedAboutAndNotEveryCollection(bool everyLibrary, int? rating)
     {
-        var (server, user) = (new PlacedLibrary(), PlacedLibrary.Viewer(everyLibrary, rating));
+        var (server, user) = (new PlacedLibrary { FilmsOnly = true }, PlacedLibrary.Viewer(everyLibrary, rating));
         // One they see, one their rating hides if they have one, and one in a library that is closed to them if one is.
         var stored = new[] { server.In(PlacedLibrary.Films, adult: false), server.In(PlacedLibrary.Films, adult: true), server.In(PlacedLibrary.Closed, adult: false) }.Select(title => title.Id.ToString("N")).ToArray();
 
@@ -87,7 +87,7 @@ public class PrivacyTitleVisibilityTests
     [InlineData(false, null)]
     public void TheTitlesToGuardForAUserAreAskedAboutWithoutEveryCollection(bool everyLibrary, int? rating)
     {
-        var (server, user) = (new PlacedLibrary(), PlacedLibrary.Viewer(everyLibrary, rating));
+        var (server, user) = (new PlacedLibrary { FilmsOnly = true }, PlacedLibrary.Viewer(everyLibrary, rating));
         var (film, adult, closed) = (server.In(PlacedLibrary.Films, adult: false), server.In(PlacedLibrary.Films, adult: true), server.In(PlacedLibrary.Closed, adult: false));
         // The film has a version in the closed library. An entry names its title: that version's only for who sees it.
         var candidates = new[] { film.Id, adult.Id }.Select(id => new SpoilerAutoEnableArmer.Candidate { Id = id, IdN = id.ToString("N"), LibraryIds = [Guid.Empty], Versions = id == film.Id ? [film.Id, closed.Id] : [] }).ToList();

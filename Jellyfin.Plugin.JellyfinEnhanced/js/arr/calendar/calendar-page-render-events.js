@@ -2,14 +2,19 @@
 "use strict";
 (() => {
   // client/src/features/calendar/domain.ts
+  var DAY = /^\d{4}-\d{2}-\d{2}$/;
   function releaseDate(value) {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    if (DAY.test(value)) {
       const [y = 0, m = 0, d = 0] = value.split("-").map(Number);
       const result = new Date(y, m - 1, d);
       if (result.getFullYear() !== y || result.getMonth() !== m - 1 || result.getDate() !== d) return /* @__PURE__ */ new Date(NaN);
       return result;
     }
     return new Date(value);
+  }
+  function hasTime(value) {
+    const date = releaseDate(value);
+    return !DAY.test(value) && !Number.isNaN(date.getTime()) && (date.getHours() !== 0 || date.getMinutes() !== 0);
   }
   function dateKey(value) {
     const date = releaseDate(value);
@@ -95,6 +100,7 @@
       );
       if (viewMode === "month") {
         start.setDate(1);
+        start.setHours(0, 0, 0, 0);
         const end = new Date(
           start.getFullYear(),
           start.getMonth() + 1,
@@ -112,6 +118,7 @@
         const currentDayIndex = start.getDay();
         const diff = (currentDayIndex - firstDayIndex + 7) % 7;
         start.setDate(start.getDate() - diff);
+        start.setHours(0, 0, 0, 0);
         const end = new Date(start);
         end.setDate(start.getDate() + 6);
         end.setHours(23, 59, 59, 999);
@@ -162,11 +169,7 @@
       return JE.t("calendar_release");
     }
     function formatEventTime(releaseDate2) {
-      if (!releaseDate2) return null;
-      const date = releaseDate(releaseDate2);
-      if (Number.isNaN(date.getTime())) return null;
-      if (date.getHours() === 0 && date.getMinutes() === 0) return null;
-      return clock().format(date);
+      return releaseDate2 && hasTime(releaseDate2) ? clock().format(releaseDate(releaseDate2)) : null;
     }
     let clockNow;
     function clock() {
@@ -290,8 +293,7 @@
       return normalizeImageUrl(event.posterUrl || event.backdropUrl || getShokoPosterUrl(event) || "");
     }
     function eventHasTime(event) {
-      const date = releaseDate(event.releaseDate);
-      return !Number.isNaN(date.getTime()) && (date.getHours() !== 0 || date.getMinutes() !== 0);
+      return hasTime(event.releaseDate);
     }
     function compareEventsWithinDay(a, b) {
       const aHasTime = eventHasTime(a);

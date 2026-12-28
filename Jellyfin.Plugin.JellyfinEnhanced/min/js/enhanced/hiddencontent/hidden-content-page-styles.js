@@ -1,5 +1,5 @@
 (() => {
-"use strict";(()=>{var b=30*6e4;var s=window;if(!s.JellyfinEnhanced||!s.ApiClient)throw new Error("Hidden Content host unavailable");var l={JellyfinEnhanced:s.JellyfinEnhanced,Dashboard:s.Dashboard};function c(n,t){let e=n.internals??(n.internals={});if(t==="features")return e.features??(e.features={});if(t==="hiddenContentPage")return e.hiddenContentPage??(e.hiddenContentPage={});let d=e.hiddenContent??(e.hiddenContent={});return new Proxy(d,{get(r,o){if(typeof o!="string")return Reflect.get(r,o);let a=Reflect.get(r,o);if(a===void 0)throw new Error(`Missing hidden-content loader dependency: ${o}`);return a}})}function p(n){let t=n.internals??(n.internals={});if(t.hiddenContentRuntime)return t.hiddenContentRuntime;let e={modules:new Set,view:0,policy:0,queues:new Map,cleanups:new Set,identityCleanups:new Set};t.hiddenContentRuntime=e;let d=location.href,r=()=>{d=location.href,e.view++;for(let i of[...e.cleanups])i()},o=()=>{location.href!==d&&r()};window.addEventListener("hashchange",o),window.addEventListener("popstate",o),document.addEventListener("viewhide",r);let a=()=>{r();for(let i of[...e.identityCleanups])i()};return window.addEventListener("pagehide",i=>{(i.target===window||i.target===document)&&!i.persisted&&a()}),n.session?.onUserChange("hidden-content-runtime",a),e}function u(n,t){let e=p(n).modules;return e.has(t)?!1:(e.add(t),!0)}var g=`
+"use strict";(()=>{var h=30*6e4;var s=window;if(!s.JellyfinEnhanced||!s.ApiClient)throw new Error("Hidden Content host unavailable");var l={JellyfinEnhanced:s.JellyfinEnhanced,Dashboard:s.Dashboard};function c(n,t){let e=n.internals??(n.internals={});if(t==="features")return e.features??(e.features={});if(t==="hiddenContentPage")return e.hiddenContentPage??(e.hiddenContentPage={});let o=e.hiddenContent??(e.hiddenContent={});return new Proxy(o,{get(r,i){if(typeof i!="string")return Reflect.get(r,i);let a=Reflect.get(r,i);if(a===void 0)throw new Error(`Missing hidden-content loader dependency: ${i}`);return a}})}function p(n){let t=n.internals??(n.internals={});if(t.hiddenContentRuntime)return t.hiddenContentRuntime;let e={modules:new Set,arrived(){o=location.href},view:0,policy:0,queues:new Map,cleanups:new Set,identityCleanups:new Set};t.hiddenContentRuntime=e;let o=location.href,r=()=>{o=location.href,e.view++;for(let d of[...e.cleanups])d()},i=()=>{location.href!==o&&r()};window.addEventListener("hashchange",i),window.addEventListener("popstate",i),document.addEventListener("viewhide",r);let a=()=>{r();for(let d of[...e.identityCleanups])d()};return window.addEventListener("pagehide",d=>{(d.target===window||d.target===document)&&!d.persisted&&a()}),n.session?.onUserChange("hidden-content-runtime",a),e}function u(n,t){let e=p(n).modules;return e.has(t)?!1:(e.add(t),!0)}var g=`
     :root { --je-ink: var(--jf-palette-text-primaryChannel, 255 255 255); --je-ground: var(--jf-palette-common-backgroundChannel, 0 0 0); }
     .je-hidden-content-page {
       padding: 2em;
@@ -423,6 +423,7 @@
     .je-hidden-admin-add-overlay .je-hidden-management-panel {
       display: flex;
       flex-direction: column;
+      flex-shrink: 1;
       max-height: calc(100vh - 48px);
       max-height: calc(100dvh - 48px);
       overflow: hidden;
@@ -474,5 +475,5 @@
       .je-hidden-admin-add-overlay .je-hidden-item-meta { font-size: 10px; }
       .je-hidden-admin-add-overlay .je-hidden-item-unhide { font-size: 11px; padding: 5px; }
     }
-  `;(function(){if(!u(l.JellyfinEnhanced,"hidden-content-page-styles"))return;let n=l.JellyfinEnhanced,t=c(n,"hiddenContentPage"),e=g;function d(){if(document.getElementById("je-hidden-content-page-styles"))return;let r=document.createElement("style");r.id="je-hidden-content-page-styles",r.textContent=e,document.head.appendChild(r)}Object.assign(t,{injectStyles:d})})();})();
+  `;(function(){if(!u(l.JellyfinEnhanced,"hidden-content-page-styles"))return;let n=l.JellyfinEnhanced,t=c(n,"hiddenContentPage"),e=g;function o(){if(document.getElementById("je-hidden-content-page-styles"))return;let r=document.createElement("style");r.id="je-hidden-content-page-styles",r.textContent=e,document.head.appendChild(r)}Object.assign(t,{injectStyles:o})})();})();
 })();

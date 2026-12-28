@@ -311,7 +311,7 @@ export function install(deps: Dependencies) {
             ${avatarHtml}
             <span>${escapeHtml(reporter)}</span>
             ${issue?.createdAt ? `<span>&#8226;</span><span>${escapeHtml(formatRelativeDate(issue.createdAt))}</span>` : ""}
-            <button class="je-issue-view-btn ${canView ? "" : "is-disabled"}" type="button" aria-label="${escapeHtml(JE.t?.("requests_view_issue") || "View issue")}" ${canView ? `data-issue-tmdb-id="${escapeHtml(tmdbId)}" data-issue-media-type="${escapeHtml(mediaType)}" data-issue-title="${escapeHtml(title)}" data-issue-backdrop="${escapeHtml(tmdbImage("w1280", issue?.media?.backdropPath))}"` : "disabled"}>
+            <button class="je-issue-view-btn ${canView ? "" : "is-disabled"}" type="button" aria-label="${escapeHtml(JE.t?.("requests_view_issue") || "View issue")}" ${canView ? `data-issue-tmdb-id="${escapeHtml(tmdbId)}" data-issue-media-type="${escapeHtml(mediaType)}" data-issue-title="${escapeHtml(title)}" data-issue-backdrop="${tmdbImage("w1280", issue.media?.backdropPath)}"` : "disabled"}>
               <span class="material-icons" aria-hidden="true">visibility</span>
             </button>
           </div>

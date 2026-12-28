@@ -3,7 +3,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome.Services;
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome.PublicApi;
 
 /// <summary>
-/// The Chrome feature's surface for other features (artifacts/restructure-plan/backend.md §7.7). Another feature
+/// The Chrome feature's surface for other features. Another feature
 /// may reference this namespace and nothing else in Features.Chrome (FeatureBoundaryTests). Forwarding only.
 /// </summary>
 public static class ChromeApi

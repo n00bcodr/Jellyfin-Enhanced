@@ -9,6 +9,16 @@ import { isTyping } from './typing';
 
 /** Home surface context captured on a card's menu trigger for the next action sheet. */
 export interface RemoveContext { itemId: string; surface: unknown; card: Element; ts: number }
+/** A press on a ⋮ whose menu has not come, for Remove from Continue Watching. */
+export interface RemovePress {
+    /** Its title, or null once it can be either of several. */
+    itemId: string | null;
+    /** From when on its menu can come: Infinity while Jellyfin still reads the title, 0 when that failed and none comes. */
+    ts: number;
+    /** The title was read, and Jellyfin asks nothing more: the menu is there by the time another one is, or never. */
+    read?: boolean;
+}
+type GetItem = (userId: string, itemId: string) => Promise<unknown>;
 type PressHandler = (event: Event) => void;
 
 /** The JE facade members the core event wiring reads and publishes. */
@@ -19,8 +29,11 @@ export interface EventsBridge {
     internals?: { canonicalCombo?: (combo: unknown) => unknown };
     /** The same function, published as chrome's facade for the settings panel's shortcut editor (step C4). */
     canonicalCombo?: (combo: unknown) => unknown;
-    state: { activeShortcuts?: Record<string, unknown>; removeContext?: RemoveContext | null };
+    state: { activeShortcuts?: Record<string, unknown>; removeContext?: RemoveContext | null; removePresses?: RemovePress[] };
     pluginConfig: { ClearLocalStorageTimestamp?: unknown; DisableAllShortcuts?: unknown; BookmarksEnabled?: unknown };
+    /** `shortcuts` is null when the server could not read them as the page started. */
+    userConfig?: { shortcuts?: { Shortcuts?: unknown } | null };
+    initializeShortcuts?(): void;
     /** The component-group loader (js/plugin.js): `ensure` resolves once the groups have run. */
     loader?: { ensure(ids: readonly string[]): Promise<void> };
     currentSettings: {
@@ -58,6 +71,8 @@ export interface EventsBridge {
     initializeEnhancedScript?: () => void;
 }
 
+interface ShortcutsClient { getCurrentUserId(): string; getUrl(path: string): string; ajax(request: { type: 'GET'; url: string; dataType: 'json' }): Promise<unknown> }
+
 const MODIFIER_ORDER = ['Meta', 'Ctrl', 'Alt', 'Shift'] as const;
 
 /**
@@ -90,6 +105,8 @@ function canonicalShortcuts(active: Record<string, unknown> | undefined): Record
  */
 const KEEPS_FOCUS = '.MuiModal-root, [aria-modal="true"]:not(#pause-screen-overlay)';
 const SHEET_SELECTOR = '.actionSheet, .actionSheetScroller, .dialogContainer';
+/** For the menu of a playlist, or of a title on its page, Jellyfin asks once more after it has read the title. */
+const ASKED_ABOUT_TWICE = '[data-playlistid], [data-type="Playlist"]';
 
 export function createEvents(ctx: EventsContext) {
     const JE = ctx.core;
@@ -293,6 +310,30 @@ export function createEvents(ctx: EventsContext) {
             const surface = typeof JE.detectCardSurface === 'function' ? JE.detectCardSurface(card) : null;
             JE.state.removeContext = { itemId, surface, card, ts: Date.now() };
         };
+        let hearNoMore = (): void => undefined;
+        /**
+         * What brings a menu, right after the press: the click on the ⋮, unless it was let go elsewhere, and the menu command that
+         * Jellyfin makes of a right-click (on a computer with a touch screen it begins its selection instead). In it Jellyfin reads
+         * the title: the menu cannot come before the answer, and never does without one.
+         */
+        const follow = (event: Event): void => {
+            const { target } = event;
+            if (!(target instanceof Element) || (event.type === 'click' ? !target.closest('button[data-action="menu"]') : (event as CustomEvent<{ command?: string } | undefined>).detail?.command !== 'menu')) return;
+            const card = target.closest<HTMLElement>('.card[data-id]') || target.closest<HTMLElement>('[data-id]');
+            hearNoMore(); // The press before is over, also when the page has not got round to its timer yet.
+            const press: RemovePress = { itemId: card?.dataset.id ?? null, ts: Date.now() }, client = hostClient<{ getItem?: GetItem }>(), ask = client?.getItem;
+            (JE.state.removePresses ||= []).push(press);
+            if (!client || !ask) return;
+            const heard: GetItem = client.getItem = (userId, itemId) => {
+                const answer = ask.call(client, userId, itemId);
+                if (event.eventPhase) {
+                    press.ts = Infinity;
+                    answer.then(() => { press.ts = Date.now(); press.read = !card?.closest(ASKED_ABOUT_TWICE); }, () => { press.ts = 0; });
+                }
+                return answer;
+            };
+            setTimeout(hearNoMore = () => { if (client.getItem === heard) client.getItem = ask; });
+        };
         // Clicks inside an open sheet/dialog are menu interactions, not card triggers.
         const insideOpenMenu = (target: Element): boolean => !!target.closest('.actionSheetContent, .actionSheet, .dialogContainer, dialog');
         document.body.addEventListener('mousedown', event => {
@@ -300,11 +341,14 @@ export function createEvents(ctx: EventsContext) {
             const menuButton = event.target.closest('button[data-action="menu"]');
             if (!menuButton) return;
             capture(menuButton.closest('.card[data-id]') || menuButton.closest('[data-id]'));
+            document.body.addEventListener('click', follow, { capture: true, once: true });
         }, true);
         document.body.addEventListener('contextmenu', event => {
             if (!JE.currentSettings.removeContinueWatchingEnabled || !(event.target instanceof Element)) return;
             if (insideOpenMenu(event.target)) return;
-            capture(event.target.closest('.card[data-id]'));
+            // Held with a finger, a poster begins Jellyfin's selection: no menu comes.
+            capture((event as PointerEvent).pointerType === 'touch' ? null : event.target.closest('.card[data-id]'));
+            document.body.addEventListener('command', follow, { capture: true, once: true });
         }, true);
     }
 
@@ -436,6 +480,27 @@ export function createEvents(ctx: EventsContext) {
         }, 200);
     }
 
+    /**
+     * The user's own keys did not come with the start-up answers: asked for once more, or they would not work until somebody
+     * opens the settings. (Once: a damaged file stays unreadable. The settings ask again each time they are opened.)
+     */
+    async function askForMissingShortcuts(): Promise<void> {
+        const owner = JE.userConfig, client = hostClient<ShortcutsClient>(), userId = client?.getCurrentUserId();
+        if (owner?.shortcuts !== null || !client || !userId) return;
+        try {
+            const stored = await client.ajax({ type: 'GET', url: client.getUrl(`/JellyfinEnhanced/user-settings/${userId}/shortcuts.json?_=${Date.now()}`), dataType: 'json' });
+            const list: unknown = Object(stored).Shortcuts;
+            // Somebody else is there by now, or the settings have asked themselves.
+            if (JE.userConfig !== owner || owner.shortcuts !== null || !Array.isArray(list)) return;
+            owner.shortcuts = { Shortcuts: list };
+            // It adds to what is there.
+            for (const action of Object.keys(JE.state.activeShortcuts ?? {})) delete JE.state.activeShortcuts?.[action];
+            JE.initializeShortcuts?.();
+        } catch (error) {
+            console.warn('🪼 Jellyfin Enhanced: The keyboard shortcuts could not be loaded:', error);
+        }
+    }
+
     /** Wire the core listeners and observers. Repeated calls rerun setup without duplicating listeners. */
     function initializeEnhancedScript(): void {
         clearLocalStorageIfRequested();
@@ -457,6 +522,8 @@ export function createEvents(ctx: EventsContext) {
         document.addEventListener('keydown', panelKeyListener);
         // Capture phase: a matching player shortcut runs before (and suppresses) the host's own key handlers.
         document.addEventListener('keydown', keyListener, true);
+        document.addEventListener('je:user-data-loaded', () => { void askForMissingShortcuts(); }, { signal: words.signal });
+        void askForMissingShortcuts();
         installLongPress();
         installVisibility();
     }

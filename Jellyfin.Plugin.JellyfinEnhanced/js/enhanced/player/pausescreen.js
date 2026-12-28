@@ -25,7 +25,7 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
   }
 
   // client/src/features/shared/host.ts
@@ -39,7 +39,16 @@
   var dateLocale = () => bridge().core?.mediaLanguage?.dateLocale?.();
 
   // client/src/features/player/pause-view.ts
-  function renderPauseProgress(progressBar, progressMeta, current, duration, t) {
+  function followEnd(draw) {
+    draw();
+    const timer = setInterval(draw, 3e4), choices = ["ratechange", "seeked"];
+    for (const choice of choices) document.addEventListener(choice, draw, true);
+    return () => {
+      clearInterval(timer);
+      for (const choice of choices) document.removeEventListener(choice, draw, true);
+    };
+  }
+  function renderPauseProgress(progressBar, progressMeta, current, duration, speed, t) {
     const fill = progressBar.firstElementChild;
     const pct = duration > 0 ? Math.max(0, Math.min(100, current / duration * 100)) : 0;
     if (fill instanceof HTMLElement) fill.style.width = `${pct}%`;
@@ -54,7 +63,7 @@
     }
     if (endsAtEl) {
       if (duration > 0 && current < duration) {
-        const remainingSeconds = duration - current;
+        const remainingSeconds = (duration - current) / (speed || 1);
         const endTime = new Date(Date.now() + remainingSeconds * 1e3);
         const formattedEndTime = endTime.toLocaleTimeString(dateLocale(), { hour: "numeric", minute: "2-digit" });
         endsAtEl.textContent = t("pausescreen_ends_at", { time: formattedEndTime });
@@ -972,6 +981,7 @@
       }
       showOverlay() {
         if (this.overlay.getAttribute("aria-hidden") === "false") return;
+        this.stopEnd = followEnd(() => this.updateProgressStatic());
         if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
           this.overlayDisc.style.animation = "none";
         } else {
@@ -981,17 +991,18 @@
         document.documentElement.classList.add("pause-screen-active");
         this.nameCross();
         this.overlay.setAttribute("aria-hidden", "false");
+        this.leaveStep = JE.core?.ui?.windowStep?.(this.overlay, () => this.hideOverlay(true));
         this.overlayContent.focus();
         this.extensions?.open(this.currentItemId);
       }
       hideOverlay(dismissed = false) {
+        this.stopEnd?.();
         const restoreFocus = this.overlay.getAttribute("aria-hidden") === "false" ? this.prevFocused : null;
         this.prevFocused = null;
         document.documentElement.classList.remove("pause-screen-active");
         this.overlay.setAttribute("aria-hidden", "true");
-        if (dismissed) {
-          this._dismissedThisPause = true;
-        }
+        this.leaveStep?.();
+        if (dismissed) this._dismissedThisPause = true;
         if (restoreFocus instanceof HTMLElement && document.contains(restoreFocus)) {
           pressOnce();
           restoreFocus.focus();
@@ -1093,13 +1104,11 @@
       }
       // ------- Progress UI -------
       updateProgressStatic() {
-        if (!this.currentVideo) return this.setProgress(0, 0);
-        const cur = Number.isFinite(this.currentVideo.currentTime) ? this.currentVideo.currentTime : 0;
-        const dur = Number.isFinite(this.currentVideo.duration) ? this.currentVideo.duration : 0;
-        this.setProgress(cur, dur);
+        const { currentTime = 0, duration = 0, playbackRate } = this.currentVideo ?? {};
+        this.setProgress(Number.isFinite(currentTime) ? currentTime : 0, Number.isFinite(duration) ? duration : 0, playbackRate);
       }
-      setProgress(current, duration) {
-        renderPauseProgress(this.progressBar, this.progressMeta, current, duration, (key, params) => JE.t(key, params));
+      setProgress(current, duration, speed = 1) {
+        renderPauseProgress(this.progressBar, this.progressMeta, current, duration, speed, (key, params) => JE.t(key, params));
       }
       // ------- Image helpers (blob cache, the most recently used kept) -------
       async firstAvailableBlobURL(urls) {

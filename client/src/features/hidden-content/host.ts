@@ -4,6 +4,7 @@ import type { ObserveTabContainers } from '../shared/tab-container';
 import { featureContext, type FeatureContext } from '../../host/context';
 import type { AnswerFirst, StillSaving } from '../../core/answer-first';
 import type { Live } from '../../core/live';
+import type { WindowStep } from '../../core/ui/window-step';
 import type { HomeSurfaceApi, HomeSurface } from './home-model';
 import type { PageSurface } from './page-model';
 import type { HiddenDocument, HiddenItem, ListedItem, Settings, AdminUser } from './model';
@@ -21,6 +22,8 @@ export interface HiddenDataSurface {
  refuseEditIfNotLoaded():boolean;
  captureItemIntent(itemId:string):{current():boolean};
  isLoadOk():boolean;
+ /** When the Spoiler Guard changed last on this page, or 0: Jellyfin's pictures have been others since (page-model.ts asGuardedNow). */
+ guardChangedAt:number;
  /** The stored list is damaged: the server refuses it until it is repaired, or started anew by its owner. */
  isDamaged():boolean; startAnew():Promise<boolean>;
  /** Asks the person where they stand, after saying `why`, to start the list anew: with Hidden Content off it has no page. */
@@ -60,15 +63,16 @@ export interface HiddenDataSurface {
 }
 export interface HiddenHost {
  internals?: { hiddenContentRuntime?: Runtime; features?:Partial<HomeSurfaceApi>; hiddenContent?: Partial<HiddenDataSurface>; hiddenContentPage?: Partial<PageSurface> };
- hiddenContent: Omit<HiddenDataSurface,'addLibraryHideButtonsSoon'|'hiddenIdSet'|'hiddenIdsByScope'|'takeStored'|'normalizeId'|'getHiddenData'|'rebuildSets'|'shouldFilterSurface'|'emitChange'|'resetFromUserConfig'|'debouncedSave'|'refreshNativeCardVisibility'|'restoreNativeCardsForIds'|'getCardSurface'|'getCardItemId'|'getCardShow'|'askForCardShow'|'onShowsLearnt'|'rememberShow'|'filterAllNativeCards'|'setupNativeObserver'|'injectCSS'|'assertWritable'|'refuseEditIfNotLoaded'|'isDamaged'|'startAnew'|'offerAnew'|'noteDamage'|'askIfMissing'|'captureItemIntent'|'rebaseOnto'|'storedList'|'storedText'>;
+ hiddenContent: Omit<HiddenDataSurface,'addLibraryHideButtonsSoon'|'hiddenIdSet'|'hiddenIdsByScope'|'takeStored'|'normalizeId'|'getHiddenData'|'rebuildSets'|'shouldFilterSurface'|'emitChange'|'resetFromUserConfig'|'debouncedSave'|'refreshNativeCardVisibility'|'restoreNativeCardsForIds'|'getCardSurface'|'getCardItemId'|'getCardShow'|'askForCardShow'|'onShowsLearnt'|'rememberShow'|'filterAllNativeCards'|'setupNativeObserver'|'injectCSS'|'assertWritable'|'refuseEditIfNotLoaded'|'isDamaged'|'guardChangedAt'|'startAnew'|'offerAnew'|'noteDamage'|'askIfMissing'|'captureItemIntent'|'rebaseOnto'|'storedList'|'storedText'>;
  hiddenContentPage: Pick<PageSurface,'showPage'|'hidePage'|'renderForCustomTab'|'renderPage'|'injectStyles'> & {initialize():void};
  initializeHiddenContentPage?:()=>void;
  live?: Live; stillSaving?: StillSaving; initialized?: boolean; loader?: PageLoader & {ensure(groups:readonly string[]):Promise<void>};
  pluginConfig?:{HiddenContentEnabled?:boolean;HiddenContentAdmin?:boolean;JellyseerrEnabled?:boolean;HiddenContentUsePluginPages?:boolean;HiddenContentUseCustomTabs?:boolean;HiddenContentUseNativeTab?:boolean};
- core:{answerFirst?:AnswerFirst;dom?:{afterNextPaint(callback:()=>void):unknown};api:{fetch(url:string):Promise<unknown>};ui:{skeletonGrid(count:number,options:{minWidth:string;height:string;label:string}):HTMLElement;swallowTvBack?():void;isTvBackKey?(event:Event):boolean;isTvLayout?():boolean;rememberFocus?():()=>void};lifecycle?:{register(name:string):{addListener(target:EventTarget,type:string,listener:(event:Event)=>void):void}}};
+ core:{answerFirst?:AnswerFirst;dom?:{afterNextPaint(callback:()=>void):unknown};api:{fetch(url:string):Promise<unknown>};ui:{skeletonGrid(count:number,options:{minWidth:string;height:string;label:string}):HTMLElement;swallowTvBack?():void;windowStep?:WindowStep;isTvBackKey?(event:Event):boolean;isTvLayout?():boolean;rememberFocus?():()=>void};lifecycle?:{register(name:string):{addListener(target:EventTarget,type:string,listener:(event:Event)=>void):void}}};
  nativeTabs:{register(id:string,title:string,mount:(panel:HTMLElement)=>void,icon:string):void};
  currentSettings:{removeContinueWatchingEnabled?:boolean};
- state:{removeContext:{itemId:string;surface:string|null;card?:HTMLElement;ts:number}|null};
+ /** `removePresses`: the presses whose menus are still to come, as chrome's `RemovePress` says. */
+ state:{removeContext:{itemId:string;surface:string|null;card?:HTMLElement;ts:number}|null;removePresses?:{itemId:string|null;ts:number;read?:boolean}[]};
  addRemoveButton?:()=>void;addMultiSelectRemoveButton?:()=>void;
  detectCardSurface(el:Element|null):HomeSurface|null;
  initializeHiddenContent?: () => void;
@@ -152,11 +156,11 @@ export function homeRemovalFacade(JE:HiddenHost):HomeRemovalFacade {
   get showNotification() { return JE.internals?.features?.showNotification; },
  };
 }
-interface Runtime { modules:Set<string>; view:number; policy:number; queues:Map<string,Promise<unknown>>; cleanups:Set<()=>void>; identityCleanups:Set<()=>void> }
+interface Runtime { modules:Set<string>; arrived():void; view:number; policy:number; queues:Map<string,Promise<unknown>>; cleanups:Set<()=>void>; identityCleanups:Set<()=>void> }
 function runtime(JE:HiddenHost):Runtime {
  const internals=JE.internals??={};
  if(internals.hiddenContentRuntime)return internals.hiddenContentRuntime;
- const state:Runtime={modules:new Set(),view:0,policy:0,queues:new Map(),cleanups:new Set(),identityCleanups:new Set()};
+ const state:Runtime={modules:new Set(),arrived(){counted=location.href;},view:0,policy:0,queues:new Map(),cleanups:new Set(),identityCleanups:new Set()};
  internals.hiddenContentRuntime=state;
  // Count each address once. Jellyfin's router answers a hash navigation before Chromium calls these listeners (it hides
  // the old view, counted below, and a JE page may show for the new address); the popstate and hashchange that follow are
@@ -177,8 +181,9 @@ function runtime(JE:HiddenHost):Runtime {
 export function installOnce(JE:HiddenHost,name:string):boolean {
  const modules=runtime(JE).modules;if(modules.has(name))return false;modules.add(name);return true;
 }
+/** Closes a window when its page is left. The page may have come without either event: a phone's Back that closes a window over this one is no way out of it. */
 export function onDispose(JE:HiddenHost,cleanup:()=>void):()=>void {
- const cleanups=runtime(JE).cleanups;cleanups.add(cleanup);return ()=>cleanups.delete(cleanup);
+ const {arrived,cleanups}=runtime(JE);arrived();cleanups.add(cleanup);return ()=>cleanups.delete(cleanup);
 }
 /** Dispose identity-owned UI on account change or page exit, while preserving SPA navigation. */
 export function onIdentityDispose(JE:HiddenHost,cleanup:()=>void):()=>void {

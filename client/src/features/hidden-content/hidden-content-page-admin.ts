@@ -1,7 +1,7 @@
 import { getApi } from './host';
 import { installOnce, lease, onDispose, selectionLease } from './host';
 import { pageLease } from './host';
-import { record, decodeLibraryItem, decodeSeerrSearch, isGlobalHide, isSameItem, isSameTmdbTitle, tmdbKey, type HiddenItem } from './model';
+import { record, decodeLibraryItem, decodeSeerrSearch, isGlobalHide, isSameItem, isSameTmdbTitle, kindText, tmdbKey, type HiddenItem } from './model';
 import { asGuardedNow, offeredUsers, type SearchResult, type PageSurface } from './page-model';
 import { hiddenContentContext, host, registry, seerrPeers } from './host';
 import { isIdle, setIdle } from '../shared/idle-control';
@@ -461,7 +461,7 @@ import { escapeHtml } from '../../core/ui/escape-html';
       const sourceLabel = n.source === 'seerr'
         ? JE.t('hidden_content_admin_add_source_seerr')
         : JE.t('hidden_content_admin_add_source_library');
-      meta.textContent = [n.type, n.year, sourceLabel].filter(Boolean).join(' · ');
+      meta.textContent = [kindText(JE.t, n.type), n.year, sourceLabel].filter(Boolean).join(' · ');
       const btn = document.createElement('button');
       btn.className = 'je-hidden-item-unhide';
       if (alreadyHidden) {

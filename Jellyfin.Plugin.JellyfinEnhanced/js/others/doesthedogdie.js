@@ -169,14 +169,14 @@
 
   // client/generated-shared/stub/client/src/features/shared/details-drawn.ts
   var shared4 = /* @__PURE__ */ sharedModule("features/shared/details-drawn");
-  var export03 = /* @__PURE__ */ sharedExport(shared4, "holdPlace");
-  var export22 = /* @__PURE__ */ sharedExport(shared4, "onDetailsDrawn");
-  var export4 = /* @__PURE__ */ sharedExport(shared4, "visibleDetailPage");
+  var export13 = /* @__PURE__ */ sharedExport(shared4, "holdPlace");
+  var export32 = /* @__PURE__ */ sharedExport(shared4, "onDetailsDrawn");
+  var export53 = /* @__PURE__ */ sharedExport(shared4, "visibleDetailPage");
 
   // client/generated-shared/stub/client/src/features/details-providers/links.ts
   var shared5 = /* @__PURE__ */ sharedModule("features/details-providers/links");
-  var export04 = /* @__PURE__ */ sharedExport(shared5, "externalLink");
-  var export23 = /* @__PURE__ */ sharedExport(shared5, "pathSegment");
+  var export03 = /* @__PURE__ */ sharedExport(shared5, "externalLink");
+  var export22 = /* @__PURE__ */ sharedExport(shared5, "pathSegment");
 
   // client/src/features/details-providers/provider-domain.ts
   async function resolveProviderTarget(item, allowPerson, seriesLookup) {
@@ -274,7 +274,7 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
   }
 
   // client/src/features/shared/modal-focus.ts
@@ -327,10 +327,12 @@
     };
     document.addEventListener("keydown", onKey2, true);
     window.addEventListener("popstate", onLeave);
+    const leaveStep = ui?.windowStep?.(dialog, close);
     focusWindow(JE2, dialog);
-    return () => {
+    return (goesOn) => {
       document.removeEventListener("keydown", onKey2, true);
       window.removeEventListener("popstate", onLeave);
+      leaveStep?.(goesOn);
       dialog.removeAttribute("data-je-window");
       const active = document.activeElement;
       if (active && active !== document.body && !dialog.contains(active)) return;
@@ -522,7 +524,7 @@
         }
         const foot = el("div", "je-ddd-foot");
         const href = `https://www.doesthedogdie.com/media/${entry.ItemId}`;
-        foot.appendChild(export04(JE.helpers, href, { text: POWERED_BY, resetStyle: true }));
+        foot.appendChild(export03(JE.helpers, href, { text: POWERED_BY, resetStyle: true }));
         body.appendChild(foot);
       };
       render();
@@ -680,7 +682,7 @@
     async function fetchEntry(type, tmdbId) {
       try {
         const cacheKey = `ddd:/${type}/${tmdbId}`;
-        const data = await JE.core.api.plugin(`/ddd/${type}/${export23(tmdbId)}`, { cacheKey });
+        const data = await JE.core.api.plugin(`/ddd/${type}/${export22(tmdbId)}`, { cacheKey });
         if (isUnconfirmed(data)) JE.core.api.manager.clearCacheMatching(cacheKey);
         return decodeDddEntry(data);
       } catch (e) {
@@ -703,7 +705,7 @@
           if (lease.current()) removeSection(page);
           return;
         }
-        const none = export03(page, `.${SECTION_CLASS}`, () => buildSection({ ItemId: void 0, Topics: [] }, /* @__PURE__ */ new Set()), (section) => insertSection(page, section), opening);
+        const none = export13(page, `.${SECTION_CLASS}`, () => buildSection({ ItemId: void 0, Topics: [] }, /* @__PURE__ */ new Set()), (section) => insertSection(page, section), opening);
         const reading2 = loadPicked();
         const entry = await fetchEntry(target.mediaType, target.tmdbId);
         if (!entry) {
@@ -724,7 +726,7 @@
       }
     }
     injectCss();
-    undo(export22(JE.helpers, (page, opening) => {
+    undo(export32(JE.helpers, (page, opening) => {
       void processPage(page, opening);
     }));
     undo(() => {
@@ -740,7 +742,7 @@
       if (!config.size && !answers && !words) return;
       revision++;
       picked = reading = catalogPromise = null;
-      const page = export4();
+      const page = export53();
       if (page) void processPage(page);
     };
   }

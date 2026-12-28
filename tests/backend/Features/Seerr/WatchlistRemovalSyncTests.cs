@@ -93,8 +93,9 @@ public class WatchlistSyncPlannerTests
 [Collection("Plugin singleton")]
 public class WatchlistRemovalSyncTaskTests
 {
-    private sealed record Run(int Deletes, string? DeletedPath, string? ApiUser, WatchlistSyncState State, UserItemData Data, UserItemData[] AllData, string? Failed);
+    private sealed record Run(int Deletes, string? DeletedPath, string? ApiUser, WatchlistSyncState State, UserItemData Data, UserItemData[] AllData, string? Failed, string Log);
 
+    /// <param name="seerrPage">What Seerr says instead of a list of <paramref name="seerrList"/>, a page to a line; the last one is said again for each page after it.</param>
     private static async Task<Run> Execute(string[] previousSynced, bool jellyfinLiked, string[] seerrList, string mode = "jellyfin", bool seerrFails = false, int versions = 1, string? seerrPage = null, string? proxySays = null)
     {
         using var f = new ApiPluginFixture();
@@ -147,7 +148,11 @@ public class WatchlistRemovalSyncTaskTests
                 if (proxySays != null) return Task.FromResult(IntegrationTransport.Response(proxySays, 200, proxySays[0] == '<' ? "text/html" : "application/json"));
                 return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NoContent));
             }
-            if (seerrPage != null) return Task.FromResult(IntegrationTransport.Response(seerrPage));
+            if (seerrPage != null)
+            {
+                var pages = seerrPage.Split('\n');
+                return Task.FromResult(IntegrationTransport.Response(pages[Math.Min(int.Parse(request.RequestUri.Query["?page=".Length..]), pages.Length) - 1]));
+            }
             if (seerrFails) return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.InternalServerError));
             var results = seerrList.Select(k => new { mediaType = k.Split(':')[0], tmdbId = int.Parse(k.Split(':')[1]) });
             return Task.FromResult(IntegrationTransport.Response(JsonSerializer.Serialize(new { results })));
@@ -155,7 +160,7 @@ public class WatchlistRemovalSyncTaskTests
 
         var task = new WatchlistRemovalSyncTask(library.Object, users.Object, dataManager.Object, new UserTable(user).Likes([user], movies.Select(movie => movie.Id)), transport, f.Core.Manager, f.Core.Logger);
         var failed = await Record.ExceptionAsync(() => task.ExecuteAsync(null!, default));
-        return new Run(deletes, deletedPath, apiUser, f.Core.Manager.GetWatchlistSyncState(user.Id), data, allData, failed?.Message);
+        return new Run(deletes, deletedPath, apiUser, f.Core.Manager.GetWatchlistSyncState(user.Id), data, allData, failed?.Message, File.ReadAllText(f.Core.Logger.CurrentLogFilePath));
     }
 
     [Fact]
@@ -235,6 +240,25 @@ public class WatchlistRemovalSyncTaskTests
         Assert.True(run.Data.Likes);
         Assert.Equal(0, run.Deletes);
         Assert.Equal(["movie:603"], run.State.Synced);
+    }
+
+    // Seerr says that there are more titles than it lists.
+    [Theory]
+    [InlineData("{\"totalPages\":1,\"totalResults\":2,\"results\":[{\"mediaType\":\"tv\",\"tmdbId\":5}]}")]
+    // The same page twice, as from a cache that does not look at "?page=".
+    [InlineData("{\"totalPages\":2,\"totalResults\":2,\"results\":[{\"mediaType\":\"tv\",\"tmdbId\":5}]}")]
+    // Plex did not answer Seerr about the second page: Seerr calls that an empty list.
+    [InlineData("{\"totalPages\":2,\"totalResults\":2,\"results\":[{\"mediaType\":\"tv\",\"tmdbId\":5}]}\n{\"totalPages\":0,\"totalResults\":0,\"results\":[]}")]
+    public async Task AWatchlistShorterThanItsOwnTotalRemovesNothingAndKeepsTheState(string pages)
+    {
+        var run = await Execute(["movie:603"], jellyfinLiked: true, seerrList: [], mode: "both", seerrPage: pages);
+        Assert.True(run.Data.Likes, "the title lost its like in Jellyfin");
+        Assert.Equal(["movie:603"], run.State.Synced);
+        // Such a list can stay short for good: one line says why, and the run has not failed.
+        Assert.Null(run.Failed);
+        var line = Assert.Single(run.Log.Split('\n'), line => line.Contains("[WARN]"));
+        Assert.Contains("says that the watchlist of alice has 2 titles and lists 1", line);
+        Assert.Contains("without a TMDB id", line);
     }
 
     [Fact]

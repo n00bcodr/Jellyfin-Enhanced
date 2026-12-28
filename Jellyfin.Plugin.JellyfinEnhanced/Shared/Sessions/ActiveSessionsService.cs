@@ -34,7 +34,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Sessions
         /// The now-playing sessions as GET active-streams/sessions returns them
         /// (client IPs only for admins). Callers apply <see cref="MayRead"/> first.
         /// <paramref name="spoilerGuards"/> is the caller's Spoiler Guard: an episode
-        /// title it hides is named as Jellyfin's own session list names it for them.
+        /// title it hides is named as Jellyfin's own session list names it for them, and a guarded title's pictures have
+        /// versions of their own.
         /// </summary>
         public List<object> BuildActiveSessionList(bool isAdmin, SpoilerSeerrRedactor.GuardedRows? spoilerGuards = null)
         {
@@ -61,7 +62,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Sessions
                         ParentIndexNumber = s.NowPlayingItem.ParentIndexNumber,
                         IndexNumber = s.NowPlayingItem.IndexNumber,
                         ImageTags = s.NowPlayingItem.ImageTags != null
-                            ? s.NowPlayingItem.ImageTags.ToDictionary(kv => kv.Key.ToString(), kv => kv.Value)
+                            ? s.NowPlayingItem.ImageTags.ToDictionary(kv => kv.Key.ToString(), kv => spoilerGuards?.PictureVersion(s.NowPlayingItem.Id, kv.Value) ?? kv.Value)
                             : null,
                         SeriesId = s.NowPlayingItem.SeriesId?.ToString("N"),
                         SeriesPrimaryImageTag = s.NowPlayingItem.SeriesPrimaryImageTag,

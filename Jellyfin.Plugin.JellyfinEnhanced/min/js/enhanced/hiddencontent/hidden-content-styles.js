@@ -1,5 +1,5 @@
 (() => {
-"use strict";(()=>{var m=30*6e4;var s=window;if(!s.JellyfinEnhanced||!s.ApiClient)throw new Error("Hidden Content host unavailable");var l={JellyfinEnhanced:s.JellyfinEnhanced,Dashboard:s.Dashboard};function c(n,t){let e=n.internals??(n.internals={});if(t==="features")return e.features??(e.features={});if(t==="hiddenContentPage")return e.hiddenContentPage??(e.hiddenContentPage={});let a=e.hiddenContent??(e.hiddenContent={});return new Proxy(a,{get(i,o){if(typeof o!="string")return Reflect.get(i,o);let d=Reflect.get(i,o);if(d===void 0)throw new Error(`Missing hidden-content loader dependency: ${o}`);return d}})}function g(n){let t=n.internals??(n.internals={});if(t.hiddenContentRuntime)return t.hiddenContentRuntime;let e={modules:new Set,view:0,policy:0,queues:new Map,cleanups:new Set,identityCleanups:new Set};t.hiddenContentRuntime=e;let a=location.href,i=()=>{a=location.href,e.view++;for(let r of[...e.cleanups])r()},o=()=>{location.href!==a&&i()};window.addEventListener("hashchange",o),window.addEventListener("popstate",o),document.addEventListener("viewhide",i);let d=()=>{i();for(let r of[...e.identityCleanups])r()};return window.addEventListener("pagehide",r=>{(r.target===window||r.target===document)&&!r.persisted&&d()}),n.session?.onUserChange("hidden-content-runtime",d),e}function u(n,t){let e=g(n).modules;return e.has(t)?!1:(e.add(t),!0)}var p=`
+"use strict";(()=>{var m=30*6e4;var s=window;if(!s.JellyfinEnhanced||!s.ApiClient)throw new Error("Hidden Content host unavailable");var l={JellyfinEnhanced:s.JellyfinEnhanced,Dashboard:s.Dashboard};function c(n,t){let e=n.internals??(n.internals={});if(t==="features")return e.features??(e.features={});if(t==="hiddenContentPage")return e.hiddenContentPage??(e.hiddenContentPage={});let d=e.hiddenContent??(e.hiddenContent={});return new Proxy(d,{get(i,o){if(typeof o!="string")return Reflect.get(i,o);let a=Reflect.get(i,o);if(a===void 0)throw new Error(`Missing hidden-content loader dependency: ${o}`);return a}})}function g(n){let t=n.internals??(n.internals={});if(t.hiddenContentRuntime)return t.hiddenContentRuntime;let e={modules:new Set,arrived(){d=location.href},view:0,policy:0,queues:new Map,cleanups:new Set,identityCleanups:new Set};t.hiddenContentRuntime=e;let d=location.href,i=()=>{d=location.href,e.view++;for(let r of[...e.cleanups])r()},o=()=>{location.href!==d&&i()};window.addEventListener("hashchange",o),window.addEventListener("popstate",o),document.addEventListener("viewhide",i);let a=()=>{i();for(let r of[...e.identityCleanups])r()};return window.addEventListener("pagehide",r=>{(r.target===window||r.target===document)&&!r.persisted&&a()}),n.session?.onUserChange("hidden-content-runtime",a),e}function u(n,t){let e=g(n).modules;return e.has(t)?!1:(e.add(t),!0)}var p=`
             .je-hidden { display: none !important; }
             .je-hide-btn {
                 --je-danger-rgb: 220, 50, 50;
@@ -120,6 +120,7 @@
             .je-hidden-management-panel {
                 width: 100%;
                 max-width: 900px;
+                flex-shrink: 0;
                 background: linear-gradient(135deg, rgba(30,30,35,0.98), rgba(20,20,25,0.98));
                 border-radius: 12px;
                 border: 1px solid rgba(255,255,255,0.1);
@@ -157,13 +158,15 @@
             }
             .je-hidden-management-toolbar {
                 display: flex;
+                flex-wrap: wrap;
                 align-items: center;
                 gap: 12px;
                 padding: 16px 24px;
                 border-bottom: 1px solid rgba(255,255,255,0.06);
             }
             .je-hidden-management-search {
-                flex: 1;
+                flex: 1 1 140px;
+                min-width: 0;
                 background: rgba(255,255,255,0.08);
                 border: 1px solid rgba(255,255,255,0.12);
                 border-radius: 6px;
@@ -172,7 +175,6 @@
                 font-size: 14px;
                 outline: none;
             }
-            .layout-tv .je-hidden-management-toolbar { flex-wrap: wrap; }
             .layout-tv .je-hidden-management-search { flex: 1 0 100%; }
             .je-hidden-management-search::placeholder {
                 color: rgba(255,255,255,0.4);

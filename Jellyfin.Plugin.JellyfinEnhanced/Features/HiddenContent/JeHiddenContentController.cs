@@ -134,7 +134,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                     try
                     {
                         HiddenContentNames.KeepStored(userConfiguration, _userConfigurationManager.GetUserConfigurationStrict<UserHiddenContent>(
-                            authorizedUserId, "hidden-content.json"));
+                            authorizedUserId, "hidden-content.json"), entries => HiddenContentNames.HideGuarded(entries, CallerGuards), JellyfinEnhanced.Instance?.Configuration);
                     }
                     catch (Exception strictEx) when (UserConfigurationManager.IsDamage(strictEx))
                     {
@@ -462,7 +462,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
         // ─── Remove from Continue Watching ─── HideScope=continuewatching in hidden-content.json; surfaced via HC's management page.
 
         // Picks the WIDER of two HC scopes; disjoint rank-2 scopes (continuewatching ⊕ nextup) compose to homesections.
-        private static string? WiderScope(string? a, string? b)
+        internal static string? WiderScope(string? a, string? b)
         {
             if (string.IsNullOrEmpty(a)) return b;
             if (string.IsNullOrEmpty(b)) return a;
@@ -472,7 +472,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
             return ra >= rb ? a : b;
         }
 
-        private static int ScopeRank(string scope)
+        internal static int ScopeRank(string scope)
         {
             if (string.Equals(scope, "global", StringComparison.OrdinalIgnoreCase)) return 4;
             if (string.Equals(scope, "homesections", StringComparison.OrdinalIgnoreCase)) return 3;

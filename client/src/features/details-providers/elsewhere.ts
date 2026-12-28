@@ -6,7 +6,7 @@ import type { LiveChange, Undo } from '../../core/live';
 import { answerFirst } from '../../core/answer-first';
 import { liveFeature } from '../shared/live-feature';
 import { sessionLease, hashItemId, lookupDetailsItem, visibleDetailPage } from './page';
-import { onDetailsDrawn, onDetailsRedrawn } from '../shared/details-drawn';
+import { asRoom, onDetailsDrawn, onDetailsRedrawn } from '../shared/details-drawn';
 import { errorBody } from '../shared/seerr-failure';
 import { readSaved, saveOnStored } from '../shared/saved-answer';
 import { externalLink, pathSegment, safeHref } from './links';
@@ -21,7 +21,7 @@ import {
     isDefaultSeasonOrder, mapWithLimit, parseProviderList, parseProviders, parseRegions,
     readUserElsewhere, regionOf, seasonLabel, seerrWatchProviders, streamingErrorText
 } from './elsewhere-domain';
-import type { ProviderFilters, SeasonEntry, StreamingService, WatchProviders } from './elsewhere-domain';
+import type { Kept, ProviderFilters, SeasonEntry, StreamingService, WatchProviders } from './elsewhere-domain';
 import { focusWindow, holdFocus } from '../shared/modal-focus';
 
 const JE = bridge<ElsewhereBridge>('Jellyfin Elsewhere');
@@ -160,6 +160,14 @@ function initializeElsewhereScript(undo: Undo): (change: LiveChange) => void {
         JE.userConfig.elsewhere = document as Partial<ElsewhereSettings> | null;
         followChoices();
         if (savedRegion() !== before) window.dispatchEvent(new CustomEvent('je:elsewhere-region-changed'));
+    }
+    /** The choices did not come with the page's start: asked for once, or the title would go on saying the administrator's country. */
+    function askIfMissing(): void {
+        const missing = () => !Object.keys(JE.userConfig.elsewhere ?? {}).length;
+        if (!missing()) return;
+        const sameSession = sessionLease(JE.session);
+        readStored().then(({ settings }) => { if (!stopped && sameSession() && missing()) adopt(settings); },
+            error => { console.warn(`${LOG} The choices could not be loaded:`, error); });
     }
     /**
      * Saves over what the server has, never over what was only known here: a page that could not read somebody's settings has
@@ -307,6 +315,7 @@ function initializeElsewhereScript(undo: Undo): (change: LiveChange) => void {
     }
     const userLoaded = () => {
         loadSettings();
+        askIfMissing();
         refreshSeerrRegion();
     };
     document.addEventListener('je:user-data-loaded', userLoaded);
@@ -346,8 +355,8 @@ function initializeElsewhereScript(undo: Undo): (change: LiveChange) => void {
     // Per-season providers. Only for the default (aired) season order: TMDB's
     // season numbers would not line up with an alternate Jellyfin order.
     const SEASON_FETCH_CONCURRENCY = 4;
-    const seasonProvidersCache = new Map<string, Promise<WatchProviders | null>>();
-    const tmdbSeasonNumbersCache = new Map<string, Promise<Set<number> | null>>();
+    const seasonProvidersCache = new Map<string, Kept<WatchProviders>>();
+    const tmdbSeasonNumbersCache = new Map<string, Kept<Set<number>>>();
 
     function fetchSeasonProviders(tmdbId: string, seasonNumber: number): Promise<WatchProviders | null> {
         return askOnce(seasonProvidersCache, `${tmdbId}:${seasonNumber}`, () =>
@@ -512,16 +521,14 @@ function initializeElsewhereScript(undo: Undo): (change: LiveChange) => void {
         header.append(title, controls);
         container.appendChild(header);
 
-        // Show the buttons on hover when custom branding replaces the panel.
+        // When custom branding replaces the panel, the buttons show while the pointer or the focus is in it.
         if (brandedEmpty) {
-            container.onmouseenter = () => {
-                searchButton.style.opacity = '1';
-                settingsButton.style.opacity = '1';
-            };
-            container.onmouseleave = () => {
-                searchButton.style.opacity = '0';
-                settingsButton.style.opacity = '0';
-            };
+            let hasPointer = false, hasFocus = false;
+            const show = () => { searchButton.style.opacity = settingsButton.style.opacity = hasPointer || hasFocus ? '1' : '0'; };
+            container.onmouseenter = () => { hasPointer = true; show(); };
+            container.onmouseleave = () => { hasPointer = false; show(); };
+            container.addEventListener('focusin', () => { hasFocus = true; show(); });
+            container.addEventListener('focusout', () => { hasFocus = false; show(); });
         }
 
         if (hasServices || hasFilteredServices) {
@@ -625,7 +632,7 @@ function initializeElsewhereScript(undo: Undo): (change: LiveChange) => void {
         panels.set(container, about);
         // The answer can take its time: until then, and after, the panel's place is as high as one that names a row of services.
         const place = processDefaultRegionData({ results: {} }, tmdbId, mediaType);
-        place.style.cssText += 'visibility: hidden; padding-bottom: 60px;';
+        asRoom(place).style.paddingBottom = '60px';
         container.appendChild(place);
         requestAnimationFrame(() => { container.style.minHeight = `${container.getBoundingClientRect().height}px`; });
         // Insert after external links or at the end
@@ -681,6 +688,7 @@ function initializeElsewhereScript(undo: Undo): (change: LiveChange) => void {
 
     // --- Initialization ---
     readSettings();
+    askIfMissing();
     loadRegionsAndProviders();
     refreshSeerrRegion();
     const idle = (callback: () => void, timeout: number) =>

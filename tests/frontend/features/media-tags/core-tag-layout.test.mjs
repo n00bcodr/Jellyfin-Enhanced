@@ -1091,7 +1091,7 @@ test('settings saved before layouts: an exact top-right container below a malfor
   assert.equal(status.dataset.jeIndicatorGap, '1');
   const css = h.document.getElementById('je-tag-layout').textContent;
   const rule = (groups = '') => new RegExp(`\\.cardScalable:has\\(\\.countIndicator, \\.playedIndicator\\) > \\.je-tag-host\\[data-je-legacy\\] > \\.je-tag-slot\\[data-je-slot="tr"\\] > ${groups}\\[data-je-indicator-gap\\],\\s*`
-    + `\\.cardIndicators ~ \\.je-tag-host\\[data-je-legacy\\] > \\.je-tag-slot\\[data-je-slot="tr"\\] > ${groups}\\[data-je-indicator-gap\\] \\{\\s*margin-top: calc\\(max\\(0px, clamp\\(20px, 3vw, 30px\\)( - 2px)? - var\\(--je-indicator-before, 0px\\)\\) \\+ var\\(--je-snap-y, 0px\\)\\);`);
+    + `\\.cardIndicators ~ \\.je-tag-host\\[data-je-legacy\\] > \\.je-tag-slot\\[data-je-slot="tr"\\] > ${groups}\\[data-je-indicator-gap\\] \\{\\s*margin-top: calc\\(max\\(0px, max\\(clamp\\(20px, 3vw, 30px\\), 2em - 2px\\)( - 2px)? - var\\(--je-indicator-before, 0px\\)\\) \\+ var\\(--je-snap-y, 0px\\)\\);`);
   assert.match(css, rule(), 'every exact container, not only the first in the stack: at least the offset down, or right below the one before');
   assert.match(css, rule(':is\\(\\[data-je-group="rating"\\], \\[data-je-group="ageRating"\\], \\[data-je-group="status"\\]\\):where\\(\\[data-je-group\\]\\)'), 'the 4px phone edge groups too');
   assert.doesNotMatch(css, /\[data-je-indicator-gap\]:first-child/);
@@ -1138,7 +1138,7 @@ test('settings saved before layouts keep the 4px phone edge offsets of rating, a
   }
   assert.match(phone, new RegExp(`\\[data-je-slot="tl"\\] > ${groups}:first-child, [^{]*\\[data-je-slot="tr"\\] > ${groups}:first-child \\{ margin-top: calc\\(-2px \\+ ${Y}\\); \\}`), 'the edge chip of a top stack');
   assert.match(phone, new RegExp(`\\[data-je-slot="bl"\\] > ${groups}:first-child, [^{]*\\[data-je-slot="br"\\] > ${groups}:first-child \\{ margin-bottom: calc\\(-2px - ${Y}\\); \\}`), 'and of a bottom stack');
-  assert.match(phone, /margin-top: calc\(max\(0px, clamp\(20px, 3vw, 30px\) - 2px - var\(--je-indicator-before, 0px\)\) \+ var\(--je-snap-y, 0px\)\);/, 'a rating set to exactly top-right keeps 4px + the indicator offset');
+  assert.match(phone, /margin-top: calc\(max\(0px, max\(clamp\(20px, 3vw, 30px\), 2em - 2px\) - 2px - var\(--je-indicator-before, 0px\)\) \+ var\(--je-snap-y, 0px\)\);/, 'a rating set to exactly top-right keeps 4px + the indicator offset');
   assert.match(css.slice(0, css.indexOf('@media (max-width: 480px)')), /\[data-je-slot="tl"\], .*\[data-je-slot="tr"\],\s*.*\[data-je-slot="bl"\], .*\[data-je-slot="br"\] \{\s*inset: 6px;/, 'everything else keeps 6px');
   assert.equal(h.host().dataset.jeLegacy, '1');
 });

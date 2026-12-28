@@ -45,8 +45,8 @@ export interface HiddenEditorHost {
     setHiddenOnly(on: boolean): void;
     /** Pick a tag of the open group (ALL: the whole group) and redraw the group. */
     pick(target: string): void;
-    /** Open a group with its tag list on a tag, and redraw it once the catalog is in. */
-    open(group: string, target: string): void;
+    /** Open a group with its tag list on a tag. False while the catalog is on its way: the group is drawn once it is in. */
+    open(group: string, target: string): boolean;
     rebuildKeepingFocus(box: Element, build: () => void): void;
     renderTabs(): void;
     renderTargets(): void;
@@ -291,12 +291,12 @@ export function createHiddenTags(h: HiddenEditorHost) {
             const g = h.current();
             const picked = h.target() === ALL ? null : h.labelsOf(g).find((l) => l.key === h.target());
             if (!picked) {
-                // Whole group: hiding is per tag; the Groups tab (linked) turns a group off, for new users.
+                // Whole group: hiding is per tag; the Groups tab (linked) turns a group off, for new users (Awards: for everyone).
                 const line = el('p', 'je-ts-hide-none');
                 const back = el('a', 'je-ta-link je-ts-inline-link', T('Groups › {group}', { group: GROUPS.find((x) => x.key === g)?.title || g }));
                 back.href = '#';
                 back.dataset.jeGoto = 'groups:' + g;
-                line.append(T('Hiding works per tag. To turn the whole group off for new users, see '), back, '.');
+                line.append(T(g === 'awards' ? 'Hiding works per tag. To turn the whole group off for everyone, see ' : 'Hiding works per tag. To turn the whole group off for new users, see '), back, '.');
                 box.appendChild(line);
                 if (texts && TEXT_GROUPS.includes(g)) box.appendChild(el('p', 'je-ts-hide-none', T('To change the words a tag shows, choose it in the list: its Text field is at the top of its settings.')));
                 return;
@@ -374,7 +374,11 @@ export function createHiddenTags(h: HiddenEditorHost) {
         if (!GROUPS.some((g) => g.key === group)) return;
         // The link names hidden tags: land on the first one (its switch, on, right below), else Whole group.
         const first = store ? h.labelsOf(group).find((l) => isHidden(group, l.key)) : null;
-        h.open(group, first ? first.key : ALL);
+        // The tab's first visit: which tags there are is still on its way (tag-styles-editor.ts says when it is in).
+        if (!h.open(group, first ? first.key : ALL)) {
+            root.addEventListener('je-tag-colours', () => { if (h.current() === group) openGroup(group); }, { once: true });
+            return;
+        }
         // The group's tab row at the top, clear of the sticky header (the page's scroll margin); focus does not scroll again.
         const tab = find(root, '#tagStyleTab-' + group);
         (tab && tab.offsetParent ? tab : find(root, '#tagStyleGroupSelect') || find(root, '#tagStyleTabs'))?.scrollIntoView?.({ block: 'start' });

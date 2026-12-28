@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, deferred } from '../../helpers/harness.mjs';
-import { checkWindow, pressEnter } from '../../helpers/window-keys.mjs';
+import { checkPhoneBack, checkWindow, pressEnter } from '../../helpers/window-keys.mjs';
 import { scrolling } from '../../helpers/on-screen.mjs';
 import { settle } from '../../helpers/runtime/clock.mjs';
 
@@ -153,6 +153,20 @@ test('a show with hundreds of entries lists them when it is opened, and stays op
   assert.ok(h.root.querySelector('.je-hidden-group-items').classList.contains('expanded'));
 });
 
+test('whether a show is open and whether only scoped entries are listed is said to a screen reader too', t => {
+  const h = start(t, [episode('a', 1), episode('a', 2), { ...episode('b', 1), hideScope: 'nextup' }, { ...episode('b', 2), hideScope: 'nextup' }]); h.show();
+  const open = () => [...h.root.querySelectorAll('.je-hidden-group-expand')].map(button => button.getAttribute('aria-expanded'));
+  const scoped = () => h.root.querySelector('.je-hidden-scoped-filter');
+  assert.deepEqual([open(), scoped().getAttribute('aria-pressed')], [['false', 'false'], 'false']);
+  h.root.querySelector('.je-hidden-group-expand').click(); assert.deepEqual(open(), ['true', 'false']);
+  h.show(); h.page.renderPage(); assert.deepEqual(open(), ['true', 'false'], 'after a redraw');
+  h.root.querySelector('.je-hidden-group-expand').click(); assert.deepEqual(open(), ['false', 'false']);
+  h.root.querySelector('.je-hidden-expand-all-btn').click(); assert.deepEqual(open(), ['true', 'true']);
+  scoped().click(); assert.deepEqual([open(), scoped().getAttribute('aria-pressed')], [['true'], 'true']);
+  h.page.renderPage(); assert.equal(scoped().getAttribute('aria-pressed'), 'true', 'after a redraw');
+  scoped().click(); assert.equal(scoped().getAttribute('aria-pressed'), 'false');
+});
+
 test('Expand all also opens the shows that are drawn later', t => {
   const h = start(t, Array.from({ length: 60 }, (_, show) => [episode(`s${show}`, 1), episode(`s${show}`, 2)]).flat()); h.show();
   const open = () => h.root.querySelectorAll('.je-hidden-group-items.expanded').length;
@@ -201,6 +215,27 @@ test('the windows of the hidden list hold the keyboard, and after an entry has g
   manage.back();
   const asked = await checkWindow(h, { opener, open: () => h.JE.hiddenContent.confirmAndHide(film(9), () => {}), find: () => document.querySelector('.je-hide-confirm-overlay') });
   asked.back();
+});
+
+for (const [name, open, find, opens] of [
+  ['the question before a title is hidden', h => h.JE.hiddenContent.confirmAndHide(film(9), () => {}), '.je-hide-confirm-overlay'],
+  ['the question before a title is taken back', h => h.cards()[1].querySelector('.je-hidden-item-unhide').click(), '.je-hide-confirm-overlay'],
+  ['the list of hidden titles', h => h.JE.hiddenContent.showManagementPanel(), '.je-hidden-management-overlay', h => h.document.querySelector('.je-hidden-management-overlay .je-hidden-item-name').click()],
+]) test(`on a phone Back closes ${name} and the page stays`, async t => {
+  const h = start(t, films(3)); h.show();
+  Object.assign(h.window, { setTimeout, clearTimeout }); // (A step back in the history needs them.)
+  await checkPhoneBack(h, { open: () => open(h), find: () => h.document.querySelector(find), opens: opens && (() => opens(h)) });
+});
+
+test('on a phone Back closes the question over the list of hidden titles first, then the list', async t => {
+  const h = start(t, films(3)), { window, document } = h; h.show();
+  Object.assign(window, { setTimeout, clearTimeout });
+  document.documentElement.classList.add('layout-mobile');
+  delete h.JE.core.ui; h.load('core/ui-kit.js');
+  window.history.pushState({}, '', '#/details?id=1');
+  h.JE.hiddenContent.showManagementPanel(); h.JE.hiddenContent.confirmAndHide(film(9), () => {});
+  const seen = async () => { window.history.back(); await settle(); return [window.location.hash, !!document.querySelector('.je-hidden-management-overlay'), !!document.querySelector('.je-hide-confirm-overlay')]; };
+  assert.deepEqual([await seen(), await seen()], [['#/details?id=1', true, false], ['#/details?id=1', false, false]]);
 });
 
 test('in the window of hidden titles a key held down takes one title back, and the next press the next one', t => {

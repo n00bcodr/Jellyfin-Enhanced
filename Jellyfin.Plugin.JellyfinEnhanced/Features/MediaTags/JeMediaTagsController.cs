@@ -247,7 +247,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         public async Task<IActionResult> GetLogoImage(string size, string file, [FromServices] Services.TagLogoService logos, CancellationToken cancellationToken)
         {
             if (!logos.IsAllowed(size, file)) return NotFound();
-            var image = await logos.GetImageAsync(size, file, cancellationToken).ConfigureAwait(false);
+            Services.TagLogoService.LogoImage? image;
+            try
+            {
+                image = await logos.GetImageAsync(size, file, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return StatusCode(499); // the browser went away; thrown on, Jellyfin writes an error with the address
+            }
+
             if (image == null) return NotFound();
             Response.Headers["Cache-Control"] = "public, max-age=604800";
             Response.Headers["ETag"] = image.ETag;
@@ -501,8 +510,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                 var lookSource = userPosterSettings.ResolveLook(item.Id.ToString("N"), previewSeriesIdN, LookFacts).Source;
                 // Same rule the stamper applies to the card's own indicator
                 // (NativePosterTagStamper.StampItem): played check or unplayed count.
-                var offset = topRightOffset ?? (_userDataManager.GetUserDataDto(item, user) is { } userData
-                    && (userData.Played || userData.UnplayedItemCount > 0));
+                var userData = _userDataManager.GetUserDataDto(item, user);
+                var watchedAll = userData?.Played == true;
+                var offset = topRightOffset ?? (watchedAll || userData?.UnplayedItemCount > 0);
                 var original = await System.IO.File.ReadAllBytesAsync(path, HttpContext.RequestAborted).ConfigureAwait(false);
                 var result = await composer.ComposeAsync(
                     HttpContext,
@@ -513,7 +523,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                     new PosterTags.PosterTagBaseImage("image/jpeg", "preview", () => Task.FromResult(original)),
                     90,
                     useCache: false,
-                    HttpContext.RequestAborted).ConfigureAwait(false);
+                    HttpContext.RequestAborted,
+                    watchedAll: watchedAll).ConfigureAwait(false);
 
                 Response.Headers["Cache-Control"] = "no-store";
                 Response.Headers["X-JE-Poster-Tags-Status"] = result.Status.ToString().ToLowerInvariant();

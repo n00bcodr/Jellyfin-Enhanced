@@ -26,7 +26,8 @@ function install(JE: BookmarkHost) {
   const showDuplicatesSyncModal = (...args: Parameters<Library["showDuplicatesSyncModal"]>) => { const fn = internal.showDuplicatesSyncModal; if (!fn) throw new Error("Missing bookmark module: showDuplicatesSyncModal"); return fn(...args); };
 
   const logPrefix = '🪼 Jellyfin Enhanced: Bookmarks Library:';
-  let isRendering = false;
+  /** The drawing under way. */
+  let rendering: object | null = null;
   let lastMountedContainer: HTMLElement | null = null;
   /** When the library was drawn: coming back within REDRAW_MS shows it as it was left. */
   let drawnAt = 0;
@@ -38,7 +39,8 @@ function install(JE: BookmarkHost) {
   // rendered bookmarks visible to user B (upstream discussion about stale
   // bookmarks after switching accounts). Drop the guard on the transition,
   // then force a fresh render once the new user's bookmarks are loaded.
-  lifetime.keep(JE.session?.onUserChange('bookmarks-library-render-state', forget));
+  // (What the one before still waits for holds nothing up.)
+  lifetime.keep(JE.session?.onUserChange('bookmarks-library-render-state', () => { rendering = asking = null; forget(); }));
   /** The library as it is drawn. */
   interface View { readonly container: HTMLElement; readonly frame: Element; readonly search: HTMLInputElement; update(again?: boolean): Promise<void> }
   let view: View | null = null;
@@ -73,10 +75,11 @@ function install(JE: BookmarkHost) {
     for (const section of document.querySelectorAll('.sections.bookmarks')) if (section !== onScreen) section.replaceChildren();
   };
   // The cards may name what the guard hides now: the next visit draws them anew. Its tab would show what is left in it for a
-  // moment first, so nothing is.
+  // moment first, so nothing is. The library on screen stays, with the search and the form somebody is in: its cards are read
+  // again where they stand (library-items.ts).
   lifetime.listen(window, 'je:spoiler-state-changed', () => {
     const onScreen = findActiveBookmarksContainer();
-    forget();
+    if (!isDrawn(view) || view.container !== onScreen) forget();
     outdated = onScreen !== null;
     emptyBut(onScreen);
   });
@@ -86,7 +89,7 @@ function install(JE: BookmarkHost) {
    */
   function renderIfSectionExists(matches?: NodeListOf<Element>) {
     // Prevent re-entrant renders triggered by our own DOM mutations
-    if (isRendering || !JE.pluginConfig?.BookmarksEnabled) return;
+    if (rendering || !JE.pluginConfig?.BookmarksEnabled) return;
 
     const container = findActiveBookmarksContainer(matches);
     if (!container) {
@@ -102,7 +105,7 @@ function install(JE: BookmarkHost) {
 
     if (shouldRender) {
       revealSection(container);
-      isRendering = true;
+      const mine = rendering = {};
       outdated = false;
       lastMountedContainer = container;
       drawnAt = Date.now();
@@ -112,7 +115,8 @@ function install(JE: BookmarkHost) {
       }).catch(error => {
         console.error(`${logPrefix} Failed to render bookmarks:`, error);
       }).finally(() => {
-        isRendering = false;
+        if (rendering !== mine) return;
+        rendering = null;
         // A tab can be replaced or user data invalidated while poster requests
         // are pending. Reconcile once more; the populated-container guard
         // prevents our own DOM mutations from rendering it again.
@@ -145,7 +149,7 @@ function install(JE: BookmarkHost) {
       // never seen by the old document-level listener either.
       const e = rawEvent;
       if (!e) return;
-      if (isRendering) return;
+      if (rendering) return;
       // Use the same active-container search as the mount observer. A cached,
       // hidden page may be the first match in a document-level view event.
       renderIfSectionExists();
@@ -169,8 +173,8 @@ function install(JE: BookmarkHost) {
    */
   async function loadStored(container: HTMLElement): Promise<void> {
     const isCurrent = lifetime.current();
-    asking ??= loadBookmarks(JE, getApi).finally(() => { asking = null; });
-    const loaded = await asking;
+    const mine = asking ??= loadBookmarks(JE, getApi).finally(() => { if (asking === mine) asking = null; });
+    const loaded = await mine;
     if (!isCurrent()) return;
     if (loaded) return renderBookmarksLibrary(container);
     container.innerHTML = errorStateHtml(JE.t('page_load_failed'), JE.t('bookmark_item_retry'));

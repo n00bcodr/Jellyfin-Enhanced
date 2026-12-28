@@ -91,7 +91,7 @@ async function setup(page, tagLayout) {
         }
         // The cards' sizes are reported, as with the browser's next frame: a resized card is fitted now.
         window.jeTest.resized();
-        JE.core.tagLayout.flushFit();
+        await window.jeTest.flush();
         JE.core.tagLayout.flushSnap();
         read(views[i], redraw || look === views[0][0]);
       }

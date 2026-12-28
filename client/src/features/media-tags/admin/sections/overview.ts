@@ -34,7 +34,7 @@ const GROUPS: ReadonlyArray<readonly [string, string, string]> = [
 ];
 
 /** GET tag-cache/summary, as far as the card reads it. */
-interface CacheSummary { idle: unknown; entries: unknown; lastModified: unknown; rebuilding: unknown }
+interface CacheSummary { idle: unknown; entries: unknown; lastModified: unknown; rebuilding: unknown; rebuildFailed: unknown }
 interface SummaryState { summary: CacheSummary | null; error: boolean; seq: number; timer: ReturnType<typeof setTimeout> | null; wasRebuilding: boolean }
 
 /**
@@ -44,7 +44,7 @@ interface SummaryState { summary: CacheSummary | null; error: boolean; seq: numb
  */
 function summaryOfAnswer(value: unknown): CacheSummary | null {
     if (!value || typeof value !== 'object') return null;
-    return { idle: Reflect.get(value, 'idle'), entries: Reflect.get(value, 'entries'), lastModified: Reflect.get(value, 'lastModified'), rebuilding: Reflect.get(value, 'rebuilding') };
+    return { idle: Reflect.get(value, 'idle'), entries: Reflect.get(value, 'entries'), lastModified: Reflect.get(value, 'lastModified'), rebuilding: Reflect.get(value, 'rebuilding'), rebuildFailed: Reflect.get(value, 'rebuildFailed') };
 }
 
 /** How many users the reset's answer names as not (completely) updated. */
@@ -145,7 +145,8 @@ installSection((A, JE) => {
         drawCache(ctx);
         // Follow a rebuild until it finishes, then say so.
         if (state.summary?.rebuilding) state.timer = setTimeout(() => { void cacheSummary(ctx); }, 3000);
-        if (finished) ctx.snack(A.fmt('Tag cache rebuilt: {count} {count|item|items} cached.', { count: Number(state.summary?.entries) }));
+        if (finished && next?.rebuildFailed === true) ctx.snack(A.fmt('The tag cache rebuild did not finish. Check the server log.'));
+        else if (finished) ctx.snack(A.fmt('Tag cache rebuilt: {count} {count|item|items} cached.', { count: Number(state.summary?.entries) }));
     }
     A.cacheSummary = cacheSummary;
 

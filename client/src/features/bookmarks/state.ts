@@ -157,7 +157,7 @@ export function createBookmarkState(JE: BookmarkHost, getApi: () => BookmarkApiC
   /**
    * Find bookmarks for current item (by itemId or TMDB/TVDB fallback)
    * Returns both exact matches and provider ID matches separately, and both in `bookmarks`: the ones of a file that was
-   * replaced stay in sight when the new one has its own, except those that were copied to it.
+   * replaced stay in sight when the new one has its own, except those that are on it too.
    * @param mediaType The item's: providers number movies and series separately, so an equal number of another kind is
    *   another title. A record without a stored kind matches either.
    */
@@ -200,8 +200,10 @@ export function createBookmarkState(JE: BookmarkHost, getApi: () => BookmarkApiC
       }
     }
 
-    const isCopied = (old: IdentifiedBookmark) => exactMatches.some(own => (!!own.syncedFrom && own.syncedFrom === old.itemId)
-      || (!!own.createdAt && own.createdAt === old.createdAt) || (own.timestamp === old.timestamp && (own.label || '') === (old.label || '')));
+    // A copy has the creation time of its original. Where an old original has none, it is taken for copied when the title has one
+    // from there with its label. That the title has others from there says nothing about a bookmark that was made since.
+    const isCopied = (old: IdentifiedBookmark) => exactMatches.some(own => (old.createdAt ? own.createdAt === old.createdAt : !!own.syncedFrom && own.syncedFrom === old.itemId && (own.label || '') === (old.label || ''))
+      || (own.timestamp === old.timestamp && (own.label || '') === (old.label || '')));
     const bookmarks = [...exactMatches, ...providerMatches.filter(old => !isCopied(old))];
     const hasIdMismatch = exactMatches.length === 0 && providerMatches.length > 0;
 

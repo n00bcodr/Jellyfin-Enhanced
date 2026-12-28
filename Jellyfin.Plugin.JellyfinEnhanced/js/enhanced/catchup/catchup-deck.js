@@ -57,11 +57,12 @@
 
   // client/src/features/catchup/model.ts
   function readItem(value) {
-    const v = object(value), tags = v.ImageTags == null ? {} : object(v.ImageTags), user = v.UserData == null ? {} : object(v.UserData);
+    const v = object(value), tags = v.ImageTags == null ? {} : object(v.ImageTags), ids = v.ProviderIds == null ? {} : object(v.ProviderIds), user = v.UserData == null ? {} : object(v.UserData);
     return {
       Id: string(v.Id),
       Name: string(v.Name),
       Type: optionalString(v.Type),
+      ProviderIds: { Tmdb: optionalString(ids.Tmdb) },
       SeriesId: optionalString(v.SeriesId),
       SeriesPrimaryImageTag: optionalString(v.SeriesPrimaryImageTag),
       ImageTags: { Primary: optionalString(tags.Primary) },
@@ -80,6 +81,7 @@
   }
 
   // client/src/features/catchup/catchup-seasons.ts
+  var unwatchedIn = (season) => season.UserData?.UnplayedItemCount ?? season.ChildCount ?? 0;
   var KEEP_MS2 = 5 * 6e4;
   function createSeasons(S) {
     const asked = /* @__PURE__ */ new Map();
@@ -88,7 +90,10 @@
       of(item) {
         const known = asked.get(item.Id);
         if (known && performance.now() - known.at < KEEP_MS2) return known;
-        const entry = { at: performance.now(), answer: S.jf(`/Shows/${item.Id}/Seasons?userId=${S.userId()}&Fields=ChildCount`).then((value) => entry.now = readItems(value).flatMap((one) => one.IndexNumber !== void 0 && one.IndexNumber > 0 ? [{ ...one, IndexNumber: one.IndexNumber }] : []).sort((a, b) => a.IndexNumber - b.IndexNumber)) };
+        const entry = { at: performance.now(), answer: S.jf(`/Shows/${item.Id}/Seasons?userId=${S.userId()}&Fields=ChildCount`).then(readItems).then((all) => entry.now = {
+          numbered: all.flatMap((one) => one.IndexNumber !== void 0 && one.IndexNumber > 0 ? [{ ...one, IndexNumber: one.IndexNumber }] : []).sort((a, b) => a.IndexNumber - b.IndexNumber),
+          specials: all.some((one) => one.IndexNumber === 0 && unwatchedIn(one) > 0)
+        }) };
         asked.set(item.Id, entry);
         entry.answer.catch(() => {
           if (asked.get(item.Id) === entry) asked.delete(item.Id);
@@ -266,7 +271,7 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
   }
 
   // client/src/features/catchup/catchup-deck.ts
@@ -311,6 +316,7 @@
     let removeKeys;
     function dispose() {
       S.activity?.dispose();
+      leaveStep?.(true);
       observer?.disconnect();
       observer = void 0;
       removeKeys?.();
@@ -495,8 +501,7 @@
         render();
       };
       if (dir === "left") {
-        state.dismissed.add(item.SeriesId || item.Id);
-        S.saveDismissed();
+        S.dismiss(item);
         S.logSwipe(item, dir, opts, true);
         show();
         return;
@@ -535,8 +540,7 @@
       if (!last) return;
       const { item, dir } = last, log = (ok) => S.logEvent({ type: "swipe", action: "undo", undoOf: ACT_NAME[dir], itemId: item.Id, ok });
       if (dir === "left") {
-        state.dismissed.delete(item.SeriesId || item.Id);
-        S.saveDismissed();
+        S.dismiss(item, true);
         putBack(item, true);
         log(true);
         return;
@@ -572,9 +576,10 @@
           };
         },
         send: () => S.rewind(last),
-        done() {
+        done(stays) {
           over();
           if (last.prior) log(true);
+          if (stays) tellFailed(escapeHtml(say("catchup_rewind_stays", "{title}: what may have been watched since the swipe stays marked as watched.", item)), TOLD_MS);
         },
         failed() {
           over();
@@ -585,10 +590,11 @@
     }
     let asking = 0;
     let askedFor = "", cameFrom = null;
-    let whenClosed;
+    let whenClosed, leaveStep;
     function closePicker() {
       asking++;
       state.pickerOpen = false;
+      leaveStep?.();
       const waited = whenClosed;
       whenClosed = void 0;
       if (waited) void Promise.resolve().then(waited);
@@ -607,6 +613,7 @@
       resetCard(el);
       const at = document.activeElement;
       cameFrom = at instanceof HTMLElement && ui.root.contains(at) ? at : null;
+      leaveStep = JE.core.ui?.windowStep?.(p.root, closePicker);
       const rewound = rewinding.get(item.Id), known = rewound ? { answer: rewound.then(() => seasonsOf.of(item).answer) } : seasonsOf.of(item);
       if ("now" in known && known.now) return offer(item, known.now);
       p.title.textContent = item.Name;
@@ -624,7 +631,7 @@
         tellFailed(tt("catchup_failed", "Failed: {error}", { error: escapeHtml(errorMessage(e)) }));
       });
     }
-    function offer(item, seasons) {
+    function offer(item, { numbered: seasons, specials }) {
       if (!ui) return;
       if (seasons.length < 2) {
         closePicker();
@@ -638,10 +645,10 @@
         btns.forEach((b, k) => b.classList.toggle("on", sel.has(k)));
         const n = sel.size;
         p.ok.disabled = !n;
-        p.ok.textContent = !n ? tt("catchup_picker_select", "Select seasons") : tt("catchup_picker_mark", "Mark {n} season(s) watched", { n });
+        p.ok.textContent = !n ? tt("catchup_picker_select", "Select seasons") : specials && n === seasons.length ? tt("catchup_picker_mark_specials", "Mark {n} season(s) and the specials watched", { n }) : tt("catchup_picker_mark", "Mark {n} season(s) watched", { n });
       };
       seasons.forEach((s, k) => {
-        const total = s.ChildCount || 0, left = s.UserData?.UnplayedItemCount ?? total, seen = Math.max(0, total - left);
+        const total = s.ChildCount || 0, seen = Math.max(0, total - unwatchedIn(s));
         const b = h("button", seen && seen >= total ? "done" : "", String(s.IndexNumber));
         if (total) b.append(h("small", "", `${seen}/${total}`));
         b.onclick = () => {
@@ -660,6 +667,7 @@
       p.cancel.onclick = closePicker;
       paint();
       p.root.style.display = "flex";
+      p.box.scrollTop = 0;
       if (onTv()) btns[0]?.focus();
     }
     function attachDrag(el) {
@@ -711,7 +719,7 @@
       const ok = h("button", "primary"), cancel = h("button", "ghost", tt("catchup_picker_cancel", "Cancel"));
       box.append(title, h("p", "", tt("catchup_picker_help", "Select the seasons you have watched. Selecting a later season selects all the earlier ones too; select a selected season again to untick just that one.")), grid, ok, cancel);
       root.append(box);
-      return { root, title, grid, ok, cancel };
+      return { root, box, title, grid, ok, cancel };
     }
     function mount(root, main) {
       dispose();
@@ -847,6 +855,10 @@
         else anew();
       }
     }
+    const learn = (current) => void S.learnNumbers().then((learned) => {
+      if (learned && current()) render();
+    }, () => {
+    });
     async function start() {
       if (!ui) return;
       ui.tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.mode === state.mode));
@@ -879,6 +891,7 @@
       if (there) {
         render();
         if (there === "old") void lookAgain(current);
+        learn(current);
         return;
       }
       try {
@@ -893,6 +906,7 @@
       if (current() && ui) {
         ui.empty.textContent = tt("catchup_empty", "Nothing more to show here.");
         render();
+        learn(current);
       }
     }
     S.deck = { mount, start, dispose, lastMode };

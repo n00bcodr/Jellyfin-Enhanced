@@ -64,7 +64,9 @@
   function runtime(JE) {
     const internals = JE.internals ?? (JE.internals = {});
     if (internals.hiddenContentRuntime) return internals.hiddenContentRuntime;
-    const state = { modules: /* @__PURE__ */ new Set(), view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
+    const state = { modules: /* @__PURE__ */ new Set(), arrived() {
+      counted = location.href;
+    }, view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
     internals.hiddenContentRuntime = state;
     let counted = location.href;
     const invalidate = () => {
@@ -95,7 +97,8 @@
     return true;
   }
   function onDispose(JE, cleanup) {
-    const cleanups = runtime(JE).cleanups;
+    const { arrived, cleanups } = runtime(JE);
+    arrived();
     cleanups.add(cleanup);
     return () => cleanups.delete(cleanup);
   }
@@ -138,8 +141,9 @@
   var shared = /* @__PURE__ */ sharedModule("features/hidden-content/model");
   var export4 = /* @__PURE__ */ sharedExport(shared, "decodeSeerrItem");
   var export5 = /* @__PURE__ */ sharedExport(shared, "decodeSeerrSearch");
-  var export13 = /* @__PURE__ */ sharedExport(shared, "newestFirst");
-  var export20 = /* @__PURE__ */ sharedExport(shared, "tmdbKinds");
+  var export12 = /* @__PURE__ */ sharedExport(shared, "kindText");
+  var export14 = /* @__PURE__ */ sharedExport(shared, "newestFirst");
+  var export21 = /* @__PURE__ */ sharedExport(shared, "tmdbKinds");
 
   // client/src/core/tmdb-image.ts
   var isSafeTmdbImagePath = (path) => typeof path === "string" && /^\/[\w.-]+\.(?:jpe?g|png|webp|avif|svg)$/i.test(path);
@@ -290,7 +294,7 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
   }
 
   // client/src/features/shared/modal-focus.ts
@@ -343,10 +347,12 @@
     };
     document.addEventListener("keydown", onKey2, true);
     window.addEventListener("popstate", onLeave);
+    const leaveStep = ui?.windowStep?.(dialog, close);
     focusWindow(JE, dialog);
-    return () => {
+    return (goesOn) => {
       document.removeEventListener("keydown", onKey2, true);
       window.removeEventListener("popstate", onLeave);
+      leaveStep?.(goesOn);
       dialog.removeAttribute("data-je-window");
       const active = document.activeElement;
       if (active && active !== document.body && !dialog.contains(active)) return;
@@ -506,6 +512,9 @@
     openTitle(link.hash);
   }
 
+  // client/src/features/hidden-content/page-model.ts
+  var asGuardedNow = (url, changedAt) => changedAt ? `${url}${url.includes("?") ? "&" : "?"}_sbcb=${changedAt}` : url;
+
   // client/src/features/hidden-content/hidden-content-panel.ts
   (function(JE) {
     if (!installOnce(JE, "hidden-content-panel")) return;
@@ -534,7 +543,7 @@
       card.className = "je-hidden-item-card";
       card.dataset.itemId = item.itemId || "";
       const hasJellyfinId = !!item.itemId;
-      const tmdbId = export20(item.type).length ? String(item.tmdbId || "") : "";
+      const tmdbId = export21(item.type).length ? String(item.tmdbId || "") : "";
       const hasTmdbId = !!tmdbId;
       const ofShow = item.type === "Episode" || item.type === "Season";
       const mediaType = item.type === "Series" || ofShow ? "tv" : "movie";
@@ -608,7 +617,7 @@
       const hiddenDate = item.hiddenAt ? new Date(item.hiddenAt).toLocaleDateString(dateLocale()) : "";
       const _scope = (item.hideScope || "global").toLowerCase();
       const _scopeText = _scope === "continuewatching" ? JE.t("hidden_content_scope_cw_label") : _scope === "nextup" ? JE.t("hidden_content_scope_nextup_label") : _scope === "homesections" ? JE.t("hidden_content_scope_homesections_label") : "";
-      metaDiv.textContent = [item.type, _scopeText, hiddenDate].filter(Boolean).join(" · ");
+      metaDiv.textContent = [ofShow && item.seriesName, export12(JE.t, item.type), _scopeText, hiddenDate].filter(Boolean).join(" · ");
       info.appendChild(metaDiv);
       const unhideBtn = document.createElement("button");
       unhideBtn.className = "je-hidden-item-unhide";
@@ -627,12 +636,13 @@
       const header = createManagementHeader(getHiddenCount());
       let closeQuestion;
       const holdQuestion = (element, closed) => closeQuestion = holdHere(JE)(element, closed);
-      const closeOverlay = () => {
+      const closeOverlay = (goesOn) => {
         closeQuestion?.();
         release();
+        window.removeEventListener("je-hidden-content-changed", redraw);
         stopGrid();
         overlay.remove();
-        releaseFocus();
+        releaseFocus(goesOn);
       };
       header.querySelector(".je-hidden-management-close")?.addEventListener("click", closeOverlay);
       panel.appendChild(header);
@@ -640,22 +650,26 @@
       panel.appendChild(toolbar.element);
       const gridContainer = document.createElement("div");
       panel.appendChild(gridContainer);
-      const unhide = (card, key) => {
+      const keys = /* @__PURE__ */ new WeakMap();
+      const drawn = () => [...gridContainer.querySelectorAll(".je-hidden-item-card")];
+      const controls = (card) => [...card.querySelectorAll("a, button")];
+      const redraw = () => {
         if (!token.current() || !overlay.isConnected) return;
-        const place = [...card.parentElement?.children ?? []].indexOf(card), focused = card.contains(document.activeElement);
-        unhideItem(key);
+        const active = document.activeElement, before = drawn(), place = before.findIndex((card) => card.contains(active)), had = before[place];
+        const focused = gridContainer.contains(active);
         renderGrid(drawnCards(gridContainer.firstElementChild));
         if (!focused) return;
         pressOnce();
-        const cards = gridContainer.querySelectorAll(".je-hidden-item-card");
-        cards[Math.min(place, cards.length - 1)]?.querySelector(".je-hidden-item-unhide")?.focus();
+        const cards = drawn(), same = had && cards.find((card) => keys.get(card) === keys.get(had));
+        if (same) controls(same)[controls(had).findIndex((control) => control === active)]?.focus({ preventScroll: true });
+        else cards[Math.min(place, cards.length - 1)]?.querySelector(".je-hidden-item-unhide")?.focus();
         focusWindow(JE, panel);
       };
       let stopGrid = () => {
       };
       function renderGrid(atLeast = 0) {
         const filter = toolbar.searchInput.value.toLowerCase(), items = getAllHiddenItems();
-        const filtered = export13(items.filter((i) => !filter || i.name?.toLowerCase().includes(filter)));
+        const filtered = export14(items.filter((i) => !filter || i.name?.toLowerCase().includes(filter) || i.seriesName?.toLowerCase().includes(filter)));
         header.querySelector("h2").textContent = `${JE.t("hidden_content_manage_title")} (${items.length})`;
         stopGrid();
         const damaged = internal.isDamaged();
@@ -683,12 +697,17 @@
         grid.className = "je-hidden-management-grid";
         gridContainer.replaceChildren(grid);
         stopGrid = growList(grid, filtered, (item) => {
-          const card = createItemCard(item, closeOverlay);
-          card.querySelector(".je-hidden-item-unhide")?.addEventListener("click", () => unhide(card, item._key));
+          const card = createItemCard(item, () => closeOverlay(true));
+          keys.set(card, item._key);
+          for (const picture of card.querySelectorAll('img[src*="/Items/"]')) picture.src = asGuardedNow(picture.src, internal.guardChangedAt);
+          card.querySelector(".je-hidden-item-unhide")?.addEventListener("click", () => {
+            if (token.current() && overlay.isConnected) unhideItem(item._key);
+          });
           return card;
         }, { atLeast });
       }
       renderGrid();
+      window.addEventListener("je-hidden-content-changed", redraw);
       toolbar.searchInput.addEventListener("input", () => {
         renderGrid();
       });
@@ -700,7 +719,6 @@
         const question = { text: JE.t("hidden_content_clear_confirm"), accept: JE.t("hidden_content_clear_all") };
         if (!await ask(JE, question, holdQuestion) || !token.current()) return;
         unhideAll();
-        renderGrid();
       }
       overlay.appendChild(panel);
       overlay.addEventListener("click", (e) => {

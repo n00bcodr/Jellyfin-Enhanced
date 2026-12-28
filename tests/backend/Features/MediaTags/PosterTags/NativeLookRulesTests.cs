@@ -174,9 +174,12 @@ public class NativeLookRulesTests
 
     // Upstream 8d91169c: a native poster learns that its viewer has watched all of the item from the DTO's own played
     // state, through one bit of the variant token. The bit is this viewer's (the token is bound to the user and the
-    // item), it is only on the item's own poster, and a series image borrowed by an episode card never carries it.
-    [Fact]
-    public void OnlyTheOwnPosterOfAnItemItsViewerHasFinishedCarriesTheWatchedAllBit()
+    // item), it is only on the item's own images (its poster, and the wide one that landscape cards draw), and a series
+    // image borrowed by an episode card never carries it.
+    [Theory]
+    [InlineData(ImageType.Primary)]
+    [InlineData(ImageType.Thumb)]
+    public void OnlyTheOwnImagesOfAnItemItsViewerHasFinishedCarryTheWatchedAllBit(ImageType imageType)
     {
         using var f = new ApiPluginFixture();
         f.Plugin.Configuration.NativePosterTagsEnabled = true;
@@ -207,10 +210,10 @@ public class NativeLookRulesTests
         }
         PosterTagVariantFlags Own(bool? played, int? unplayed = null)
         {
-            var dto = new BaseItemDto { Id = series.Id, Type = BaseItemKind.Series, ImageTags = new() { [ImageType.Primary] = "base" },
+            var dto = new BaseItemDto { Id = series.Id, Type = BaseItemKind.Series, ImageTags = new() { [imageType] = "base" },
                 UserData = played is { } value ? new UserItemDataDto { Key = "k", Played = value, UnplayedItemCount = unplayed } : null };
             stamper.StampItem(dto, session!);
-            return Flags(dto.ImageTags[ImageType.Primary]);
+            return Flags(dto.ImageTags[imageType]);
         }
 
         Assert.Equal(PosterTagVariantFlags.TopRightOffset | PosterTagVariantFlags.WatchedAll, Own(true));
@@ -219,10 +222,10 @@ public class NativeLookRulesTests
         Assert.Equal(PosterTagVariantFlags.None, Own(null));
 
         // A watched episode's card: its own image says so, the series image it also carries does not.
-        var card = new BaseItemDto { Id = episode.Id, Type = BaseItemKind.Episode, SeriesId = series.Id, ImageTags = new() { [ImageType.Primary] = "base" },
+        var card = new BaseItemDto { Id = episode.Id, Type = BaseItemKind.Episode, SeriesId = series.Id, ImageTags = new() { [imageType] = "base" },
             SeriesPrimaryImageTag = "series-base", UserData = new UserItemDataDto { Key = "k", Played = true } };
         stamper.StampItem(card, session!);
-        Assert.True(Flags(card.ImageTags[ImageType.Primary]).HasFlag(PosterTagVariantFlags.WatchedAll));
+        Assert.True(Flags(card.ImageTags[imageType]).HasFlag(PosterTagVariantFlags.WatchedAll));
         Assert.False(Flags(card.SeriesPrimaryImageTag).HasFlag(PosterTagVariantFlags.WatchedAll));
     }
 

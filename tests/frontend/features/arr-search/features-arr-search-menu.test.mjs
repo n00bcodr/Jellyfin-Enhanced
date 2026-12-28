@@ -230,6 +230,172 @@ for (const [type, press] of [['contextmenu', '#itemDetailPage .btnMoreCommands']
   }
 });
 
+for (const [what, secondIsRead, menus] of [
+  ['both titles are read: either menu can come first', true, [[], [], [MOVIE2]]],
+  ['the second title is still being read: the first menu is the first title\'s', false, [[], [MOVIE2], [MOVIE2]]],
+]) test(`two ⋮ pressed before a menu came: Search never stands in the menu of the other title (${what})`, async t => {
+  const h = setup(t, { html: card(MOVIE, 'Movie') + card(MOVIE2, 'Movie') });
+  let answer = () => {};
+  const late = new Promise(resolve => { answer = resolve; });
+  h.window.ApiClient.getItem = (user, id) => (secondIsRead || id === MOVIE ? Promise.resolve({}) : late);
+  // Jellyfin's own part of a card's ⋮: it reads the title in the press, and its menu comes once that is answered.
+  for (const button of h.$$('.card [data-action="menu"]')) button.addEventListener('click', () => { h.window.ApiClient.getItem('me', button.closest('.card').dataset.id); });
+  const press = async id => { h.click(h.$(`.card[data-id="${id}"] [data-action="menu"]`)); await h.settle(); };
+  await press(MOVIE);
+  await press(MOVIE2);
+  for (const [i, titles] of menus.entries()) {
+    h.closeSheets();
+    if (i === 2) await press(MOVIE2);
+    h.openSheet(['addtocollection', 'share']);
+    await h.frame();
+    await h.settle();
+    assert.deepEqual([...new Set(h.$$('[data-id^="je-arr-"]').map(row => row.dataset.jeItemId))], titles, `menu ${i + 1}`);
+    answer({});
+    await h.settle();
+  }
+});
+
+/**
+ * Jellyfin's own part of a press on a card: it reads the title in the press, and its menu comes once that is answered. A
+ * right-click becomes a remote's menu command on the card, but on a computer with a touch screen it begins a selection.
+ */
+function jellyfinReads(h, { read = () => Promise.resolve({}), touchScreen = false } = {}) {
+  h.window.ApiClient.getItem = (user, id) => read(id);
+  for (const poster of h.$$('.card')) {
+    const reads = () => { h.window.ApiClient.getItem('me', poster.dataset.id); };
+    poster.querySelector('[data-action="menu"]').addEventListener('click', () => { if (!poster.classList.contains('chosen')) reads(); });
+    poster.addEventListener('command', reads);
+    if (!touchScreen) poster.addEventListener('contextmenu', () => { poster.dispatchEvent(new h.window.CustomEvent('command', { bubbles: true, detail: { command: 'menu' } })); });
+  }
+  return {
+    dots: async id => { h.click(h.$(`.card[data-id="${id}"] [data-action="menu"]`)); await h.settle(); },
+    rightClick: async id => { h.$(`.card[data-id="${id}"]`).dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true })); await h.settle(); },
+    /** Jellyfin's menus come, several in one moment: whose rows they have. */
+    menu: async (several = 1) => {
+      h.closeSheets();
+      for (let i = 0; i < several; i++) h.openSheet(['addtocollection', 'share']);
+      await h.frame();
+      await h.settle();
+      return [...new Set(h.$$('[data-id^="je-arr-"]').map(row => row.dataset.jeItemId))];
+    },
+  };
+}
+
+test('a right-click that brings no menu, on a computer with a touch screen, keeps the rows from no other title', async t => {
+  const h = setup(t, { html: card(MOVIE, 'Movie') + card(MOVIE2, 'Movie') }), touch = jellyfinReads(h, { touchScreen: true });
+  await touch.rightClick(MOVIE);
+  await touch.dots(MOVIE2);
+  assert.deepEqual(await touch.menu(), [MOVIE2]);
+});
+
+test('a ⋮ that only chooses its poster, while others are chosen, keeps the rows from no other title', async t => {
+  // (The keyboard still reaches it.)
+  const h = setup(t, { html: card(MOVIE, 'Movie') + card(MOVIE2, 'Movie') }), keys = jellyfinReads(h), poster = h.$(`.card[data-id="${MOVIE}"]`), box = poster.firstElementChild;
+  const inside = box.innerHTML;
+  box.insertAdjacentHTML('beforeend', '<div class="itemSelectionPanel"></div>');
+  poster.classList.add('chosen');
+  await keys.dots(MOVIE);
+  box.innerHTML = inside;
+  await keys.dots(MOVIE2);
+  assert.deepEqual(await keys.menu(), [MOVIE2]);
+});
+
+for (const [what, several] of [['the other menu never came', 1], ['both came in one moment', 2]]) test(`after a menu that could be either of two titles', opening it again brings the rows (${what})`, async t => {
+  const h = setup(t, { html: card(MOVIE, 'Movie') + card(MOVIE2, 'Movie') }), jellyfin = jellyfinReads(h);
+  await jellyfin.dots(MOVIE);
+  await jellyfin.dots(MOVIE2);
+  assert.deepEqual(await jellyfin.menu(several), [], 'either can come first');
+  for (const again of [MOVIE2, MOVIE2, MOVIE]) {
+    await jellyfin.dots(again);
+    assert.deepEqual(await jellyfin.menu(), [again], 'opened again');
+  }
+});
+
+for (const [what, poster, twice = false] of [
+  ['a title that JE reads too, faster than Jellyfin', card(MOVIE, 'Movie'), true],
+  ['a title on the page of a playlist, for which Jellyfin asks once more', card(MOVIE, 'Movie').replace('<div ', '<div data-playlistid="p" ')],
+  ['a playlist, for which it does so too', card(MOVIE, 'Playlist')],
+]) test(`a menu that can still be on its way gets no rows of the title pressed after it (${what})`, async t => {
+  const h = setup(t, { html: poster + card(MOVIE2, 'Movie') + card(SERIES, 'Series') });
+  let answer = () => {}, reads = 0;
+  const late = new Promise(resolve => { answer = resolve; });
+  const jellyfin = jellyfinReads(h, { read: id => (twice && id === MOVIE && !reads++ ? late : Promise.resolve({})) });
+  if (twice) h.$(`.card[data-id="${MOVIE}"] [data-action="menu"]`).addEventListener('click', () => { h.window.ApiClient.getItem('me', MOVIE); });
+  await jellyfin.dots(SERIES);
+  assert.deepEqual(await jellyfin.menu(), [SERIES], 'the first menu of the page');
+  await jellyfin.dots(MOVIE);
+  await jellyfin.dots(MOVIE2);
+  assert.deepEqual(await jellyfin.menu(), [], 'either can come first');
+  answer({});
+  assert.deepEqual(await jellyfin.menu(), [], 'and the other one is still to come');
+});
+
+// Jellyfin reads the title of a page in the press on its own ⋮ too, and then asks who is signed in before the menu comes.
+for (const [what, answer, menus] of [
+  ['could not be read', () => Promise.reject(new Error('HTTP 500')), [[SEASON], [SEASON]]],
+  ['is still being read', () => new Promise(() => {}), [[SEASON], [SEASON]]],
+  ['was read: its menu can come before the season\'s, or after it', () => Promise.resolve({}), [[], []]],
+]) test(`the ⋮ of a series' own page, then the one of a season on it (the series ${what})`, async t => {
+  const h = setup(t, { html: `<div id="itemDetailPage"><button class="btnMoreCommands">⋮</button>${card(SEASON, 'Season')}</div>`, url: detailUrl(SERIES) });
+  const jellyfin = jellyfinReads(h, { read: id => (id === SERIES ? answer() : Promise.resolve({})) }), more = h.$('.btnMoreCommands');
+  more.addEventListener('click', () => { h.window.ApiClient.getItem('me', SERIES).catch(() => {}); });
+  h.click(more);
+  await h.settle();
+  const seen = [];
+  for (let i = 0; i < 2; i++) {
+    await jellyfin.dots(SEASON);
+    seen.push(await jellyfin.menu());
+  }
+  assert.deepEqual(seen, menus);
+});
+
+test('a right-click that brings a menu counts as a press on a ⋮: another title\'s first menu gets no rows', async t => {
+  const h = setup(t, { html: card(MOVIE, 'Movie') + card(MOVIE2, 'Movie') }), jellyfin = jellyfinReads(h);
+  await jellyfin.rightClick(MOVIE);
+  await jellyfin.dots(MOVIE2);
+  assert.deepEqual([await jellyfin.menu(), await jellyfin.menu()], [[], []]);
+  await jellyfin.rightClick(MOVIE);
+  assert.deepEqual(await jellyfin.menu(), [MOVIE]);
+});
+
+test('another part of JE that reads the title around the press, slower than Jellyfin does, keeps the rows from no menu', async t => {
+  for (const when of ['in the press', 'in a task of its own right after it']) {
+    const h = setup(t, { html: card(MOVIE, 'Movie') + card(MOVIE2, 'Movie') }), [first, second] = h.$$('.card [data-action="menu"]');
+    let answered = true;
+    const slow = () => { answered = false; h.window.ApiClient.getItem('me', MOVIE); answered = true; };
+    h.window.ApiClient.getItem = () => (answered ? Promise.resolve({}) : new Promise(() => {}));
+    first.addEventListener('click', () => { h.window.ApiClient.getItem('me', MOVIE); });
+    // As the details page is read ahead, from the pointer going down.
+    if (when === 'in the press') first.addEventListener('click', slow); else h.window.setTimeout(slow, 0);
+    for (const [button, id] of [[first, MOVIE], [second, MOVIE2]]) {
+      h.click(button);
+      await h.settle();
+      h.closeSheets();
+      h.openSheet(['addtocollection', 'share']);
+      await h.frame();
+      await h.settle();
+      assert.deepEqual(h.$$('[data-id^="je-arr-"]').map(row => row.dataset.jeItemId), [id, id, id], when);
+    }
+  }
+});
+
+test('a menu that comes over another page, or from the ⋮ of a title that is leaving the screen, gets no rows', async t => {
+  const page = shown => `<div id="itemDetailPage"><button class="btnMoreCommands">⋮</button><button class="btnPlaystate" data-id="${shown}" data-type="Movie"></button></div>`;
+  for (const [what, html, pressed, next, rows] of [
+    ['another page is open by then', card(MOVIE, 'Movie'), '.card [data-action="menu"]', MOVIE, 0],
+    ['the address is ahead of the page', page(MOVIE), '.btnMoreCommands', null, 0],
+    ['the page is the one of the address', page(MOVIE2), '.btnMoreCommands', null, 3],
+  ]) {
+    const h = setup(t, { html, url: detailUrl(MOVIE2) });
+    h.click(h.$(pressed));
+    if (next) h.window.history.pushState({}, '', `#!/details?id=${next}`);
+    h.openSheet(['play', 'share']);
+    await h.frame();
+    await h.settle();
+    assert.equal(h.rowIds().length, rows, what);
+  }
+});
+
 test('a sheet that opens more than five seconds after the ⋮ press gets nothing', async t => {
   const h = setup(t, { html: card(MOVIE, 'Movie') });
   const realNow = h.window.Date.now.bind(h.window.Date);
@@ -377,10 +543,11 @@ test('a Manage or Interactive click whose dialogs are still loading is dropped b
   // Interactive for A, then the ⋮ of another card is pressed while they load.
   h.window.history.pushState({}, '', '#!/home');
   await pick('je-arr-interactive');
-  h.click(h.$(`.card[data-id="${MOVIE2}"] [data-action="menu"]`));
+  await h.open(MOVIE2);
   release();
   await h.settle();
   assert.deepEqual(h.opened, [], 'a newer ⋮ press cancels it');
+  h.closeSheets();
 
   // S7: Manage or Interactive for A, then a Home tab switch (Favorites) while they load. jellyfin-web's emby-tabs
   // dispatches a non-bubbling beforetabchange on the tab strip, and a clicked tab leaves the address alone.

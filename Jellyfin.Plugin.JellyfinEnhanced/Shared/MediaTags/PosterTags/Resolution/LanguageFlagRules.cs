@@ -78,7 +78,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
 
         private static readonly FrozenDictionary<string, FrozenDictionary<string, string>> RegionOverridesByBase = BuildRegionOverrides();
 
-        private static readonly FrozenSet<string> ValidRegions = ("ad ae af ag ai al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj bl bm bn bo bq br bs bt bv bw by bz " +
+        internal static readonly FrozenSet<string> ValidRegions = ("ad ae af ag ai al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj bl bm bn bo bq br bs bt bv bw by bz " +
             "ca cc cd cf cg ch ci ck cl cm cn co cr cu cv cw cx cy cz de dj dk dm do dz ec ee eg eh er es et fi fj fk fm fo fr " +
             "ga gb gd ge gf gg gh gi gl gm gn gp gq gr gs gt gu gw gy hk hm hn hr ht hu id ie il im in io iq ir is it je jm jo jp " +
             "ke kg kh ki km kn kp kr kw ky kz la lb lc li lk lr ls lt lu lv ly ma mc md me mf mg mh mk ml mm mn mo mp mq mr ms mt mu mv mw mx my mz " +
@@ -358,7 +358,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
             var subtitles = settings.LanguageShowSubtitles && !hidden.Hides(TagStyleKeys.Language, "subtitles") ? ResolveTracks(Shown(entry.SubtitleLanguages), null, codes) : null;
             var count = settings.LanguageShowAudio && settings.LanguageCountBadge != "off"
                 ? ResolveTracks(entry.AudioLanguages, entry.PartialAudioLanguages, true)?.Select(f => { Parse(f.Code, out var parsed); return CanonicalBase(parsed.Base); }).Where(c => c != "zxx").Distinct().Count() ?? 0 : 0;
-            bool badge = settings.LanguageCountBadge != "off" && count >= 2
+            bool several = settings.LanguageCountBadge != "off" && count >= 2;
+            bool badge = several
                 && !hidden.Hides(TagStyleKeys.Language, "countBadge") && !hidden.Hides(TagStyleKeys.Language, count == 2 ? "dual" : "multi");
             var tags = new List<PosterTag>();
             // The style key stays Dual/Multi; the text is the shared vocabulary in the user's language.
@@ -375,7 +376,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolutio
                     { Subtitle = subtitle, Sdh = subtitle && flag.AllCodes.Any(code => (entry.SdhSubtitleLanguages ?? Array.Empty<string>()).Any(sdh => MatchesLanguage(code, sdh, requireRegion: true))), Code = codes || flag.AsCode ? ShortCode(flag.Code) : null, StyleLabel = codes || subtitle || flag.AsCode ? ShortCode(flag.Code).ToLowerInvariant() : null });
                 }
             }
-            if (!badge || settings.LanguageCountBadge != "only") Add(audio, false);
+            // "Badge only" goes by the languages: a hidden badge leaves nothing, not the flags (languagetags.ts, buildGroup).
+            if (!several || settings.LanguageCountBadge != "only") Add(audio, false);
             Add(subtitles, true);
             if (settings.LanguageCap > 0 && tags.Count > settings.LanguageCap) tags.RemoveRange(settings.LanguageCap, tags.Count - settings.LanguageCap);
             if (!codes && tags.OfType<LanguageTag>().Any(t => t.FlagCode.StartsWith("\0", StringComparison.Ordinal))) return null;

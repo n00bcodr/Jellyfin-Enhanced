@@ -7,7 +7,7 @@ import { panelHost, registry, type HiddenContentSettingKey, type PanelBridge } f
 import type { PanelContext } from '../../settings-panel/public-api';
 import { inputById } from '../../shared/dom';
 
-type Deps = Pick<PanelBridge, 'internals' | 'hiddenContent' | 'hiddenContentPage' | 'pluginConfig'>;
+type Deps = Pick<PanelBridge, 'internals' | 'hiddenContent' | 'hiddenContentPage' | 'pluginConfig' | 't'>;
 
 /** What decides where there is a hide button. */
 const HIDDEN_BUTTON_TOGGLES: ReadonlyArray<readonly [string, HiddenContentSettingKey]> = [
@@ -40,11 +40,12 @@ function installUiPanelHiddenContent(JE: Deps): void {
      * collections, and the "Manage Hidden Content" button.
      * @param ctx Shared panel context assembled in ui-panel.ts.
      */
-    internal.wireHiddenContentListeners = function(ctx: Pick<PanelContext, 'resetAutoCloseTimer' | 'closePanel'>) {
+    internal.wireHiddenContentListeners = function(ctx: Pick<PanelContext, 'resetAutoCloseTimer' | 'closePanel'> & Partial<Pick<PanelContext, 'onClose'>>) {
         const { resetAutoCloseTimer } = ctx;
         // Read at wiring time; the Hidden Content module owns the surface.
         const hidden = JE.hiddenContent;
         if (!hidden) return;
+        const boxes: Array<readonly [HTMLInputElement, HiddenContentSettingKey]> = [];
 
         /**
          * Bind a Hidden Content setting's checkbox (absent controls are skipped). The change is saved first; while the
@@ -54,6 +55,7 @@ function installUiPanelHiddenContent(JE: Deps): void {
         const onToggle = (id: string, key: HiddenContentSettingKey, handler: () => void) => {
             const el = inputById(id);
             if (!el) return;
+            boxes.push([el, key]);
             el.addEventListener('change', () => {
                 try {
                     hidden.updateSettings({ [key]: el.checked });
@@ -87,6 +89,18 @@ function installUiPanelHiddenContent(JE: Deps): void {
             resetAutoCloseTimer();
         });
         const manageBtn = document.getElementById('manageHiddenContentBtn');
+        // Another tab or device can change them while the panel is open. While the list is missing they show the defaults, and
+        // a press is refused: its arrival sets them all.
+        let known = hidden.isLoadOk?.() ? hidden.getSettings() : null;
+        const follow = () => {
+            if (!hidden.isLoadOk?.()) return;
+            const stored = hidden.getSettings();
+            for (const [box, key] of boxes) if (!known || stored[key] !== known[key]) box.checked = stored[key] === true;
+            known = stored;
+            if (manageBtn) manageBtn.textContent = `${JE.t('hidden_content_manage_button')} (${hidden.getHiddenCount()})`;
+        };
+        window.addEventListener('je-hidden-content-changed', follow);
+        ctx.onClose?.(() => { window.removeEventListener('je-hidden-content-changed', follow); });
         if (manageBtn) {
             manageBtn.addEventListener('click', () => {
                 // Both the page and fallback modal take over from this dialog.

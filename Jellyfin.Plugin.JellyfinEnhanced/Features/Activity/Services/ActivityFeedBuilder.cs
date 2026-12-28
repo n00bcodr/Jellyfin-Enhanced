@@ -3,6 +3,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Reviews;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -44,7 +45,7 @@ internal sealed class ActivityFeedBuilder(
     /// <summary>The question <see cref="NumberedTitles"/> keeps these answers under: titles as Jellyfin lists them, so without the other versions of a film.</summary>
     private const string ReviewedTitles = "listed:";
 
-    private sealed record Candidate(ActivityFeedItem Row, Guid ItemId, Guid AuthorId, string? TmdbId = null, string? MediaType = null);
+    private sealed record Candidate(ActivityFeedItem Row, Guid ItemId, Guid AuthorId, string? TmdbId = null, string? MediaType = null, string? ReviewKey = null);
 
     /// <summary>
     /// Merges lightweight records in stable timestamp order. What the viewer may reach of the recorded activity is
@@ -104,7 +105,7 @@ internal sealed class ActivityFeedBuilder(
                     Timestamp = occurred.ToUnixTimeMilliseconds(),
                     Rating = review.Rating,
                     Content = review.Content
-                }, Guid.Empty, authorId, review.TmdbId.Split(':')[0], review.MediaType));
+                }, Guid.Empty, authorId, review.TmdbId.Split(':')[0], review.MediaType, $"{review.MediaType}:{review.TmdbId}"));
             }
         }
 
@@ -239,9 +240,15 @@ internal sealed class ActivityFeedBuilder(
             if (page.Count == 0) continue;
             cancellationToken.ThrowIfCancellationRequested();
             AskAccess(page.SelectMany(p => p.ItemIds).Concat(ordered.Where(c => c.TmdbId == null).Select(c => c.ItemId)));
+            var about = page.Where(p => p.Candidate.ReviewKey != null).DistinctBy(p => p.Candidate.ReviewKey).ToDictionary(p => p.Candidate.ReviewKey!, p => p.ItemIds);
+            // Jellyfin can hide a season or an episode from the viewer whose series is open. Who moderates the reviews reads them all.
+            // Their own stay, like those about an episode that is not here: without them they would know that this one is.
+            var closed = viewerIsAdmin || VisibleItems.OpensEverything(viewer) ? new HashSet<string>()
+                : ReviewAccess.ClosedParts(libraryManager, viewer, ReviewAccess.PartsOf(databases, about.Keys, key => about[key]));
             foreach (var (candidate, itemIds) in page)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (candidate.ReviewKey != null && candidate.AuthorId != viewer.Id && closed.Contains(candidate.ReviewKey)) continue;
                 // The first copy the viewer may open.
                 var shownId = itemIds.Select(id => ShownId(candidate, id)).FirstOrDefault(id => id != Guid.Empty);
                 if (shownId == Guid.Empty) continue;
@@ -259,9 +266,9 @@ internal sealed class ActivityFeedBuilder(
                 if (results.Count == limit) continue;
                 try
                 {
-                    // Reviews of a guarded title stay out, as the details page hides its Reviews panel.
-                    if (candidate.TmdbId != null && spoilerGuards != null && GetItem(shownId) is { } reviewed
-                        && spoilerGuards.ForTitle(IsSeries(candidate, reviewed), candidate.TmdbId, null, shownId.ToString("N"))?.HideReviews == true) continue;
+                    // What the page of a guarded title, season or episode does not show of its reviews stays out here too.
+                    if (candidate.ReviewKey != null && spoilerGuards != null && GetItem(shownId) is { } reviewed
+                        && spoilerGuards.HidesReview(IsSeries(candidate, reviewed), candidate.ReviewKey.Split(':', 2)[1], shownId)) continue;
                     if (!summaries.TryGetValue(shownId, out var summary))
                     {
                         var item = GetItem(shownId);

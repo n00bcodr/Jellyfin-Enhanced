@@ -492,7 +492,8 @@ export function filterMenuGroups(JE: SeerrDiscoveryHost, options: FilterMenuOpti
                 const waiting = note(say('discovery_filter_loading', 'Loading…'));
                 host.appendChild(waiting);
                 load().then(sections => {
-                    if (!host.isConnected) return;
+                    // (Gone with its menu, or drawn anew meanwhile for what is set now.)
+                    if (!waiting.isConnected) return;
                     waiting.remove();
                     const list = document.createElement('div');
                     list.className = 'jellyseerr-menu-list';
@@ -692,7 +693,8 @@ export function filterMenuGroups(JE: SeerrDiscoveryHost, options: FilterMenuOpti
         else if (id === 'rating') {
             // (Only the page's kinds; one of another kind ticked still shows, at the head, to be unticked.)
             groups.push(listGroup(id, async () => {
-                const lists = (await data.ratings()).filter(list => !options.kinds || options.kinds.includes(list.kind));
+                const all = await data.ratings(), kinds = options.kinds?.();
+                const lists = all.filter(list => !kinds || kinds.includes(list.kind));
                 // (A kind's heading only where two are listed: over the only block it says nothing.)
                 return lists.map(list => ({
                     label: lists.length < 2 ? undefined : list.kind === 'movie' ? say('jellyseerr_quota_label_movie', 'Movies') : say('jellyseerr_quota_label_tv', 'Series'),

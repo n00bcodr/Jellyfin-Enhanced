@@ -88,18 +88,22 @@ export function createPeopleTags(ctx: MediaTagsContext) {
         // Cards whose request failed for good: not retried again this visit.
         let failedCards = new WeakSet();
         let lastProcessedItemId: string | null = null;
-        let peopleTagsComplete = false; // Set true after all cast members tagged for current item
+        // The details pages of lastProcessedItemId whose cast is done → one of its cards, null where there was none. Jellyfin
+        // draws a new page for every visit but Back, and new cards on the same page for another version of the film: neither is done.
+        let completePages = new WeakMap<Element, Element | null>();
+        const castCard = (page: Element) => page.querySelector('#castCollapsible .personCard, #guestCastCollapsible .personCard');
+        const isComplete = (page: Element): boolean => { const card = completePages.get(page); return card === null ? !castCard(page) : !!card?.isConnected; };
         let isProcessing = false;
         // Whether the running pass is a fast one (see tryFastPath), and whether
         // a debounced run was skipped while it ran: that run is the one that
         // arms the completion latch, so it runs once the fast pass is done.
         let processingFast = false;
         let debouncedSkipped = false;
-        // Whether a card pass has claimed a card of lastProcessedItemId: a
-        // quiet run over the template's still-empty cast section takes the
-        // item with none, and leaves the visit's prefetch free to start (and
+        // The pages of lastProcessedItemId of which a card pass has claimed a
+        // card: a quiet run over the template's still-empty cast section takes
+        // the item with none, and leaves the visit's prefetch free to start (and
         // its completion latch waits while that prefetch has no card yet).
-        let cardsClaimed = false;
+        let claimedPages = new WeakSet<Element>();
 
         // One AbortController per detail item: aborted when the user navigates
         // to another item or switches account, so a late batch is discarded.
@@ -742,7 +746,8 @@ export function createPeopleTags(ctx: MediaTagsContext) {
                 if (!personId) return;
 
                 pendingCards.add(card);
-                cardsClaimed = true;
+                const page = card.closest('#itemDetailPage');
+                if (page) claimedPages.add(page);
                 const cards = groups.get(personId);
                 if (cards) cards.push(card);
                 else groups.set(personId, [card]);
@@ -889,8 +894,9 @@ export function createPeopleTags(ctx: MediaTagsContext) {
                 if (!JE.currentSettings?.peopleTagsEnabled) return;
                 const castSection = document.querySelector('#itemDetailPage:not(.hide) #castCollapsible');
                 const guestCastSection = document.querySelector('#itemDetailPage:not(.hide) #guestCastCollapsible');
+                const page = (castSection ?? guestCastSection)?.closest('#itemDetailPage');
 
-                if (!castSection && !guestCastSection) return;
+                if (!page) return;
 
                 try {
                     const itemId = new URLSearchParams(window.location.hash.split('?')[1]).get('id');
@@ -903,19 +909,17 @@ export function createPeopleTags(ctx: MediaTagsContext) {
                         processedCastMembers = new WeakSet();
                         pendingCards = new WeakSet();
                         failedCards = new WeakSet();
-                        peopleTagsComplete = false;
+                        completePages = new WeakMap();
                         debouncedSkipped = false;
-                        cardsClaimed = false;
+                        claimedPages = new WeakSet();
                         for (const key of [...prefetches.keys()]) {
                             if (key !== itemId) dropPrefetch(key);
                         }
                         console.debug(`${logPrefix} New item detected: ${itemId}`);
                     }
 
-                    // Skip if already fully processed for this item
-                    if (peopleTagsComplete) {
-                        return;
-                    }
+                    // Skip if already fully processed on this page
+                    if (isComplete(page)) return;
                     if (isProcessing) {
                         // A quiet run skipped by a fast pass runs once that is done.
                         if (!fast && processingFast) debouncedSkipped = true;
@@ -950,8 +954,8 @@ export function createPeopleTags(ctx: MediaTagsContext) {
                             // take it over, and the quiet run after they mount
                             // arms the latch again.
                             if (lastProcessedItemId === processingItemId
-                                && (cardsClaimed || !prefetches.has(processingItemId))) {
-                                peopleTagsComplete = true;
+                                && (claimedPages.has(page) || !prefetches.has(processingItemId))) {
+                                completePages.set(page, castCard(page));
                             }
                         }, 2000);
                     });
@@ -977,7 +981,7 @@ export function createPeopleTags(ctx: MediaTagsContext) {
                 const entry = hashId ? prefetches.get(hashId) : null;
                 if (!entry || !entry.view || !isCurrentEpoch(entry.epoch) || !JE.currentSettings?.peopleTagsEnabled) return;
                 const sameItem = lastProcessedItemId === hashId;
-                if (sameItem && (peopleTagsComplete || isProcessing)) return;
+                if (sameItem && (isComplete(entry.view) || isProcessing)) return;
                 if (document.querySelector('#itemDetailPage:not(.hide)') !== entry.view) return;
 
                 const now = Date.now();
@@ -1009,8 +1013,10 @@ export function createPeopleTags(ctx: MediaTagsContext) {
                 if (!JE.currentSettings?.peopleTagsEnabled || !isCurrentEpoch(epoch) || typeof JE.core?.api?.plugin !== 'function') return;
                 // A card pass already owns this item: it requests what it needs
                 // (or the item is done). A pass that claimed no card owns nothing.
-                if (!itemId || prefetches.has(itemId)) return;
-                if (lastProcessedItemId === itemId && (cardsClaimed || peopleTagsComplete)) return;
+                const former = prefetches.get(itemId); // Its answers serve the fast path on a new page of the item too.
+                if (former) former.view ??= view;
+                if (!itemId || former) return;
+                if (lastProcessedItemId === itemId && (claimedPages.has(view) || isComplete(view))) return;
                 const ids = castOrderPersonIds(item);
                 if (!ids || ids.length === 0) return;
                 for (const key of [...prefetches.keys()]) {
@@ -1054,11 +1060,11 @@ export function createPeopleTags(ctx: MediaTagsContext) {
              * used, so a view Jellyfin evicts is not held until the next item.
              */
             function leave(itemId: string) {
-                if (lastProcessedItemId !== itemId || !cardsClaimed) {
+                const entry = prefetches.get(itemId);
+                if (entry?.view && (lastProcessedItemId !== itemId || !claimedPages.has(entry.view))) {
                     dropPrefetch(itemId);
                     return;
                 }
-                const entry = prefetches.get(itemId);
                 if (entry) entry.view = null;
             }
 
@@ -1070,17 +1076,12 @@ export function createPeopleTags(ctx: MediaTagsContext) {
                 (mutations) => {
                     if (!JE.currentSettings?.peopleTagsEnabled) return;
 
-                    // Reset completion flag when navigating to a different item
-                    // (must happen BEFORE the peopleTagsComplete check)
-                    const hashId = currentHashItemId();
-                    if (hashId && hashId !== lastProcessedItemId) {
-                        peopleTagsComplete = false;
-                    }
-
-                    if (peopleTagsComplete) return;
-
                     // Quick check: only process if we're on a detail page
-                    if (!document.querySelector('#itemDetailPage:not(.hide)')) return;
+                    const page = document.querySelector('#itemDetailPage:not(.hide)');
+                    if (!page) return;
+
+                    const hashId = currentHashItemId();
+                    if ((!hashId || hashId === lastProcessedItemId) && isComplete(page)) return;
 
                     // Only react to actual node additions, not attribute changes
                     let hasNewNodes = false;

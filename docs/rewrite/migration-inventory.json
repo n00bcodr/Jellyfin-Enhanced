@@ -1893,7 +1893,7 @@
       "source": "client/src/admin/config/page-entry.ts",
       "template": "client/html/admin-config/configPage.html",
       "manifest": "client/html-entries/admin-config.json",
-      "sha256": "77c5691b07f5b98e1e7053b0a8833c6f04d8e7b915c028e3a0372d5fdaedd6ae"
+      "sha256": "409cffd625aee6fc8194166f1efc3846bb9eb882338bbd5a8c9c2389c22d2d15"
     },
     {
       "path": "Configuration/mediaTagsPage.html",
@@ -1913,7 +1913,7 @@
       "source": "client/src/pages/activity-page.ts",
       "template": "client/html/bootstrap-pages/ActivityPage.html",
       "manifest": "client/html-entries/bootstrap-pages.json",
-      "sha256": "dbd4b3cfd21137a0046fa7674351b79b8c27076722049aca68e90a7b7c0cf92f"
+      "sha256": "6da8f335243a681f3585195ecfaad9a80f87f3c10a67fec6c1d6f8ca83695ecd"
     },
     {
       "path": "PluginPages/BookmarksPage.html",

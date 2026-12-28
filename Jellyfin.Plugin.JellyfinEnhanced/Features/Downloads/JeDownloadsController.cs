@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Jellyfin.Database.Implementations;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads.Services;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
@@ -9,6 +12,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 using MediaBrowser.Controller.Library;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
 {
@@ -18,6 +22,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
     {
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly ILibraryManager _libraryManager;
+        private readonly IDbContextFactory<JellyfinDbContext> _dbContextFactory;
         private readonly Shared.Parental.SeerrParentalFilter _parentalFilter;
         private readonly Shared.SpoilerGuard.SpoilerSeerrRedactor _spoilerSeerrRedactor;
         private readonly UserDisplayResolver _userDisplayResolver;
@@ -28,6 +33,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
         public JeDownloadsController(
             IHttpClientFactory httpClientFactory,
             ILibraryManager libraryManager,
+            IDbContextFactory<JellyfinDbContext> dbContextFactory,
             Logger logger,
             IUserManager userManager,
             UserConfigurationManager userConfigurationManager,
@@ -37,6 +43,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
         {
             _httpClientFactory = httpClientFactory;
             _libraryManager = libraryManager;
+            _dbContextFactory = dbContextFactory;
             _parentalFilter = parentalFilter;
             _spoilerSeerrRedactor = spoilerSeerrRedactor;
             _userDisplayResolver = new UserDisplayResolver(_requestUsers);
@@ -183,7 +190,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
 
                 var (all, older) = await reading;
                 var (visible, unnamed, problems) = await VisibleRowsAsync(all.Rows, allowedRequests, callerIsAdmin, all.Errors, config);
-                return Ok(new { items = RedactDownloadRows(visible, unnamed), errors = problems, older });
+                return Ok(new { items = await RedactDownloadRowsAsync(visible, unnamed), errors = problems, older });
             }
             catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
             {
@@ -213,32 +220,37 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
         /// <param name="rows">The rows for this response.</param>
         /// <param name="unnamed">The kinds of service that are not named to this caller.</param>
         /// <returns>The rows to send.</returns>
-        private List<object> RedactDownloadRows(IEnumerable<object> rows, HashSet<string> unnamed)
+        private async Task<List<object>> RedactDownloadRowsAsync(IEnumerable<object> rows, HashSet<string> unnamed)
         {
-            var result = new List<object>();
             var guards = _spoilerSeerrRedactor.LoadRows(UserHelper.GetCurrentUserId(User)?.ToString(), HttpContext, _requestUsers);
-            foreach (var row in rows)
-            {
-                result.Add(guards == null && unnamed.Count == 0 ? row : RedactDownloadRow(row, guards, unnamed));
-            }
-
-            return result;
+            if (guards == null && unnamed.Count == 0) return [.. rows];
+            var copies = rows.Select(row => (Row: row, Copy: JsonSerializer.SerializeToNode(row, row.GetType())!.AsObject())).ToList();
+            var titles = guards == null ? null : await FindInLibraryAsync(copies.Select(row => row.Copy));
+            return [.. copies.Select((row, index) => RedactDownloadRow(row.Row, row.Copy, guards, titles?[index], unnamed))];
         }
 
-        private static object RedactDownloadRow(object row, Shared.SpoilerGuard.SpoilerSeerrRedactor.GuardedRows? guards, HashSet<string> unnamed)
+        /// <summary>
+        /// What each row is about, with its copies in the library. The page asks again every few seconds: all rows are looked up
+        /// together, and the answer is remembered (<see cref="NumberedTitles"/>).
+        /// </summary>
+        private async Task<List<ArrItem>> FindInLibraryAsync(IEnumerable<JsonObject> rows)
         {
-            if (System.Text.Json.JsonSerializer.SerializeToNode(row, row.GetType()) is not System.Text.Json.Nodes.JsonObject copy)
-            {
-                return row;
-            }
+            var titles = rows.Select(row => row.Deserialize<ArrItem>()!).ToList();
+            foreach (var title in titles) title.Type = title.Source == nameof(ArrType.Radarr) ? "Movie" : "Series";
+            var numbers = titles.SelectMany(ProviderHelper.GetAllProviders).Distinct().ToList();
+            var found = await NumberedTitles.Of(_libraryManager).FindAsync(_dbContextFactory, numbers, HttpContext.RequestAborted);
+            foreach (var title in titles) ProviderHelper.FindCopies(title, found);
+            return titles;
+        }
 
-            var tmdbId = copy["tmdbId"]?.ToString();
+        private static object RedactDownloadRow(object row, JsonObject copy, Shared.SpoilerGuard.SpoilerSeerrRedactor.GuardedRows? guards, ArrItem? title, HashSet<string> unnamed)
+        {
             var source = copy["source"]!.ToString();
             var changed = unnamed.Contains(source) && copy.Remove("instanceName");
-            if (guards == null) return changed ? copy : row;
+            if (guards == null || title == null) return changed ? copy : row;
             if (source == nameof(ArrType.Radarr))
             {
-                if (guards.ForTitle(false, tmdbId, null, null)?.HidePoster == true && copy["posterUrl"] != null)
+                if (guards.ForFilm(title)?.HidePoster == true && copy["posterUrl"] != null)
                 {
                     copy["posterUrl"] = null;
                     changed = true;
@@ -249,7 +261,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                 // A season pack's row names no episode, so it has no " - title" to find.
                 var subtitle = copy["subtitle"]?.ToString();
                 var separator = subtitle?.IndexOf(" - ", StringComparison.Ordinal) ?? -1;
-                if (separator > 0 && guards.HidesEpisodeTitle(tmdbId, copy["tvdbId"]?.ToString(), null, null, copy["episodeTvdbId"]?.ToString()))
+                if (separator > 0 && guards.HidesEpisodeTitle(title))
                 {
                     copy["subtitle"] = subtitle!.Substring(0, separator);
                     changed = true;
@@ -291,7 +303,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                             title = (string?)record.series?.title ?? "Unknown",
                             subtitle = $"S{record.episode?.seasonNumber:D2}E{record.episode?.episodeNumber:D2} - {record.episode?.title}",
                             tvdbId = (int?)record.series?.tvdbId,
+                            imdbId = (string?)record.series?.imdbId,
                             episodeTvdbId = (int?)record.episode?.tvdbId,
+                            episodeImdbId = (string?)record.episode?.imdbId,
                             seasonNumber = (int?)record.episode?.seasonNumber,
                             episodeNumber = (int?)record.episode?.episodeNumber,
                             status = ResolveQueueStatus((string?)record.status, (string?)record.trackedDownloadState, (string?)record.trackedDownloadStatus),
@@ -339,7 +353,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                             sizeRemaining = (long?)record.sizeleft,
                             timeRemaining = (string?)record.timeleft,
                             posterUrl = PosterFromImages(record.movie?.images),
-                            tmdbId = tmdbId
+                            tmdbId = tmdbId,
+                            imdbId = (string?)record.movie?.imdbId
                         });
                     }
                     return items;
@@ -425,7 +440,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                 var (all, older) = await reading;
                 var (filtered, unnamed, problems) = await VisibleRowsAsync(all.Rows, allowedRequests, callerIsAdmin, all.Errors, config);
                 var totalPages = filtered.Count == 0 ? 0 : (int)Math.Ceiling(filtered.Count / (double)take);
-                var page = RedactDownloadRows(filtered.Skip(skip).Take(take), unnamed);
+                var page = await RedactDownloadRowsAsync(filtered.Skip(skip).Take(take), unnamed);
 
                 return Ok(new { items = page, totalPages, visible = true, errors = problems, older });
             }
@@ -454,7 +469,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                 $"/api/v3/history?pageSize={HistoryWindowSize}&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true",
                 data =>
                 {
-                    var entries = new List<(string Title, int? Season, int? Episode, int? TvdbId, string? EpisodeTitle, int? EpisodeTvdbId, string EventType, DateTime? Date, string? DownloadId, string? Poster, int? TmdbId)>();
+                    var entries = new List<(string Title, int? Season, int? Episode, int? TvdbId, string? ImdbId, string? EpisodeTitle, int? EpisodeTvdbId, string? EpisodeImdbId, string EventType, DateTime? Date, string? DownloadId, string? Poster, int? TmdbId)>();
                     foreach (var record in ArrInstanceClient.ListIn(data, "records"))
                     {
                         string? eventType = MapHistoryEventType((string?)record.eventType);
@@ -465,8 +480,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                             (int?)record.episode?.seasonNumber,
                             (int?)record.episode?.episodeNumber,
                             (int?)record.series?.tvdbId,
+                            (string?)record.series?.imdbId,
                             (string?)record.episode?.title,
                             (int?)record.episode?.tvdbId,
+                            (string?)record.episode?.imdbId,
                             eventType,
                             (DateTime?)record.date,
                             (string?)record.downloadId,
@@ -499,7 +516,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                                 title = first.Title,
                                 subtitle = $"S{first.Season:D2}E{first.Episode:D2} - {first.EpisodeTitle}",
                                 tvdbId = first.TvdbId,
+                                imdbId = first.ImdbId,
                                 episodeTvdbId = first.EpisodeTvdbId,
+                                episodeImdbId = first.EpisodeImdbId,
                                 seasonNumber = first.Season,
                                 episodeNumber = first.Episode,
                                 eventType = first.EventType,
@@ -564,7 +583,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                             eventType = eventType,
                             date = (DateTime?)record.date,
                             posterUrl = PosterFromImages(record.movie?.images),
-                            tmdbId = (int?)record.movie?.tmdbId
+                            tmdbId = (int?)record.movie?.tmdbId,
+                            imdbId = (string?)record.movie?.imdbId
                         });
                     }
                     return items;

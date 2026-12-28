@@ -26,6 +26,13 @@ const PREFS = {
   'extensions.webcompat.enable_shims': false, 'extensions.webcompat.perform_injections': false,
   'extensions.pictureinpicture.enable_picture_in_picture_overrides': false, 'media.videocontrols.picture-in-picture.enabled': false,
   'media.hardware-video-decoding.enabled': false,
+  'dom.ipc.processPrelaunch.enabled': false, 'dom.ipc.processCount': 1, 'browser.tabs.remote.warmup.enabled': false,
+  'network.prefetch-next': false, 'network.dns.disablePrefetch': true, 'browser.places.speculativeConnect.enabled': false,
+  // Firefox takes 200 writes to the history (and moves of the address) from a page in 10 seconds and refuses the next one:
+  // "The operation is insecure". Here the tests of a slot share a page, and quick ones used that up for each other. Off, as
+  // Playwright has it in Chromium (--disable-ipc-flooding-protection). It hides nothing of JE's: with a page for each test
+  // and 40 instead of 200 the whole suite passed (28 December 2026).
+  'dom.navigation.navigationRateLimit.count': 0,
 };
 const KEEP = ['compatibility.ini', 'extensions.json', 'addonStartup.json.lz4', 'startupCache'];
 const KEEP_PREFS = /"extensions\.(last|databaseSchema|webextensions\.uuids|pendingOperations|signatureCheckpoint|colorway|blocklist\.pingCount)/;

@@ -110,8 +110,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <inheritdoc cref="TryGetAudioLanguages(string?, out IReadOnlyList{string?})"/>
         /// <param name="path">Local Matroska/WebM file path.</param>
         /// <param name="languages">Audio languages in track order. Entries may be null.</param>
-        /// <param name="unread">True when the file had to be read and could not be: the answer is the one remembered
-        /// for its path from before, if any, and reading it again later may give another.</param>
+        /// <param name="unread">True when the file had to be read and could not be, or is not there (its drive may be away): the
+        /// answer is the one remembered for its path from before, if any, and reading it again later may give another.</param>
         public bool TryGetAudioLanguages(string? path, out IReadOnlyList<string?> languages, out bool unread)
         {
             languages = Array.Empty<string?>();
@@ -132,6 +132,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 // (a mount that is not up yet) and must be read then.
                 if (!info.Exists)
                 {
+                    unread = Path.IsPathFullyQualified(path!); // an address on the internet is never there
                     return TryGetRemembered(path!, out languages);
                 }
 
@@ -140,6 +141,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
+                unread = ex is IOException or UnauthorizedAccessException;
                 return TryGetRemembered(path!, out languages);
             }
 

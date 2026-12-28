@@ -43,6 +43,14 @@ export function isReservedLabel(value: unknown): boolean {
     return label !== '' && /^[\p{P}\p{White_Space}]+$/u.test(label);
 }
 
+/** What makes a rule that rule: of two rows with the same one, the server keeps the first. */
+const matchKey = (row: Row): string => row.match + ':' + clean(row.value).toLowerCase();
+
+/** Whether another row has this row's match and name. */
+export function isDouble(rows: readonly Row[], row: Row): boolean {
+    return clean(row.value) !== '' && rows.some((other) => other !== row && matchKey(other) === matchKey(row));
+}
+
 /**
  * The rows as the server stores them: complete rows only, labels cut to 24
  * characters, repeated match/name pairs dropped (the first wins), at most 20.
@@ -55,7 +63,7 @@ export function collectRules(rows: readonly Row[]): CustomRule[] {
     rows.forEach((r) => {
         const value = clean(r.value);
         const label = clean(r.label).slice(0, MAX_LABEL).replace(/ $/, '');
-        const key = r.match + ':' + value.toLowerCase();
+        const key = matchKey(r);
         if (!value || !label || isReservedLabel(label) || seen.has(key) || out.length >= MAX_RULES) return;
         seen.add(key);
         out.push({ Match: r.match, Value: value, Label: label, Icon: r.icon !== null && ICONS.indexOf(r.icon) >= 0 ? r.icon : null });

@@ -231,8 +231,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
                     return false;
                 case "TagTextOverrides":
                     if (!TagTextRules.TryValidate(value as string, out error)) return false;
-                    normalized = TagTextRules.Normalize(value as string);
-                    return true;
+                    var texts = TagTextRules.Normalize(value as string);
+                    normalized = texts;
+                    if (texts is null || texts.Length <= TagTextRules.MaxDocumentLength) return true;
+                    error = $"longer than {TagTextRules.MaxDocumentLength} characters once normalised";
+                    return false;
                 case "TagStylePreset":
                     // The administrator's preset has no empty "follow" value (only a user's document has one).
                     if (string.IsNullOrWhiteSpace(value as string))
@@ -299,7 +302,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
                         return false;
                     }
 
-                    normalized = TagLookValidation.NormalizeRules(rules);
+                    normalized = TagLookValidation.NormalizeRules(rules, null, keepPositions: true);
                     if (rules == null || (normalized as List<TagLookRule>)?.Count == rules.Count) return true;
                     error = "every rule needs a known layout and density and at least one valid condition";
                     return false;

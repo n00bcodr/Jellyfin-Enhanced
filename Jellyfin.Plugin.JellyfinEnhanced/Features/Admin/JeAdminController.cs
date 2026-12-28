@@ -220,7 +220,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
             if (!IsAdminUser()) return Forbid();
             var plugin = JellyfinEnhanced.Instance;
             if (plugin == null) return StatusCode(503);
-            if (request?.Changes == null || request.Changes.Count == 0) return BadRequest(new { error = "No changes." });
+            // The page asks with none why it was not given the stored settings.
+            if (request?.Changes == null || request.Changes.Count == 0) return BadRequest(new { error = plugin.WhySettingsAreUnknown ?? "No changes." });
 
             var result = PluginConfigurationPatch.ApplyPageSettings(plugin, request.Changes, request.Expected);
             if (result.Error != null) return BadRequest(new { error = result.Error });
@@ -364,7 +365,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
                 request.Action ?? "disable_accounts",
                 request.AffectedUserIds,
                 request.NotificationMessage).ConfigureAwait(false);
-            return Ok(new { success = true });
+            // The window is open either way; false when Jellyfin could not store that for somebody, which is tried again.
+            return Ok(new { success = _maintenanceModeService.GetStatus().NotAppliedUserIds.Count == 0 });
         }
 
         /// <summary>"+08:00" / "-05:30" / "+00:00".</summary>

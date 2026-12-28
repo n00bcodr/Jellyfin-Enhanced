@@ -215,3 +215,31 @@ test('while the server loads its index, what the last visit left stands and othe
   await page.answer();
   assert.equal(page.tagsOf('a'), 'better', 'the next look asks again');
 });
+
+for (const [what, answer] of [
+  ['fails', page => page.fail(503)],
+  ['is answered while the server still loads its index', async page => { page.server.ready = false; await page.answer(); page.server.ready = true; }],
+]) test(`a page with nothing but tags of the last visit, whose first question ${what}: it is asked again after each pause, until the server says what they are now`, async t => {
+  const { kept } = await visited(t, card('a'), { library: libraryOf('a') });
+  const page = await tagPage(t, card('a'), { library: { a: { Name: 'better' } }, kept });
+  const start = page.clock.now, asked = () => page.requests.map(({ at }) => (at - start) / 1000);
+  await answer(page); await page.pass(29_000);
+  assert.deepEqual([asked(), page.tagsOf('a')], [[0], 'a tags'], 'not at once');
+  await page.pass(1000);
+  assert.deepEqual(asked(), [0, 30]);
+  await answer(page); await page.pass(60_000);
+  assert.deepEqual([asked(), page.tagsOf('a')], [[0, 30, 90], 'a tags']);
+  await page.answer(); await page.rest();
+  assert.equal(page.tagsOf('a'), 'better');
+  await page.pass(3_600_000);
+  assert.equal(asked().length, 3, 'nothing waits any more');
+});
+
+test('a page with nothing but tags of the last visit, whose card is taken off while its item waits for an answer: it is not asked for any more', async t => {
+  const { kept } = await visited(t, card('a'), { library: libraryOf('a') });
+  const page = await tagPage(t, card('a'), { kept });
+  await page.fail(503);
+  page.document.querySelector('.card').remove();
+  await page.pass(3_600_000);
+  assert.deepEqual(page.asks(), []);
+});

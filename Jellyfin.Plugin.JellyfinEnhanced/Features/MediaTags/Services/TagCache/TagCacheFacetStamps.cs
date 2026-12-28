@@ -36,7 +36,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// Whether a delta since <paramref name="since"/> may carry <paramref name="entry"/> (the published entry)
         /// as a facet patch: it changed after the cursor, every field but its facets is as it was at the cursor,
         /// and what a user receives for the fields a patch does not carry is the entry's own value. Not a series'
-        /// or season's quality (it reads the episodes' entries, which can change without restamping it), nor a
+        /// or season's quality (it reads the episodes' entries, which can change without restamping it), nor a title of several
+        /// files (which of them a user is told of depends on their access), nor a
         /// collection-made Custom Tag (it reads collection membership): those go whole, freshly projected, as
         /// before. Its latest-episode and Status facts depend on whether their source episodes are visible, which
         /// the filter revision does not pin for a source without a cache entry, so the patch carries them as the
@@ -49,6 +50,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             => entry.LastUpdated > since
                 && EffectiveContentStamp(entry) <= since
                 && entry.QualityEpisodeIds == null
+                && entry.OtherFileIds == null
                 && !(entry.CustomTags is { } tags && Array.Exists(tags, Configuration.CustomTagRuleSet.IsCollectionId));
     }
 }

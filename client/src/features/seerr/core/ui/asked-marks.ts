@@ -111,7 +111,9 @@ export function installAskedMarks(host: SeerrCoreHost): void {
         const { status, status4k, seasons, requests, downloadStatus, downloadStatus4k } = info as SeerrMediaInfo;
         // (Seerr goes on calling a deleted show that until somebody says yes to the request it just took.)
         const now = (own?: number | null) => (asked && isRequestable(own) ? asked : own);
-        internals.titleChanged?.(mediaType, tmdbId, { seasons, requests, ...(is4k ? { status4k: now(status4k), downloadStatus4k } : { status: now(status), downloadStatus }) });
+        // (The mark is that of the regular copy, also after a request in 4K. One asked for keeps its own while Seerr says nothing of it yet.)
+        const regular = isRequestable(status) ? {} : { status };
+        internals.titleChanged?.(mediaType, tmdbId, { seasons, requests, ...(is4k ? { ...regular, status4k: now(status4k), downloadStatus4k } : { status: now(status), downloadStatus }) });
     }
 
     function onAsked(event: Event): void {

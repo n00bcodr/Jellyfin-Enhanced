@@ -72,4 +72,35 @@ public class IntegrationDoesTheDogDieTests
         Assert.DoesNotContain($"movie-{DoesTheDogDieService.MaxCacheEntries - 1}", saved);
         Assert.DoesNotContain(saved, k => k.StartsWith("tv-", StringComparison.Ordinal));
     }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("{\"Found\":true,\"Confirmed\":true,\"FetchedAtUnixMs\":9223372036854775807}")]
+    public void ADamagedEntryOfTheWarningsFileIsAskedForAgain(string entry)
+    {
+        using var f = new ApiPluginFixture();
+        Directory.CreateDirectory(f.Core.ConfigRoot);
+        File.WriteAllText(Path.Combine(f.Core.ConfigRoot, "ddd-cache.json"), "{\"SchemaVersion\":1,\"Items\":{\"movie-1\":" + entry + "}}");
+        using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response("[]")));
+        using var service = new DoesTheDogDieService(transport, f.Core.Paths.Object, f.Core.Logger);
+        Assert.True(service.NeedsFetch("movie", "1"));
+    }
+
+    [Fact]
+    public async Task AnAnswerWithoutItsListOfTopicsKeepsTheWarningsOnRecord()
+    {
+        using var f = new ApiPluginFixture();
+        f.Plugin.Configuration.DoesTheDogDieApiKey = "key";
+        Directory.CreateDirectory(f.Core.ConfigRoot);
+        File.WriteAllText(Path.Combine(f.Core.ConfigRoot, "ddd-cache.json"), System.Text.Json.JsonSerializer.Serialize(new DddCacheDiskFormat
+        {
+            SchemaVersion = 1,
+            Items = new() { ["movie-1"] = new() { Found = true, Confirmed = true, ItemId = 9, Topics = [new() { Id = 1, Name = "a dog dies", Yes = 9, No = 1 }], FetchedAtUnixMs = DateTimeOffset.UtcNow.AddDays(-31).ToUnixTimeMilliseconds() } },
+        }));
+        using var transport = new IntegrationTransport((request, _) => Task.FromResult(IntegrationTransport.Response(
+            request.RequestUri!.Query.Length > 0 ? "[{\"id\":9,\"itemTypeName\":\"Movie\"}]" : "{\"name\":\"Film\"}")));
+        using var service = new DoesTheDogDieService(transport, f.Core.Paths.Object, f.Core.Logger);
+        Assert.Equal("a dog dies", Assert.Single((await service.GetWarningsAsync("movie", "1", "user", default)).Topics).Name);
+        Assert.Equal(2, transport.Calls);
+    }
 }

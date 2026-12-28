@@ -132,7 +132,7 @@ This adds newly created shows and movies to users' protection lists. New items a
 
     Batch processing starts about ten seconds after the first addition and writes each user's changes together.
 
-    - Only newly created titles count. Existing-title rescans and metadata refreshes do not re-arm a title a user removed. Adding a new library can arm its newly created titles. Use [apply-existing](#guarding-titles-already-in-the-library) for older items.
+    - Only newly created titles count. Existing-title rescans and metadata refreshes do not re-arm a title a user removed. Nor does a better file of a movie, as when Radarr upgrades it, or a title that is back within a day: it keeps the protection each user had. Adding a new library can arm its newly created titles. Use [apply-existing](#guarding-titles-already-in-the-library) for older items.
     - A new version of a movie (a 4K file beside the 1080p one) is not a new title: it joins the protection of a movie that is already protected and arms nothing for one that is not. It is armed as a title when a user can see no other version of the movie, or when only the new version is in the chosen libraries.
     - The batch rechecks the saved type/library scope. Turning off the master or this mode before processing drops the queued batch.
     - Users with library permissions are included, even disabled accounts. A title a user's parental rating or tag restrictions hide is not armed for that user. Users created after an addition do not receive its entries retroactively.
@@ -202,7 +202,7 @@ Choose which information to hide while you browse protected titles. These admin 
 | **Replace episode titles** | On | Uses `Season X, Episode Y` for numbered protected episodes, and `Season N` for eligible numbered seasons. Without numbers, the placeholder text is shown. |
 | **Hide cast on unwatched episodes** | On | Filters eligible cast lists, including applicable non-episode items. |
 | **Cast hiding scope** | **Guest stars only (recommended)** | Removes only guest-star entries. **Entire cast (regulars + guest stars)** removes every person entry, including crew. |
-| **Hide reviews on Spoiler Guard series** | On | Suppresses JE's web Reviews panel on guarded series and child pages, and directly guarded movies. |
+| **Hide reviews on Spoiler Guard series** | On | Hides reviews of guarded series, and of guarded movies, seasons and episodes until the viewer has watched them. |
 
 ??? note "Internal setting names"
 
@@ -244,7 +244,7 @@ You can replace episode titles, hide scores, and remove guest stars or the whole
 
 ### Reviews
 
-Spoiler Guard can hide JE's Reviews panel on protected detail pages, even after an episode or directly protected movie is played.
+Spoiler Guard can hide the reviews of protected titles. Those of a movie or an episode show once the viewer has watched it, those of a season once they have watched an episode of it, and they hide again when it is marked unwatched. Those of a protected series stay hidden.
 
 Users can opt out with **Reviews** in their personal settings.
 
@@ -254,9 +254,9 @@ Users can opt out with **Reviews** in their personal settings.
 
 ??? note "Review scope and API limits"
 
-    Review suppression runs in JE's injected web client. It covers guarded Series/Season/Episode pages, including watched episodes, and guarded movies, including played movies and movies guarded through a collection. A failed state load can suppress the panel broadly on eligible page types.
+    The Reviews panel is missing on the pages of guarded series, of their seasons that were not started, of their episodes that were not watched, and of guarded movies that were not watched, including movies guarded through a collection. A movie counts as watched in any of its versions, as for its description. A failed state load can suppress the panel broadly on eligible page types, except for what was watched.
 
-    The server leaves the TMDB, AniList and household reviews of such a title out of its answers to that viewer as well, so other apps do not get them either. Their own review is still answered, and the average user rating stays. Two answers still hold the texts: the activity list, once the viewer has watched a guarded movie, and the administrator's list of all reviews.
+    The server decides: it leaves the TMDB, AniList and household reviews out of its answers to that viewer by the same rule, the activity list included, so other apps do not get them either. While it cannot read what was watched, they stay out. The viewer's own review is still answered, and the average user rating stays. The administrator's list of all reviews holds every text.
 
 ### Auxiliary metadata
 

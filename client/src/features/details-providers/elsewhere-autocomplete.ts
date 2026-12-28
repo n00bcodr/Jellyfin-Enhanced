@@ -13,7 +13,8 @@ export function createAutocompleteInput(helpers: Partial<DebounceHelper>, placeh
     let debounceTimer: number | undefined;
     const filterOptions = (filterText: string) => {
         const value = filterText.toLowerCase();
-        if (value.length === 0) {
+        // Somebody can have gone on to the next field by now.
+        if (value.length === 0 || document.activeElement !== input) {
             setOpen(false);
             return;
         }
@@ -21,6 +22,7 @@ export function createAutocompleteInput(helpers: Partial<DebounceHelper>, placeh
     };
     // helpers.debounce when available, for consistent behavior
     const debounce = helpers.debounce;
+    /** What was typed last and is still to be looked for: nothing any more once somebody has chosen, or closed the list. */
     let pendingText = '';
     const debouncedFilter = debounce ? debounce.call(helpers, () => filterOptions(pendingText), 300) : null;
 
@@ -164,17 +166,16 @@ export function createAutocompleteInput(helpers: Partial<DebounceHelper>, placeh
             selectedValues.push(option);
             updateSelected();
         }
-        input.value = '';
+        input.value = pendingText = '';
         setOpen(false);
     }
 
     input.oninput = () => {
-        if (debouncedFilter) {
-            pendingText = input.value;
-            debouncedFilter();
-        } else {
+        pendingText = input.value;
+        if (debouncedFilter) debouncedFilter();
+        else {
             clearTimeout(debounceTimer);
-            debounceTimer = setTimeout(() => filterOptions(input.value), 300);
+            debounceTimer = setTimeout(() => filterOptions(pendingText), 300);
         }
     };
     input.onkeydown = event => {
@@ -182,6 +183,7 @@ export function createAutocompleteInput(helpers: Partial<DebounceHelper>, placeh
         if (isTvBackKey(event)) {
             // Left alone, it is also Jellyfin's Back on a TV.
             event.preventDefault();
+            pendingText = '';
             setOpen(false);
             return;
         }

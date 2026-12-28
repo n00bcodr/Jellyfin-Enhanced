@@ -19,13 +19,13 @@ namespace JE.Tests.Features.DetailsProviders;
 public class ReviewRatingMirrorTests
 {
     /// <summary>The routes for reviews, called by this viewer.</summary>
-    internal static JeDetailsProvidersController ReviewsOf(User viewer, ApiPluginFixture plugin, StoredLibrary library, bool mirror = true)
+    internal static JeDetailsProvidersController ReviewsOf(User viewer, ApiPluginFixture plugin, StoredLibrary library, bool mirror = true, UserTable? database = null)
     {
         var config = plugin.Plugin.Configuration;
         (config.ShowUserReviews, config.MirrorReviewRatingsToJellyfin) = (true, mirror);
         var users = new Mock<IUserManager>();
         users.Setup(u => u.GetUserById(viewer.Id)).Returns(viewer);
-        var reviews = (JeDetailsProvidersController)ApiAssetTests.Controller(typeof(JeDetailsProvidersController), plugin.Core, plugin.Core.Manager, users.Object, library.Manager.Object, library.WatchStates.Object);
+        var reviews = (JeDetailsProvidersController)ApiAssetTests.Controller(typeof(JeDetailsProvidersController), plugin.Core, plugin.Core.Manager, users.Object, library.Manager.Object, library.WatchStates.Object, database ?? new UserTable());
         reviews.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("Jellyfin-UserId", viewer.Id.ToString())], "test"));
         return reviews;
     }
@@ -47,7 +47,7 @@ public class ReviewRatingMirrorTests
             Library.Manager.Object.GetItemById(Film);
         }
 
-        public void Review(double stars) => Assert.Equal(200, Status(_reviews.UpsertReview("movie", "603", new() { Content = "Seen", Rating = stars })));
+        public void Review(double stars) => Assert.Equal(200, Status(_reviews.UpsertReview("movie", "603", new() { Content = "Seen", Rating = stars }).GetAwaiter().GetResult()));
 
         /// <summary>The viewer's reviews of the film on record, oldest first, each under their id in one spelling.</summary>
         public void HasOnRecord(params (bool Capitals, double Stars)[] reviews)

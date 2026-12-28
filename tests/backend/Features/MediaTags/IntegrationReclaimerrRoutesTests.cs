@@ -244,9 +244,12 @@ public sealed partial class IntegrationReclaimerrRoutesTests : IDisposable
     }
 
     // The list names an episode under its series. A viewer who guards the series gets an unwatched one named as Jellyfin's
-    // own lists name it for them; one they watched, and every one for a viewer without a guard, keeps its title.
-    [Fact]
-    public async Task A_guarded_series_keeps_its_unwatched_episode_titles_out_of_the_list()
+    // own lists name it for them; one they watched, and every one for a viewer without a guard, keeps its title. A title
+    // Jellyfin has not read in yet names no series, only the folder it lies in does.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_guarded_series_keeps_its_unwatched_episode_titles_out_of_the_list(bool readIn)
     {
         var show = new Series { Id = Guid.NewGuid(), Name = "Show" };
         Episode Numbered(int number, string name) => new OpenEpisode { Id = Guid.NewGuid(), Name = name, SeriesId = show.Id, SeriesName = show.Name, ParentIndexNumber = 1, IndexNumber = number };
@@ -256,6 +259,8 @@ public sealed partial class IntegrationReclaimerrRoutesTests : IDisposable
         var loose = new OpenEpisode { Id = Guid.NewGuid(), Name = "Loose file" };
         // A season is named the same way: its own name says what happens in it.
         var season = new Season { Id = Guid.NewGuid(), Name = "The Fall of the King", SeriesId = show.Id, SeriesName = show.Name, IndexNumber = 3 };
+        (unwatched.ParentId, season.ParentId) = (season.Id, show.Id);
+        if (!readIn) unwatched.SeriesId = season.SeriesId = Guid.Empty;
         _items.AddRange(new BaseItem[] { show, watched, unwatched, loose, season });
         _library.Setup(l => l.GetItemById(Guid.Empty)).Throws(new ArgumentException("Guid can't be empty"));
         _library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => q.ItemIds.ToList());
@@ -567,6 +572,113 @@ public sealed partial class IntegrationReclaimerrRoutesTests : IDisposable
             Assert.Equal("ok (Approved by admin in Jellyfin)", JsonDocument.Parse(post.Body).RootElement.GetProperty("admin_notes").GetString());
             Assert.Equal("Bearer rcl_secret", post.Bearer);
             Assert.IsType<OkObjectResult>(await asAdmin.DenyReclaimerrRequest(8, null, actions, CancellationToken.None));
+        }
+    }
+
+    // The window offered a copy, and that copy is gone when it is sent: nothing leaves. It was sent as "every copy" before.
+    [Theory]
+    [InlineData("series")]
+    [InlineData("movie")]
+    public async Task A_copy_that_is_gone_when_the_window_is_sent_does_not_put_another_copy_up_for_deletion(string kind)
+    {
+        using var server = new Reclaimerr();
+        var (actions, _, cache) = Services(server);
+        using (cache)
+        {
+            var (admin, _, users) = People();
+            BaseItem item = kind == "series"
+                ? new OpenSeries { Id = Guid.NewGuid(), Name = "Show", Path = "/media/tv/Show (2022)" }
+                : new OpenMovie { Id = Guid.NewGuid(), Name = "Film", Path = "/media/movies/Film (2022)/Film.mkv" };
+            item.SetProviderId(MetadataProvider.Tmdb, "77");
+            _items.Add(item);
+            var controller = ControllerAs(admin, true, users.Object, cache);
+            var body = new ReclaimerrItemRequest { ItemId = item.Id, Date = DateTimeOffset.UtcNow.AddDays(30) };
+            if (kind == "series")
+            {
+                const string Asked = "GET /api/v1/series?tmdb_id=77&per_page=5";
+                const string Hd = "{\"arr_config_id\":1,\"name\":\"Sonarr\",\"path\":\"/tv/Show (2022)\"}", Uhd = "{\"arr_config_id\":2,\"name\":\"Sonarr 4K\",\"path\":\"/tv4k/Show (2022)\"}";
+                static string Show(params string[] copies) => "{\"items\":[{\"id\":42,\"media_type\":\"series\",\"title\":\"Show\",\"tmdb_id\":77,\"copies\":[" + string.Join(",", copies) + "]}],\"total_pages\":1}";
+                server.Routes[Asked] = (200, Show(Hd, Uhd));
+                // The window opens with both copies, and the administrator chooses the 4K one.
+                var offered = Answer(await controller.GetReclaimerrItemCopies(item.Id, actions, CancellationToken.None)).GetProperty("copies").EnumerateArray().Select(copy => copy.GetProperty("id").GetInt32());
+                Assert.Equal([1, 2], offered);
+                body.CopyIds = [2];
+                // It is removed elsewhere before they press.
+                server.Routes[Asked] = (200, Show(Hd));
+            }
+            else
+            {
+                // Two versions when the page was opened; the 4K one, picked there, is gone from Jellyfin and from Reclaimerr.
+                body.MediaSourceId = Guid.NewGuid().ToString("N");
+                server.Routes["GET /api/v1/movies?tmdb_id=77&per_page=5"] = (200, $"{{\"items\":[{FilmOf(4, [item.Id])}]}}");
+            }
+
+            var answer = await controller.MarkForReclaimerrRemoval(body, actions, CancellationToken.None);
+            Assert.Empty(server.Posts.Select(post => post.Path + " " + post.Body));
+            Assert.IsType<BadRequestObjectResult>(answer);
+        }
+    }
+
+    // Each Reclaimerr numbers its Sonarrs itself: a copy chosen at one is another one's at the next address.
+    [Fact]
+    public async Task A_copy_that_was_chosen_at_another_Reclaimerr_is_not_removed_at_this_one()
+    {
+        using var server = new Reclaimerr();
+        using var next = new Reclaimerr();
+        const string Copies = "{\"items\":[{\"id\":42,\"tmdb_id\":77,\"copies\":[{\"arr_config_id\":1,\"name\":\"Sonarr\",\"path\":\"/tv/Show\"},{\"arr_config_id\":2,\"name\":\"Sonarr 4K\",\"path\":\"/tv4k/Show\"}]}],\"total_pages\":1}";
+        server.Routes["GET /api/v1/series?tmdb_id=77&per_page=5"] = next.Routes["GET /api/v1/series?tmdb_id=77&per_page=5"] = (200, Copies);
+        var (actions, _, cache) = Services(server);
+        using (cache)
+        {
+            var (admin, _, users) = People();
+            var show = new OpenSeries { Id = Guid.NewGuid(), Name = "Show", Path = "/media/tv/Show" };
+            show.SetProviderId(MetadataProvider.Tmdb, "77");
+            _items.Add(show);
+            var controller = ControllerAs(admin, true, users.Object, cache);
+            var offered = Answer(await controller.GetReclaimerrItemCopies(show.Id, actions, CancellationToken.None));
+            Assert.Equal([1, 2], offered.GetProperty("copies").EnumerateArray().Select(copy => copy.GetProperty("id").GetInt32()));
+            // The body as the item menu sends it.
+            var body = JsonSerializer.Deserialize<ReclaimerrItemRequest>($"{{\"itemId\":\"{show.Id:N}\",\"copyIds\":[2],\"source\":{(offered.TryGetProperty("source", out var source) ? source.GetRawText() : "null")}}}", Jellyfin.Extensions.Json.JsonDefaults.Options)!;
+
+            _f.Plugin.Configuration.ReclaimerrUrl = next.Url;
+            var refused = await controller.MarkForReclaimerrRemoval(body, actions, CancellationToken.None);
+            Assert.Empty(next.Posts.Select(post => post.Body));
+            Assert.Equal("The Reclaimerr address changed since this list was read. Try again.", Error(Assert.IsType<ConflictObjectResult>(refused)));
+
+            _f.Plugin.Configuration.ReclaimerrUrl = server.Url;
+            Assert.IsType<OkObjectResult>(await controller.MarkForReclaimerrRemoval(body, actions, CancellationToken.None));
+            Assert.Single(server.Posts);
+        }
+    }
+
+    // Capitals count in a path: behind one proxy, /Media and /media can be two Reclaimerrs, and request 7 is another title there.
+    // They do not count in a server's name.
+    [Theory]
+    [InlineData("/Media", "/media", false)]
+    [InlineData("/media", "/media/", true)]
+    [InlineData("", "", true)]
+    public async Task A_request_is_reviewed_only_at_the_address_it_was_read_from(string read, string now, bool same)
+    {
+        using var server = new Reclaimerr();
+        foreach (var path in new[] { read, now.TrimEnd('/') }.Distinct())
+        {
+            server.Routes[$"GET {path}/openapi.json"] = (200, "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"reclaimerr API\",\"version\":\"0.6.15\"}}");
+            server.Routes[$"GET {path}/api/v1/delete-requests?status=pending&per_page=200&page=1"] = (200, Page(Request(7)));
+        }
+
+        var (actions, leaving, cache) = Services(server);
+        using (cache)
+        {
+            var (admin, _, users) = People();
+            var root = server.Url.TrimEnd('/');
+            _f.Plugin.Configuration.ReclaimerrUrl = root + read;
+            var source = Answer(await ControllerAs(admin, true, users.Object, cache).GetLeavingSoonList(leaving, actions, CancellationToken.None)).GetProperty("source").GetString();
+            Assert.False(string.IsNullOrEmpty(source));
+
+            _f.Plugin.Configuration.ReclaimerrUrl = root.Replace("http:", "HTTP:", StringComparison.Ordinal) + now;
+            var answer = await ControllerAs(admin, true, users.Object, cache).ApproveReclaimerrRequest(7, new ReclaimerrReviewRequest { Source = source, When = "now" }, actions, CancellationToken.None);
+            Assert.Equal(same ? 1 : 0, server.Posts.Count);
+            Assert.IsType(same ? typeof(OkObjectResult) : typeof(ConflictObjectResult), answer);
         }
     }
 

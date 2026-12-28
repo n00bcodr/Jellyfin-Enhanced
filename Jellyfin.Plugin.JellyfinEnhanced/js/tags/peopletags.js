@@ -374,11 +374,16 @@
       let pendingCards = /* @__PURE__ */ new WeakSet();
       let failedCards = /* @__PURE__ */ new WeakSet();
       let lastProcessedItemId = null;
-      let peopleTagsComplete = false;
+      let completePages = /* @__PURE__ */ new WeakMap();
+      const castCard = (page) => page.querySelector("#castCollapsible .personCard, #guestCastCollapsible .personCard");
+      const isComplete = (page) => {
+        const card = completePages.get(page);
+        return card === null ? !castCard(page) : !!card?.isConnected;
+      };
       let isProcessing = false;
       let processingFast = false;
       let debouncedSkipped = false;
-      let cardsClaimed = false;
+      let claimedPages = /* @__PURE__ */ new WeakSet();
       const lifecycle = JE.core.lifecycle.register("people-tags");
       lifecycle.teardown();
       let batchController = null;
@@ -832,7 +837,8 @@
           const personId = card.getAttribute("data-id");
           if (!personId) return;
           pendingCards.add(card);
-          cardsClaimed = true;
+          const page = card.closest("#itemDetailPage");
+          if (page) claimedPages.add(page);
           const cards = groups.get(personId);
           if (cards) cards.push(card);
           else groups.set(personId, [card]);
@@ -929,7 +935,8 @@
           if (!JE.currentSettings?.peopleTagsEnabled) return;
           const castSection = document.querySelector("#itemDetailPage:not(.hide) #castCollapsible");
           const guestCastSection = document.querySelector("#itemDetailPage:not(.hide) #guestCastCollapsible");
-          if (!castSection && !guestCastSection) return;
+          const page = (castSection ?? guestCastSection)?.closest("#itemDetailPage");
+          if (!page) return;
           try {
             const itemId = new URLSearchParams(window.location.hash.split("?")[1]).get("id");
             if (!itemId) return;
@@ -939,17 +946,15 @@
               processedCastMembers = /* @__PURE__ */ new WeakSet();
               pendingCards = /* @__PURE__ */ new WeakSet();
               failedCards = /* @__PURE__ */ new WeakSet();
-              peopleTagsComplete = false;
+              completePages = /* @__PURE__ */ new WeakMap();
               debouncedSkipped = false;
-              cardsClaimed = false;
+              claimedPages = /* @__PURE__ */ new WeakSet();
               for (const key of [...prefetches.keys()]) {
                 if (key !== itemId) dropPrefetch(key);
               }
               console.debug(`${logPrefix} New item detected: ${itemId}`);
             }
-            if (peopleTagsComplete) {
-              return;
-            }
+            if (isComplete(page)) return;
             if (isProcessing) {
               if (!fast && processingFast) debouncedSkipped = true;
               return;
@@ -970,8 +975,8 @@
                 return;
               }
               setTimeout(() => {
-                if (lastProcessedItemId === processingItemId && (cardsClaimed || !prefetches.has(processingItemId))) {
-                  peopleTagsComplete = true;
+                if (lastProcessedItemId === processingItemId && (claimedPages.has(page) || !prefetches.has(processingItemId))) {
+                  completePages.set(page, castCard(page));
                 }
               }, 2e3);
             });
@@ -985,7 +990,7 @@
           const entry = hashId ? prefetches.get(hashId) : null;
           if (!entry || !entry.view || !isCurrentEpoch(entry.epoch) || !JE.currentSettings?.peopleTagsEnabled) return;
           const sameItem = lastProcessedItemId === hashId;
-          if (sameItem && (peopleTagsComplete || isProcessing)) return;
+          if (sameItem && (isComplete(entry.view) || isProcessing)) return;
           if (document.querySelector("#itemDetailPage:not(.hide)") !== entry.view) return;
           const now = Date.now();
           let unclaimed = 0;
@@ -1002,8 +1007,10 @@
         }
         function prefetch(itemId, item, view, epoch) {
           if (!JE.currentSettings?.peopleTagsEnabled || !isCurrentEpoch(epoch) || typeof JE.core?.api?.plugin !== "function") return;
-          if (!itemId || prefetches.has(itemId)) return;
-          if (lastProcessedItemId === itemId && (cardsClaimed || peopleTagsComplete)) return;
+          const former = prefetches.get(itemId);
+          if (former) former.view ?? (former.view = view);
+          if (!itemId || former) return;
+          if (lastProcessedItemId === itemId && (claimedPages.has(view) || isComplete(view))) return;
           const ids = castOrderPersonIds(item);
           if (!ids || ids.length === 0) return;
           for (const key of [...prefetches.keys()]) {
@@ -1036,23 +1043,21 @@
           tryFastPath();
         }
         function leave(itemId) {
-          if (lastProcessedItemId !== itemId || !cardsClaimed) {
+          const entry = prefetches.get(itemId);
+          if (entry?.view && (lastProcessedItemId !== itemId || !claimedPages.has(entry.view))) {
             dropPrefetch(itemId);
             return;
           }
-          const entry = prefetches.get(itemId);
           if (entry) entry.view = null;
         }
         helpers.createObserver?.(
           "people-tags",
           (mutations) => {
             if (!JE.currentSettings?.peopleTagsEnabled) return;
+            const page = document.querySelector("#itemDetailPage:not(.hide)");
+            if (!page) return;
             const hashId = currentHashItemId();
-            if (hashId && hashId !== lastProcessedItemId) {
-              peopleTagsComplete = false;
-            }
-            if (peopleTagsComplete) return;
-            if (!document.querySelector("#itemDetailPage:not(.hide)")) return;
+            if ((!hashId || hashId === lastProcessedItemId) && isComplete(page)) return;
             let hasNewNodes = false;
             for (const mutation of mutations) {
               if (mutation.addedNodes.length > 0) {

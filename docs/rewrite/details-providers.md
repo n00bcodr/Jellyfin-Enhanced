@@ -52,7 +52,10 @@ link/dropdown models, tag filtering), `rating-domain.ts`, `random-domain.ts`.
 `review-form.ts` is the form a review is written in; `review-dialogs.ts` Jellyfin's own
 question and message boxes. A review that is written, changed or deleted shows in the
 press through `core/answer-first.ts` and changes its own card, the number and the
-average only; what was not saved is in the form again. TMDB and AniList join the section
+average only; what was not saved is in the form again. `review-saving.ts` sends it: what was
+changed goes on top of a review another tab or device has saved since, and when both changed the
+text the form is there again with the newer one above it. What a change was made from (`Origin`)
+is taken when its form opens, or the question before a deletion, and kept until that closes. TMDB and AniList join the section
 each when it answers.
 `elsewhere-form.ts` is the form with somebody's choices for Elsewhere, `elsewhere-search.ts`
 what the magnifying glass on its panel shows: both draw from what the page has.

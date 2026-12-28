@@ -143,6 +143,8 @@ export interface DialogHandle {
     setSubtitle(text: string): void;
     setStatus(text: string, options?: { tone?: Tone; action?: DialogAction | null }): void;
     clearStatus(): void;
+    /** Take the links to the Downloads page out while there is none, and put them back where they were once there is. */
+    followDownloads(): void;
     /** Resolves once the dialog's history entry is gone too. */
     close(): Promise<void>;
     onClose(callback: () => void): void;

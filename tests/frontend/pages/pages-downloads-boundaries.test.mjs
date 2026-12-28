@@ -51,7 +51,14 @@ test('detached and hidden buttons and stale selection never send a write',async 
  const container=h.document.querySelector('#je-downloads-container');container.append(button);container.className='hide';await h.P.handleRequestAction(button,'approve');container.className='';h.P.state.requests=[{id:6,requestStatus:1}];h.P.state.canApproveRequests=true;await h.P.handleRequestAction(button,'approve');assert.equal(h.calls.length,0);
 });
 test('malformed queue response surfaces failure, not a successful empty state',async t=>{
- const h=setup(t,{api:async p=>p.startsWith('/arr/queue')?{items:[{progress:'bad'}]}:{}});h.expectConsoleError('Failed to fetch downloads');await h.P.loadAllData();assert.equal(h.P.state.downloadsError,true);assert.match(h.document.body.textContent,/Unable to load downloads/);
+ const h=setup(t,{api:async p=>p.startsWith('/arr/queue')?{items:[{progress:'bad'}]}:{requests:[],items:[]}});h.expectConsoleError('Failed to fetch downloads');await h.P.loadAllData();assert.equal(h.P.state.downloadsError,true);assert.match(h.document.body.textContent,/Unable to load downloads/);
+});
+test('an answer without its list is a failure, not an empty section, and tells the tab count of no requests seen',async t=>{
+ const h=setup(t,{api:async()=>({})});let announced=0;h.document.addEventListener('je:requests-changed',()=>announced++);
+ for(const what of ['downloads','requests','history'])h.expectConsoleError(`Failed to fetch ${what}`);
+ await h.P.loadAllData();
+ const {downloadsError,requestsError,historyError}=h.P.state;
+ assert.deepEqual({downloadsError,requestsError,historyError,announced},{downloadsError:true,requestsError:true,historyError:true,announced:0});
 });
 test('history that failed on every instance shows the failure, not "no history"',async t=>{
  const h=setup(t,{api:async p=>p.startsWith('/arr/history')?{items:[],totalPages:0,visible:true,errors:[{instanceName:'Sonarr',source:'Sonarr',reason:'HTTP 500'}]}:p.startsWith('/arr/queue')?{items:[]}:{requests:[]}});

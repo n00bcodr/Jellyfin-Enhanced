@@ -1212,6 +1212,25 @@ for (const off of ['ArrSearchManageEnabled', 'ArrSearchEnabled']) test(`${off} s
   await s.wait(40);
   assert.deepEqual([s.requests.length, s.toasts()], [asked, []]);
 });
+for (const before of [true, false]) test(`Downloads switched on under an open Manage has its button there at once${before ? ', also when it was on before' : ''}`, async t => {
+  let gone = false;
+  const live = liveFixture(), s = setup(t, { config: { DownloadsPageEnabled: before }, live, routes: { '/arr/search/status': PARTIAL,
+    '/arr/search/context': () => gone ? jsonResponse({ error: 'no' }, 400) : EPISODE_CTX,
+    '/arr/search/monitor': { dispatched: [], errors: [{ instanceName: 'TV', reason: 'timeout', outcomeUnknown: true }] } } });
+  const save = on => { s.JE.pluginConfig.DownloadsPageEnabled = on; live.change({ config: ['DownloadsPageEnabled'] }); };
+  await s.open();
+  if (before) save(false);
+  assert.deepEqual(s.footTexts(), ['searcharr_search_search_now']);
+  const search = s.foot().querySelector('button'); search.focus();
+  save(true);
+  assert.deepEqual(s.footTexts(), ['searcharr_search_search_now', 'downloadarr_search_view_downloads']);
+  assert.equal(s.document.activeElement, search);
+  gone = true; s.body().querySelector('input[role="switch"]').click();
+  await s.until(() => !s.body().querySelector('.je-as-target, .je-as-spinner'), 'the read that fails');
+  save(false); save(true);
+  assert.deepEqual(s.footTexts(), [], 'no button comes into a window that could not be read');
+  await s.done();
+});
 test('a search dialog stays when only Manage is switched off', async t => {
   const live = liveFixture(), s = setup(t, { live });
   const handle = s.P.openDialog({ title: 'Interactive Search' });

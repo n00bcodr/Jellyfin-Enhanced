@@ -82,8 +82,9 @@ export async function bootConfigPage(t, stored, options) {
  * bootConfigPage on a page this file's tests hand on (see sharePage): for tests that do not ask what the page does with
  * the lists it reads when it starts, which are 'ok' here. Call it once in a file, outside the tests.
  */
-export function shareConfigPage() {
-    const shown = sharePage({ ...serverAnswers(), globals });
+export function shareConfigPage(extra) {
+    const start = extra ? { ...serverAnswers(), globals: { ...globals, ...extra.globals }, ...(extra.prepare ? { prepare: extra.prepare } : {}) } : { ...serverAnswers(), globals };
+    const shown = sharePage(start, { poolKey: extra ? null : 'config-page' });
     return async (t, stored, options) => over(await shown(t, { saved: stored, ...serverAnswers(options), prepare: dialogs(options), wait: 60 }));
 }
 

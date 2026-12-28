@@ -151,7 +151,7 @@ public class TaskSeerrSyncTests
                 ? "{\"results\":[{\"tmdbId\":123,\"mediaType\":\"movie\"},{\"tmdbId\":123,\"mediaType\":\"movie\"}]}"
                 : "{\"results\":[{\"requestedBy\":{\"id\":27},\"media\":{\"tmdbId\":123,\"mediaType\":\"movie\"}},{\"requestedBy\":{\"id\":28},\"media\":{\"tmdbId\":456,\"mediaType\":\"movie\"}}]}"));
         });
-        var task = new JellyseerrWatchlistSyncTask(library.Object, Users(allowed, blocked).Object, data.Object, transport, f.Core.Manager, f.Core.Logger);
+        var task = new JellyseerrWatchlistSyncTask(library.Object, Users(allowed, blocked).Object, data.Object, new UserTable(), transport, f.Core.Manager, f.Core.Logger);
         var progress = new ProgressLog();
         if (cancelDuringFetch)
         {
@@ -224,7 +224,7 @@ public class TaskSeerrSyncTests
                 : path == "/api/v1/user/28/watchlist" ? "{\"results\":[{\"tmdbId\":456,\"mediaType\":\"movie\"}]}"
                 : "{\"results\":[{\"requestedBy\":{\"id\":27},\"media\":{\"tmdbId\":555,\"mediaType\":\"movie\"}}]}"));
         });
-        var controller = (JeSeerrController)ApiAssetTests.Controller(typeof(JeSeerrController), f.Core, Users(admin, blocked).Object, library.Object, data.Object, transport, f.Core.Manager);
+        var controller = (JeSeerrController)ApiAssetTests.Controller(typeof(JeSeerrController), f.Core, Users(admin, blocked).Object, library.Object, data.Object, transport, f.Core.Manager, new UserTable());
         controller.ControllerContext.HttpContext.User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(admin.Id, admin: true);
 
         var result = Assert.IsType<OkObjectResult>(await controller.SyncJellyseerrWatchlist());
@@ -271,7 +271,7 @@ public class TaskSeerrSyncTests
             var results = Enumerable.Range(1, 35).Skip((page - 1) * 20).Take(20).Select(i => new { tmdbId = i, mediaType = "movie" });
             return Task.FromResult(IntegrationTransport.Response(JsonSerializer.Serialize(new { page, totalPages = 2, totalResults = 35, results })));
         });
-        var controller = (JeSeerrController)ApiAssetTests.Controller(typeof(JeSeerrController), f.Core, Users(admin).Object, library.Object, data.Object, transport, f.Core.Manager);
+        var controller = (JeSeerrController)ApiAssetTests.Controller(typeof(JeSeerrController), f.Core, Users(admin).Object, library.Object, data.Object, transport, f.Core.Manager, new UserTable());
         controller.ControllerContext.HttpContext.User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(admin.Id, admin: true);
 
         var result = Assert.IsType<OkObjectResult>(await controller.SyncJellyseerrWatchlist());
@@ -300,7 +300,7 @@ public class TaskSeerrSyncTests
         config.JellyseerrApiKey = "test";
         var admin = new User("admin", "default", "default") { Id = Guid.NewGuid() };
         using var transport = new IntegrationTransport((_, _) => throw new InvalidOperationException("Must not call Seerr"));
-        var controller = (JeSeerrController)ApiAssetTests.Controller(typeof(JeSeerrController), f.Core, Users(admin).Object, new Mock<ILibraryManager>().Object, new Mock<IUserDataManager>().Object, transport, f.Core.Manager);
+        var controller = (JeSeerrController)ApiAssetTests.Controller(typeof(JeSeerrController), f.Core, Users(admin).Object, new Mock<ILibraryManager>().Object, new Mock<IUserDataManager>().Object, transport, f.Core.Manager, new UserTable());
         controller.ControllerContext.HttpContext.User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(admin.Id, admin: true);
 
         var result = Assert.IsType<BadRequestObjectResult>(await controller.SyncJellyseerrWatchlist());
@@ -341,7 +341,7 @@ public class TaskSeerrSyncTests
                 ? JsonSerializer.Serialize(new { results = new[] { new { id = 27, jellyfinUserId = admin.Id.ToString("N") } } })
                 : "{\"results\":[{\"tmdbId\":123,\"mediaType\":\"movie\"}]}"));
         });
-        var controller = (JeSeerrController)ApiAssetTests.Controller(typeof(JeSeerrController), f.Core, Users(admin).Object, library.Object, data.Object, transport, f.Core.Manager);
+        var controller = (JeSeerrController)ApiAssetTests.Controller(typeof(JeSeerrController), f.Core, Users(admin).Object, library.Object, data.Object, transport, f.Core.Manager, new UserTable());
         controller.ControllerContext.HttpContext.User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(admin.Id, admin: true);
 
         var result = await controller.SyncJellyseerrWatchlist();
@@ -404,8 +404,8 @@ public class TaskSeerrSyncTests
         // The scheduled run and a manual sync, each seeing a different half of the watchlist.
         using var scheduledSeerr = Seerr(1);
         using var manualSeerr = Seerr(perPass + 1);
-        var scheduled = new JellyseerrWatchlistSyncTask(library.Object, Users(user).Object, data.Object, scheduledSeerr, f.Core.Manager, f.Core.Logger);
-        var manual = new JellyseerrWatchlistSyncTask(library.Object, Users(user).Object, data.Object, manualSeerr, f.Core.Manager, f.Core.Logger);
+        var scheduled = new JellyseerrWatchlistSyncTask(library.Object, Users(user).Object, data.Object, new UserTable(), scheduledSeerr, f.Core.Manager, f.Core.Logger);
+        var manual = new JellyseerrWatchlistSyncTask(library.Object, Users(user).Object, data.Object, new UserTable(), manualSeerr, f.Core.Manager, f.Core.Logger);
 
         var passes = await Task.WhenAll(Task.Run(() => scheduled.RunAsync(null, default)), Task.Run(() => manual.RunAsync(null, default)));
 

@@ -4,7 +4,8 @@ export function installState(JE: SettingsBridge): void {
         // Use getters so values always reflect the latest pluginConfig even if assigned later
         // 0 is a real value (toasts off), so only a missing or invalid setting falls back to 1500.
         get TOAST_DURATION() { const value = JE.pluginConfig?.ToastDuration; return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 1500; },
-        get HELP_PANEL_AUTOCLOSE_DELAY() { return (JE.pluginConfig && JE.pluginConfig.HelpPanelAutocloseDelay) || 15000; }
+        // A second at least: 15, meant as seconds, closed the panel the moment it opened.
+        get HELP_PANEL_AUTOCLOSE_DELAY() { return Math.max(1000, Number(JE.pluginConfig?.HelpPanelAutocloseDelay) || 15000); }
     };
 
     /**

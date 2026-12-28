@@ -169,7 +169,8 @@
       if (!export20({ id: 1, mediaType, mediaInfo: info }) || !info) return;
       const { status, status4k, seasons, requests, downloadStatus, downloadStatus4k } = info;
       const now = (own2) => asked && export9(own2) ? asked : own2;
-      internals.titleChanged?.(mediaType, tmdbId, { seasons, requests, ...is4k ? { status4k: now(status4k), downloadStatus4k } : { status: now(status), downloadStatus } });
+      const regular = export9(status) ? {} : { status };
+      internals.titleChanged?.(mediaType, tmdbId, { seasons, requests, ...is4k ? { ...regular, status4k: now(status4k), downloadStatus4k } : { status: now(status), downloadStatus } });
     }
     function onAsked(event) {
       const detail = event.detail;

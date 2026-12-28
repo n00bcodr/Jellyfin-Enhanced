@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
+using Jellyfin.Database.Implementations;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions;
 using MediaBrowser.Controller;
@@ -14,6 +15,7 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Tasks;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
@@ -26,6 +28,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
         private readonly ILibraryManager _libraryManager;
         private readonly IUserManager _userManager;
         private readonly IUserDataManager _userDataManager;
+        private readonly IDbContextFactory<JellyfinDbContext> _databases;
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly Configuration.UserConfigurationManager _userConfigurationManager;
         private readonly Logger _logger;
@@ -34,6 +37,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             ILibraryManager libraryManager,
             IUserManager userManager,
             IUserDataManager userDataManager,
+            IDbContextFactory<JellyfinDbContext> databases,
             IHttpClientFactory httpClientFactory,
             Configuration.UserConfigurationManager userConfigurationManager,
             Logger logger)
@@ -41,6 +45,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             _libraryManager = libraryManager;
             _userManager = userManager;
             _userDataManager = userDataManager;
+            _databases = databases;
             _httpClientFactory = httpClientFactory;
             _userConfigurationManager = userConfigurationManager;
             _logger = logger;
@@ -582,8 +587,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                     return Task.FromResult(WatchlistItemResult.AlreadyProcessed);
                 }
 
+                // It was deleted and is back, and Jellyfin has not given back yet what they had of it: the next run tries again.
+                if (!_databases.HasItsOwn(user.Id, item, DateTime.UtcNow)) return Task.FromResult(WatchlistItemResult.Skipped);
+
                 // Add to watchlist
-                var outcome = _userDataManager.SaveLikes(_libraryManager, user, item, userData, true, _logger);
+                var outcome = userData.Rating == SavedMarks.NotLiked && _userConfigurationManager.HasGivenHalfAStar(user.Id, watchlistItem.MediaType, watchlistItem.TmdbId) ? MarkOutcome.ChosenOtherwise
+                    : _userDataManager.SaveLikes(_libraryManager, user, item, userData, true, _logger);
                 if (outcome == MarkOutcome.LeftOut) return Task.FromResult(WatchlistItemResult.Skipped); // the next run tries again
                 TakeHiddenCopiesOff(user, listed, visible, states);
 
@@ -609,7 +618,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
         private void TakeHiddenCopiesOff(JUser user, List<BaseItem> listed, List<BaseItem> visible, Dictionary<Guid, UserItemData> states)
         {
             if (visible.Count == 0) return;
-            foreach (var hidden in listed.Except(visible))
+            foreach (var hidden in listed.Except(visible).Where(copy => _databases.HasItsOwn(user.Id, copy, DateTime.UtcNow)))
             {
                 _userDataManager.SaveLikes(_libraryManager, user, hidden, states[hidden.Id], null, _logger);
             }

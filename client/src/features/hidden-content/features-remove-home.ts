@@ -111,6 +111,8 @@ import { hideCard, putStyle } from './hide-card';
     // How long a captured menu context stays valid. The action-sheet observer fires within
     // ~150ms of a menu opening; this bounds how stale a context can be before we ignore it.
     const REMOVE_CONTEXT_TTL_MS = 5000;
+    /** Rows of an item's own menu; none is in the menu of several chosen items. */
+    const ITEM_MENU_ROW = '[data-id="playallfromhere"], [data-id="resume"], [data-id="play"], [data-id="multiSelect"]';
     // (The rows of hidden cards: hide-card.ts.)
     putStyle('je-home-hidden-style','.je-hidden{display:none!important}');
 
@@ -523,6 +525,29 @@ import { hideCard, putStyle } from './hide-card';
     /** The scroller of the action sheet that is actually on screen. */
     const getActiveActionSheetScroller = () => newestShown('.actionSheetScroller');
 
+    /** The item menus that have come, each counted once. */
+    const menusCame = new WeakSet<Element>();
+    /**
+     * Whether what has just come can only be the menu of `itemId`: Jellyfin waits up to 20 seconds for its server
+     * before it opens one, and no menu says whose it is. With several that can have come it is not known which it was: the
+     * newest press is struck off, and what is left can be any of them.
+     */
+    const isMenuOf = (itemId: string | undefined): boolean => {
+        const now = Date.now();
+        let presses = (JE.state.removePresses ?? []).filter(({ ts }) => now - ts < 30000), known = true;
+        for (const menu of document.querySelectorAll('.actionSheetScroller')) {
+            if (menusCame.has(menu) || !menu.querySelector(ITEM_MENU_ROW)) continue;
+            menusCame.add(menu);
+            const ready = presses.filter(({ ts }) => ts <= now);
+            known &&= ready.length ? ready.every(press => press.itemId === itemId) : !presses.length;
+            const done = ready.pop();
+            if (!known) for (const press of ready) press.itemId = null;
+            presses = presses.filter(press => press !== done && !press.read);
+        }
+        JE.state.removePresses = presses;
+        return known;
+    };
+
     /**
      * Adds the Remove button to the per-item action sheet for the item whose menu was just
      * opened. The action sheet content element is reused across opens, so a Remove button
@@ -542,6 +567,8 @@ import { hideCard, putStyle } from './hide-card';
         if (!scroller) return;
 
         noteMenu(scroller);
+        const ctx = JE.state.removeContext;
+        if (!isMenuOf(ctx?.itemId) && ctx) ctx.surface = null;
         const existing = scroller.querySelector<HTMLElement>('[data-id="remove-continue-watching"]');
         // Only a media-item action sheet exposes play/resume; anything else isn't an item menu.
         const insertionPoint = scroller.querySelector('[data-id="playallfromhere"]')
@@ -552,7 +579,6 @@ import { hideCard, putStyle } from './hide-card';
         // so strip one that leaked in via a reused scroller — even with no fresh context — then bail.
         if (!insertionPoint) { if (existing) existing.remove(); return; }
 
-        const ctx = JE.state.removeContext;
         // Media-item sheet but no recent trigger: leave any existing button untouched (don't strip
         // a still-valid button while its sheet is open; a fresh trigger reconciles it).
         if (!ctx || !ctx.itemId || (Date.now() - (ctx.ts || 0)) > REMOVE_CONTEXT_TTL_MS) return;

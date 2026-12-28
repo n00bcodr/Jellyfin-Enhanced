@@ -34,6 +34,7 @@
   // client/generated-shared/stub/client/src/features/media-tags/layout/layout-rules.ts
   var shared3 = /* @__PURE__ */ sharedModule("features/media-tags/layout/layout-rules");
   var export23 = /* @__PURE__ */ sharedExport(shared3, "normalizeLayout");
+  var export39 = /* @__PURE__ */ sharedExport(shared3, "withShape");
 
   // client/src/features/media-tags/settings/tag-caps.ts
   var MAX_CAP = 10;
@@ -88,7 +89,7 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
   }
 
   // client/src/features/shared/focus-keeper.ts
@@ -126,7 +127,7 @@
     close();
     ui?.swallowTvBack?.();
   }
-  function holdFocus(backdrop, dialog, focusables, ui) {
+  function holdFocus(backdrop, dialog, focusables, ui, close) {
     dialog.classList.add("focuscontainer");
     pressOnce();
     const focus = focusKeeper(() => {
@@ -147,9 +148,11 @@
       e.preventDefault();
       list[e.shiftKey ? list.length - 1 : 0]?.focus();
     };
+    const leaveStep = ui?.windowStep?.(dialog, close);
     document.addEventListener("focusin", onFocusIn, true);
     document.addEventListener("keydown", onKeydown, true);
     return () => {
+      leaveStep?.();
       document.removeEventListener("focusin", onFocusIn, true);
       document.removeEventListener("keydown", onKeydown, true);
     };
@@ -207,7 +210,7 @@
       window.removeEventListener("hashchange", close);
     });
     host.appendChild(backdrop);
-    cleaners.push(holdFocus(backdrop, dialog, reachable(dialog), ui));
+    cleaners.push(holdFocus(backdrop, dialog, reachable(dialog), ui, close));
     dialog.focus({ preventScroll: true });
     return {
       backdrop,
@@ -495,9 +498,11 @@
         console.warn("🪼 Jellyfin Enhanced [TagLook]: saving the item look failed:", err);
         return false;
       });
+      const personal = !mine || done(look.editLocks(mine === "keep" ? { [target]: change.look } : {}, mine === "keep" ? lockIds.slice(1) : lockIds));
+      const ready = everyone !== "remove" || await personal && isCurrent();
       const [forMe, forAll] = await Promise.all([
-        !mine || done(look.editLocks(mine === "keep" ? { [target]: change.look } : {}, mine === "keep" ? lockIds.slice(1) : lockIds)),
-        !everyone || done(look.saveItemOverride(target, everyone === "keep" ? change.look : null, everyone === "keep" && change.ownOverride ? { remove: [change.ownOverride] } : {}))
+        personal,
+        !everyone || ready && done(look.saveItemOverride(target, everyone === "keep" ? change.look : null, everyone === "keep" && change.ownOverride ? { remove: [change.ownOverride] } : {}))
       ]);
       if (!isCurrent()) return;
       const undo = [];
@@ -519,7 +524,7 @@
       }
       const both = !!mine && !!everyone;
       say({
-        text: JE.t(both && forMe ? "tag_item_editor_error_everyone_only" : both && forAll ? "tag_item_editor_error_personal_only" : "tag_item_editor_error"),
+        text: JE.t(both && forMe && mine === "keep" ? "tag_item_editor_error_everyone_only" : both && forAll ? "tag_item_editor_error_personal_only" : "tag_item_editor_error"),
         button: JE.t("panel_media_tags_retry"),
         host,
         ms: FAILURE_MS,
@@ -944,6 +949,8 @@
         L.setPreviewLook(sample, null);
       }
       const startLayout = effective.layout;
+      const said = startLock && export39(startLock, shape === "landscape" || shape === "list" ? startLock.shapes?.[shape] : null);
+      const setHere = (key) => said?.[key] || (effective[key] === base[key] ? null : effective[key]);
       const singleChip = (name2) => {
         const group = L.normalizeGroup(name2);
         return !!group && L.singleChipGroup(group);
@@ -954,23 +961,29 @@
         slots: {},
         caps: {
           ...Object.fromEntries(Object.entries(effective.caps).filter(([group, cap]) => cap !== baseCap(group))),
-          // Presentation caps do not rewrite a saved single-chip cap when another field is edited.
-          ...Object.fromEntries(Object.entries({ ...startLock?.caps || {}, ...(shape === "landscape" || shape === "list" ? startLock?.shapes?.[shape]?.caps : null) || {} }).filter(([group]) => singleChip(group)))
+          // (A saved single-chip cap too, which is drawn as one.)
+          ...said?.caps
         },
-        tagScale: effective.tagScale === base.tagScale ? null : effective.tagScale,
-        tagGap: effective.tagGap === base.tagGap ? null : effective.tagGap,
-        edge: effective.edge === base.edge ? null : effective.edge
+        tagScale: setHere("tagScale"),
+        tagGap: setHere("tagGap"),
+        edge: setHere("edge")
       };
       for (const layout of LAYOUTS) draft.slots[layout] = { ...base.profiles[layout] };
       draft.slots[startLayout] = { ...effective.slots };
-      let scope = !hasSeries ? "item" : own ? type === "Series" && own.scope !== "item" ? "series" : "item" : usable(seriesLock) ? "series" : type === "Series" ? "series" : "item";
-      if (serverMode && type === "Series" && startLock) scope = startLock.scope === "item" ? "item" : "series";
+      let scope = (type === "Series" ? startLock?.scope !== "item" : !!startLock && startLock === seriesLock) ? "series" : "item";
       const keptAt = (target2) => target2 ? read.locks.get(target2) || null : null;
-      const overrideAt = (target2) => target2 ? read.overrides.get(target2) || null : null;
+      const whole = (look2) => JSON.stringify({ ...look2, slots: { ...base.profiles[look2.layout], ...look2.slots }, lockedAt: 0 });
+      const sameLook = (a, b) => whole(a) === whole(b);
+      const overrideAt = (target2) => {
+        const look2 = admin && target2 ? read.overrides.get(target2) : null;
+        return look2 && startLock && sameLook(look2, startLock) ? look2 : null;
+      };
       const targetOf = () => scope === "series" && seriesTarget ? seriesTarget : id;
       const scopeField = () => type === "Series" && scope === "item" ? "item" : null;
-      let keep = !!keptAt(targetOf());
-      let everyone = !!overrideAt(targetOf());
+      const startScope = scope, startTarget = targetOf(), wasKept = !!keptAt(startTarget), wasEveryone = !!overrideAt(startTarget);
+      const pressed = {};
+      const keep = () => pressed.keep ?? (wasKept || !!keptAt(targetOf()));
+      const everyone = () => pressed.everyone ?? wasEveryone;
       const { backdrop, dialog } = shell;
       const typeName = JE.t(vocabularyKey("type", type.toLowerCase()));
       shell.body.innerHTML = `
@@ -1061,30 +1074,36 @@
         showTags(rest);
       });
       let presentTimer = null;
-      let dirty = false;
+      let edited = false;
+      const dirty = () => edited || scope !== startScope;
       const present = () => {
-        L.setPreviewLook(target, { ...lookOf(draft, scopeField()), locked: keep });
+        L.setPreviewLook(target, { ...lookOf(draft, scopeField()), locked: keep() });
         const inherited = before.source === "lock" && !own || before.source === "override" && !ownOverride;
         const unknown = !facts && (read.rules.length > 0 || !!seriesId);
         if (serverMode) sourceEl.replaceChildren(document.createTextNode(`${JE.t("tag_item_editor_editing")} `), Object.assign(document.createElement("strong"), { textContent: JE.t("tag_item_editor_editing_server") }));
         else sourceEl.replaceChildren(document.createTextNode(`${JE.t("tag_item_editor_now")} `), Object.assign(document.createElement("strong"), { textContent: unknown ? JE.t("tag_item_editor_source_unknown") : sourceText(before, !!inherited) }));
-        if (dirty) sourceEl.append(document.createElement("br"), document.createTextNode(JE.t("tag_item_editor_draft")));
+        if (dirty()) sourceEl.append(document.createElement("br"), document.createTextNode(JE.t("tag_item_editor_draft")));
         showStatus();
       };
       const showStatus = () => {
         const key = saveLabelKey();
-        statusEl.textContent = key === "tag_item_editor_lock_save" ? JE.t("tag_item_editor_lock_save_hint") : "";
+        statusEl.textContent = !serverMode && !keep() && plan().mine === "keep" ? JE.t("tag_item_editor_lock_save_hint") : "";
         saveButton.textContent = JE.t(key);
       };
+      const plan = () => {
+        const target2 = targetOf(), change = dirty();
+        const forAll = everyone() ? change || !wasEveryone ? "keep" : null : wasEveryone && target2 === startTarget ? "remove" : null;
+        if (keep()) return { mine: change || !wasKept ? "keep" : null, everyone: forAll };
+        if (keptAt(target2) || target2 !== id && own) return { mine: change && forAll === "remove" ? "keep" : "remove", everyone: forAll };
+        return { mine: change && !everyone() ? "keep" : null, everyone: forAll };
+      };
       const saveLabelKey = () => {
-        if (serverMode) return "tag_item_editor_save_server";
-        if (keep && everyone) return "tag_item_editor_save_both";
-        if (keep) return "tag_item_editor_save_mine";
-        if (everyone) return "tag_item_editor_save_everyone";
-        const target2 = targetOf();
-        const removes = !!keptAt(target2) || target2 !== id && !!own || !!everyoneBox && !!overrideAt(target2);
-        if (removes) return "elsewhere_settings_save";
-        return dirty ? "tag_item_editor_lock_save" : "tag_item_editor_done";
+        if (serverMode) return dirty() ? "tag_item_editor_save_server" : "tag_item_editor_done";
+        const { mine, everyone: forAll } = plan();
+        if (forAll === "remove") return mine === "keep" ? "tag_item_editor_save_mine_only" : "tag_item_editor_remove_everyone";
+        if (mine === "keep") return !keep() ? "tag_item_editor_lock_save" : forAll === "keep" ? "tag_item_editor_save_both" : "tag_item_editor_save_mine";
+        if (forAll === "keep") return "tag_item_editor_save_everyone";
+        return mine ? "elsewhere_settings_save" : "tag_item_editor_done";
       };
       const schedule = () => {
         if (presentTimer) return;
@@ -1098,7 +1117,7 @@
         dialog.querySelectorAll("label.je-tie-pill, label.je-tie-tile, label.je-tie-anchor").forEach((label) => label.classList.toggle("je-tie-checked", !!label.querySelector("input:checked")));
       };
       const draftChanged = (look2 = true) => {
-        dirty = dirty || look2;
+        edited = edited || look2;
         markChecked();
         schedule();
       };
@@ -1128,8 +1147,8 @@
         dialog.querySelectorAll(`input[name="${uid}Scope"]`).forEach((r) => {
           r.checked = r.value === scope;
         });
-        if (keepBox) keepBox.checked = keep;
-        if (everyoneBox) everyoneBox.checked = everyone;
+        if (keepBox) keepBox.checked = keep();
+        if (everyoneBox) everyoneBox.checked = everyone();
         drawGroups();
         markChecked();
       };
@@ -1159,17 +1178,15 @@
           draft.density = input.value;
         } else if (input.name === `${uid}Scope`) {
           scope = input.value === "series" ? "series" : "item";
-          keep = keep || !!keptAt(targetOf());
-          if (everyoneBox) everyone = everyone || !!overrideAt(targetOf());
           sync();
         } else if (input.matches("[data-tie-keep]")) {
-          keep = input.checked;
+          pressed.keep = input.checked;
         } else if (input.matches("[data-tie-everyone]")) {
-          everyone = input.checked;
+          pressed.everyone = input.checked;
         } else {
           return;
         }
-        draftChanged(!input.matches("[data-tie-keep], [data-tie-everyone]"));
+        draftChanged(!input.matches('[data-tie-keep], [data-tie-everyone], [name$="Scope"]'));
       });
       shell.onClose(() => {
         if (presentTimer) clearTimeout(presentTimer);
@@ -1182,16 +1199,10 @@
         if (!isCurrent()) return;
         const targetId = targetOf();
         const chosen = lookOf(draft, scopeField());
-        if (serverMode) options.onSave?.(chosen, targetId);
+        if (serverMode && dirty()) options.onSave?.(chosen, targetId);
         shell.close();
-        if (serverMode) return;
-        const mine = keep || saveLabelKey() === "tag_item_editor_lock_save" ? "keep" : keptAt(targetId) || targetId !== id && own ? "remove" : null;
-        const had = everyoneBox ? overrideAt(targetId) : null;
-        const forAll = everyoneBox && everyone ? "keep" : had ? "remove" : null;
-        if (!mine && !forAll) {
-          if (dirty) JE.toast?.(esc(JE.t("tag_item_editor_nothing_kept")));
-          return;
-        }
+        const { mine, everyone: forAll } = plan(), had = overrideAt(targetId);
+        if (serverMode || !mine && !forAll) return;
         void save({
           name: name || typeName,
           target: targetId,

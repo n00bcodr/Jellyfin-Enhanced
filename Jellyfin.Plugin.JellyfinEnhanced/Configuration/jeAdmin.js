@@ -354,7 +354,9 @@
     if (mirror.disabled !== source.disabled) mirror.disabled = source.disabled;
   }
   function copyLeaf({ source, mirror }) {
-    if (mirror.children.length) return;
+    const button = mirror instanceof HTMLButtonElement && source instanceof HTMLButtonElement;
+    if (mirror.children.length && !button) return;
+    if (button && mirror.disabled !== source.disabled) mirror.disabled = source.disabled;
     if (mirror.className !== source.className) mirror.className = source.className;
     if (mirror.style.cssText !== source.style.cssText) mirror.style.cssText = source.style.cssText;
     const html = source.innerHTML.replace(/\sid="[^"]*"/g, "");
@@ -398,9 +400,8 @@
           lifecycle.track(new MutationObserver(follow)).observe(source, { childList: true, characterData: true, subtree: true });
           follow();
         }
-      } else if (mirror.tagName === "BUTTON") {
-        mirror.addEventListener("click", () => source.click(), { signal });
       } else {
+        if (mirror.tagName === "BUTTON") mirror.addEventListener("click", () => source.click(), { signal });
         const pair = { source, mirror };
         lifecycle.track(new MutationObserver(() => copyLeaf(pair))).observe(source, { attributes: true, childList: true, characterData: true, subtree: true });
         copyLeaf(pair);
@@ -1071,9 +1072,9 @@
         return config;
       },
       // Call after the overwrite succeeds so the banners clear.
-      markApplied() {
+      markApplied(properties) {
         lists().all.forEach((field) => {
-          base[field.id] = read(field);
+          if (!properties || properties.includes(propOf(field))) base[field.id] = read(field);
         });
         refresh();
       },

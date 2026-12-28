@@ -23,7 +23,7 @@ import { activityHost } from './host';
 
   liveFeature(JE, {
     name: 'activity-tab', answers: true, words: true,
-    config: ['ActivityFeedEnabled', 'ActivityFeedUseCustomTabs', 'ActivityFeedUseNativeTab', 'ActivityFeedShowActiveStreams', 'ActivityFeedShowWatched', 'ActivityFeedShowFavorited', 'ActivityFeedShowReviewed', 'ActiveStreamsEnabled'],
+    config: ['ActivityFeedEnabled', 'ActivityFeedUseCustomTabs', 'ActivityFeedUseNativeTab', 'ActivityFeedShowActiveStreams', 'ActivityFeedShowWatched', 'ActivityFeedShowFavorited', 'ActivityFeedShowReviewed', 'ShowUserReviews', 'ActiveStreamsEnabled'],
     enabled: () => !!JE.pluginConfig?.ActivityFeedEnabled && !!(JE.pluginConfig.ActivityFeedUseCustomTabs || JE.pluginConfig.ActivityFeedUseNativeTab),
     start(undo) {
       // The loader takes the tab away again (bootstrap/loader/group-triggers.ts).
@@ -46,15 +46,21 @@ import { activityHost } from './host';
       undo(() => { style.remove(); });
 
       // activity-page.ts, which publishes the page, runs before this module (js/component-groups.json).
+      let onScreen = false;
       const page = watchTabPage(JE, {
         id: 'activity-custom-tab', selector: '.jellyfinenhanced.activity', childId: 'je-activity-container-tab',
         show: (child, again) => {
+          onScreen = true;
           ctx.own.activityPage?.injectStyles();
           ctx.own.activityPage?.renderForCustomTab(child, again);
         },
-        hide: () => { ctx.own.activityPage?.pause(); },
+        hide: () => { onScreen = false; ctx.own.activityPage?.pause(); },
       });
       undo(page);
+      // The names and reviews of a guarded title open with the viewer's watched mark and close with it.
+      const marked = () => { page.update(!onScreen); };
+      window.addEventListener('je:spoiler-watched-changed', marked);
+      undo(() => { window.removeEventListener('je:spoiler-watched-changed', marked); });
       // Other sections or words: the page is drawn anew. Only other answers: its rows are brought up to date.
       return change => { page.update(change.config.size > 0 || change.words); };
     }

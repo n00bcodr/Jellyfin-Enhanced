@@ -79,7 +79,7 @@ export function createArrTests(m: ArrTestsDeps) {
                 indicator.textContent = 'check_circle';
                 indicator.style.color = 'var(--je-good-text)';
                 indicator.classList.remove('status-check');
-                try { m.connections.setConnectionTestResult(arrCacheKey, 'ok', 'Connected', _testToken); } catch (err) { /* cache is best-effort */ }
+                try { m.connections.setConnectionTestResult(arrCacheKey, apiKeyVal, 'ok', 'Connected', _testToken); } catch (err) { /* cache is best-effort */ }
                 m.connections.jeTestAlert({ title: 'Success', message: 'Successfully connected to ' + nameVal + '!' });
             } catch (e) {
                 // The mark says that the test runs: it stays until all of the answer has been read.
@@ -94,7 +94,7 @@ export function createArrTests(m: ArrTestsDeps) {
                     var shortArrDetail = failed.status === 401 ? 'API key rejected'
                         : (failed.status === 500 || failed.status === 0 || !failed.status) ? 'Unreachable'
                         : 'Error ' + failed.status;
-                    m.connections.setConnectionTestResult(arrCacheKey, 'error', shortArrDetail, _testToken);
+                    m.connections.setConnectionTestResult(arrCacheKey, apiKeyVal, 'error', shortArrDetail, _testToken);
                 } catch (err) { /* cache is best-effort */ }
                 m.connections.jeTestAlert({ title: 'Connection Failed', message: msg });
             } finally {

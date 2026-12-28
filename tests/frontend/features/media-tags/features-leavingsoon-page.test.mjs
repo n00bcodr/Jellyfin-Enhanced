@@ -831,3 +831,42 @@ test('a setting change while the Leaving Soon page is closed clears the previous
   pendingOverview.resolve({ problems: [], held: [], removed: [] });
   await settle();
 });
+
+test('Keep and Change date name the title and keep to the tool the list came from', async t => {
+  const h = setup(t, list({ provider: 'reclaimerr', admin: true, actions: true, items: [
+    { id: A, name: 'Show', detail: 'Season 2', type: 'Season', year: 2010, deleteAt: Date.now() + DAY },
+    { id: B, name: 'Film', type: 'Movie', year: 2019, deleteAt: Date.now() + DAY, versionOnly: true },
+  ] })), windows = [];
+  let tool;
+  h.JE.removalMenu = { act: (...args) => { tool = args[4]; }, postpone: (id, about) => { windows.push([id, about.Name, about.Tool]); } };
+  h.JE.leavingSoonPage.renderForCustomTab(h.$('#host'));
+  await h.settle();
+  h.JE.pluginConfig.LeavingSoonProvider = 'maintainerr';
+  for (const date of h.$$('.je-ls-icon-btn.date')) date.click();
+  assert.deepEqual(windows, [[A, 'Show (2010) · Season 2', 'reclaimerr'], [B, 'Film (2019) · leavingsoon_one_version', 'reclaimerr']]);
+  h.$('.je-ls-icon-btn.keep').click();
+  await h.settle();
+  assert.equal(tool, 'reclaimerr');
+});
+
+test('an answer without a list of titles is a failed read: the last list stays, with the notice, and never says that nothing is leaving', async t => {
+  const h = setup(t, list());
+  h.JE.leavingSoonPage.renderForCustomTab(h.$('#host'));
+  await h.settle();
+  for (const answer of [{ error: 'unavailable' }, null]) {
+    h.window.ApiClient.ajax = async () => answer;
+    h.window.dispatchEvent(new h.window.CustomEvent('je-leaving-soon-changed'));
+    await h.settle();
+    assert.deepEqual(h.$$('.je-ls-name').map(e => e.textContent), ['Jailer 2', 'Sherlock', 'Old Show'], `the page says: ${h.$('.je-ls-empty')?.textContent}`);
+    assert.equal(h.$('.je-not-updated').textContent, 'leavingsoon_unavailable');
+  }
+});
+
+test('Keep and the date change are offered for what the removal tools take: a film, a show or a season, not a single episode', async t => {
+  for (const provider of ['maintainerr', 'reclaimerr']) {
+    const h = setup(t, list({ provider, admin: true, actions: true, items: ['Movie', 'Series', 'Season', 'Episode'].map((type, i) => ({ id: String(i).repeat(32), name: type, type, deleteAt: Date.now() + DAY })) }));
+    h.JE.leavingSoonPage.renderForCustomTab(h.$('#host'));
+    await h.settle();
+    assert.deepEqual(h.$$('.je-ls-card').filter(card => card.querySelector('.je-ls-icon-btn')).map(card => card.querySelector('.je-ls-name').textContent), ['Movie', 'Series', 'Season'], provider);
+  }
+});

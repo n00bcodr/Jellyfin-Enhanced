@@ -3,9 +3,9 @@
 // nothing matches what is set, with Undo.
 import type { MenuChoice, MenuRow } from './types';
 
-/** What a TV remote's Back sends, by key name or by code (Tizen 10009, webOS 461). */
+/** What a TV remote's Back sends, by key name or by code (Tizen 10009, webOS 461). An input method's own Escape (229) is none. */
 export const isBackKey = (event: KeyboardEvent): boolean =>
-    event.key === 'Escape' || event.key === 'BrowserBack' || event.key === 'GoBack' || event.keyCode === 10009 || event.keyCode === 461;
+    event.keyCode !== 229 && (event.key === 'Escape' || event.key === 'BrowserBack' || event.key === 'GoBack' || event.keyCode === 10009 || event.keyCode === 461);
 
 /** Jellyfin's icon in a menu row's icon slot (`hidden`: kept in place but not shown). */
 function icon(name: string, hidden = false): HTMLElement {

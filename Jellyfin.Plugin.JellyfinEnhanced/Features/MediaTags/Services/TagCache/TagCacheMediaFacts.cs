@@ -1,5 +1,6 @@
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Model.Entities;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
@@ -40,10 +41,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <param name="container">Series or Season.</param>
         /// <param name="seriesId">The season's series (N format); null for a series, or when the season does not name it yet.</param>
         /// <param name="episode">The episode.</param>
+        /// <param name="user">The viewer, who is told only of the files they may open.</param>
         /// <param name="knownSource">A media source already bulk-read for <paramref name="episode"/>, when available.</param>
-        internal TagCacheEntry BuildFirstEpisodeFacts(Jellyfin.Data.Enums.BaseItemKind container, string? seriesId, BaseItem episode, MediaBrowser.Model.Dto.MediaSourceInfo? knownSource = null)
+        internal TagCacheEntry BuildFirstEpisodeFacts(Jellyfin.Data.Enums.BaseItemKind container, string? seriesId, BaseItem episode, JUser user, MediaBrowser.Model.Dto.MediaSourceInfo? knownSource = null)
         {
-            var (streams, sources, _, namingTags, _) = ExtractMediaData(episode, null, knownSource);
+            var (streams, sources, _, namingTags, _) = ExtractMediaData(episode, null, knownSource, user);
             return new TagCacheEntry
             {
                 Type = container.ToString(),
@@ -149,16 +151,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// throws: empty facts would replace the good ones an entry holds, and take the item's audio language
         /// tags with them (see <see cref="SyncAudioLanguageTags"/>). A file header that cannot be read does not: the
         /// languages are then the ones known without it, and <paramref name="pass"/> notes the item
-        /// (<see cref="EpisodeScanMemo.LanguagesUnread"/>).
+        /// (<see cref="EpisodeScanMemo.LanguagesUnread"/>). With <paramref name="user"/>, of the files that user may open.
         /// </summary>
-        private (List<TagMediaStream>, List<TagMediaSource>, string[], MediaNamingTags, string[]) ExtractMediaData(BaseItem item, EpisodeScanMemo? pass, MediaBrowser.Model.Dto.MediaSourceInfo? knownSource = null)
+        private (List<TagMediaStream>, List<TagMediaSource>, string[], MediaNamingTags, string[]) ExtractMediaData(BaseItem item, EpisodeScanMemo? pass, MediaBrowser.Model.Dto.MediaSourceInfo? knownSource = null, JUser? user = null)
         {
             var streams = new List<TagMediaStream>();
             var sources = new List<TagMediaSource>();
             var languages = new HashSet<string>();
             var subtitles = new HashSet<string>();
 
-            var mediaSources = (knownSource ?? pass?.Media.GetValueOrDefault(item.Id)) is { } known ? [known] : item.GetMediaSources(false);
+            var mediaSources = (knownSource ?? pass?.Media.GetValueOrDefault(item.Id)) is { } known ? [known] : _libraryManager.FilesFor(item, user);
             var namingTags = MediaNamingTags.Detect(item.Path, mediaSources, item.Name, item.OriginalTitle);
             foreach (var source in mediaSources)
             {
@@ -187,7 +189,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 });
 
                 var resolvedStreams = MediaStreamLanguageResolver.Resolve(source, item.Path, _languageCache, out var unread);
-                if (unread && pass != null) pass.LanguagesUnread[item.Id] = 0;
+                if (unread && pass != null && (string.IsNullOrWhiteSpace(source.Path) ? item.Path : source.Path) is { } file)
+                    pass.LanguagesUnread.AddOrUpdate(item.Id, [file], (_, known) => known.Contains(file) ? known : [.. known, file]);
                 foreach (var resolved in resolvedStreams)
                 {
                     var s = resolved.Stream;
@@ -254,6 +257,44 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             return (streams, sources, languages.ToArray(), namingTags, subtitles.ToArray());
         }
 
+        /// <summary>The versions among <paramref name="sources"/> beside the title's own file (<see cref="TagCacheEntry.OtherFileIds"/>), or null.</summary>
+        private static string[]? OtherFiles(Guid itemId, List<TagMediaSource>? sources)
+        {
+            if (sources is not { Count: > 1 }) return null;
+            var others = sources.Select(source => Guid.TryParse(source?.Id, out var id) && id != itemId ? id.ToString("N") : null).OfType<string>().ToArray();
+            return others.Length == 0 ? null : others;
+        }
+
+        /// <summary>
+        /// The entry of a film or episode for somebody who may not open every file of it: the facts of the files they may
+        /// open, worked out as <see cref="ExtractMediaData"/> does.
+        /// </summary>
+        private static TagCacheEntry WithoutHiddenFiles(TagCacheEntry entry, ItemAccess access)
+        {
+            var hidden = entry.OtherFileIds!.Where(id => !access.Contains(id)).ToHashSet(StringComparer.Ordinal);
+            var all = entry.StreamData;
+            var streams = all?.Streams?.Where(stream => stream?.SourceId is not { } id || !hidden.Contains(id)).ToList();
+            var sources = all?.Sources?.Where(source => source?.Id is not { } id || !hidden.Contains(id)).ToList();
+            string[] Languages(string type) => (streams ?? new()).Where(stream => stream?.Type == type && (type != "Audio" || !Shared.Media.TrackRoles.IsSecondaryAudio(stream)))
+                .Select(stream => NormalizeStreamLanguage(stream.Language)).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+            var filtered = entry.Clone();
+            filtered.StreamData = all == null ? null : new TagStreamData
+            {
+                Streams = streams,
+                DistinctQualities = all.DistinctQualities?.Where(quality => quality?.SourceId is not { } id || !hidden.Contains(id)).ToList(),
+                Sources = sources,
+                ItemName = all.ItemName,
+                ItemPath = all.ItemPath,
+                RunTimeTicks = all.RunTimeTicks,
+            };
+            filtered.AudioLanguages = Languages("Audio");
+            filtered.SubtitleLanguages = Languages("Subtitle");
+            filtered.SdhSubtitleLanguages = SubtitleAccessibility.Languages(streams);
+            (filtered.Source, filtered.Edition) = MediaNamingTags.Best(sources, streams);
+            filtered.OtherFileIds = Array.FindAll(entry.OtherFileIds!, access.Contains);
+            return filtered;
+        }
+
         /// <summary>The one media source of each plain file among <paramref name="items"/> (<see cref="BulkMediaReader"/>); any other item is asked itself.</summary>
         internal IReadOnlyDictionary<Guid, MediaBrowser.Model.Dto.MediaSourceInfo> ReadMedia(IReadOnlyList<BaseItem> items)
             => _mediaReader?.Read(items) ?? new Dictionary<Guid, MediaBrowser.Model.Dto.MediaSourceInfo>();
@@ -273,7 +314,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 return new Dictionary<string, string[]> { [string.Empty] = GetAudioLanguages(first, user, _ => true)![string.Empty] };
             }
 
-            var bySource = item.GetMediaSources(false).Select(source => (source.Id, Languages: MediaStreamLanguageResolver.Resolve(source, item.Path, _languageCache)
+            var bySource = _libraryManager.FilesFor(item, user).Select(source => (source.Id, Languages: MediaStreamLanguageResolver.Resolve(source, item.Path, _languageCache)
                 .Where(track => track.Stream.Type == MediaStreamType.Audio).Select(track => track.Language).OfType<string>().Distinct(StringComparer.Ordinal).ToArray())).ToList();
             var result = bySource.Where(source => source.Id != null).GroupBy(source => source.Id).ToDictionary(group => group.Key, group => group.First().Languages);
             result[string.Empty] = bySource.SelectMany(source => source.Languages).Distinct(StringComparer.Ordinal).ToArray();

@@ -118,9 +118,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
             /// <summary>
             /// Items whose languages rest on a file header that could not be read in this pass, their own or (series,
-            /// seasons, collections) one of their members': built, but to be tried again like a failed build.
+            /// seasons, collections) one of their members': built, but to be tried again like a failed build. With each its files.
             /// </summary>
-            public ConcurrentDictionary<Guid, byte> LanguagesUnread { get; } = new();
+            public ConcurrentDictionary<Guid, string[]> LanguagesUnread { get; } = new();
         }
 
         /// <summary>
@@ -188,7 +188,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
         /// <summary>What <see cref="ScanContainerEpisodes"/> finds in a Series' or Season's episodes.</summary>
         private sealed record ContainerFacts(RepresentativeEpisode? FirstEpisode, string[] Languages, string[]? Partial, long? LatestAdded, string? LatestEpisodeId,
-            StatusTagsEpisodeFacts StatusFacts, TagQualitySummary? QualitySummary, string[] QualityIds, string[] Subtitles, string[] SdhSubtitles);
+            StatusTagsEpisodeFacts StatusFacts, TagQualitySummary? QualitySummary, string[] QualityIds, string[] Subtitles, string[] SdhSubtitles, string[]? OtherFiles);
 
         /// <summary>
         /// One pass over a Series/Season's episodes: picks the representative
@@ -305,7 +305,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                     }
                     else
                     {
-                        var (streams, sources, audioLanguages, namingTags, extractedSubtitles) = ExtractMediaData(episode, episodeScans);
+                        var (streams, sources, audioLanguages, namingTags, extractedSubtitles) = ExtractMediaData(episode, episodeScans, user: user);
                         languages = streams.Any(s => s.Type is "Video" or "Audio") ? audioLanguages : null;
                         subtitles = extractedSubtitles;
                         qualityStreams = BuildStreamData(episode, streams, sources);
@@ -328,13 +328,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                         episodeScans.TryGetValue(first.Id, out var namingScan) ? namingScan.NamingTags : null);
             }
 
-            if (!episodeScans.LanguagesUnread.IsEmpty && qualityEpisodes.Exists(episode => episodeScans.LanguagesUnread.ContainsKey(Guid.Parse(episode.Id))))
-                episodeScans.LanguagesUnread[container.Id] = 0;
+            // The first of them is enough: every other one brings the container along with its own retry.
+            if (!episodeScans.LanguagesUnread.IsEmpty
+                && qualityEpisodes.Select(episode => episodeScans.LanguagesUnread.GetValueOrDefault(Guid.Parse(episode.Id))).FirstOrDefault(files => files != null) is { } unread)
+                episodeScans.LanguagesUnread[container.Id] = unread;
 
+            var otherFiles = qualityEpisodes.Where(episode => episode.Streams?.Sources is { Count: > 1 }).SelectMany(episode => OtherFiles(Guid.Parse(episode.Id), episode.Streams!.Sources) ?? []).ToArray();
             var (languagesUnion, partial, subtitleLanguages) = containerLanguages.Result();
             return new ContainerFacts(firstEp, languagesUnion, partial, ToUnixMilliseconds(latestAdded), latestAdded == null ? null : latestId.ToString("N"), statusFacts,
                 SeriesQualityAggregation.Build(qualityEpisodes), qualityEpisodes.Select(episode => episode.Id).ToArray(), subtitleLanguages,
-                qualityEpisodes.SelectMany(episode => SubtitleAccessibility.Languages(episode.Streams?.Streams)).Distinct(StringComparer.Ordinal).ToArray());
+                qualityEpisodes.SelectMany(episode => SubtitleAccessibility.Languages(episode.Streams?.Streams)).Distinct(StringComparer.Ordinal).ToArray(), otherFiles.Length == 0 ? null : otherFiles);
         }
 
         /// <summary>

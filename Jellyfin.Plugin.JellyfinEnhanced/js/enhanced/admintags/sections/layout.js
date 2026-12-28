@@ -305,6 +305,7 @@
     const editorData = () => settingsUi(JE)?.tagGroupEditorData || null;
     const groupName = (g) => A.fmt(word(A.WORDS.group, `${g === "ageRating" ? "age_rating" : g}`));
     const enabledKey = (g) => `${g === "logos" ? "Logo" : pascal(g)}TagsEnabled`;
+    const offFor = (g) => g === "awards" ? "Off for everyone" : "Off for new users";
     const slotWord = (layout, slot) => A.fmt(slot === "off" ? "Hidden" : word(A.WORDS.slot, `${layout}_${slot}`));
     function readState(c) {
       const layout = layoutOf(String(c.TagLayout || "").toLowerCase()) || "corners";
@@ -428,7 +429,7 @@
                 <button type="button" class="je-ta-icon-btn" data-act="move" data-dir="-1" aria-label="${ctx.esc(A.fmt("Move {name} up", { name }))}" ${index === 0 ? "disabled" : ""}><span class="material-icons" aria-hidden="true">arrow_upward</span></button>
                 <button type="button" class="je-ta-icon-btn" data-act="move" data-dir="1" aria-label="${ctx.esc(A.fmt("Move {name} down", { name }))}" ${index === count - 1 ? "disabled" : ""}><span class="material-icons" aria-hidden="true">arrow_downward</span></button>
             </span>
-            <span class="je-ta-lrow-name">${ctx.esc(name)}${off ? `<small>${ctx.tx("Off for new users")}</small>` : ""}</span>
+            <span class="je-ta-lrow-name">${ctx.esc(name)}${off ? `<small>${ctx.tx(offFor(g))}</small>` : ""}</span>
             <span class="je-ta-lrow-sum">${ctx.esc(summary)}</span>
             <button type="button" class="je-ta-button je-ta-lrow-open" data-act="open" data-dir="0" aria-expanded="${open}" aria-controls="jeTaLrow-${g}" aria-label="${ctx.esc(A.fmt("Edit {group} position and limit", { group: name }))}">${ctx.tx("Edit")}<span class="material-icons" aria-hidden="true">expand_more</span></button>
             <span class="je-ta-lrow-detail" id="jeTaLrow-${g}" ${open ? "" : "hidden"}>
@@ -657,7 +658,7 @@
         const rowOpen = openOf(ctx).get(shape) === g;
         const id = ctx.esc(`jeTaShape-${shape}-${g}`);
         return `<li class="je-ta-lrow" data-group="${ctx.esc(g)}" data-open="${rowOpen}">
-                <span class="je-ta-lrow-name">${ctx.esc(name)}${c[enabledKey(g)] !== true ? `<small>${ctx.tx("Off for new users")}</small>` : ""}</span>
+                <span class="je-ta-lrow-name">${ctx.esc(name)}${c[enabledKey(g)] !== true ? `<small>${ctx.tx(offFor(g))}</small>` : ""}</span>
                 <span class="je-ta-lrow-sum">${ctx.esc(rowSummary(view.layout, slot, view.cap(g), fixed))}</span>
                 <button type="button" class="je-ta-button je-ta-lrow-open" data-act="open" aria-expanded="${rowOpen}" aria-controls="${id}" aria-label="${ctx.esc(A.fmt("Edit {group} position and limit", { group: name }))}">${ctx.tx("Edit")}<span class="material-icons" aria-hidden="true">expand_more</span></button>
                 <span class="je-ta-lrow-detail" id="${id}" ${rowOpen ? "" : "hidden"}>

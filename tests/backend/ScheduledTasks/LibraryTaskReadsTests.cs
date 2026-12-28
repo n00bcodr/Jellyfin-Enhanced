@@ -58,6 +58,7 @@ public class LibraryTaskReadsTests
             ["1"] = new() { Found = true, Confirmed = true, FetchedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Ratings = [new() { Source = "tmdb", Score = 82 }] },
         });
         var localization = new Mock<MediaBrowser.Model.Globalization.ILocalizationManager>();
+        localization.Setup(l => l.GetCultures()).Returns([new("French", "French", "fr", ["fre", "fra"])]);
         using var cache = new TagCacheService(library.Manager.Object, f.Core.Paths.Object, localization.Object, f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger));
         var u = Expression.Parameter(typeof(IUserManager), "u");
         var users = new Mock<IUserManager>();
@@ -65,13 +66,13 @@ public class LibraryTaskReadsTests
             .Returns(viewer == null ? [] : [viewer]);
         if (viewer != null) users.Setup(m => m.GetUserById(viewer.Id)).Returns(viewer);
         var likes = viewer == null ? new UserTable() : new UserTable(viewer).Likes([viewer], library.Ids);
-        using var monitor = new WatchlistMonitor(library.Manager.Object, users.Object, library.WatchStates.Object, transport, f.Core.Manager, f.Core.Logger);
+        using var monitor = new WatchlistMonitor(library.Manager.Object, users.Object, library.WatchStates.Object, new UserTable(), transport, f.Core.Manager, f.Core.Logger);
         Task Added(Guid film) => (Task)typeof(WatchlistMonitor).GetMethod("ProcessItemForWatchlist", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(monitor, [new ItemChangeEventArgs { Item = library.WithoutStates(film) }, "ItemAdded"])!;
         IScheduledTask? run = task switch
         {
             "a requested film is back" => null,
-            "watchlist from Seerr" => new JellyseerrWatchlistSyncTask(library.Manager.Object, users.Object, library.WatchStates.Object, transport, f.Core.Manager, f.Core.Logger),
+            "watchlist from Seerr" => new JellyseerrWatchlistSyncTask(library.Manager.Object, users.Object, library.WatchStates.Object, new UserTable(), transport, f.Core.Manager, f.Core.Logger),
             "arr tags" => new ArrTagsSyncTask(library.Manager.Object, transport, f.Core.Logger),
             "audio tags" => new AudioLanguageTagsSyncTask(library.Manager.Object, localization.Object, cache, f.Core.Logger),
             "ratings" => new MdblistRatingsSyncTask(library.Manager.Object, ratings, f.Core.Logger),
@@ -92,12 +93,12 @@ public class LibraryTaskReadsTests
         using var f = new ApiPluginFixture();
         var viewer = new User("alice", "default", "default") { Id = Guid.NewGuid() };
         var library = new StoredLibrary(viewer);
-        var film = library.Add("1", tags: ["Mine", "Arr: old", "Audio: Old"]);
+        var film = library.Add("1", tags: ["Mine", "Arr: old", "Audio: French"]);
         // While the task goes through the library, an admin edits the film in Jellyfin and gives it a new picture.
         library.Meanwhile = () =>
         {
             library[film].Name = "Renamed meanwhile";
-            library[film].Tags = ["Mine", "Added meanwhile", "Arr: old", "Audio: Old"];
+            library[film].Tags = ["Mine", "Added meanwhile", "Arr: old", "Audio: French"];
             library[film].ImageInfos = [.. library[film].ImageInfos, new ItemImageInfo { Path = "/logo.png", Type = ImageType.Logo }];
             library.Meanwhile = null;
         };
@@ -114,7 +115,7 @@ public class LibraryTaskReadsTests
         Assert.Equal([MetadataField.Name], saved.LockedFields);
         // And the task did its own work.
         if (task == "arr tags") Assert.Contains("Arr: alice", saved.Tags);
-        if (task == "audio tags") Assert.DoesNotContain("Audio: Old", saved.Tags);
+        if (task == "audio tags") Assert.DoesNotContain("Audio: French", saved.Tags);
         if (task == "ratings") Assert.Equal(8.2f, saved.CommunityRating);
     }
 
@@ -234,7 +235,7 @@ public class LibraryTaskReadsTests
         using var f = new ApiPluginFixture();
         var (library, viewer, film) = OnTheWatchlist(task, f);
         var reviews = Features.DetailsProviders.ReviewRatingMirrorTests.ReviewsOf(viewer, f, library);
-        Func<Task> stars = () => Task.FromResult(reviews.UpsertReview("movie", "1", new() { Content = "Seen", Rating = 1.5 }));
+        Func<Task> stars = () => reviews.UpsertReview("movie", "1", new() { Content = "Seen", Rating = 1.5 });
         Func<Task> watchlist = () => Run(task, library, f, viewer);
         var (waits, overtakes) = starsFirst ? (watchlist, stars) : (stars, watchlist);
         double? mark = starsFirst ? 3 : task == "watchlist removals" ? null : 10;

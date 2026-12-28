@@ -141,15 +141,20 @@ there as `\uXXXX`, or use `new RegExp('...')` when that is unreadable
 
 The bundle is sent pre-compressed (brotli, else gzip, by `Accept-Encoding`, with
 `Vary: Accept-Encoding`) and a strong `ETag` per representation; a matching
-`If-None-Match` gets a 304. Brotli starts at quality 9 and is replaced in the
-background by quality 11.
+`If-None-Match` gets a 304. Brotli starts at quality 5 and is replaced in the
+background by quality 11, for at most 30 scripts an hour. Anybody can ask for any
+mix of groups, so an address that asks for more than 30 new ones in a minute gets the
+rest packed quickly (quality 1, kept by nobody), and after 300 a 429: the loader then
+takes the scripts one by one.
 
 Each module in the bundle is a parenthesized function, `(function () {…}),`: every
 one of them runs exactly once at boot, and V8 compiles a parenthesized function
 expression together with its script, on the thread that streams it in, instead of
 lazily on the main thread at its first call (`BundleServingTests` checks the
 wrapper). `bundle.js.map` is built when it is first requested, not with the script:
-only a browser with developer tools open asks for it.
+only a browser with developer tools open asks for it. The maps of the last two mixes
+are kept, and an address can have those of 500 scripts made in a minute, all of them
+twice over; then it gets a 429, and the tools show the script as it was sent.
 
 ### Embedded assets are packed
 

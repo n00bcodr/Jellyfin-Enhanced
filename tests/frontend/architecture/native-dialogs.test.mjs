@@ -1,3 +1,4 @@
+// je-test: with client-sources
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { lineOf, listSources, nodesOf, parse, ts } from './scan.mjs';

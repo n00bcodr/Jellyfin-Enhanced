@@ -82,10 +82,11 @@ export function createProfiles(JE: SeerrDiscoveryHost, api: () => DiscoveryApiCl
         asked.then(answer => { kept.list = answer.profiles; kept.max = answer.max; }, () => { if (held?.asked === asked) held = null; });
         return asked;
     }
-    /** The profiles kept for this visit, changed as the server's were (else asked again next time). */
-    function keep(change: (list: FilterProfile[]) => FilterProfile[]): void {
+    /** The profiles kept for this visit, changed as the server's were (else asked again next time). `user`: whose they are; somebody else can be signed in by now. */
+    function keep(user: string, change: (list: FilterProfile[]) => FilterProfile[]): void {
+        if (client()?.user !== user) return;
         const was = held;
-        if (!was || was.user !== client()?.user || !Array.isArray(was.list)) { held = null; return; }
+        if (!was || was.user !== user || !Array.isArray(was.list)) { held = null; return; }
         const list = change(was.list);
         held = { user: was.user, list, max: was.max, asked: Promise.resolve({ max: was.max, profiles: list }) };
     }
@@ -98,7 +99,7 @@ export function createProfiles(JE: SeerrDiscoveryHost, api: () => DiscoveryApiCl
         });
         const profile = isRecord(answer) ? answer.profile : null;
         if (!isProfile(profile)) throw new Error('The saved filters came back in an unknown shape');
-        keep(list => withProfile(list, profile));
+        keep(api.user, list => withProfile(list, profile));
         return profile;
     }
     /** Deletes one of the user's profiles. */
@@ -111,7 +112,7 @@ export function createProfiles(JE: SeerrDiscoveryHost, api: () => DiscoveryApiCl
             // (The server has none of that id: another tab deleted it.)
             if (await refusal(error) !== 'missing') throw error;
         }
-        keep(list => list.filter(profile => profile.id !== id));
+        keep(api.user, list => list.filter(profile => profile.id !== id));
     }
     JE.session?.onUserChange('discovery-filter-profiles', () => { held = null; });
 
@@ -138,10 +139,13 @@ export function createProfiles(JE: SeerrDiscoveryHost, api: () => DiscoveryApiCl
         const sayRow = (list: readonly FilterProfile[]): string => list.find(isNow)?.name
             ?? (list.length > 0 ? say('discovery_filter_profiles_count', '{count} saved', { count: list.length }) : none);
         // (The list as last answered, when there is one: the row then says which profile is set as the menu opens.)
-        const known = held && held.user === client()?.user ? held.list : null;
-        const now = known ? known.find(isNow) : undefined;
+        const known = (): FilterProfile[] | null => held && held.user === client()?.user ? held.list : null;
+        const describe = (): { value: string; set: boolean } => { const now = known()?.find(isNow); return { value: now?.name ?? none, set: !!now }; };
+        /** What was set when the body was last drawn: which profile is in use, and whether there is anything to save, go by it. */
+        let drawnFor: string | null = null;
         return {
-            id: 'profiles', name, any: known ? sayRow(known) : none, set: !!now, value: now?.name ?? none,
+            id: 'profiles', name, ...describe(), describe, stale: () => drawnFor !== null && drawnFor !== host.read(),
+            get any() { const list = known(); return list ? sayRow(list) : none; },
             build(body: HTMLElement, handle: GroupHandle) {
                 const rows = document.createElement('div');
                 rows.className = 'jellyseerr-menu-list';
@@ -222,7 +226,7 @@ export function createProfiles(JE: SeerrDiscoveryHost, api: () => DiscoveryApiCl
                 const draw = (): void => {
                     const menu = JE.discoveryMenu;
                     if (!menu) return;
-                    const setNow = host.read();
+                    const setNow = drawnFor = host.read();
                     rows.replaceChildren(...list.map(profile => {
                         const current = isNow(profile);
                         const { item } = menu.menuRow(profile.name, 'check', !current);

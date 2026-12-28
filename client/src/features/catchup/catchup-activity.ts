@@ -1,6 +1,7 @@
 import { drawRows, setText, type DrawnRows } from '../shared/keyed-rows';
 import {readAdmin, readEvents, readSummary} from './model';
 import { catchupHost } from './host';
+import type { WindowStep } from '../../core/ui/window-step';
 import { errorMessage, currentLease } from '../shared/wire';
 import { isTvBackKey } from '../../core/ui/tv-back';
 import { dateLocale } from '../shared/date-locale';
@@ -169,12 +170,14 @@ import { dateLocale } from '../shared/date-locale';
     // open and dock
     const toggle = h('button', 'je-catchup-btn'); toggle.append(icon('activity'), h('span', '', tt('catchup_activity', 'Activity')));
     const isOpen = () => aside.classList.contains('open');
+    let leaveStep: ReturnType<WindowStep> | undefined;
     function open() {
       aside.classList.add('open'); toggle.classList.add('on');
       root.classList.toggle('docked', WIDE());
+      if (!WIDE()) leaveStep = JE.core.ui?.windowStep?.(aside, close);
       load(); clearInterval(timer); timer = setInterval(() => { if (!document.contains(root)) { clearInterval(timer); return; } if (document.visibilityState !== 'hidden') load(); }, REFRESH_MS);
     }
-    function close() { request++; aside.classList.remove('open'); toggle.classList.remove('on'); root.classList.remove('docked'); clearInterval(timer); }
+    function close() { request++; aside.classList.remove('open'); toggle.classList.remove('on'); root.classList.remove('docked'); clearInterval(timer); leaveStep?.(); }
     /** Docks the panel on wide screens unless the admin hid it. On narrow screens it only opens on demand. */
     function layout() {
       if (!document.contains(root)) { window.removeEventListener('resize', layout); clearInterval(timer); return; }
@@ -205,7 +208,7 @@ import { dateLocale } from '../shared/date-locale';
     page.addEventListener('keydown',onKey);
     const observer=new MutationObserver(()=>{if(!current())disposeThis();});
     observer.observe(document.body,{childList:true,subtree:true});
-    cleanup=()=>{clearTimeout(debounce);clearInterval(timer);window.removeEventListener('resize',layout);page.removeEventListener('keydown',onKey);observer.disconnect();aside.remove();toggle.remove();root.classList.remove('docked');};
+    cleanup=()=>{leaveStep?.(true);clearTimeout(debounce);clearInterval(timer);window.removeEventListener('resize',layout);page.removeEventListener('keydown',onKey);observer.disconnect();aside.remove();toggle.remove();root.classList.remove('docked');};
 
     layout();
   }

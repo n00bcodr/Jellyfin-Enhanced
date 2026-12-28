@@ -14,6 +14,7 @@
   // client/generated-shared/stub/client/src/features/bookmarks/host.ts
   var shared = /* @__PURE__ */ sharedModule("features/bookmarks/host");
   var export1 = /* @__PURE__ */ sharedExport(shared, "bookmarksHost");
+  var export3 = /* @__PURE__ */ sharedExport(shared, "inTime");
   var export4 = /* @__PURE__ */ sharedExport(shared, "lease");
   var export7 = /* @__PURE__ */ sharedExport(shared, "readItem");
   var export8 = /* @__PURE__ */ sharedExport(shared, "readItems");
@@ -132,7 +133,7 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
   }
 
   // client/src/features/shared/modal-focus.ts
@@ -185,10 +186,12 @@
     };
     document.addEventListener("keydown", onKey2, true);
     window.addEventListener("popstate", onLeave);
+    const leaveStep = ui?.windowStep?.(dialog, close);
     focusWindow(JE, dialog);
-    return () => {
+    return (goesOn) => {
       document.removeEventListener("keydown", onKey2, true);
       window.removeEventListener("popstate", onLeave);
+      leaveStep?.(goesOn);
       dialog.removeAttribute("data-je-window");
       const active = document.activeElement;
       if (active && active !== document.body && !dialog.contains(active)) return;
@@ -351,11 +354,11 @@
         return;
       }
       try {
-        const found = new Map(export8(await api.ajax({
+        const found = new Map(export8(await export3(api.ajax({
           type: "GET",
           url: api.getUrl("/Items", { userId, Ids: batch.join(",") }),
           dataType: "json"
-        })).map((item) => [plainId(item.Id), item]));
+        }))).map((item) => [plainId(item.Id), item]));
         for (const id of batch) {
           const item = found.get(plainId(id));
           if (item) answers.set(id, { item, orphaned: false, loadFailed: false });
@@ -372,7 +375,7 @@
         return;
       }
       try {
-        answers.set(id, { item: export7(await (JE.helpers?.getItemCached ? JE.helpers.getItemCached(id, { userId }) : api.getItem(userId, id))), orphaned: false, loadFailed: false });
+        answers.set(id, { item: export7(await export3(JE.helpers?.getItemCached ? JE.helpers.getItemCached(id, { userId }) : api.getItem(userId, id))), orphaned: false, loadFailed: false });
       } catch (error) {
         console.warn(`Failed to fetch item ${id}:`, error);
         answers.set(id, isMissingItem(error) ? { item: null, orphaned: true, loadFailed: false } : { ...FAILED, error });

@@ -430,6 +430,7 @@
     .je-hidden-admin-add-overlay .je-hidden-management-panel {
       display: flex;
       flex-direction: column;
+      flex-shrink: 1; /* (The other window is as tall as its list.) */
       max-height: calc(100vh - 48px);
       max-height: calc(100dvh - 48px);
       overflow: hidden;

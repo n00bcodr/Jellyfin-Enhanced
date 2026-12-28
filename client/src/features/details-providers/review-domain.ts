@@ -4,8 +4,17 @@
  * renderer and the response projections.
  */
 import { escapeHtml } from '../../core/ui/escape-html';
-import { field, isRecord, list, num, str, text } from './wire';
+import { field, isRecord, list, num, str, text, type DetailsItem } from './wire';
 import { shortDate } from '../shared/date-locale';
+
+/**
+ * Whether the viewer has watched what these reviews are about, so that Spoiler Guard leaves them open: a film or an episode,
+ * and a season they have begun. Never a series. The server goes by the same (SpoilerSeerrRedactor.HidesReviews).
+ */
+export function hasWatched(item: DetailsItem | null): boolean {
+    if (item?.Type === 'Season') return (item.PlayedPercentage ?? 0) > 0 || item.Played === true;
+    return (item?.Type === 'Movie' || item?.Type === 'Episode') && item.Played === true;
+}
 
 /**
  * TMDB reviews mix markdown and HTML (<em>, <a href>, <br>). The HTML becomes
@@ -213,13 +222,16 @@ export function decodeUserReviews(value: unknown): UserReview[] {
         updatedAt: str(review.updatedAt)
     }));
 }
-export const sameUser = (a: string, b: string) => a.replace(/-/g, '') === b.replace(/-/g, '');
+export const sameUser = (a: string, b: string) => a.replace(/-/g, '').toLowerCase() === b.replace(/-/g, '').toLowerCase();
+/** A user's review. Older versions could store one under another spelling of the id, also beside the user's own: this very spelling comes first, as on the server. */
+export const reviewOf = (reviews: readonly UserReview[], userId: string): UserReview | null =>
+    reviews.find(review => review.userId === userId) ?? reviews.find(review => sameUser(review.userId, userId)) ?? null;
 
 /** The reviews with `review` in place of that user's, a new one last like the server's list; null takes theirs away. */
 export function withReview(reviews: readonly UserReview[], userId: string, review: UserReview | null): UserReview[] {
-    const others = (other: UserReview) => !sameUser(other.userId, userId);
-    if (!review) return reviews.filter(others);
-    return reviews.every(others) ? [...reviews, review] : reviews.map(other => others(other) ? other : review);
+    const own = reviewOf(reviews, userId);
+    if (!review) return reviews.filter(other => other !== own);
+    return own ? reviews.map(other => other === own ? review : other) : [...reviews, review];
 }
 
 /** Average of the rated reviews on the 10-point scale chip, or null. */

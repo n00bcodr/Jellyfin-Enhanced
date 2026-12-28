@@ -169,6 +169,12 @@
     const slot = isObject(value) ? value : {};
     return { Version: text(slot.Version), Width: count(slot.Width), Height: count(slot.Height) };
   }
+  var Superseded = class extends Error {
+    constructor(message, stored) {
+      super(message);
+      this.stored = stored;
+    }
+  };
   var groupOf = (entry) => entry.Category && GROUP_KEYS.has(entry.Category) ? entry.Category : "other";
   var states = /* @__PURE__ */ new WeakMap();
   function stateOf(ctx) {
@@ -195,21 +201,23 @@
       async function errorOf(response) {
         try {
           const body = await response.json();
-          if (isObject(body) && typeof body.Error === "string") return body.Error;
+          if (response.status === 409 && isObject(body)) return new Superseded(A.fmt("Changed elsewhere: {fields}", { fields: String(body.Label) }), storedOf(body));
+          if (isObject(body) && typeof body.Error === "string") return new Error(body.Error);
         } catch {
         }
-        return A.fmt("The server refused the image ({status}).", { status: response.status });
+        return new Error(A.fmt("The server refused the image ({status}).", { status: response.status }));
       }
-      async function upload(slug, file) {
+      const slotUrl = (slug, expected) => apiClient().getUrl(`${API}/${slug}`, expected ? { expected } : void 0);
+      async function upload(slug, file, expected) {
         const form = new FormData();
         form.append("file", file, "image");
-        const response = await fetch(apiClient().getUrl(`${API}/${slug}`), { method: "POST", body: form, headers: authHeaders() });
-        if (!response.ok) throw new Error(await errorOf(response));
+        const response = await fetch(slotUrl(slug, expected), { method: "POST", body: form, headers: authHeaders() });
+        if (!response.ok) throw await errorOf(response);
         return storedOf(await response.json());
       }
-      async function remove(slug) {
-        const response = await fetch(apiClient().getUrl(`${API}/${slug}`), { method: "DELETE", headers: authHeaders() });
-        if (!response.ok && response.status !== 404) throw new Error(await errorOf(response));
+      async function remove(slug, expected) {
+        const response = await fetch(slotUrl(slug, expected), { method: "DELETE", headers: authHeaders() });
+        if (!response.ok && response.status !== 404) throw await errorOf(response);
         return null;
       }
       async function snapshot(entry) {
@@ -242,6 +250,7 @@
           apply(ctx, slug, stored || { Version: null, Width: null, Height: null });
           return true;
         } catch (err) {
+          if (ctx.isCurrent() && err instanceof Superseded) apply(ctx, slug, err.stored);
           if (ctx.isCurrent()) ctx.snack(err instanceof Error && err.message ? err.message : A.fmt("The image could not be saved."));
           return false;
         } finally {
@@ -249,8 +258,8 @@
           if (ctx.isCurrent()) draw(ctx);
         }
       }
-      function restore(ctx, slug, before) {
-        void change(ctx, slug, () => before ? upload(slug, before) : remove(slug));
+      function restore(ctx, slug, before, left) {
+        void change(ctx, slug, () => before ? upload(slug, before, left) : remove(slug, left));
       }
       async function pick(ctx, entry, file) {
         const max = stateOf(ctx).maxFileBytes;
@@ -265,14 +274,19 @@
         const replaces = !!entry.Version;
         const before = await snapshot(entry);
         if (!ctx.isCurrent()) return;
-        const ok = await change(ctx, entry.Slug, () => upload(entry.Slug, file));
-        if (ok) ctx.snack(A.fmt(replaces ? "{name} image replaced" : "{name} now shows an image", { name: entry.Label }), replaces && !before ? null : () => restore(ctx, entry.Slug, before));
+        let left = "";
+        const ok = await change(ctx, entry.Slug, async () => {
+          const stored = await upload(entry.Slug, file);
+          left = stored.Version || "";
+          return stored;
+        });
+        if (ok) ctx.snack(A.fmt(replaces ? "{name} image replaced" : "{name} now shows an image", { name: entry.Label }), replaces && !before ? null : () => restore(ctx, entry.Slug, before, left));
       }
       async function clear(ctx, entry) {
         const before = await snapshot(entry);
         if (!ctx.isCurrent()) return;
         const ok = await change(ctx, entry.Slug, () => remove(entry.Slug));
-        if (ok) ctx.snack(A.fmt("{name} shows its text again", { name: entry.Label }), before ? () => restore(ctx, entry.Slug, before) : null);
+        if (ok) ctx.snack(A.fmt("{name} shows its text again", { name: entry.Label }), before ? () => restore(ctx, entry.Slug, before, "none") : null);
       }
       function paintChip(ctx, chip, label) {
         const { background = "", text: text2 = "", border = "" } = coloursOf(label);
@@ -644,9 +658,9 @@
         ctx.root.addEventListener("je-custom-labels", () => {
           if (ctx.isCurrent()) own2.refreshLabels();
         }, { signal: ctx.signal });
-        ctx.root.addEventListener("click", (e) => {
+        document.addEventListener("click", (e) => {
           const link = e.target instanceof Element ? e.target.closest("[data-je-colours-group]") : null;
-          if (link && ctx.isCurrent()) setTimeout(() => editor?.openGroup(link.dataset.jeColoursGroup || ""));
+          if (link && ctx.root.contains(link) && ctx.isCurrent()) setTimeout(() => editor?.openGroup(link.dataset.jeColoursGroup || ""));
         }, { signal: ctx.signal });
         let resting;
         const changed = (live) => {

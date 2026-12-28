@@ -1,13 +1,15 @@
 import type { PageModules } from './modules';
-import { asObject, num, shown, type JsonObject } from '../domain/config';
+import { asObject, num, shown, type AdminConfig, type JsonObject } from '../domain/config';
 import type { ServiceCard, ServiceUsage } from './types';
 import { requestFailure, requestFailureWithBody } from '../domain/http';
+import { pick, sameSetting } from '../domain/setting-changes';
+import { testedWith } from './connections';
 import { asControl, asHtml, asInput } from './dom';
 import { createRedraw } from './redraw';
 import { MIRROR } from '../engine/schema';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
-export type ServiceStatusDeps = Pick<PageModules, 'context' | 'connections' | 'tabs'>;
+export type ServiceStatusDeps = Pick<PageModules, 'context' | 'autosave' | 'connections' | 'settingLabels' | 'tabs'>;
 
 export function createServiceStatus(m: ServiceStatusDeps) {
     const { ApiClient, JEAdmin } = m.context;
@@ -62,14 +64,15 @@ export function createServiceStatus(m: ServiceStatusDeps) {
 
         /** DoesTheDogDieService.MonthlyReserve: with this few requests left, lookups wait for the next month. */
         const DDD_RESERVE = 100;
-        var _jeUsageAt: Record<string, number | undefined> = {};
+        var _jeUsageAt: Record<string, { readonly at: number } | undefined> = {};
 
         function jeLoadServiceUsage(id: string) : void {
             var now = Date.now();
-            const loadedAt = _jeUsageAt[id];
-            if (loadedAt && now - loadedAt < 60000) return;
-            _jeUsageAt[id] = now;
-            var done = function(v: ServiceUsage): void { _jeUsage[id] = v; try { renderServiceStatusDashboard(); } catch (e) { /* dashboard not mounted */ } };
+            const last = _jeUsageAt[id];
+            if (last && now - last.at < 60000) return;
+            const asked = _jeUsageAt[id] = { at: now };
+            // An answer about a key that was replaced meanwhile says nothing about the new one.
+            var done = function(v: ServiceUsage): void { if (_jeUsageAt[id] !== asked) return; _jeUsage[id] = v; try { renderServiceStatusDashboard(); } catch (e) { /* dashboard not mounted */ } };
             if (id === 'mdblist') {
                 ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl('/JellyfinEnhanced/mdblist-ratings/account-status'), dataType: 'json' }).then(function(response) {
                     const st = asObject(response);
@@ -92,7 +95,7 @@ export function createServiceStatus(m: ServiceStatusDeps) {
                 }).then(function(response) {
                     const u = asObject(response);
                     done({ remaining: typeof u.RemainingMonth === 'number' ? u.RemainingMonth : null, limit: num(u.LimitMonth) || 1000 });
-                }).catch(function() { done({ error: 'Could not read DoesTheDogDie usage' }); });
+                }).catch(function() { dddMeasured = false; done({ error: 'Could not read DoesTheDogDie usage' }); });
             }
         }
 
@@ -165,8 +168,17 @@ export function createServiceStatus(m: ServiceStatusDeps) {
             });
         }
 
+        /** What is known about the usage came with another key. */
+        function askUsageAgain(id: string): void {
+            delete _jeUsage[id];
+            delete _jeUsageAt[id];
+            renderServiceStatusDashboard();
+        }
+
         /** These settings were stored: read the state again when it depends on one of them. */
         function settingsStored(names: readonly string[]): void {
+            if (names.includes('MdblistApiKey')) askUsageAgain('mdblist');
+            if (names.includes('DoesTheDogDieApiKey')) { dddMeasured = false; askUsageAgain('ddd'); }
             if (!names.some(function(name) { return /^(LeavingSoon|Reclaimerr)/.test(name); })) return;
             if (maintainerrBusy) maintainerrStale = true;
             else void loadMaintainerr(false);
@@ -181,15 +193,16 @@ export function createServiceStatus(m: ServiceStatusDeps) {
             var cards: ServiceCard[] = [];
             function pushCard(opts: ServiceCard): void { cards.push(opts); }
 
-            // TMDB — no dedicated test endpoint; presence-based state only.
+            // TMDB
             var tmdbKey = readFieldValue('#TMDB_API_KEY');
+            var tmdb = tmdbKey ? m.connections.checklistRowState('tmdb', testedWith('tmdb'), 'Configured, not yet verified') : { state: 'off', detail: 'No API key' };
             pushCard({
                 id: 'tmdb',
                 name: 'TMDB',
                 tab: 'services',
-                scrollTo: '#TMDB_API_KEY',
-                state: tmdbKey ? 'ok' : 'off',
-                detail: tmdbKey ? 'API key set' : 'No API key',
+                scrollTo: '#TMDB_API_KEY' + MIRROR,
+                state: tmdb.state === 'amber' ? 'warn' : tmdb.state,
+                detail: tmdb.detail,
                 icon: 'vpn_key'
             });
 
@@ -199,23 +212,23 @@ export function createServiceStatus(m: ServiceStatusDeps) {
             var seerrKey = readFieldValue('#JellyseerrApiKey');
             if (seerrEnabled && seerrEnabled.checked) {
                 if (seerrUrls && seerrKey) {
-                    var r = m.connections.checklistRowState('seerr', 'Configured, not yet verified');
+                    var r = m.connections.checklistRowState('seerr', testedWith('seerr'), 'Configured, not yet verified');
                     var urlCount = seerrUrls.split(/\r?\n/).filter(function(u) { return u.trim(); }).length;
                     pushCard({
-                        id: 'seerr', name: 'Seerr', tab: 'seerr', icon: 'bolt',
+                        id: 'seerr', name: 'Seerr', tab: 'seerr', scrollTo: '#jellyseerrEnabled', icon: 'bolt',
                         state: r.state === 'amber' ? 'warn' : r.state === 'pending' ? 'pending' : r.state,
                         detail: r.detail + (urlCount > 1 ? ' · ' + urlCount + ' URLs' : '')
                     });
                 } else {
                     pushCard({
-                        id: 'seerr', name: 'Seerr', tab: 'seerr', icon: 'bolt', state: 'warn',
+                        id: 'seerr', name: 'Seerr', tab: 'seerr', scrollTo: '#jellyseerrEnabled', icon: 'bolt', state: 'warn',
                         detail: !seerrUrls && !seerrKey ? 'Enabled but URL and API key missing'
                             : !seerrUrls ? 'URL missing' : 'API key missing'
                     });
                 }
             } else if (seerrUrls || seerrKey) {
                 pushCard({
-                    id: 'seerr', name: 'Seerr', tab: 'seerr', icon: 'bolt', state: 'off',
+                    id: 'seerr', name: 'Seerr', tab: 'seerr', scrollTo: '#jellyseerrEnabled', icon: 'bolt', state: 'off',
                     detail: 'Configured but integration disabled'
                 });
             }
@@ -223,6 +236,7 @@ export function createServiceStatus(m: ServiceStatusDeps) {
             // Sonarr / Radarr — one card per instance, reusing test-cache keys
             ['sonarr', 'radarr'].forEach(function(type) {
                 var list = asHtml(document.getElementById(type + 'InstancesList'));
+                var scrollTo = '#' + type + 'InstancesList';
                 if (!list) return;
                 var arrCards = list.querySelectorAll<HTMLElement>('.arr-instance-card');
                 arrCards.forEach(function(card) {
@@ -246,7 +260,7 @@ export function createServiceStatus(m: ServiceStatusDeps) {
                     var isDisabled = enCb && !enCb.checked;
                     if (isDisabled) {
                         pushCard({
-                            id: cacheKey, name: nameVal, tab: 'arr', icon: icon, state: 'off',
+                            id: cacheKey, name: nameVal, tab: 'arr', scrollTo: scrollTo, icon: icon, state: 'off',
                             detail: 'Disabled'
                         });
                         return;
@@ -254,14 +268,14 @@ export function createServiceStatus(m: ServiceStatusDeps) {
 
                     if (!urlVal || !keyVal) {
                         pushCard({
-                            id: cacheKey, name: nameVal, tab: 'arr', icon: icon, state: 'warn',
+                            id: cacheKey, name: nameVal, tab: 'arr', scrollTo: scrollTo, icon: icon, state: 'warn',
                             detail: !urlVal ? 'URL missing' : 'API key missing'
                         });
                         return;
                     }
-                    var r = m.connections.checklistRowState(cacheKey, 'Configured, not yet verified');
+                    var r = m.connections.checklistRowState(cacheKey, keyVal, 'Configured, not yet verified');
                     pushCard({
-                        id: cacheKey, name: nameVal, tab: 'arr', icon: icon,
+                        id: cacheKey, name: nameVal, tab: 'arr', scrollTo: scrollTo, icon: icon,
                         state: r.state === 'amber' ? 'warn' : r.state === 'pending' ? 'pending' : r.state,
                         detail: r.detail
                     });
@@ -273,7 +287,7 @@ export function createServiceStatus(m: ServiceStatusDeps) {
             var bazarrMappings = readFieldValue('#bazarrUrlMappings');
             if (bazarrUrl || bazarrMappings) {
                 pushCard({
-                    id: 'bazarr', name: 'Bazarr', tab: 'arr', icon: 'subtitles',
+                    id: 'bazarr', name: 'Bazarr', tab: 'arr', scrollTo: '#bazarrUrl', icon: 'subtitles',
                     state: bazarrUrl ? 'ok' : 'warn',
                     detail: bazarrUrl ? 'URL configured' : 'Only URL mappings set'
                 });
@@ -284,7 +298,7 @@ export function createServiceStatus(m: ServiceStatusDeps) {
             var shokoApiKey = readFieldValue('#shokoApiKey');
             if (shokoUrl || shokoApiKey) {
                 pushCard({
-                    id: 'shoko', name: 'Shoko', tab: 'arr', icon: 'live_tv',
+                    id: 'shoko', name: 'Shoko', tab: 'arr', scrollTo: '#shokoUrl', icon: 'live_tv',
                     state: (shokoUrl && shokoApiKey) ? 'ok' : 'warn',
                     detail: (shokoUrl && shokoApiKey) ? 'URL and API key configured' : (!shokoUrl ? 'URL missing' : 'API key missing')
                 });
@@ -295,7 +309,7 @@ export function createServiceStatus(m: ServiceStatusDeps) {
             var reclaimerrOn = !!asInput(document.querySelector('#ReclaimerrEnabled'))?.checked;
             var maintainerrOn = !reclaimerrOn && !!asInput(document.querySelector('#LeavingSoonMaintainerrEnabled'))?.checked;
             var maintainerrUrl = reclaimerrOn ? readFieldValue('#ReclaimerrUrl') : (maintainerrOn ? readFieldValue('#LeavingSoonMaintainerrUrl') : '');
-            var maintainerrCard: ServiceCard = { id: 'maintainerr', name: reclaimerrOn ? 'Reclaimerr' : 'Maintainerr', tab: 'arr', icon: 'auto_delete', scrollTo: reclaimerrOn ? '#ReclaimerrUrl' : '#LeavingSoonMaintainerrUrl', state: 'off', detail: '' };
+            var maintainerrCard: ServiceCard = { id: 'maintainerr', name: reclaimerrOn ? 'Reclaimerr' : 'Maintainerr', tab: 'arr', icon: 'auto_delete', scrollTo: reclaimerrOn ? '#ReclaimerrUrl' : maintainerrOn ? '#LeavingSoonMaintainerrUrl' : '#LeavingSoonMaintainerrEnabled', state: 'off', detail: '' };
             if (!maintainerrUrl) {
                 maintainerrCard.detail = 'Not set up';
             } else {
@@ -322,30 +336,34 @@ export function createServiceStatus(m: ServiceStatusDeps) {
 
             // MDBList and DoesTheDogDie: always listed, with the remaining request budget once it has been read.
             [
-                { id: 'mdblist', name: 'MDBList', icon: 'star_rate', on: '#mdblistRatingsEnabled', key: '#mdblistApiKey', period: 'today' },
-                { id: 'ddd', name: 'DoesTheDogDie', icon: 'pets', on: '#doesTheDogDieEnabled', key: '#doesTheDogDieApiKey', period: 'this month' }
+                { id: 'mdblist', name: 'MDBList', icon: 'star_rate', on: '#mdblistRatingsEnabled', key: '#mdblistApiKey', stored: 'MdblistApiKey', period: 'today' },
+                { id: 'ddd', name: 'DoesTheDogDie', icon: 'pets', on: '#doesTheDogDieEnabled', key: '#doesTheDogDieApiKey', stored: 'DoesTheDogDieApiKey', period: 'this month' }
             ].forEach(function(s) {
                 var enabled = !!(asInput(document.querySelector(s.on)) || {}).checked;
                 var hasKey = !!readFieldValue(s.key);
+                // The Services tab shows a linked copy of their cards. A key is hidden there while its service is off.
+                var scrollTo = (enabled ? s.key : s.on) + MIRROR;
                 if (!hasKey && !enabled) {
-                    pushCard({ id: s.id, name: s.name, tab: 'services', icon: s.icon, state: 'off', detail: 'Not set up' });
+                    pushCard({ id: s.id, name: s.name, tab: 'services', scrollTo: scrollTo, icon: s.icon, state: 'off', detail: 'Not set up' });
                     return;
                 }
                 if (!hasKey) {
-                    pushCard({ id: s.id, name: s.name, tab: 'services', icon: s.icon, state: 'warn', detail: 'Enabled but API key missing' });
+                    pushCard({ id: s.id, name: s.name, tab: 'services', scrollTo: scrollTo, icon: s.icon, state: 'warn', detail: 'Enabled but API key missing' });
                     return;
                 }
-                jeLoadServiceUsage(s.id);
-                var u = _jeUsage[s.id];
-                var card: ServiceCard = { id: s.id, name: s.name, tab: 'services', icon: s.icon, scrollTo: s.key, state: 'off', detail: '' };
+                // A first key that waits for Apply: the server has none to ask with, and would answer with a failure.
+                const askable = !!m.autosave.stored[s.stored];
+                if (askable) jeLoadServiceUsage(s.id);
+                var u = askable ? _jeUsage[s.id] : undefined;
+                var card: ServiceCard = { id: s.id, name: s.name, tab: 'services', icon: s.icon, scrollTo: scrollTo, state: 'off', detail: '' };
                 if (!u) {
                     card.state = enabled ? 'pending' : 'off';
-                    card.detail = enabled ? 'Checking usage...' : 'Disabled';
+                    card.detail = !enabled ? 'Disabled' : askable ? 'Checking usage...' : 'Configured, not yet verified';
                 } else if (u.error) {
-                    card.state = 'error';
-                    card.detail = u.error;
+                    card.state = enabled ? 'error' : 'off';
+                    card.detail = enabled ? u.error : 'Disabled';
                 } else if (u.remaining == null) {
-                    card.state = enabled ? 'ok' : 'off';
+                    card.state = enabled ? 'pending' : 'off';
                     card.detail = (enabled ? 'Key set' : 'Disabled') + ' · usage not measured yet';
                 } else {
                     var ratio = u.limit ? u.remaining / u.limit : null;
@@ -358,14 +376,14 @@ export function createServiceStatus(m: ServiceStatusDeps) {
 
             // Services that only need a key or a toggle: state comes from the form, no network call.
             [
-                { id: 'anilist', name: 'AniList', icon: 'reviews', on: '#showAnilistReviews', tab: 'services', okMsg: 'Reviews enabled, no key needed' },
-                { id: 'translate', name: 'Review translation', icon: 'translate', on: '#reviewTranslationEnabled', key: '#reviewTranslationUrl', tab: 'elsewhere', keyMsg: 'Server URL missing', okMsg: 'Server URL set' }
+                { id: 'anilist', name: 'AniList', icon: 'reviews', on: '#showAnilistReviews', tab: 'services', scrollTo: '#showAnilistReviews' + MIRROR, okMsg: 'Reviews enabled, no key needed' },
+                { id: 'translate', name: 'Review translation', icon: 'translate', on: '#reviewTranslationEnabled', key: '#reviewTranslationUrl', tab: 'elsewhere', scrollTo: '#reviewTranslationUrl', keyMsg: 'Server URL missing', okMsg: 'Server URL set' }
             ].forEach(function(s) {
                 var onEl = asInput(document.querySelector(s.on));
                 if (!onEl || !onEl.checked) return;
                 var hasKey = s.key ? !!readFieldValue(s.key) : true;
                 pushCard({
-                    id: s.id, name: s.name, tab: s.tab, icon: s.icon,
+                    id: s.id, name: s.name, tab: s.tab, scrollTo: s.scrollTo, icon: s.icon,
                     state: hasKey ? 'ok' : 'warn',
                     detail: hasKey ? (s.okMsg || 'API key set') : s.keyMsg ?? ''
                 });
@@ -468,19 +486,31 @@ export function createServiceStatus(m: ServiceStatusDeps) {
         var names = function(value: unknown): string[] {
             return Array.isArray(value) ? value.filter(function(s): s is string { return typeof s === 'string'; }) : [];
         };
+        // The server imports into the Reclaimerr that is stored when it is asked: that has to be the one the question was about.
+        var DESTINATION = ['ReclaimerrUrl', 'ReclaimerrToken'];
+        var APPLY_FIRST = 'Apply or discard the waiting changes first.';
+        var notAttempted = function(line: HTMLElement | null, why: string): void { if (line) line.textContent = why + ' Import was not attempted.'; };
         target.addEventListener('click', function() {
             var line = asHtml(document.getElementById('reclaimerrImportUsersLine'));
             var pages = ticked('reclaimerrNewPages');
             if (!pages.length) { if (line) line.textContent = 'Pick at least one page.'; return; }
+            if (m.autosave.unapplied().some(function(name) { return DESTINATION.includes(name); })) { notAttempted(line, APPLY_FIRST); return; }
+            var chosen = pick(m.autosave.stored, DESTINATION);
             m.context.Dashboard.confirm('Create and link a Reclaimerr account for every Jellyfin user who has none?', 'Import users', function(confirmed) {
-                if (confirmed && !m.context.lifecycle.disposed) importUsers(pages, line);
+                if (confirmed && !m.context.lifecycle.disposed) importUsers(pages, chosen, line);
             });
         }, { signal: m.context.lifecycle.signal });
-        var importUsers = function(pages: string[], line: HTMLElement | null): void {
+        var importUsers = function(pages: string[], chosen: Readonly<AdminConfig>, line: HTMLElement | null): void {
             target.disabled = true;
             if (line) line.textContent = 'Importing\u2026';
-            ApiClient.ajax({ type: 'POST', url: ApiClient.getUrl('JellyfinEnhanced/reclaimerr/import-users'), data: JSON.stringify({ permissions: ticked('reclaimerrNewPerms'), pages: pages }), contentType: 'application/json', dataType: 'json' }).then(function(answer) {
-                if (m.context.lifecycle.disposed) return;
+            m.autosave.takeOver().then(function(read) {
+                if (m.context.lifecycle.disposed) return undefined;
+                var other = DESTINATION.filter(function(name) { return !sameSetting(m.autosave.stored[name], chosen[name]); });
+                if (other.length) { notAttempted(line, 'Changed elsewhere since this page read it: ' + m.settingLabels.labelsOf(other).join(', ') + '.'); return undefined; }
+                if (!read) { notAttempted(line, APPLY_FIRST); return undefined; } // Not read: somebody is typing.
+                return ApiClient.ajax({ type: 'POST', url: ApiClient.getUrl('JellyfinEnhanced/reclaimerr/import-users'), data: JSON.stringify({ permissions: ticked('reclaimerrNewPerms'), pages: pages }), contentType: 'application/json', dataType: 'json' });
+            }).then(function(answer) {
+                if (m.context.lifecycle.disposed || answer === undefined) return;
                 var result = asObject(answer);
                 var review = names(result.needsReview), skipped = names(result.skipped);
                 var parts = ['Created ' + names(result.created).length, 'already linked ' + (typeof result.alreadyLinked === 'number' ? result.alreadyLinked : 0)];

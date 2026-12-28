@@ -1,10 +1,13 @@
+// je-test: with admin-cfg-2
 // Safety net for the configuration page: nothing it loads may be lost or rewritten by saving, and every setting it can
 // edit stays editable. The starting configuration is the dump of PluginConfiguration's defaults.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { bootConfigPage } from '../../helpers/config-page.mjs';
+import { bootConfigPage, shareConfigPage } from '../../helpers/config-page.mjs';
 import { filled } from '../../helpers/config-page-filled.mjs';
+
+const openPage = shareConfigPage();
 
 const fixture = (name) => new URL(`../../fixtures/${name}`, import.meta.url);
 const editedFile = fixture('config-page-edited-settings.json');
@@ -49,7 +52,7 @@ const differing = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])]
     .filter((key) => comparable(key, a[key]) !== comparable(key, b[key])).sort();
 
 test('saving an untouched page changes nothing', async (t) => {
-    const saved = await (await bootConfigPage(t, filled)).save();
+    const saved = await (await openPage(t, filled)).save();
     assert.deepEqual(differing(filled, saved), []);
 });
 
@@ -62,11 +65,11 @@ for (const lists of ['empty', 'fail', 'hang']) {
 }
 
 test('what was chosen on the page is loaded back and saved again unchanged', async (t) => {
-    const page = await bootConfigPage(t, filled);
+    const page = await openPage(t, filled);
     const untouched = await page.save();
     changeEverything(page);
     const chosen = await page.save();
-    const reloaded = await (await bootConfigPage(t, chosen)).save();
+    const reloaded = await (await openPage(t, chosen)).save();
     assert.deepEqual(differing(chosen, reloaded), [], 'a setting that is saved but not loaded back');
 
     // A setting the page stops saving would pass the check above, so the editable ones are listed.

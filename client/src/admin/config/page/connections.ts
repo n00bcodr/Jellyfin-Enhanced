@@ -1,24 +1,34 @@
 import type { PageModules } from './modules';
 import type { AlertOptions, ChecklistRowState, ConnectionStatus, ConnectionTestResult } from './types';
+import { asControl } from './dom';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
 export type ConnectionsDeps = Pick<PageModules, 'context' | 'misc' | 'whatsNew'>;
 
+const TESTED = { tmdb: ['TMDB_API_KEY'], seerr: ['jellyseerrUrls', 'JellyseerrApiKey'], mdblist: ['mdblistApiKey'] } as const;
+/** What a test of the service runs with: what its boxes hold now. */
+export const testedWith = (service: keyof typeof TESTED): string => TESTED[service]
+    .map(id => (asControl(document.getElementById(id))?.value ?? '').split('\n').map(line => line.trim()).filter(Boolean).join('\n')).join('\n\n');
+
 export function createConnections(m: ConnectionsDeps) {
     const { Dashboard } = m.context;
 
-        // A result outlives the visit in this browser, which others may use too: it is kept without the service's address
-        // (a short fingerprint, which very many addresses share, tells the instances apart) and without what the service answered.
+        // A result outlives the visit in this browser, which others may use too: it is kept without what the service answered,
+        // and of the service's address and key only a short fingerprint each, which very many share: it tells the instances
+        // and another key apart, and nobody gets an address or a key back from it.
         const PERSISTED_TEST = 'je_conn_test_';
+        function fingerprint(text: string) : string {
+            let print = 0x811c9dc5;
+            for (let i = 0; i < text.length; i++) print = Math.imul(print ^ text.charCodeAt(i), 0x01000193);
+            return (print >>> 20).toString(36);
+        }
         function persistedTestKey(key: string) : string {
             const colon = key.indexOf(':');
             if (colon < 0) return PERSISTED_TEST + key;
-            let print = 0x811c9dc5;
-            for (let i = colon + 1; i < key.length; i++) print = Math.imul(print ^ key.charCodeAt(i), 0x01000193);
-            return `${PERSISTED_TEST}${key.slice(0, colon)}#${(print >>> 20).toString(36)}`;
+            return `${PERSISTED_TEST}${key.slice(0, colon)}#${fingerprint(key.slice(colon + 1))}`;
         }
-        function persistTestResult(key: string, status: ConnectionStatus, at: number) : void {
-            try { localStorage.setItem(persistedTestKey(key), JSON.stringify({ status, at })); } catch { /* persistence is best-effort */ }
+        function persistTestResult(key: string, status: ConnectionStatus, at: number, of?: string) : void {
+            try { localStorage.setItem(persistedTestKey(key), JSON.stringify({ status, at, of })); } catch { /* persistence is best-effort */ }
         }
         /** Results an older version kept with both: they stay, without them. */
         (function forgetAddresses() : void {
@@ -93,12 +103,13 @@ export function createConnections(m: ConnectionsDeps) {
          * bug in renderChecklist can't cascade and break the actual
          * test flow.
          * @param {string} key  e.g. 'tmdb', 'seerr', 'sonarr:<normalizedUrl>'
+         * @param {string} tested What it was tested with: the result counts for this and nothing else.
          * @param {'ok'|'error'} status
          * @param {string} detail short human message shown in the row
          * @param {number} [token] optional generation token from
          *   beginConnectionTest; stale tokens are silently dropped.
          */
-        function setConnectionTestResult(key: string, status: ConnectionStatus, detail: string, token?: number) : void {
+        function setConnectionTestResult(key: string, tested: string, status: ConnectionStatus, detail: string, token?: number) : void {
             if (token !== undefined && token !== _jeCacheGeneration) {
                 // Stale write from a test that was issued before the last
                 // cache clear. Drop it so a fresher (in-flight) test's
@@ -106,17 +117,19 @@ export function createConnections(m: ConnectionsDeps) {
                 return;
             }
             var now = Date.now();
+            const of = fingerprint(tested);
             _jeConnectionTestCache.set(key, {
                 status: status,
                 detail: detail || '',
-                at: now
+                at: now,
+                of
             });
             // Also persist to localStorage so the checklist can show "Last
             // tested <date>" after a page reload, instead of falling back
             // to "Configured — not yet verified" as if nothing was ever
             // checked. Wrapped in try/catch because localStorage is
             // best-effort (private mode, quota, disabled storage, etc.).
-            persistTestResult(key, status, now);
+            persistTestResult(key, status, now, of);
             try { m.whatsNew.renderChecklist(); } catch (e) {
                 console.warn('[JE] renderChecklist threw after setConnectionTestResult:', e);
             }
@@ -141,7 +154,7 @@ export function createConnections(m: ConnectionsDeps) {
                     try { localStorage.removeItem(storageKey); } catch (e) {}
                     return null;
                 }
-                return { status: rec.status, detail: '', at: rec.at };
+                return { status: rec.status, detail: '', at: rec.at, of: rec.of };
             } catch (e) {
                 // Parse error → treat as corrupt and remove.
                 try { localStorage.removeItem(storageKey); } catch (rmErr) {}
@@ -168,14 +181,18 @@ export function createConnections(m: ConnectionsDeps) {
          *  - Fresh in-memory hit  → row reflects the live status + detail
          *  - Persisted-only hit   → row keeps the last known state but
          *    swaps the detail line for "Last tested <date>"
-         *  - No data              → row stays 'pending' with the supplied
-         *    fallback text
+         *  - No data, or about something else than `tested`, what the
+         *    boxes hold now (a box also changes without an event: Discard,
+         *    a key stored in another tab) → row stays 'pending' with the
+         *    supplied fallback text
          */
-        function checklistRowState(cacheKey: string, fallbackDetail: string) : ChecklistRowState {
+        function checklistRowState(cacheKey: string, tested: string, fallbackDetail: string) : ChecklistRowState {
+            const of = fingerprint(tested);
             var live = getConnectionTestResult(cacheKey);
-            if (live) return { state: live.status, detail: live.detail };
+            if (live?.of === of) return { state: live.status, detail: live.detail };
             var persisted = getPersistedTestResult(cacheKey);
-            if (persisted) return { state: persisted.status, detail: formatLastTested(persisted.at) };
+            // An older version did not keep what it was about, and showed it all the same, except for TMDB.
+            if (persisted && (persisted.of === undefined ? cacheKey !== 'tmdb' : persisted.of === of)) return { state: persisted.status, detail: formatLastTested(persisted.at) };
             return { state: 'pending', detail: fallbackDetail };
         }
 

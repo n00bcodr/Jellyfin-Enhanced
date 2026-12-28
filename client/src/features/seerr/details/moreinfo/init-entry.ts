@@ -38,6 +38,8 @@ let historyToken = '';
 let shown: { modal: MoreInfoModalElement; data: JsonRecord; mediaType: MediaType; html: string; guarded: boolean } | null = null;
 /** Under Spoiler Guard, the server leaves things out of a title and of its ratings. */
 const isGuarded = (data: JsonRecord): boolean => data.jeSpoilerGuard === true;
+/** Moves on as the modal takes over what Seerr says after a change of the settings: an answer asked for before is older. */
+let followed = 0;
 // Gives focus back to what opened the modal.
 let restoreFocus: (() => void) | null = null;
 
@@ -122,6 +124,7 @@ function backfillSeasons(data: JsonRecord, mediaType: MediaType): void {
 /** Re-read a title and redraw what can have changed since it was opened. */
 async function refreshModalData(data: JsonRecord, mediaType: MediaType, modal: MoreInfoModalElement, button: HTMLButtonElement): Promise<void> {
     if (!isLive(state, modal)) return;
+    const before = followed;
     const idle = () => {
         button.classList.remove('loading');
         button.disabled = false;
@@ -136,10 +139,11 @@ async function refreshModalData(data: JsonRecord, mediaType: MediaType, modal: M
             idle();
             return;
         }
+        idle();
+        if (before !== followed) return;
         replaceDetails(data, fresh);
         sibling(internal, 'renderActions')(data, mediaType, modal);
         if (mediaType === 'tv') void sibling(internal, 'enrichSeasonCardsWithJellyfinLinks')(data, modal, { refresh: true });
-        idle();
     } catch (error) {
         if (!isLive(state, modal)) return;
         console.error('Error refreshing modal data:', error);
@@ -390,11 +394,11 @@ async function follow(change: LiveChange): Promise<void> {
         if (shown !== open || !isLive(state, modal)) return;
         // Nothing the viewer may see any more.
         if (!isTitle(fresh)) { dismissModal(); return; }
-        if (fresh !== data) replaceDetails(data, fresh);
+        if (fresh !== data) { replaceDetails(data, fresh); followed++; }
     } catch { return; } // (Seerr did not answer: what is shown stays, and Refresh asks again.)
-    // Spoiler Guard was switched, here or elsewhere: the ratings are asked for separately, and may not be shown any more or again.
-    // (Its button writes the change into `data` before this.)
-    const guarded = isGuarded(data), switched = guarded !== open.guarded;
+    // Spoiler Guard was switched, here or elsewhere, or can hide something else now: the ratings are asked for separately, and may
+    // not be shown any more or again; nor may a season's name of Jellyfin's. (Its button writes the change into `data` before this.)
+    const guarded = isGuarded(data), switched = guarded !== open.guarded || (guarded && change.answers);
     if (switched) delete data.ratings;
     // (Without the ratings, which come after the rest.)
     const { ratings: _later, ...rest } = data;

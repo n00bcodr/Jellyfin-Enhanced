@@ -182,6 +182,40 @@ public class ApiSeerrResponseCacheTests
         Assert.Equal(["27", "38"], f.Calls.Where(c => c.Path.StartsWith("/api/v1/search", StringComparison.Ordinal)).Select(c => c.User).Order());
     }
 
+    // The first reader's answer comes while the second one still asks which database Seerr has: that one had looked for an answer
+    // before it was there, and finds nobody to wait for any more.
+    [Fact]
+    public async Task AReadThatComesTooLateToWaitTakesTheAnswerThatIsThereByNow()
+    {
+        var clock = new VirtualClock(DateTimeOffset.UnixEpoch);
+        SeerrDatabases.Clock = clock;
+        try
+        {
+            using var f = new ApiSeerrTests.SeerrFixture();
+            await f.KnowsDatabase();
+            var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            f.Hold = _ => answer.Task;
+            var first = f.NewController(f.UserId).GetMovie(1);
+            int Asked() => f.Calls.Count(c => c.Path == "/api/v1/movie/1");
+            await Until.True(() => Asked() == 1, "the first reader asks Seerr");
+
+            using var looks = new ManualResetEventSlim();
+            using var goOn = new ManualResetEventSlim();
+            var database = f.Transport.SeerrDatabase!;
+            f.Transport.SeerrDatabase = () => { looks.Set(); Assert.True(goOn.Wait(Until.Hang)); return database(); };
+            clock.Advance(SeerrDatabases.GoodFor);
+            var second = f.NewController(f.UserId).GetMovie(1);
+            Assert.True(looks.Wait(Until.Hang));
+            answer.SetResult();
+            var said = Content(await first);
+            goOn.Set();
+
+            Assert.Equal(said, Content(await second));
+            Assert.Equal(1, Asked());
+        }
+        finally { SeerrDatabases.Clock = TimeProvider.System; }
+    }
+
     // The reader that went to Seerr gives up (its page was left), or gets an error: the one that waited asks for itself.
     [Theory]
     [InlineData(true)]

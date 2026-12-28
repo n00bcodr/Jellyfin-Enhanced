@@ -32,6 +32,9 @@ public class IntegrationAnalyticsTests
     [InlineData("none", 2, 1, false)]
     [InlineData("none", 31, 99, true)]
     [InlineData("none", 29, 99, false)]
+    // Sent while the server's clock was a year ahead; and a little ahead, which says nothing.
+    [InlineData("none", -365, 7, true)]
+    [InlineData("none", -1, 7, false)]
     public async Task ReportingCadenceDetectsEnvironmentChangesAndClampsInterval(string changed, int ageDays, int interval, bool expectedSend)
     {
         using var f = new ApiPluginFixture();
@@ -292,7 +295,7 @@ public class IntegrationAnalyticsTests
     // The plugin with a running analytics service, turned on and registered; `answer` is the backend's status.
     private sealed class OptOut : IDisposable
     {
-        public ApiPluginFixture Plugin { get; } = new();
+        public ApiPluginFixture Plugin { get; } = new(mockXml: true);
         public VirtualClock Clock { get; } = new(DateTimeOffset.UtcNow);
         public System.Collections.Concurrent.ConcurrentQueue<string> Calls { get; } = new();
         public Func<int> Answer { get; set; } = () => 500;
@@ -374,7 +377,7 @@ public class IntegrationAnalyticsTests
         {
             Action? once = happens;
             var xml = (MediaBrowser.Model.Serialization.IXmlSerializer)typeof(MediaBrowser.Common.Plugins.BasePlugin<PluginConfiguration>).GetProperty("XmlSerializer", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Plugin.Plugin)!;
-            Mock.Get(xml).Setup(x => x.SerializeToFile(It.IsAny<object>(), It.IsAny<string>())).Callback(() => Interlocked.Exchange(ref once, null)?.Invoke());
+            Mock.Get(xml).Setup(x => x.SerializeToStream(It.IsAny<object>(), It.IsAny<Stream>())).Callback(() => Interlocked.Exchange(ref once, null)?.Invoke());
         }
 
         /// <summary>The scheduled task, to its end.</summary>
@@ -488,6 +491,22 @@ public class IntegrationAnalyticsTests
         Assert.Equal(3, lab.Calls.Count);
         await lab.Start().ReportIfDueAsync(default);
         Assert.Equal(["set_opted_out", "set_opted_out", "set_opted_out"], lab.Calls);
+    }
+
+    // The settings file cannot be read at that start: that there is no key says nothing, and the backend still has to be told.
+    [Fact]
+    public async Task AnOptOutWaitsUntilTheSettingsCanBeRead()
+    {
+        using var lab = new OptOut();
+        await lab.Save(false);
+        var settings = lab.Plugin.Plugin.Configuration;
+        lab.Plugin.SettingsCannotBeRead();
+        await lab.Start().ReportIfDueAsync(default);
+        Assert.Equal(["set_opted_out"], lab.Calls);
+        lab.Plugin.InForce(settings);
+        lab.Answer = () => 200;
+        await lab.Start().ReportIfDueAsync(default);
+        Assert.Equal(["set_opted_out", "set_opted_out"], lab.Calls);
     }
 
     [Fact]
@@ -694,21 +713,23 @@ public class IntegrationAnalyticsTests
         Assert.Equal(["set_opted_out"], lab.Calls);
     }
 
-    // Jellyfin has the new configuration in memory before it writes it, so the next save finds reports off already.
+    // The administrator does not want them any more, whether the drive has room or not. Every other change that is not saved is taken back.
     [Fact]
     public async Task ASwitchOffThatCouldNotBeWrittenIsAnOptOutToo()
     {
         using var lab = new OptOut { Answer = () => 200 };
         lab.SaveUnwritten(false);
+        await lab.Queued.WaitAsync(Until.Hang);
+        Assert.Equal(["set_opted_out"], lab.Calls);
+        await lab.Service.ReportIfDueAsync(default);
         await lab.Save(false);
         Assert.Equal(["set_opted_out"], lab.Calls);
     }
 
-    // An installation that is registered while its number cannot be kept can never be opted out after a restart.
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ASwitchOnThatCouldNotBeWrittenIsFollowedOnceASaveWorks(bool saveOfThePage)
+    // The administrator was told that it is not saved. An installation that is registered while its number cannot be kept can
+    // never be opted out after a restart, and JE saves a field of its own now and then, and all settings with it.
+    [Fact]
+    public async Task ASwitchOnThatCouldNotBeWrittenIsNoneUntilItIsSaved()
     {
         using var lab = new OptOut { Answer = () => 200 };
         var config = lab.Plugin.Plugin.Configuration;
@@ -719,20 +740,18 @@ public class IntegrationAnalyticsTests
             ? Task.FromResult(IntegrationTransport.Response("[{\"install_id\":\"new-id\",\"secret\":\"new-secret\"}]"))
             : others(call, ct);
         lab.SaveUnwritten(true);
+        Assert.False(lab.Plugin.Plugin.Configuration.AnalyticsEnabled);
+        Assert.True(lab.Plugin.Plugin.UpdateConfiguration(live => live, fullSave: false));
         await lab.Queued.WaitAsync(Until.Hang);
-        // The daily run finds reports on.
         await lab.Service.ReportIfDueAsync(default);
         Assert.Empty(lab.Calls);
-        // JE saves a field of its own now and then, and all settings with it.
-        if (saveOfThePage) await lab.Save(true);
-        else Assert.True(lab.Plugin.Plugin.UpdateConfiguration(live => live, fullSave: false));
-        await lab.Queued.WaitAsync(Until.Hang);
+        await lab.Save(true);
         Assert.Equal(["register_install", "report_stats"], lab.Calls);
         await lab.Save(true);
         Assert.Equal(["register_install", "report_stats"], lab.Calls);
     }
 
-    // The write can take long, and reports are on in memory by then.
+    // The write can take long. Reports are on when it is done.
     [Fact]
     public async Task TheDailyRunSendsNothingWhileTheSwitchOnIsBeingWritten()
     {
@@ -741,12 +760,13 @@ public class IntegrationAnalyticsTests
         string[]? meanwhile = null;
         lab.WhileWritten(() =>
         {
-            Assert.True(lab.Plugin.Plugin.Configuration.AnalyticsEnabled);
+            Assert.False(lab.Plugin.Plugin.Configuration.AnalyticsEnabled);
             lab.RunDaily();
             meanwhile = [.. lab.Calls];
         });
         await lab.Save(true);
-        Assert.Equal([], meanwhile!);
+        Assert.NotNull(meanwhile);
+        Assert.Equal([], meanwhile);
         Assert.Equal(["report_stats"], lab.Calls);
     }
 

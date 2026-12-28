@@ -10,6 +10,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         /// <summary>Failed lookups remembered beside the answers, so that an outage pushes no answer out.</summary>
         internal const int MaxFailures = 1000;
 
+        /// <summary>Whether an entry read from disk has a time that can be one. The others (null: no entry at all) are left out
+        /// and asked for again.</summary>
+        public static bool IsUsable(long? fetchedAtUnixMs) =>
+            fetchedAtUnixMs >= DateTimeOffset.MinValue.ToUnixTimeMilliseconds() && fetchedAtUnixMs <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
+
         /// <summary>
         /// Expired entries that hold nothing go at once; past its limit, the oldest answers or failures. Expired answers
         /// that hold something stay: they are what a failed refresh of their title falls back on.

@@ -14,7 +14,7 @@ import type { TagRuntimeBridge } from './tag-pipeline';
 
 const KEY = 'JellyfinEnhanced-recentTags';
 /** The server's entry schema (TagCacheService.CurrentCacheSchemaVersion) the kept entries were written with. */
-const ENTRY_SCHEMA = 55;
+const ENTRY_SCHEMA = 56;
 /** Home's rows and the first screens of a library; about 300 KB of the 5 MB a site may keep. */
 const RECENT_MAX = 120;
 const RECENT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;

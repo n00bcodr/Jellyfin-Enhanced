@@ -73,7 +73,7 @@ define({
                 { id: 'audioLanguageTagSyncEnabled', prop: 'AudioLanguageTagSyncEnabled', type: 'toggle', main: true, label: 'Enable Audio Language Tags Sync', descClass: 'je-field-desc-xl',
                   desc: 'Adds each movie\'s and series\' audio languages as Jellyfin tags. A regional track such as en-US gets a base tag ("JE Language: English") and a regional tag ("JE Language: English (United States)").<br/><br/>Existing items are tagged once by themselves after you save, and after that by the "Sync Audio Language Tags to Jellyfin" scheduled task. New and changed items are tagged after a library scan when the Server-Side Tag Cache is enabled.' },
                 { id: 'audioLanguageTagPrefix', prop: 'AudioLanguageTagPrefix', type: 'text', label: 'Tag Prefix', placeholder: 'JE Language: ', default: 'JE Language: ',
-                  desc: 'Prefix added before each language, e.g. "JE Language: English".' },
+                  desc: 'Prefix added before each language, e.g. "JE Language: English". A tag made of this prefix and a language name counts as Jellyfin Enhanced\'s own and is removed when the title no longer has that language. Any other tag that begins with the prefix stays, and so do tags with an earlier prefix.' },
                 { id: 'audioLanguageTagShowAsLinks', prop: 'AudioLanguageTagShowAsLinks', type: 'toggle', default: true, label: 'Link audio languages to their tag page', descClass: 'je-field-desc-xl',
                   desc: 'Links each audio language on item detail pages to Jellyfin\'s list of items with that tag.' }
             ]

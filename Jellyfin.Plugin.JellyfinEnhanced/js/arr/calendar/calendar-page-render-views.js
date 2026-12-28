@@ -2,14 +2,19 @@
 "use strict";
 (() => {
   // client/src/features/calendar/domain.ts
+  var DAY = /^\d{4}-\d{2}-\d{2}$/;
   function releaseDate(value) {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    if (DAY.test(value)) {
       const [y = 0, m = 0, d = 0] = value.split("-").map(Number);
       const result = new Date(y, m - 1, d);
       if (result.getFullYear() !== y || result.getMonth() !== m - 1 || result.getDate() !== d) return /* @__PURE__ */ new Date(NaN);
       return result;
     }
     return new Date(value);
+  }
+  function hasTime(value) {
+    const date = releaseDate(value);
+    return !DAY.test(value) && !Number.isNaN(date.getTime()) && (date.getHours() !== 0 || date.getMinutes() !== 0);
   }
 
   // client/src/host/context.ts
@@ -582,17 +587,11 @@
       }
       const groups = { allDay: [], hours: /* @__PURE__ */ new Map() };
       dayEvents.forEach((event) => {
-        const date = releaseDate(event.releaseDate);
-        if (Number.isNaN(date.getTime())) {
+        if (!hasTime(event.releaseDate)) {
           groups.allDay.push(event);
           return;
         }
-        const hasTime = !(date.getHours() === 0 && date.getMinutes() === 0);
-        if (!hasTime) {
-          groups.allDay.push(event);
-          return;
-        }
-        const hour = date.getHours();
+        const hour = releaseDate(event.releaseDate).getHours();
         if (!groups.hours.has(hour)) groups.hours.set(hour, []);
         groups.hours.get(hour)?.push(event);
       });

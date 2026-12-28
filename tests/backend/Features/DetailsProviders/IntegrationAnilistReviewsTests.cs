@@ -67,6 +67,52 @@ public class IntegrationAnilistReviewsTests
         await Assert.ThrowsAsync<HttpRequestException>(() => new AnilistReviewsService(down).GetReviewsAsync(1, default));
     }
 
+    // AniList can also answer 200 and only name an error: that is no answer about the title, and nothing to keep.
+    [Theory]
+    [InlineData("{\"errors\":[{\"message\":\"Internal Server Error\",\"status\":500}],\"data\":null}")]
+    [InlineData("{\"errors\":[{\"message\":\"Too Many Requests.\",\"status\":429}],\"data\":{\"Media\":null}}")]
+    public async Task AnAnswerThatOnlyNamesAnErrorIsNotKeptAsNoReviews(string error)
+    {
+        using var env = new IntegrationEnvironment();
+        var answer = error;
+        using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response(answer)));
+        var service = new AnilistReviewsService(transport);
+        await Assert.ThrowsAsync<HttpRequestException>(() => service.GetReviewsAsync(5, default));
+        answer = Media();
+        Assert.Single((await service.GetReviewsAsync(5, default)).Reviews);
+    }
+
+    // Every opened page of an anime asked again, twice, for as long as AniList refused, which keeps the server refused.
+    [Theory]
+    [InlineData(30, 30)]
+    [InlineData(null, 60)]
+    [InlineData(0, 60)]
+    [InlineData(86_400, 3_600)]
+    public async Task AfterARefusalAniListIsAskedNothingForAsLongAsItSays(int? retryAfter, int pause)
+    {
+        using var env = new IntegrationEnvironment();
+        var refuses = false;
+        using var transport = new IntegrationTransport((_, _) =>
+        {
+            if (!refuses) return Task.FromResult(IntegrationTransport.Response(Media()));
+            var refusal = IntegrationTransport.Response("{}", 429);
+            if (retryAfter is { } seconds) refusal.Headers.RetryAfter = new(TimeSpan.FromSeconds(seconds));
+            return Task.FromResult(refusal);
+        });
+        var clock = new VirtualClock(DateTimeOffset.UtcNow);
+        var service = new AnilistReviewsService(transport) { Clock = clock };
+        await service.GetReviewsAsync(1, default);
+        refuses = true;
+        await Assert.ThrowsAsync<HttpRequestException>(() => service.GetReviewsAsync(5, default));
+        refuses = false;
+        clock.Advance(TimeSpan.FromSeconds(pause - 1));
+        foreach (var id in new[] { 5, 6 }) await Assert.ThrowsAsync<HttpRequestException>(() => service.GetReviewsAsync(id, default));
+        Assert.Single((await service.GetReviewsAsync(1, default)).Reviews); // what is known still shows
+        Assert.Equal(2, transport.Calls);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Single((await service.GetReviewsAsync(5, default)).Reviews);
+    }
+
     // Upstream 79b9f611: one AniList request is shared by everyone asking for the same id at once.
     [Fact]
     public async Task ConcurrentLookupsOfOneIdShareOneRequest()

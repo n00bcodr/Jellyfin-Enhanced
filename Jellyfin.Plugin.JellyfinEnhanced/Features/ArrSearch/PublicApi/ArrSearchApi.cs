@@ -4,7 +4,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Features.ArrSearch.Services;
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.ArrSearch.PublicApi;
 
 /// <summary>
-/// The Arr Search feature's surface for other features (artifacts/restructure-plan/backend.md §7.7). Another feature
+/// The Arr Search feature's surface for other features. Another feature
 /// may reference this namespace and nothing else in Features.ArrSearch (FeatureBoundaryTests). Forwarding only.
 /// </summary>
 public static class ArrSearchApi

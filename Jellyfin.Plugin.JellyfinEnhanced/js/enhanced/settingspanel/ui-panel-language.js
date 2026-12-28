@@ -87,8 +87,25 @@
   }
 
   // client/src/features/settings-panel/ui-panel-language.ts
-  var CACHE_PREFIX = "JE_translation_";
-  var CACHE_TIMESTAMP_PREFIX = "JE_translation_ts_";
+  function forgetTranslations() {
+    const kept = Array.from(localStorage, (_, index) => localStorage.key(index)).filter((key) => key?.startsWith("JE_translation_"));
+    for (const key of kept) if (key) localStorage.removeItem(key);
+    return kept.length;
+  }
+  function keepLanguage(key, language) {
+    for (const last of [false, true]) {
+      try {
+        localStorage.setItem(key, language);
+        return true;
+      } catch {
+        if (!last) try {
+          forgetTranslations();
+        } catch {
+        }
+      }
+    }
+    return false;
+  }
   function installUiPanelLanguage(JE) {
     const internal = registry(JE);
     internal.wireLanguageControls = function(ctx) {
@@ -114,7 +131,11 @@
           displayLanguageSelect.removeEventListener("change", saveLanguage);
         };
         ctx.onClose?.(dispose);
-        const localStorageLang = localStorage.getItem(languageKey);
+        let localStorageLang = null;
+        try {
+          localStorageLang = localStorage.getItem(languageKey);
+        } catch {
+        }
         const fromSettings = settings.displayLanguage;
         const savedLanguage = typeof fromSettings === "string" && fromSettings || localStorageLang || "";
         let userChanged = false;
@@ -175,10 +196,10 @@
           try {
             await JE.saveUserSettings("settings.json", settings, { throwOnError: true, isCurrent: sameDocument, notifyOnError: current, onError: rollback });
             if (!sameDocument()) return;
-            localStorage.setItem(languageKey, normalizeLangCode(newLang) || "");
+            const kept = keepLanguage(languageKey, normalizeLangCode(newLang) || "");
             const seen = current();
             await JE.live?.changed(/* @__PURE__ */ new Set(["displayLanguage"]));
-            if (seen && sameDocument()) JE.toast(JE.t("toast_language_switched"));
+            if (kept && seen && sameDocument()) JE.toast(JE.t("toast_language_switched"));
           } catch (_) {
             rollback();
           } finally {
@@ -191,18 +212,11 @@
       const clearTranslationCacheButton = document.getElementById("clearTranslationCacheButton");
       if (clearTranslationCacheButton) {
         clearTranslationCacheButton.addEventListener("click", async () => {
-          const cacheKeys = [];
-          for (let i = 0; i < localStorage.length; i++) {
-            const key = localStorage.key(i);
-            if (key && (key.startsWith(CACHE_PREFIX) || key.startsWith(CACHE_TIMESTAMP_PREFIX))) {
-              cacheKeys.push(key);
-            }
-          }
-          cacheKeys.forEach((key) => localStorage.removeItem(key));
+          const count = forgetTranslations();
           resetAutoCloseTimer();
           const epoch = JE.session?.getEpoch();
           await JE.live?.changed(/* @__PURE__ */ new Set(["displayLanguage"]));
-          if (epoch === JE.session?.getEpoch()) JE.toast(JE.t("toast_translation_cache_emptied", { count: cacheKeys.length }));
+          if (epoch === JE.session?.getEpoch()) JE.toast(JE.t("toast_translation_cache_emptied", { count }));
         });
       }
     };

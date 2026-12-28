@@ -55,12 +55,14 @@
   var TITLE = /* @__PURE__ */ Symbol.for("jellyfin-enhanced.view-title");
   var pageHeading = () => document.querySelector(".headerLeft .pageTitle");
   var showsTitle = (name, heading = pageHeading()) => !!name && document.title === name && (!heading || heading.textContent === name);
+  var NOT_FOUND = "fallbackPage";
+  var SHOWN = ".mainAnimatedPage:not(.hide), #displayPreferencesPage:not(.hide)";
   function shownView(...own) {
-    const shown = [":not(.hide)", ...own.map((id) => `:not(#${id})`)].join("");
-    return document.querySelector(`.mainAnimatedPage${shown}, #displayPreferencesPage${shown}`);
+    return [...document.querySelectorAll(SHOWN)].find((view) => !own.includes(view.id)) ?? null;
   }
   function viewBehind(page, covered) {
-    const behind = covered[BEHIND] ?? covered;
+    for (const view of document.querySelectorAll(SHOWN)) if (view !== page && view !== covered) view.classList.add("hide");
+    const behind = document.querySelector(`#${NOT_FOUND}`) ?? covered[BEHIND] ?? covered;
     if (behind === covered) {
       const heading = pageHeading();
       behind[TITLE] = heading?.classList.contains("pageTitleWithLogo") ? null : heading?.textContent ?? "";
@@ -69,7 +71,7 @@
   }
   function restoreView(previous, closing, detail) {
     previous.classList.remove("hide");
-    const saved = previous[TITLE];
+    const saved = previous.id === NOT_FOUND ? previous.getAttribute("data-title") : previous[TITLE];
     if (saved !== void 0 && showsTitle(closing?.getAttribute("data-title"))) {
       window.LibraryMenu?.setTitle(saved);
     }

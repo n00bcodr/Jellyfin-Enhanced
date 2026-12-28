@@ -44,7 +44,7 @@ public class StartupWorkTests
             // Somebody sees tags and there is no index of them yet: each time the work is done, it asks for one.
             _fixture.Plugin.Configuration.QualityTagsEnabled = true;
             IndexHtml = Path.Combine(_fixture.Core.Paths.Object.WebPath, "index.html");
-            _fixture.Core.Paths.SetupGet(paths => paths.CachePath).Returns(Path.Combine(_fixture.Core.Root, "cache"));
+            _fixture.Core.Paths.CachePath = Path.Combine(_fixture.Core.Root, "cache");
             var life = new Mock<IHostApplicationLifetime>();
             life.SetupGet(l => l.ApplicationStarted).Returns(_started.Token);
             life.SetupGet(l => l.ApplicationStopping).Returns(_stopping.Token);

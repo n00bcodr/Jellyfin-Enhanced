@@ -6,18 +6,13 @@
  * What lies over them, on a phone a section over the list of sections, has one more. Each is added by the press that opens it,
  * never by a Back: the Back button of Chrome and Safari passes over what a page adds by itself, and over the page with it.
  */
+import { isOver } from '../../core/ui/player-over';
+
 const MARK = 'jeSettings';
 /** (A page of JE's at its own address keeps the browser's event to itself and tells it by the second name.) */
 const STEPS = ['popstate', 'je:popstate'] as const;
 /** What opens over something takes the focus, in the press that opens it; and a search is typed. */
 const OPENS = ['focusin', 'input'] as const;
-
-/**
- * Pages that Jellyfin leaves by itself, one step back, when nothing plays there any more, and whether that is so. The player of a
- * film is taken out of the page then; the one of music stays, empty. (Without one the music plays on another device.)
- */
-const PLAYERS = [['#/video', () => !document.querySelector('.videoPlayerContainer, .youtubePlayerContainer')], ['#/queue', () => !!document.querySelector('.mediaPlayerAudio:not([src]):empty')]] as const;
-const isOver = (): boolean => PLAYERS.some(([page, over]) => window.location.hash.startsWith(page) && over());
 
 const stateNow = (): object => {
     const state: unknown = window.history.state;

@@ -6,6 +6,11 @@ export type JsonObject = { [key: string]: JsonValue };
 /** PluginConfiguration as the server sends it: every field is kept, known to this page or not. */
 export type AdminConfig = { [key: string]: JsonValue | undefined };
 
+/** Whether these are what the server uses while it cannot read its settings file (PluginConfiguration.StandIn): nobody saved them. */
+export function standsIn(config: AdminConfig): boolean {
+    return config.ClearTranslationCacheTimestamp === -1;
+}
+
 export function isObject(value: unknown): value is JsonObject {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

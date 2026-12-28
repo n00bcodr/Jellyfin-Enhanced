@@ -256,6 +256,9 @@ public sealed class IntegrationMaintainerrActionsTests : IDisposable
         public List<MediaBrowser.Model.Dto.MediaSourceInfo> Sources { get; init; } = new();
 
         public override List<MediaBrowser.Model.Dto.MediaSourceInfo> GetMediaSources(bool enablePathSubstitution) => Sources;
+
+        /// <summary>Jellyfin reads the kind from the name of the class.</summary>
+        public override string GetClientTypeName() => nameof(Movie);
     }
 
     [Fact]
@@ -311,6 +314,452 @@ public sealed class IntegrationMaintainerrActionsTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// A film, a show or a season's show that Jellyfin has in an HD and, with <see cref="AddUhd"/>, a 4K library, each an entry of its own whose
+    /// files have the same names, and a Maintainerr (also its own Radarr or Sonarr) with one collection.
+    /// </summary>
+    private sealed class Twice : IDisposable
+    {
+        private readonly IntegrationMaintainerrActionsTests _test;
+        private readonly string _kind;
+        private readonly TagCacheService _cache;
+        public Server Server { get; } = new();
+        public MaintainerrActions Actions { get; }
+        public LeavingSoonService Leaving { get; }
+        public BaseItem Hd { get; }
+        public BaseItem? Uhd { get; private set; }
+        /// <summary>What the server holds: hd, uhd, both, foreign (files Jellyfin does not have), empty (the title without a file), absent or down.</summary>
+        public string Held { get; set; } = "hd";
+        /// <summary>The folder it calls the title's.</summary>
+        public string Folder { get; set; } = "";
+        public int Settings { get; set; } = 200;
+        public string Extra { get; set; } = "";
+        public string Servers { get; set; }
+        public bool Film => _kind == "movie";
+
+        public Twice(IntegrationMaintainerrActionsTests test, string kind, string? number = null)
+        {
+            (_test, _kind) = (test, kind);
+            Number = number ?? (Film ? "Tmdb" : "Tvdb");
+            Hd = Add("hd");
+            test._library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => test._items.Where(i => q.IncludeItemTypes.Contains(i.GetBaseItemKind())
+                && (q.HasAnyProviderIds == null || q.HasAnyProviderIds.Any(ids => ids.Value.Contains(i.GetProviderId(ids.Key))))
+                && (q.AncestorIds.Length == 0 || (i is Episode e && q.AncestorIds.Contains(e.SeriesId)))).ToList());
+            Servers = One(1, "Main", Server.Url);
+            Server.Answer = (method, path, _) => path switch
+            {
+                "/api/collections" => (200, "[{\"id\":1,\"title\":\"Leaving Soon\",\"libraryId\":\"" + (Film ? LibMovies : LibShows) + "\",\"type\":\"" + kind + "\",\"isActive\":true,\"manualCollection\":true,\"deleteAfterDays\":30,\"arrAction\":0,\""
+                    + (Film ? "radarrSettingsId" : "sonarrSettingsId") + "\":1" + Extra + ",\"media\":[]}]"),
+                "/api/settings/radarr" or "/api/settings/sonarr" => (Settings, "[" + Servers + "]"),
+                "/api/collections/media/add" when method == "POST" => (201, "{}"),
+                _ when path.Contains("/content/") => (200, "{\"items\":[],\"totalSize\":0}"),
+                _ => Arr(path, Held, Folder),
+            };
+            (Actions, Leaving, _cache) = test.Services(Server);
+        }
+
+        public string Number { get; }
+
+        public static string One(int id, string name, string url) => "{\"id\":" + id + ",\"serverName\":\"" + name + "\",\"url\":\"" + url + "\",\"apiKey\":\"k\"}";
+
+        /// <summary>What a Radarr or Sonarr that holds <paramref name="held"/> in <paramref name="folder"/> answers.</summary>
+        public (int, string) Arr(string path, string held, string folder)
+        {
+            if (!path.StartsWith("/api/v3/", StringComparison.Ordinal)) return (404, "{}");
+            if (held == "down") return (500, "{}");
+            var files = held switch { "hd" => FilesOf("hd"), "uhd" => FilesOf("uhd"), "both" => FilesOf("hd").Concat(FilesOf("uhd")), "foreign" => FilesOf("dvd"), _ => [] };
+            var rows = files.Select(f => "{\"path\":\"" + folder + "/" + f.Name + "\",\"size\":" + f.Size + "}").ToArray();
+            if (path.StartsWith("/api/v3/episodefile?seriesId=7", StringComparison.Ordinal)) return (200, "[" + string.Join(",", rows) + "]");
+            return path != (Film ? "/api/v3/movie?tmdbId=603" : "/api/v3/series?tvdbId=603") ? (404, "{}")
+                : held == "absent" ? (200, "[]")
+                : Film ? (200, "[" + string.Join(",", rows.DefaultIfEmpty("").Select(row => "{\"id\":7" + (row.Length == 0 ? "" : ",\"movieFile\":" + row) + "}")) + "]")
+                : (200, "[{\"id\":7,\"path\":\"" + folder + "\"}]");
+        }
+
+        private static (string Name, long Size)[] FilesOf(string quality)
+        {
+            var size = quality switch { "hd" => 1000, "uhd" => 5000, _ => 300 };
+            return [("Title - 1.mkv", size), ("Title - 2.mkv", size + 1)];
+        }
+
+        public string FolderOf(string quality) => $"/media/{(Film ? "movies" : "tv")}{(quality == "uhd" ? "4k" : "")}/Title (2024)";
+
+        public void AddUhd() => Uhd = Add("uhd");
+
+        public BaseItem AddMore(string quality) => Add(quality);
+
+        public void RemoveUhd() => _test._items.RemoveAll(i => i == Uhd || i.Id == (Uhd as Season)?.SeriesId || (i is Episode e && e.Path.StartsWith(FolderOf("uhd"), StringComparison.Ordinal)));
+
+        private BaseItem Add(string quality)
+        {
+            var files = FilesOf(quality);
+            BaseItem title = Film
+                ? new VersionedMovie { Id = Guid.NewGuid(), Name = "Title", Path = $"{FolderOf(quality)}/{files[0].Name}", Size = files[0].Size, Sources = { new() { Id = Guid.NewGuid().ToString("N"), Path = $"{FolderOf(quality)}/{files[0].Name}", Size = files[0].Size } } }
+                : new Series { Id = Guid.NewGuid(), Name = "Title", Path = FolderOf(quality) };
+            title.ProviderIds = new Dictionary<string, string> { [Number] = "603" };
+            _test._items.Add(title);
+            if (Film) return title;
+            foreach (var (name, size) in files) _test._items.Add(new Episode { Id = Guid.NewGuid(), Name = name, SeriesId = title.Id, Path = $"{title.Path}/{name}", Size = size });
+            if (_kind == "show") return title;
+            var season = new Season { Id = Guid.NewGuid(), Name = "Season 1", SeriesId = title.Id };
+            _test._items.Add(season);
+            return season;
+        }
+
+        /// <summary>Presses Mark: "marked", or why not. Nothing that is refused is sent, and no server is asked the same thing twice.</summary>
+        public async Task<string> Mark(BaseItem title, string? version = null)
+        {
+            int seen, posted = Server.Posts.Count;
+            lock (Server.Seen) seen = Server.Seen.Count;
+            string said;
+            try { await Actions.MarkAsync(title, _test._f.Plugin.Configuration, CancellationToken.None, version); said = "marked"; }
+            catch (MaintainerrActions.ActionException refused) { said = refused.Message; }
+            Assert.Equal(said == "marked" ? 1 : 0, Server.Posts.Count - posted);
+            lock (Server.Seen) Asked = Server.Seen.Skip(seen).Select(s => s.Path).Where(p => p.StartsWith("/api/v3/", StringComparison.Ordinal) || p.StartsWith("/api/settings/", StringComparison.Ordinal)).ToArray();
+            Assert.Equal(Asked.Distinct(), Asked);
+            return said;
+        }
+
+        /// <summary>What the last press asked about the servers and of them.</summary>
+        public string[] Asked { get; private set; } = [];
+
+        public void Dispose()
+        {
+            _cache.Dispose();
+            Server.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Maintainerr deletes through the collection's Radarr or Sonarr, which knows an HD and a 4K copy by one number, and may see them under
+    /// other folders than Jellyfin, also under the other one's name. So a copy is known by its files. A title that Jellyfin has once is
+    /// marked as ever, and no server is asked for it.
+    /// </summary>
+    [Theory]
+    [InlineData("movie", "same")]
+    [InlineData("movie", "other")]
+    [InlineData("movie", "crossed")]
+    [InlineData("show", "same")]
+    [InlineData("show", "other")]
+    [InlineData("show", "crossed")]
+    [InlineData("season", "same")]
+    [InlineData("season", "other")]
+    [InlineData("season", "crossed")]
+    public async Task A_title_that_Jellyfin_has_twice_is_marked_only_as_the_copy_whose_files_the_server_holds(string kind, string folders)
+    {
+        using var two = new Twice(this, kind);
+        foreach (var held in new[] { "hd", "uhd", "both", "foreign", "empty", "absent", "down" })
+        {
+            var folder = held == "uhd" ? "uhd" : "hd";
+            two.Held = held;
+            two.Folder = folders switch { "same" => two.FolderOf(folder), "crossed" => two.FolderOf(folder == "hd" ? "uhd" : "hd"), _ => "/library/Title" };
+            Assert.Equal("marked", await two.Mark(two.Hd));
+            Assert.Empty(two.Asked);
+
+            two.AddUhd();
+            string service = two.Film ? "Radarr" : "Sonarr", copy = $"which copy of this {(two.Film ? "movie" : "series")}";
+            string Says(string mine) => held == mine ? "marked"
+                : held is "hd" or "uhd" ? $"{service} holds another copy of this {(two.Film ? "movie" : "series")}, so nothing was marked: Maintainerr would remove that one."
+                : held == "down" ? $"{service} could not be asked {copy} it holds, so nothing was marked. Try again, or mark it in Maintainerr."
+                : $"Could not tell {copy} {service} holds, so nothing was marked. You can mark it in Maintainerr.";
+            Assert.Equal((held, Says("hd")), (held, await two.Mark(two.Hd)));
+            Assert.Equal((held, Says("uhd")), (held, await two.Mark(two.Uhd!)));
+            Assert.Contains(two.Asked, path => path.StartsWith("/api/v3/", StringComparison.Ordinal));
+            two.RemoveUhd();
+        }
+    }
+
+    /// <summary>
+    /// A show whose seasons lie in two folders of one library is there once: Jellyfin keeps an entry for each folder, gives them one key and
+    /// shows one show. It is marked as ever, whichever entry the menu was opened on, and no server is asked for it. Beside a copy in another
+    /// library its parts count together.
+    /// </summary>
+    [Theory]
+    [InlineData("show")]
+    [InlineData("season")]
+    public async Task A_show_that_Jellyfin_shows_as_one_is_one_copy_however_many_folders_it_lies_in(string kind)
+    {
+        using var two = new Twice(this, kind) { Folder = "/library/Title" };
+        two.AddUhd();
+        BaseItem part = two.Uhd!;
+        using var merging = new SeriesMerging(_library, LibShows, ShowOf(two.Hd), ShowOf(part));
+        foreach (var held in new[] { "hd", "uhd", "both", "foreign", "down" })
+        {
+            two.Held = held;
+            foreach (var entry in new[] { two.Hd, part })
+            {
+                Assert.Equal((held, "marked"), (held, await two.Mark(entry)));
+                Assert.Empty(two.Asked);
+                Assert.Null(Said(two.Actions.State(entry, _f.Plugin.Configuration), "Copy"));
+            }
+        }
+
+        // In two libraries, or with the option off, they are two.
+        foreach (var apart in new Action[] { () => merging.Library(ShowOf(part), Guid.NewGuid()), () => merging.Merges = false })
+        {
+            merging.Reset();
+            apart();
+            merging.Scan();
+            two.Held = "uhd";
+            Assert.Contains("holds another copy", await two.Mark(two.Hd));
+        }
+
+        // A third entry is the same show in another library. Sonarr has one of the first two folders, or both.
+        merging.Reset();
+        var other = two.AddMore("sd");
+        merging.Add(ShowOf(other), Guid.NewGuid());
+        merging.Scan();
+        foreach (var held in new[] { "hd", "uhd", "both" })
+        {
+            two.Held = held;
+            Assert.Equal((held, "marked"), (held, await two.Mark(two.Hd)));
+            Assert.Equal((held, "marked"), (held, await two.Mark(part)));
+        }
+
+        BaseItem ShowOf(BaseItem entry) => entry is Season season ? _items.Single(i => i.Id == season.SeriesId) : entry;
+    }
+
+    /// <summary>What asking again cannot change is not answered with "Try again".</summary>
+    [Fact]
+    public async Task A_copy_that_no_server_can_ever_tell_is_refused_without_Try_again()
+    {
+        // Only the TMDB number says that these are one show, and Sonarr goes by the TVDB number.
+        using (var tmdb = new Twice(this, "show", "Tmdb"))
+        {
+            tmdb.AddUhd();
+            Assert.Equal("Could not tell which copy of this series Sonarr holds, so nothing was marked. You can mark it in Maintainerr.", await tmdb.Mark(tmdb.Hd));
+        }
+
+        _items.Clear();
+        using var two = new Twice(this, "movie");
+        two.AddUhd();
+        // Maintainerr no longer has the Radarr that the collection names.
+        two.Servers = Twice.One(9, "Another", two.Server.Url);
+        Assert.Equal("Could not tell which copy of this movie Radarr holds, so nothing was marked. You can mark it in Maintainerr.", await two.Mark(two.Hd));
+        // It did not say which it has: that can be better the next time.
+        two.Settings = 500;
+        Assert.Contains("Try again", await two.Mark(two.Hd));
+        // With no Radarr for its list, Maintainerr goes by Jellyfin's own number of the entry, and that is this copy. (Of a name given twice the last counts.)
+        two.Extra = ",\"radarrSettingsId\":null";
+        Assert.Equal("marked", await two.Mark(two.Hd));
+    }
+
+    /// <summary>A collection can name more servers, and Maintainerr then deletes the title from each of them.</summary>
+    [Theory]
+    [InlineData("hd", "marked")]
+    [InlineData("absent", "marked")]
+    [InlineData("uhd", "holds another copy")]
+    [InlineData("foreign", "Could not tell")]
+    [InlineData("down", "could not be asked")]
+    public async Task Every_server_that_the_collection_deletes_from_has_to_hold_this_copy(string further, string says)
+    {
+        using var two = new Twice(this, "movie");
+        using var second = new Server();
+        second.Answer = (_, path, _) => two.Arr(path, further, "/library/Title");
+        two.AddUhd();
+        (two.Folder, two.Extra) = ("/library/Title", ",\"additionalArrSettingsIds\":[2]");
+        two.Servers += "," + Twice.One(2, "Second", second.Url);
+        Assert.Contains(says, await two.Mark(two.Hd));
+        Assert.NotEmpty(second.Seen);
+    }
+
+    /// <summary>Two entries in one library, and a collection for each Radarr: the files say which collection is the one, and no server is asked twice.</summary>
+    [Fact]
+    public async Task Among_several_collections_a_copy_goes_to_the_one_whose_server_holds_its_files()
+    {
+        using var two = new Twice(this, "movie");
+        using var second = new Server();
+        second.Answer = (_, path, _) => two.Arr(path, "uhd", "/library/Title");
+        two.AddUhd();
+        two.Folder = "/library/Title";
+        two.Servers += "," + Twice.One(2, "Second", second.Url);
+        var before = two.Server.Answer;
+        two.Server.Answer = (method, path, body) => path == "/api/collections"
+            ? (200, Collections((1, "HD", LibMovies, "movie", 1, null, true, Array.Empty<(string, string)>()), (2, "4K", LibMovies, "movie", 2, null, true, Array.Empty<(string, string)>())))
+            : before(method, path, body);
+        foreach (var (title, collection) in new[] { (two.Hd, 1), (two.Uhd!, 2) })
+        {
+            Assert.Equal("marked", await two.Mark(title));
+            Assert.Equal(collection, JsonDocument.Parse(two.Server.Posts.Last().Body).RootElement.GetProperty("collectionId").GetInt32());
+        }
+
+        Assert.Equal(2, second.Seen.Count);
+    }
+
+    /// <summary>
+    /// One collection, one Radarr, and a film that is one entry with two versions. A version picked on the page is marked only where that
+    /// Radarr surely has its file, the film itself only when it is one of its files, and the answer says which. A version that is gone, or one
+    /// that nobody can say this of, would send the other file away. The refusal says which it is.
+    /// </summary>
+    [Fact]
+    public async Task A_film_in_versions_is_marked_only_when_the_collections_Radarr_surely_holds_the_file_it_is_about()
+    {
+        var hd = new MediaSourceInfo { Id = Guid.NewGuid().ToString("N"), Name = "1080p", Path = "/media/Film (2024)/Film.1080p.mkv", Size = 1000 };
+        var uhd = new MediaSourceInfo { Id = Guid.NewGuid().ToString("N"), Name = "2160p", Path = "/media/Film (2024)/Film.2160p.mkv", Size = 5000 };
+        var movie = new VersionedMovie { Id = Guid.NewGuid(), Name = "Film", Sources = new() { hd, uhd } };
+        movie.SetProviderId(MetadataProvider.Tmdb, "603");
+        _items.Add(movie);
+        using var server = new Server();
+        int radarr = 200, settings = 200;
+        int? tied = 1;
+        static string File(string path, long size) => "[{\"tmdbId\":603,\"movieFile\":{\"path\":\"" + path + "\",\"size\":" + size + "}}]";
+        var held = File("/movies/Film (2024)/Film.1080p.mkv", 1000);
+        server.Answer = (method, path, body) =>
+        {
+            if (path == "/api/collections") return (200, Collections((1, "Leaving Soon (Movies)", LibMovies, "movie", tied, null, true, Array.Empty<(string, string)>())));
+            if (path.Contains("/content/")) return (200, "{\"items\":[],\"totalSize\":0}");
+            if (path == "/api/settings/radarr") return (settings, "[{\"id\":1,\"serverName\":\"Radarr\",\"url\":\"" + server.Url + "\",\"apiKey\":\"r1\"}]");
+            if (path == "/api/v3/movie?tmdbId=603") return (radarr, held);
+            if (method == "POST" && path == "/api/collections/media/add") return (201, "{}");
+            return (404, "{}");
+        };
+        var (actions, _, cache) = Services(server);
+        using (cache)
+        {
+            async Task<string?> Mark(string? version) => Said(await actions.MarkAsync(movie, _f.Plugin.Configuration, CancellationToken.None, version), "Version");
+            async Task Refused(string? version, string why)
+            {
+                var sent = server.Posts.Count;
+                Assert.Contains(why, (await Assert.ThrowsAsync<MaintainerrActions.ActionException>(() => Mark(version))).Message);
+                Assert.Equal(sent, server.Posts.Count);
+            }
+
+            const string Gone = "This version is not there any more", Other = "Radarr holds another version of this movie", Unsure = "Could not tell which version of this movie Radarr holds", NotAsked = "Radarr could not be asked which version of this movie";
+            await Refused(Guid.NewGuid().ToString("N"), Gone);
+            await Refused(uhd.Id, Other);
+            // The file that Radarr holds, and the title itself (a card's menu names no version): the answer names the version that leaves.
+            Assert.Equal("1080p", await Mark(hd.Id));
+            Assert.Equal("1080p", await Mark(null));
+            Assert.Equal(2, server.Posts.Count);
+            // Radarr does not have the film, says nothing of its file, or has a file that Jellyfin does not.
+            foreach (var none in new[] { "[]", "[{\"tmdbId\":603}]", File("/movies/Film (2024)/Film.1080p.mkv", 999), File("/movies/Film (2024)/Film.720p.mkv", 1000) })
+            {
+                held = none;
+                await Refused(hd.Id, Unsure);
+                await Refused(null, Unsure);
+            }
+
+            radarr = 500;
+            await Refused(uhd.Id, NotAsked);
+            await Refused(null, NotAsked);
+            settings = 500;
+            await Refused(hd.Id, NotAsked);
+            // Without a Radarr, Maintainerr knows the title only, and takes all of it.
+            tied = null;
+            await Refused(hd.Id, "has no Radarr");
+            Assert.Null(await Mark(null));
+            Assert.Equal(3, server.Posts.Count);
+
+            // Two versions with one file name: the size tells them apart, whatever the folders are called.
+            (tied, radarr, settings) = (1, 200, 200);
+            (hd.Path, uhd.Path) = ("/media/movies/Film/Film.mkv", "/media/movies4k/Film/Film.mkv");
+            held = File("/data/movies/Film/Film.mkv", 5000);
+            await Refused(hd.Id, Other);
+            Assert.Equal("2160p", await Mark(uhd.Id));
+            // Without a size, only the exact path does.
+            (hd.Size, uhd.Size) = (null, null);
+            await Refused(uhd.Id, Unsure);
+            held = File("/media/movies/Film/Film.mkv", 1000);
+            Assert.Equal("1080p", await Mark(hd.Id));
+        }
+    }
+
+    private static string? Said(MaintainerrItemState state, string field)
+        => JsonSerializer.SerializeToElement(state).TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    /// <summary>The window and the messages name the copy they are about, by what its folder has that the other one's has not.</summary>
+    [Theory]
+    [InlineData("movie", "movies", "movies4k")]
+    [InlineData("show", "tv", "tv4k")]
+    [InlineData("season", "tv", "tv4k")]
+    public void The_state_of_a_title_that_Jellyfin_has_twice_says_which_copy_it_is(string kind, string hd, string uhd)
+    {
+        using var two = new Twice(this, kind);
+        string? Copy(BaseItem title) => Said(two.Actions.State(title, _f.Plugin.Configuration), "Copy");
+        Assert.Null(Copy(two.Hd));
+        two.AddUhd();
+        Assert.Equal((hd, uhd), (Copy(two.Hd), Copy(two.Uhd!)));
+    }
+
+    /// <summary>
+    /// An older Maintainerr answers 201 also when it did not add the title. Its list, read again, says so; one that could not be read
+    /// again says nothing.
+    /// </summary>
+    [Fact]
+    public async Task A_title_that_Maintainerr_did_not_add_is_not_reported_as_marked()
+    {
+        var movie = new Movie { Id = Guid.NewGuid(), Name = "Film" };
+        _items.Add(movie);
+        using var server = new Server();
+        bool adds = false, reads = true;
+        server.Answer = (method, path, _) =>
+        {
+            if (method == "POST") return (201, "{}");
+            if (server.Posts.Count > 0 && !reads) return (500, "{}");
+            var media = server.Posts.Count > 0 && adds ? new[] { (movie.Id.ToString("N"), "2026-12-01") } : Array.Empty<(string, string)>();
+            return path == "/api/collections" ? (200, Collections((1, "Leaving Soon", LibMovies, "movie", 1, null, true, media))) : (404, "{}");
+        };
+        async Task<(bool Marked, string? Problem)> Mark()
+        {
+            var (actions, _, cache) = Services(server);
+            using (cache)
+            {
+                var state = await actions.MarkAsync(movie, _f.Plugin.Configuration, CancellationToken.None);
+                lock (server.Seen) server.Seen.Clear();
+                return (state.Marked, Said(state, "Problem"));
+            }
+        }
+
+        reads = false;
+        Assert.Equal((false, null), await Mark());
+        reads = true;
+        Assert.Equal((false, "Maintainerr did not add this title to its list, so nothing was marked."), await Mark());
+        adds = true;
+        Assert.Equal((true, null), await Mark());
+    }
+
+    /// <summary>
+    /// Undo puts a title back where Keep took it from, all of it, also when Radarr could not be asked or a mark of it would be refused by
+    /// now. It takes back only what Keep did here.
+    /// </summary>
+    [Fact]
+    public async Task Undo_after_Keep_puts_the_title_back_into_the_collection_it_was_in()
+    {
+        using var two = new Twice(this, "movie");
+        two.AddUhd();
+        two.Held = "down";
+        var before = two.Server.Answer;
+        var listed = true;
+        // On a rule's own list: Mark would never have put it there.
+        two.Server.Answer = (method, path, body) =>
+        {
+            if (method == "POST") listed = body.Contains("\"action\":0");
+            return path != "/api/collections" ? before(method, path, body) : (200, Collections(
+                (1, "Leaving Soon", LibMovies, "movie", 1, null, true, Array.Empty<(string, string)>()),
+                (5, "Never watched", LibMovies, "movie", 1, null, false, listed ? new[] { (two.Hd.Id.ToString("N"), "2026-12-01") } : Array.Empty<(string, string)>())));
+        };
+        var admin = new User("admin", "default", "default") { Id = Guid.NewGuid() };
+        var users = new Mock<IUserManager>();
+        users.Setup(u => u.GetUserById(admin.Id)).Returns(admin);
+        using var cache = new TagCacheService(_library.Object, _f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), _f.Core.Logger, new MatroskaLanguageCache(_f.Core.Paths.Object, _f.Core.Logger));
+        var controller = (JeMediaTagsController)ApiAssetTests.Controller(typeof(JeMediaTagsController), _f.Core, users.Object, _library.Object, cache);
+        controller.HttpContext.User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(admin.Id, admin: true);
+        MaintainerrActionRequest Body(string more = "") => JsonSerializer.Deserialize<MaintainerrActionRequest>($"{{\"itemId\":\"{two.Hd.Id:N}\"{more}}}", Jellyfin.Extensions.Json.JsonDefaults.Options)!;
+        Task<IActionResult> Undo() => controller.MarkForMaintainerrRemoval(Body(",\"undo\":true"), two.Actions, CancellationToken.None);
+
+        Assert.IsType<OkObjectResult>(await controller.KeepFromMaintainerrRemoval(Body(), two.Actions, CancellationToken.None));
+        // Marking it anew is another thing than taking the Keep back.
+        Assert.IsType<BadRequestObjectResult>(await controller.MarkForMaintainerrRemoval(Body(), two.Actions, CancellationToken.None));
+        Assert.True(Assert.IsType<MaintainerrItemState>(Assert.IsType<OkObjectResult>(await Undo()).Value).Marked);
+        Assert.Equal(2, two.Server.Posts.Count);
+        Assert.Equal((0, 5), (JsonDocument.Parse(two.Server.Posts[1].Body).RootElement.GetProperty("action").GetInt32(), JsonDocument.Parse(two.Server.Posts[1].Body).RootElement.GetProperty("collectionId").GetInt32()));
+        // Taken off in Maintainerr itself since: there is no Keep to take back any more.
+        listed = false;
+        await two.Leaving.RefreshAsync(_f.Plugin.Configuration, true, CancellationToken.None);
+        Assert.IsType<BadRequestObjectResult>(await Undo());
+        Assert.Equal(2, two.Server.Posts.Count);
+    }
+
     private (MaintainerrActions Actions, LeavingSoonService Leaving, TagCacheService Cache) Services(Server server, UnansweredRequests? slow = null)
     {
         _f.Plugin.Configuration.TagCacheServerMode = true;
@@ -353,6 +802,13 @@ public sealed class IntegrationMaintainerrActionsTests : IDisposable
 
         await StartOnce();
         Assert.Single(server.Seen, s => s.Path == "/api/collections");
+
+        // A start that cannot read the settings does not take the source for one that was removed: what is stored stays.
+        var settings = _f.Plugin.Configuration;
+        _f.SettingsCannotBeRead();
+        await StartOnce();
+        _f.InForce(settings);
+        Assert.Equal(item, Assert.Single(leaving.MaintainerrItems(settings)).ItemId);
     }
 
     [Fact]
@@ -619,6 +1075,23 @@ public sealed class IntegrationMaintainerrActionsTests : IDisposable
         Assert.Equal(LeavingSoonHomeSection.Limit, LeavingSoonSectionResults.Pick(many.Select(m => new LeavingTitle(m.Id, 1, false, null)), id => _items.SingleOrDefault(i => i.Id == id), _ => true).Count);
     }
 
+    /// <summary>What a viewer may not open does not tell them, through its show, that something of it is leaving.</summary>
+    [Fact]
+    public void A_season_or_episode_the_viewer_may_not_open_does_not_put_its_show_in_the_row()
+    {
+        var series = new Series { Id = Guid.NewGuid(), Name = "Show" };
+        var season = new Season { Id = Guid.NewGuid(), Name = "S1", SeriesId = series.Id };
+        var episode = new Episode { Id = Guid.NewGuid(), Name = "Pilot", SeriesId = series.Id, SeasonId = season.Id };
+        _items.AddRange(new BaseItem[] { series, season, episode });
+        var leaving = new[] { episode.Id, season.Id }.Select(id => new LeavingTitle(id, null, false, null)).ToArray();
+        string[] Row(params BaseItem[] shut) => LeavingSoonSectionResults.Pick(leaving, id => _items.SingleOrDefault(i => i.Id == id), i => !shut.Contains(i)).Select(i => i.Name).ToArray();
+        Assert.Empty(Row(episode, season));
+        Assert.Empty(Row(series));
+        // One of them is enough, whichever comes first.
+        Assert.Equal(new[] { "Show" }, Row(episode));
+        Assert.Equal(new[] { "Show" }, Row(season));
+    }
+
     private sealed class HiddenSeries : Series
     {
         public override bool IsVisible(User user, bool skipAllowedTagsCheck = false) => false;
@@ -732,6 +1205,12 @@ public sealed class IntegrationMaintainerrActionsTests : IDisposable
         public override bool IsPlayed(User user, UserItemData? userItemData) => Played;
     }
 
+    /// <summary>A season the user has watched, of a show they have not.</summary>
+    private sealed class WatchedSeason : Season
+    {
+        public override bool IsPlayed(User user, UserItemData? userItemData) => true;
+    }
+
     // upstream c6437f16: Home Screen Sections keeps its Hide Watched checkbox disabled for a plugin's section, so the
     // row has its own switch, and it leaves out what the user has watched only when it is on.
     [Fact]
@@ -739,10 +1218,12 @@ public sealed class IntegrationMaintainerrActionsTests : IDisposable
     {
         var fresh = new WatchedSeries { Id = Guid.NewGuid(), Name = "Fresh", Played = false };
         var seen = new WatchedSeries { Id = Guid.NewGuid(), Name = "Seen", Played = true };
-        _items.AddRange(new BaseItem[] { fresh, seen });
+        var begun = new WatchedSeries { Id = Guid.NewGuid(), Name = "Begun", Played = false };
+        var season = new WatchedSeason { Id = Guid.NewGuid(), Name = "Season 1", SeriesId = begun.Id };
+        _items.AddRange(new BaseItem[] { fresh, seen, begun, season });
         string Ago(int days) => DateTimeOffset.UtcNow.Date.AddDays(-days).ToString("yyyy-MM-dd HH:mm:ss");
-        var media = new[] { (seen.Id.ToString("N"), Ago(10)), (fresh.Id.ToString("N"), Ago(1)) };
-        var content = "{\"items\":[" + string.Join(",", media.Select(m => "{\"mediaServerId\":\"" + m.Item1 + "\",\"addDate\":\"" + m.Item2 + "\"}")) + "],\"totalSize\":2}";
+        var media = new[] { (seen.Id.ToString("N"), Ago(10)), (fresh.Id.ToString("N"), Ago(1)), (season.Id.ToString("N"), Ago(0)) };
+        var content = "{\"items\":[" + string.Join(",", media.Select(m => "{\"mediaServerId\":\"" + m.Item1 + "\",\"addDate\":\"" + m.Item2 + "\"}")) + "],\"totalSize\":3}";
         using var server = new Server();
         server.Answer = (method, path, body) => path == "/api/collections" ? (200, Collections((2, "Leaving Soon (Shows)", LibShows, "show", null, 1, true, media)))
             : path.StartsWith("/api/collections/media/2/content/") ? (200, content)
@@ -761,9 +1242,10 @@ public sealed class IntegrationMaintainerrActionsTests : IDisposable
             string[] Row() => row.GetResults(new LeavingSoonSectionResults.Request { UserId = viewer.Id }).Items.Select(i => i.Name!).ToArray();
 
             Assert.False(new PluginConfiguration().LeavingSoonHideWatched);
-            Assert.Equal(new[] { "Seen", "Fresh" }, Row());
+            Assert.Equal(new[] { "Seen", "Fresh", "Begun" }, Row());
             _f.Plugin.Configuration.LeavingSoonHideWatched = true;
-            Assert.Equal(new[] { "Fresh" }, Row());
+            // A leaving season they have watched: the row shows its show, which they have not.
+            Assert.Equal(new[] { "Fresh", "Begun" }, Row());
         }
     }
 

@@ -177,7 +177,7 @@
     }
     function withoutHidden(items) {
       const hiddenContent = ctx.peer("hiddenContent");
-      return hiddenContent ? hiddenContent.filterRequestItems(items) : items;
+      return hiddenContent ? hiddenContent.filterRequestItems(items.map((item) => ({ ...item, type: item.source === "Sonarr" ? "tv" : "movie" }))) : items;
     }
     function getFilteredDownloads() {
       let filtered = withoutHidden(state.downloads);
@@ -259,7 +259,7 @@
       const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
       const releaseDay = new Date(date.getFullYear(), date.getMonth(), date.getDate());
       const diffMs = releaseDay.getTime() - today.getTime();
-      const diffDays = Math.ceil(diffMs / 864e5);
+      const diffDays = Math.round(diffMs / 864e5);
       if (diffDays < 0) return null;
       const labelTomorrow = JE.t?.("requests_tomorrow") || "tomorrow";
       const labelInDays = JE.t?.("requests_in_days") || "in {days} days";

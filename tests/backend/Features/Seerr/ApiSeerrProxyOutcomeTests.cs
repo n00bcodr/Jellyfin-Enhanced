@@ -240,6 +240,44 @@ public class ApiSeerrProxyOutcomeTests
         Assert.DoesNotContain("seerr-a-", body.GetRawText());
     }
 
+    // 202: Seerr had nothing to request, and says why.
+    [Theory]
+    [InlineData(202, false)]
+    [InlineData(403, false)]
+    [InlineData(409, false)]
+    [InlineData(409, true)]
+    public async Task OnlyAnAdministratorIsShownTheAddressInARefusal(int upstream, bool admin)
+    {
+        using var p = new Proxy();
+        p.SetUser(admin);
+        p.Fake.Reply = (_, _) => Task.FromResult(Json("{\"message\":\"Refused by http://gateway.invalid/seerr?key=1 for now.\"}", upstream));
+        var (_, body) = Failure(await p.Request());
+        Assert.Equal($"Refused by {(admin ? "http://gateway.invalid/seerr?key=1" : "<seerr-url>")} for now.", body.GetProperty("message").GetString());
+    }
+
+    // "@" is where the address was. Without one the sentence is as Seerr said it.
+    [Theory]
+    [InlineData("See http://gw.lan:5055/x?key=1, (https://[fd00::7]/y) or http://gw.lan.", "See @, (@) or @.")]
+    [InlineData("See <a href=\"http://gw.lan:5055/x\">the help</a>", "See <a href=\"@\">the help</a>")]
+    [InlineData("{\"url\":\"http://gw.lan:5055/x\",\"next\":\"http:\\/\\/gw.lan\\/y\"}", "{\"url\":\"@\",\"next\":\"@\"}")]
+    [InlineData("connect ECONNREFUSED 192.168.7.7:5055", "connect ECONNREFUSED @")]
+    [InlineData("192.168.7.7 said no, 192.168.7.8/x?key=1 too. Ask 192.168.7.9.", "@ said no, @ too. Ask @.")]
+    [InlineData("connect ECONNREFUSED ::1:5055, fd00::12:5055 or [fe80::1]:5055", "connect ECONNREFUSED @, @ or @")]
+    [InlineData("connect ECONNREFUSED 2001:db8:0:0:0:0:0:7:5055 (::ffff:192.168.7.7)", "connect ECONNREFUSED @ (@)")]
+    [InlineData("Connection refused (seerr:5055), gw.home.lan:80/x?key=1 and localhost:443.", "Connection refused (@), @ and @.")]
+    [InlineData("Mission: Impossible starts at 12:30, or 12:30:45 [20:15].", null)]
+    [InlineData("S01:E02 and S01E02:1080p in 16:9, Dune:2021, Se7en: 1995.", null)]
+    [InlineData("tmdb:12345, mediaId:12345, status:404 :: Movie Quota exceeded.", null)]
+    [InlineData("Seerr 3.5.1 needs version 10.11.0.0 or v1.2.3.4; 1.234.567 of 2.000.000 used.", null)]
+    [InlineData("An address begins with http:// or https://...", null)]
+    public async Task ARefusalKeepsItsWordsAndLosesItsAddresses(string said, string? shown)
+    {
+        using var p = new Proxy();
+        p.Fake.Reply = (_, _) => Task.FromResult(Json(JsonSerializer.Serialize(new { message = said }), 403));
+        var (_, body) = Failure(await p.Request());
+        Assert.Equal(shown?.Replace("@", "<seerr-url>") ?? said, body.GetProperty("message").GetString());
+    }
+
     [Fact]
     public async Task IssueWritesFollowTheSameRules()
     {

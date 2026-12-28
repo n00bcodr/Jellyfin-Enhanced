@@ -481,7 +481,7 @@ The **Random** button (or <kbd>R</kbd>) picks something from your library. You c
 
 Catch Up helps you work through unwatched movies and series with artwork. Swipe through titles or use buttons and arrow keys:
 
-- Right: mark watched. Multi-season series open a picker; single-season series are marked watched directly.
+- Right: mark watched. Multi-season series open a picker; single-season series are marked watched directly. Every season together marks the specials too, and the button says so.
 - Left: dismiss in this browser.
 - Up: add to the watchlist.
 - Down: open details.

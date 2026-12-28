@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
-using MediaBrowser.Controller.Entities;
+using Jellyfin.Data.Enums;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
+using MediaBrowser.Controller.Entities;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 {
@@ -70,7 +72,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 UserFingerprint = userFingerprint;
             }
 
+            /// <summary>The items Jellyfin lists for the user.</summary>
             public HashSet<string> Ids { get; }
+
+            /// <summary>The further versions of those that the user may open too, or null: Jellyfin shows them behind their title, not on their own.</summary>
+            public HashSet<string>? Versions { get; init; }
+
+            /// <summary>Everything the user may open, for the facts of an entry.</summary>
+            public ItemAccess Opens => ItemAccess.With(Ids, Versions);
+
             public DateTime CachedAt { get; }
             public long Generation { get; }
 
@@ -178,9 +188,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             ulong excludedSum = 0;
             var excludedCount = 0;
             Interlocked.Increment(ref _accessDigestWalks);
+            var opens = access.Opens;
             foreach (var kvp in generation.Cache)
             {
-                if (!access.Ids.Contains(kvp.Key))
+                if (!opens.Contains(kvp.Key))
                 {
                     excludedSum = unchecked(excludedSum + StableKeyHash(kvp.Key));
                     excludedCount++;
@@ -339,27 +350,38 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         }
 
         /// <summary>
-        /// Run the user's access query and cache its set (see <see cref="ResolveUserAccess"/>, the only caller).
+        /// Run the user's access query and cache its set (see <see cref="ResolveUserAccess"/>, the only caller),
+        /// without the collections that are hidden from them (<see cref="VisibleItems.Hides"/>).
         /// When the user's previous set (expired, or from an older generation) holds exactly the same ids and
         /// has a digest for the current cache state, that set and digest are kept: the digest depends only on
         /// which cache keys the set excludes, so the next delta needs no walk of the cache to know it.
         /// </summary>
         private UserAccess QueryUserAccess(JUser user, string userKey, long accessGeneration, string fingerprint)
         {
-            var accessibleIds = _libraryManager.GetItemIds(new InternalItemsQuery(user)
+            var accessibleIds = _libraryManager.GetItemIds(AccessQuery(user));
+            var further = new List<(string Id, string Title)>();
+            var ids = AccessSet(accessibleIds, _cache, further);
+            // The query lists every collection once the user sees one of them; each says itself whether it shows. The index knows
+            // most ids: when every one of them is a title, there is no collection to ask.
+            var known = _cache;
+            if (!VisibleItems.SeesEverything(_libraryManager, user)
+                && ids.Any(id => !known.TryGetValue(id, out var entry) || entry.Type == nameof(BaseItemKind.BoxSet))
+                && _libraryManager.GetItemList(new InternalItemsQuery { IncludeItemTypes = [BaseItemKind.BoxSet], Recursive = true, DtoOptions = LibraryReads.StoredColumns }) is { Count: > 0 } collections)
             {
-                IncludeItemTypes = TaggableTypes.ToArray(),
-                Recursive = true
-            });
-            var ids = AccessSet(accessibleIds, _cache);
-            var access = new UserAccess(ids, DateTime.UtcNow, accessGeneration, user.RowVersion, fingerprint);
+                ids.ExceptWith(collections.Where(collection => ids.Contains(collection.Id.ToString("N")) && VisibleItems.Hides(collection, user)).Select(collection => collection.Id.ToString("N")));
+            }
+
+            var versions = further.Count == 0 ? null : further.Where(version => ids.Contains(version.Title)).Select(version => version.Id).ToHashSet(StringComparer.Ordinal);
+            if (versions != null) ids.ExceptWith(versions);
+            var access = new UserAccess(ids, DateTime.UtcNow, accessGeneration, user.RowVersion, fingerprint) { Versions = versions };
             if (_userAccessCache.TryGetValue(userKey, out var previous)
                 && previous.Digest is { } digest
                 && digest.Epoch == Interlocked.Read(ref _mutationEpoch)
                 && previous.Ids.Count == ids.Count
-                && ids.SetEquals(previous.Ids))
+                && ids.SetEquals(previous.Ids)
+                && (versions ?? []).SetEquals(previous.Versions ?? []))
             {
-                access = new UserAccess(previous.Ids, access.CachedAt, accessGeneration, access.UserVersion, fingerprint) { Digest = digest };
+                access = new UserAccess(previous.Ids, access.CachedAt, accessGeneration, access.UserVersion, fingerprint) { Versions = versions, Digest = digest };
             }
 
             // Store under _publishLock with the released flag re-checked:
@@ -392,8 +414,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// </summary>
         /// <param name="ids">The ids the access query returned.</param>
         /// <param name="cache">The published dictionary whose key strings are reused.</param>
+        /// <param name="further">Takes those the index knows as a further version of a title, with that title.</param>
         /// <returns>The set of the ids' N-format strings.</returns>
-        internal static HashSet<string> AccessSet(IReadOnlyList<Guid> ids, ConcurrentDictionary<string, TagCacheEntry> cache)
+        internal static HashSet<string> AccessSet(IReadOnlyList<Guid> ids, ConcurrentDictionary<string, TagCacheEntry> cache, List<(string Id, string Title)>? further = null)
         {
             var set = new HashSet<string>(ids.Count);
             if (!cache.TryGetAlternateLookup<ReadOnlySpan<char>>(out var keys))
@@ -406,7 +429,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             for (var i = 0; i < ids.Count; i++)
             {
                 ids[i].TryFormat(text, out _, "N");
-                set.Add(keys.TryGetValue(text, out var key, out _) && text.SequenceEqual(key.AsSpan()) ? key : new string(text));
+                var known = keys.TryGetValue(text, out var key, out var entry) && text.SequenceEqual(key.AsSpan());
+                set.Add(known ? key! : new string(text));
+                if (known && entry!.VersionOf is { } title) further?.Add((key!, title));
             }
 
             return set;

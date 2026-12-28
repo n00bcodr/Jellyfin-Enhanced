@@ -1108,6 +1108,8 @@
 .arr-instance-disabled > .arr-instance-card-body {
     pointer-events: none;
 }
+/* An instance that is switched off can still be removed. */
+.arr-instance-disabled .arr-instance-remove { pointer-events: auto; }
 .arr-instance-remove {
     background: transparent;
     border: 1px solid rgba(220,53,69,0.5);

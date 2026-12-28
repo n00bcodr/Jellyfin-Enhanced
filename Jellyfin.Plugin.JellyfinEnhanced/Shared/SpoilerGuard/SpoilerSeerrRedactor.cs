@@ -14,6 +14,7 @@ using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
 using Microsoft.AspNetCore.Http;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
@@ -69,7 +70,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             "season_number", "episode_number", "guest_stars", "media_type", "known_for");
 
         // The services a guarded title is known to by an id of theirs, and what marks such an id in a GuardIndex.
-        private static readonly (string Provider, string Prefix)[] OutsideIds = [("tmdb", "tmdb:"), ("tvdb", "tvdb:"), ("shoko series", "shoko:"), ("anilist", "anilist:")];
+        private static readonly (string Provider, string Prefix)[] OutsideIds = [("tmdb", "tmdb:"), ("tvdb", "tvdb:"), ("imdb", "imdb:"), ("shoko series", "shoko:"), ("anilist", "anilist:")];
 
         // Keyed by user. An entry is only trusted for the state object it was built
         // from: a write drops that object from the resolver's cache, so a new one
@@ -180,6 +181,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         {
             /// <summary>How far the caller is in the series of this answer.</summary>
             internal SeriesPage Series { get; } = new();
+
+            /// <summary>The episodes of the series whose parts were reviewed, by those series: a list of reviews can name many of one.</summary>
+            internal ConcurrentDictionary<string, IReadOnlyList<EpisodeProgress>> Reviewed { get; } = new();
         }
 
         // Why a title is protected. Inherited means only through a collection, so
@@ -191,8 +195,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         /// <param name="HideDates">Air and release dates.</param>
         /// <param name="HidePoster">The poster.</param>
         /// <param name="HideBackdrop">The backdrop.</param>
-        /// <param name="HideReviews">Users' reviews of the title, as the details page hides its Reviews panel.</param>
-        public sealed record RowPolicy(bool HideOverview, bool HideDates, bool HidePoster, bool HideBackdrop, bool HideReviews);
+        public sealed record RowPolicy(bool HideOverview, bool HideDates, bool HidePoster, bool HideBackdrop);
 
         /// <summary>
         /// One caller's guards, for the rows JE assembles itself. Resolved up front so
@@ -215,6 +218,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 _scope = scope;
             }
 
+            /// <summary>Gets a value indicating whether a guarded film has no poster: what <see cref="RowPolicy.HidePoster"/> says of every one.</summary>
+            public bool HideFilmPosters => BuildPolicy(_scope, false).Poster;
+
             /// <summary>The policy for a title's row, or null when it isn't protected.</summary>
             /// <param name="isSeries">True for a series.</param>
             /// <param name="tmdbId">The TMDB id, when known.</param>
@@ -228,8 +234,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 tokens.AddRange(RowTokens(null, null, jellyfinId4k));
                 if (_owner.MatchTokens(_scope, isSeries, tmdbId, tokens) == null) return null;
                 var policy = BuildPolicy(_scope, isSeries);
-                return new RowPolicy(policy.Overview, policy.Dates, policy.Poster, policy.Backdrop, policy.Reviews);
+                return new RowPolicy(policy.Overview, policy.Dates, policy.Poster, policy.Backdrop);
             }
+
+            /// <summary><see cref="ForTitle"/> for a film from Radarr: one guarded copy in the library is enough.</summary>
+            /// <param name="film">The film, with its copies.</param>
+            /// <returns>What to hide, or null.</returns>
+            public RowPolicy? ForFilm(ArrItem film)
+                => film.Copies.Select(copy => ForTitle(false, null, null, copy.ToString("N"))).FirstOrDefault(policy => policy != null)
+                    ?? ForTitle(false, Number(film.TmdbId), null, null);
+
+            /// <summary>Whether a review others wrote is hidden from this caller, as on the page of what it is about.</summary>
+            /// <param name="isSeries">True for a series, a season or an episode.</param>
+            /// <param name="reviewed">What it is about: "603", "1433", "1433:s2" or "1433:s2:e3".</param>
+            /// <param name="itemId">The film or series in the library.</param>
+            /// <returns>True when it must not be shown.</returns>
+            public bool HidesReview(bool isSeries, string reviewed, Guid itemId) => _owner.HidesReviews(_scope, isSeries, reviewed, JellyfinToken(itemId));
 
             /// <summary>
             /// Whether an episode's title is hidden from this caller. A row that names a library episode and no series at all
@@ -253,7 +273,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                     if (seriesItemId == null) return true;
                 }
 
-                return IsHidden(tmdbId, tvdbId, shokoSeriesId, itemEpisodeId, episodeTvdbId, reveal => reveal.Title, seriesItemId);
+                var match = _owner.MatchTokens(_scope, true, tmdbId, RowTokens(tvdbId, shokoSeriesId, seriesItemId?.ToString("N")));
+                if (match == null) return false;
+
+                if (itemEpisodeId is { } listed && string.IsNullOrEmpty(episodeTvdbId) && _listed.TryGetValue(listed, out var known))
+                {
+                    if (known == null || !match.ItemIds.Contains(known.SeriesId)) return true;
+                    return !known.Played && !_owner.EpisodeReveal(_scope, known).Title;
+                }
+
+                return IsHidden(match, itemEpisodeId is { } item ? [item] : [], episodeTvdbId, reveal => reveal.Title);
             }
 
             /// <summary>
@@ -308,6 +337,27 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 }
             }
 
+            /// <summary>The version of a picture of a library item, another one while this caller guards the title it belongs to.</summary>
+            /// <param name="itemId">The library item.</param>
+            /// <param name="version">Jellyfin's version of the picture.</param>
+            /// <returns>The version to name.</returns>
+            public string PictureVersion(Guid itemId, string version)
+            {
+                try
+                {
+                    if (_owner._libraryManager.GetItemById(itemId) is not { } item
+                        || !_owner._resolver.IsGuarded(_scope.State, StackedParts.TitleOf(_owner._libraryManager, item))) return version;
+                }
+                catch (Exception ex)
+                {
+                    _owner._resolver.WarnRateLimited(
+                        "picture-version:" + ex.GetType().FullName,
+                        $"Spoiler Guard: could not look up item {itemId}, so its picture counts as guarded: {ex.Message}");
+                }
+
+                return SpoilerFieldStripFilter.WithMark(version, SpoilerFieldStripFilter.PictureToken(itemId, _scope.Config, watched: false));
+            }
+
             /// <summary>
             /// The title this caller sees for a library episode: its own, or, while it is hidden, the name
             /// Jellyfin's own item responses give it (empty when the episode has no numbers).
@@ -342,37 +392,78 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 return started ? season.Name : HiddenSeasonName(season.IndexNumber, policy);
             }
 
-            /// <summary>Whether an episode's description is hidden from this caller.</summary>
-            /// <param name="tmdbId">The series' TMDB id, when known.</param>
-            /// <param name="tvdbId">The series' TVDB id, when known.</param>
-            /// <param name="shokoSeriesId">The Shoko series id, when known.</param>
-            /// <param name="itemEpisodeId">The episode's library item, when known.</param>
-            /// <param name="episodeTvdbId">The episode's own TVDB id, when known.</param>
-            /// <returns>True when the description must not be shown.</returns>
-            public bool HidesEpisodeOverview(string? tmdbId, string? tvdbId, string? shokoSeriesId, Guid? itemEpisodeId, string? episodeTvdbId)
-                => BuildPolicy(_scope, true).SeasonOverview
-                    && IsHidden(tmdbId, tvdbId, shokoSeriesId, itemEpisodeId, episodeTvdbId, reveal => reveal.Overview);
-
-            private bool IsHidden(string? tmdbId, string? tvdbId, string? shokoSeriesId, Guid? itemEpisodeId, string? episodeTvdbId, Func<SpoilerFieldStripFilter.CategoryReveal, bool> revealed, Guid? seriesItemId = null)
+            /// <summary>
+            /// What to call the seasons of a list that noted their names down earlier: for each whose name is hidden from this
+            /// caller (as <see cref="ShownSeasonName"/> decides), its number, or nothing when it has none. One question for all
+            /// that were not started; a season that is gone counts as one of them, and so does every one while Jellyfin cannot say.
+            /// </summary>
+            /// <param name="seasons">The listed seasons, each with its series and its number as noted.</param>
+            /// <returns>The names to show; a season that is missing here keeps its own.</returns>
+            public Dictionary<Guid, string> HiddenSeasonNames(IEnumerable<(Guid Season, Guid Series, int? Number)> seasons)
             {
-                var match = _owner.MatchTokens(_scope, true, tmdbId, RowTokens(tvdbId, shokoSeriesId, seriesItemId?.ToString("N")));
-                if (match == null) return false;
-
-                if (itemEpisodeId is { } listed && string.IsNullOrEmpty(episodeTvdbId) && _listed.TryGetValue(listed, out var known))
+                var names = new Dictionary<Guid, string>();
+                if (!BuildPolicy(_scope, true).ReplaceTitle) return names;
+                var hidden = seasons.Where(season => _owner.MatchTokens(_scope, true, null, [JellyfinToken(season.Series)]) != null).ToList();
+                foreach (var (id, _, noted) in hidden)
                 {
-                    if (known == null || !match.ItemIds.Contains(known.SeriesId)) return true;
-                    return !known.Played && !revealed(_owner.EpisodeReveal(_scope, known));
+                    var number = noted;
+                    // (A number of the library's goes before the noted one; without its answer the season is hidden.)
+                    var shows = _owner._resolver.KnownWatched("season names", id, () =>
+                    {
+                        if (_owner._libraryManager.GetItemById(id) is Season season) number = season.IndexNumber;
+                        return SpoilerUserResolver.SeasonAlwaysShows(number);
+                    });
+                    if (!shows) names[id] = number is { } known ? $"Season {known}" : string.Empty;
                 }
 
-                var progress = _progress.GetOrAdd(string.Join(',', match.ItemIds), _ => _owner.LoadProgress(_scope, match.ItemIds));
-                var episode = progress.Find(itemEpisodeId.HasValue ? "id:" + itemEpisodeId.Value.ToString("N") : null)
-                    ?? progress.Find(string.IsNullOrEmpty(episodeTvdbId) ? null : "tvdb:" + episodeTvdbId);
-
-                // Nothing ties this row to a library episode, so nothing can exempt it.
-                if (episode == null) return true;
-                if (episode.Played) return false;
-                return !revealed(_owner.EpisodeReveal(_scope, episode));
+                if (names.Count == 0) return names;
+                _owner._resolver.KnownWatched("season names", hidden[0].Season, () =>
+                {
+                    if (_scope.Users.Get(_scope.UserId) is not { } user) return false;
+                    var started = _owner._nextUnwatched.StartedSeasonsOf(user, hidden.Where(season => names.ContainsKey(season.Season)).Select(season => season.Series).Distinct().ToList());
+                    foreach (var id in started.Values.SelectMany(ids => ids)) names.Remove(id);
+                    return true;
+                });
+                return names;
             }
+
+            /// <summary>Whether the title of an episode from Sonarr or Shoko is hidden from this caller.</summary>
+            /// <param name="episode">The episode, with the copies of it and of its series in the library.</param>
+            /// <returns>True when the title must not be shown.</returns>
+            public bool HidesEpisodeTitle(ArrItem episode) => BuildPolicy(_scope, true).ReplaceTitle && IsHidden(episode, reveal => reveal.Title);
+
+            /// <summary>Whether the description of an episode from Sonarr or Shoko is hidden from this caller.</summary>
+            /// <param name="episode">The episode, as for <see cref="HidesEpisodeTitle(ArrItem)"/>.</param>
+            /// <returns>True when the description must not be shown.</returns>
+            public bool HidesEpisodeOverview(ArrItem episode) => BuildPolicy(_scope, true).SeasonOverview && IsHidden(episode, reveal => reveal.Overview);
+
+            // One guarded copy is enough, whichever number the library knows it by.
+            private bool IsHidden(ArrItem row, Func<SpoilerFieldStripFilter.CategoryReveal, bool> revealed)
+            {
+                var tokens = RowTokens(Number(row.TvdbId), Number(row.ShokoSeriesId), null);
+                tokens.AddRange(row.Copies.Select(JellyfinToken));
+                // The number can be on a part of the show: a season is a series of its own at Shoko, and a show the library
+                // has no number of can have an episode with one.
+                foreach (var part in row.ShokoSeriesId != null ? row.Copies.Concat(row.EpisodeCopies) : row.EpisodeCopies.Count > row.Copies.Count ? row.EpisodeCopies : [])
+                {
+                    var guarded = _owner._resolver.GuardsSeriesOf(_scope.State, part, out var series);
+                    if (series is { } id) tokens.Add(JellyfinToken(id));
+                    else if (guarded) return true;
+                }
+
+                return _owner.MatchTokens(_scope, true, Number(row.TmdbId), tokens) is { } match && IsHidden(match, row.EpisodeCopies, Number(row.EpisodeTvdbId), revealed);
+            }
+
+            private bool IsHidden(GuardMatch match, List<Guid> copies, string? episodeTvdbId, Func<SpoilerFieldStripFilter.CategoryReveal, bool> revealed)
+            {
+                var progress = _progress.GetOrAdd(string.Join(',', match.ItemIds), _ => _owner.LoadProgress(_scope, match.ItemIds));
+                var found = copies.Select(id => "id:" + id.ToString("N")).Append("tvdb:" + episodeTvdbId).Select(progress.Find).OfType<EpisodeProgress>().ToList();
+
+                // Nothing ties this row to a library episode, so nothing can exempt it. Of several copies a watched one counts.
+                return found.Count == 0 || (!found.Exists(episode => episode.Played) && !revealed(_owner.EpisodeReveal(_scope, found[0])));
+            }
+
+            private static string? Number(int? id) => id?.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
             private static List<string> RowTokens(string? tvdbId, string? shokoSeriesId, string? jellyfinId)
             {
@@ -482,16 +573,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         }
 
         /// <summary>
-        /// Whether the caller's Spoiler Guard policy hides what others wrote about this title, its seasons and its episodes.
+        /// Whether the caller's Spoiler Guard policy hides what others wrote about this title, or about a season or an episode.
         /// </summary>
         /// <param name="mediaType">"movie" or "tv".</param>
-        /// <param name="tmdbId">The TMDB id.</param>
+        /// <param name="reviewed">What the reviews are about: "603", "1433", "1433:s2" or "1433:s2:e3".</param>
         /// <param name="jellyfinUserId">The authenticated caller.</param>
         /// <param name="httpContext">The current request.</param>
         /// <param name="users">The request's user lookups, as for <see cref="HidesRatings"/>.</param>
-        /// <returns>True when no review of the title may be sent.</returns>
-        public bool HidesReviews(string mediaType, string tmdbId, string? jellyfinUserId, HttpContext httpContext, UserLookupMemo? users = null)
-            => LoadScope(jellyfinUserId, httpContext, users) is { } scope && HidesReviews(scope, mediaType == "tv", tmdbId);
+        /// <returns>True when none of them may be sent.</returns>
+        public bool HidesReviews(string mediaType, string reviewed, string? jellyfinUserId, HttpContext httpContext, UserLookupMemo? users = null)
+            => LoadScope(jellyfinUserId, httpContext, users) is { } scope && HidesReviews(scope, mediaType == "tv", reviewed);
 
         /// <summary><see cref="HidesReviews(string, string, string?, HttpContext, UserLookupMemo?)"/> for the title AniList knows by this id.</summary>
         /// <param name="anilistId">The AniList id.</param>
@@ -503,13 +594,38 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         {
             if (LoadScope(jellyfinUserId, httpContext, users) is not { } scope || !BuildPolicy(scope, true).Reviews) return false;
             var token = "anilist:" + anilistId.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            return MatchTokens(scope, true, null, [token]) != null || scope.Index.MoviesFailed || scope.Index.Movies.ContainsKey(token);
+            return MatchTokens(scope, true, null, [token]) != null || MatchTokens(scope, false, null, [token]) != null;
         }
 
-        // Having watched a film does not bring its reviews back, as it does the rest of it.
-        private bool HidesReviews(GuardScope scope, bool isSeries, string tmdbId)
-            => BuildPolicy(scope, isSeries).Reviews
-                && (Match(scope, isSeries, tmdbId, null, null) != null || (!isSeries && scope.Index.Movies.ContainsKey("tmdb:" + tmdbId)));
+        // Reviews open with the description of what they are about, once this caller has watched it: a film (MatchMovie), an
+        // episode, and a season of which they watched an episode. Season 1 and the specials are no exception here, though their
+        // descriptions always show: the way into a series is no reason to read how it goes on. Nobody is through with a series.
+        private bool HidesReviews(GuardScope scope, bool isSeries, string reviewed, string? itemToken = null)
+        {
+            if (!BuildPolicy(scope, isSeries).Reviews) return false;
+            var parts = reviewed.Split(':');
+            var match = MatchTokens(scope, isSeries, parts[0], itemToken == null ? [] : [itemToken]);
+            // (A follow-up to the details of a protected title is about that title, as in Match.)
+            return match == null ? scope.GuardedFollowUp : parts.Length == 1 || !HasWatchedPart(scope, match.ItemIds, parts);
+        }
+
+        // A season or an episode that is in none of these series cannot have been watched, and what cannot be read counts as
+        // unwatched. Of two library copies of an episode the watched one counts, as in LoadProgress. The guard is on one folder
+        // of a series that Jellyfin shows from several, and the season can lie in another.
+        private bool HasWatchedPart(GuardScope scope, IReadOnlyList<Guid> seriesIds, string[] parts)
+            => seriesIds.Count > 0 && _resolver.KnownWatched("reviews", seriesIds[0], () =>
+            {
+                if (scope.Users.Get(scope.UserId) is not { } user) return false;
+                var season = NumberOf(parts[1]);
+                var episodes = scope.Reviewed.GetOrAdd(string.Join(',', seriesIds), _ => _nextUnwatched.Reader.ReadEpisodesOf(user, _nextUnwatched.WithOtherFolders(user, seriesIds))).Where(episode => season != null && episode.Season == season);
+                if (parts.Length > 2) return NumberOf(parts[2]) is { } number && episodes.Any(episode => episode.Number == number && episode.Played);
+                var started = _nextUnwatched.StartedSeasonsOf(user, seriesIds).Values.SelectMany(seasons => seasons).ToHashSet();
+                return episodes.Any(episode => episode.SeasonId is { } id && started.Contains(id));
+            });
+
+        // "s2" and "e3".
+        private static int? NumberOf(string part)
+            => int.TryParse(part.AsSpan(1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) ? number : null;
 
         /// <summary>
         /// Loads the caller's guards for rows JE builds itself, which never pass through
@@ -648,6 +764,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 AddMovieToken(index, JellyfinToken(id), id, direct);
                 if (!outside.TryGetValue(id, out var ids)) continue;
                 if (ids.TryGetValue("tmdb", out var tmdb)) AddMovieToken(index, "tmdb:" + tmdb, id, direct);
+                if (ids.TryGetValue("imdb", out var imdb)) AddMovieToken(index, "imdb:" + imdb, id, direct);
                 if (ids.TryGetValue("anilist", out var anilist)) AddMovieToken(index, "anilist:" + anilist, id, direct);
             }
 
@@ -709,10 +826,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         // carries only the TMDB id, so the verdict on its details comes with it, along with
         // the items that lead to the caller's progress: nothing here remembers an identity
         // between requests.
-        private GuardMatch? Match(GuardScope scope, bool isSeries, string tmdbId, JsonObject? mediaInfo, string? tvdbId)
+        private GuardMatch? Match(GuardScope scope, bool isSeries, string tmdbId, JsonObject? mediaInfo, string? tvdbId, string? imdbId = null)
         {
             var tokens = new List<string>();
             if (!string.IsNullOrEmpty(tvdbId)) tokens.Add("tvdb:" + tvdbId);
+            if (!string.IsNullOrEmpty(imdbId)) tokens.Add("imdb:" + imdbId);
             if (mediaInfo != null)
             {
                 var infoTvdb = Scalar(mediaInfo["tvdbId"]);
@@ -745,7 +863,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             var match = isSeries ? MatchSeries(scope, all) : MatchMovie(scope, all);
             if (match != null) return match;
 
-            var pending = !string.IsNullOrEmpty(tmdbId) && scope.State.PendingTmdb.ContainsKey((isSeries ? "tv:" : "movie:") + tmdbId);
+            var key = (isSeries ? "tv:" : "movie:") + tmdbId;
+            var pending = !string.IsNullOrEmpty(tmdbId) && (scope.State.PendingTmdb.ContainsKey(key) || scope.State.Arriving?.Guards(key) == true);
             var unknown = isSeries ? scope.Index.SeriesFailed : scope.Index.MoviesFailed;
             return pending || unknown || tokens.Exists(token => IsArriving(scope.State, token, isSeries)) ? new GuardMatch(Array.Empty<Guid>(), false) : null;
         }
@@ -892,10 +1011,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             if (title.Success && root is JsonObject detail)
             {
                 var isSeries = title.Groups[1].Value == "tv";
-                var tvdbId = Scalar((detail["externalIds"] as JsonObject)?["tvdbId"]);
-                var match = Match(scope, isSeries, title.Groups[2].Value, detail["mediaInfo"] as JsonObject, tvdbId);
+                var outside = detail["externalIds"] as JsonObject;
+                var match = Match(scope, isSeries, title.Groups[2].Value, detail["mediaInfo"] as JsonObject, Scalar(outside?["tvdbId"]), Scalar(outside?["imdbId"]));
                 if (match == null) return false;
                 RedactDetail(scope, detail, BuildPolicy(scope, isSeries), SeerrKeys, isSeries, ProgressFor(scope, isSeries, match), match);
+                if (isSeries) RedactDownloads(scope, detail["mediaInfo"] as JsonObject, match);
                 return true;
             }
 
@@ -941,7 +1061,36 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 return RedactList(list["crew"] as JsonArray, scope, null) || changed;
             }
 
-            return RedactList(list["results"] as JsonArray, scope, ListKind(path));
+            // The title of a request or an issue comes as its media alone.
+            var named = RedactMedia(scope, list["media"] as JsonObject);
+            foreach (var row in (list["results"] as JsonArray ?? []).OfType<JsonObject>()) named |= RedactMedia(scope, row["media"] as JsonObject);
+            return RedactList(list["results"] as JsonArray, scope, ListKind(path)) || named;
+        }
+
+        private bool RedactMedia(GuardScope scope, JsonObject? media)
+            => media != null && Scalar(media["mediaType"]) == "tv" && Scalar(media["tmdbId"]) is { } tmdbId
+                && Match(scope, true, tmdbId, media, null, Scalar(media["imdbId"])) is { } match
+                && RedactDownloads(scope, media, match);
+
+        // A release is named after what is in it, often with the episode's title, and Sonarr's own episode comes with it. One
+        // of several episodes keeps its name once all of them are watched.
+        private bool RedactDownloads(GuardScope scope, JsonObject? media, GuardMatch match)
+        {
+            var policy = BuildPolicy(scope, true);
+            var downloads = new[] { "downloadStatus", "downloadStatus4k" }.SelectMany(name => media?[name] as JsonArray ?? []).OfType<JsonObject>().ToList();
+            if (downloads.Count == 0 || !policy.ReplaceTitle) return false;
+            var progress = LoadProgress(scope, match.ItemIds);
+            bool Shows(JsonObject download) => progress.Find("tvdb:" + Scalar((download["episode"] as JsonObject)?["tvdbId"])) is { } episode
+                && (episode.Played || EpisodeReveal(scope, episode).Title);
+            foreach (var download in downloads.GroupBy(download => Scalar(download["title"])).Where(release => !release.All(Shows)).SelectMany(release => release).ToList())
+            {
+                download.Remove("title");
+                if (download["episode"] is not JsonObject episode) continue;
+                episode.Remove("title");
+                episode.Remove("overview");
+            }
+
+            return true;
         }
 
         // Discover and similar responses can omit mediaType, but their path says.
@@ -980,13 +1129,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 else continue;
 
                 var tmdbId = Scalar(item["id"]);
-                if (tmdbId == null || Match(scope, isSeries, tmdbId, item["mediaInfo"] as JsonObject, null) == null) continue;
+                var media = item["mediaInfo"] as JsonObject;
+                if (tmdbId == null || Match(scope, isSeries, tmdbId, media, null) is not { } match) continue;
                 var policy = BuildPolicy(scope, isSeries);
                 // Top Rated sorts on the client, where a missing score would sink the title.
                 if (policy.Ratings && item[keys.VoteAverage] is { } score) item["jeSortRating"] = score.DeepClone();
                 // So does Most votes, on the vote count.
                 if (policy.Ratings && item[keys.VoteCount] is { } votes) item["jeSortVotes"] = votes.DeepClone();
                 RedactTitleFields(item, policy, keys);
+                if (isSeries) RedactDownloads(scope, media, match);
                 if (castCredits && policy.Auxiliary) item.Remove("character");
                 changed = true;
             }

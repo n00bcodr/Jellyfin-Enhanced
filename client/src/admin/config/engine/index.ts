@@ -360,8 +360,8 @@ export function createEngine(): AdminEngine {
             return config;
         },
         // Call after the overwrite succeeds so the banners clear.
-        markApplied() {
-            lists().all.forEach(field => { base[field.id] = read(field); });
+        markApplied(properties) {
+            lists().all.forEach(field => { if (!properties || properties.includes(propOf(field))) base[field.id] = read(field); });
             refresh();
         },
         followHeld() {

@@ -307,7 +307,8 @@ import { host, registry, type HiddenHost } from './host';
         hideBtn.addEventListener('click', () => {
             if (suppress15Check.checked) {
                 const until = new Date(Date.now() + SUPPRESS_DURATION_MS).toISOString();
-                localStorage.setItem(suppressStorageKey(), until);
+                try { localStorage.setItem(suppressStorageKey(), until); }
+                catch { /* A full store: the title is hidden all the same, and the next one asks again. */ }
             }
             closeDialog();
             onConfirm();

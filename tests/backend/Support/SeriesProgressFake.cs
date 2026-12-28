@@ -72,7 +72,7 @@ internal sealed class SeriesProgressFake(ILibraryManager library, IUserManager u
         Begin(seriesIds);
         return seriesIds.ToDictionary(id => id, id =>
         {
-            var items = Items(user, id);
+            var items = (Merged ?? [id]).SelectMany(folder => Items(user, folder)).ToList();
             var watched = items.OfType<Episode>().Where(episode => marks.GetUserData(user, episode)?.Played == true).ToList();
             var started = items.OfType<Season>().Where(season => watched.Exists(episode => episode.SeasonId == season.Id || (season.IndexNumber != null && episode.ParentIndexNumber == season.IndexNumber)))
                 .Select(season => season.Id).Concat(watched.Select(episode => episode.SeasonId)).ToHashSet();

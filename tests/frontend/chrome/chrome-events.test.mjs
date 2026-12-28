@@ -136,6 +136,89 @@ test('events: Remove context is captured from the card menu only while the featu
   assert.equal(h.JE.state.removeContext.surface, 'Continue Watching');
 });
 
+/** Two posters in Continue Watching, and Jellyfin's menus for them. */
+function continueWatching(t) {
+  const h = events(t, { settings: { removeContinueWatchingEnabled: true } });
+  h.JE.escapeHtml = text => text;
+  h.load('enhanced/homeremoval/features-remove-home.js');
+  h.JE.initializeEnhancedScript();
+  const card = id => `<div class="card" data-id="${id}"><button data-action="menu"></button></div>`;
+  h.document.body.insertAdjacentHTML('beforeend', `<div class="verticalSection continuewatching">${card('a')}${card('b')}</div><div id="sheets"></div>`);
+  const send = (id, type, init = {}) => { h.document.querySelector(`.card[data-id="${id}"] button`).dispatchEvent(Object.assign(new h.window.MouseEvent(type, { bubbles: true }), init)); };
+  const press = id => { send(id, 'mousedown'); send(id, 'click'); };
+  /** Jellyfin's menu comes, or several in one moment: whose row the newest has. */
+  const menu = (several = 1) => {
+    h.document.getElementById('sheets').innerHTML = '<div class="actionSheet"><div class="actionSheetScroller"><button data-id="play"></button></div></div>'.repeat(several);
+    h.JE.addRemoveButton();
+    return h.document.querySelector('[data-id="remove-continue-watching"]')?.dataset.jeItemId ?? null;
+  };
+  return { ...h, send, press, menu };
+}
+
+test('events: no menu has Remove from Continue Watching for another title than its own, also when Jellyfin is slow to open it', t => {
+  const { window, send, press, menu } = continueWatching(t), now = window.Date.now;
+  let ahead = 0;
+  window.Date.now = () => now() + ahead;
+  press('a'); assert.equal(menu(), 'a');
+  press('a'); press('b'); assert.equal(menu(), null, 'either menu can come first');
+  press('a'); assert.equal(menu(), null, 'and the other one is still to come');
+  ahead += 31000;
+  press('a'); assert.equal(menu(), 'a', 'both have had their time');
+  send('b', 'contextmenu', { pointerType: 'touch' });
+  press('a'); assert.equal(menu(), 'a', 'a poster held with a finger brings no menu');
+});
+
+test('events: a press that brings no menu keeps Remove from Continue Watching from no other title', t => {
+  const { document, send, press, menu } = continueWatching(t);
+  send('a', 'contextmenu', { pointerType: 'mouse' });
+  press('b'); assert.equal(menu(), 'b', 'a right-click on a computer with a touch screen begins Jellyfin\'s selection');
+  send('a', 'mousedown');
+  press('b'); assert.equal(menu(), 'b', 'the ⋮ was let go somewhere else');
+  document.querySelector('.card[data-id="a"]').insertAdjacentHTML('beforeend', '<div class="itemSelectionPanel"></div>');
+  send('a', 'click');
+  press('b'); assert.equal(menu(), 'b', 'while posters are chosen a ⋮ chooses one more');
+});
+
+test('events: once both menus have come, opening one again has Remove from Continue Watching', t => {
+  const { press, menu } = continueWatching(t);
+  press('a'); press('b'); assert.equal(menu(2), null, 'both in one moment');
+  press('b'); assert.equal(menu(), 'b');
+  press('a'); press('b'); assert.deepEqual([menu(), menu()], [null, null], 'one after the other');
+  press('b'); assert.equal(menu(), 'b');
+});
+
+const never = new Promise(() => {}), failed = Promise.reject(new Error('HTTP 500'));
+failed.catch(() => {});
+for (const [what, answer, first, again] of [
+  ['could not be read', failed, 'b', 'b'],
+  ['is still being read', never, 'b', 'b'],
+  ['was read, but its menu never came', Promise.resolve({}), null, 'b'],
+  ['is a playlist, for whose menu Jellyfin asks once more', Promise.resolve({}), null, null],
+]) test(`events: after the ⋮ of a title that ${what}, another title's menu has ${first ? 'its' : 'no'} Remove from Continue Watching, and opened again ${again ? 'its' : 'none'}`, async t => {
+  const { window, document, press, menu } = continueWatching(t), poster = document.querySelector('.card[data-id="a"]');
+  if (what.startsWith('is a playlist')) poster.dataset.type = 'Playlist';
+  // Jellyfin's own part of a press on a ⋮.
+  const getItem = (user, id) => (id === 'a' ? answer : Promise.resolve({}));
+  window.ApiClient.getItem = getItem;
+  for (const card of document.querySelectorAll('.card')) card.querySelector('button').addEventListener('click', () => { window.ApiClient.getItem('me', card.dataset.id).catch(() => {}); });
+  press('a'); await settle();
+  press('b'); await settle();
+  assert.equal(menu(), first);
+  press('b'); await settle();
+  assert.equal(menu(), again);
+  // (The second before the page has got round to anything after the first.)
+  press('a'); press('b'); await settle();
+  assert.equal(window.ApiClient.getItem, getItem, 'nothing is listened to after the press');
+});
+
+test('events: a right-click that brings a menu counts as a press on a ⋮', t => {
+  const { window, document, send, press, menu } = continueWatching(t), poster = document.querySelector('.card[data-id="a"]');
+  // Jellyfin makes a remote's menu command of it.
+  poster.addEventListener('contextmenu', () => { poster.dispatchEvent(new window.CustomEvent('command', { bubbles: true, detail: { command: 'menu' } })); });
+  send('a', 'contextmenu', { pointerType: 'mouse' }); assert.equal(menu(), 'a');
+  send('a', 'contextmenu', { pointerType: 'mouse' }); press('b'); assert.deepEqual([menu(), menu()], [null, null], 'either menu can come first');
+});
+
 // CHR-EVENTS-1: long-press listeners were installed only if the boot user had it enabled.
 test('CHR-EVENTS-1 events: long press follows the signed-in user\'s current setting and live handlers', t => {
   const h = events(t, { settings: { longPress2xEnabled: false } });
@@ -282,6 +365,16 @@ test('events: a keyboard with other letters has the shortcuts on the same keys',
   assert.equal(h.key('Л', { code: 'KeyK', ctrlKey: true, shiftKey: true }).defaultPrevented, true, 'Ctrl+Shift+K');
   h.JE.state.activeShortcuts = { ...h.JE.state.activeShortcuts, GoToDashboard: 'р' }; h.calls.length = 0;
   h.key('р', { code: 'KeyH' }); assert.equal(h.window.location.hash, '#/dashboard', 'one recorded with that letter goes first');
+});
+
+test('events: a key of a game controller, which names no place on a keyboard, is heard without an error', t => {
+  const h = events(t), press = key => { const event = Object.assign(new h.window.Event('keydown', { bubbles: true, cancelable: true }), { key }); h.document.body.dispatchEvent(event); return event; };
+  h.JE.state.activeShortcuts.GoToHome = 'Enter';
+  h.JE.initializeEnhancedScript();
+  // As Jellyfin's own script for controllers sends them: a plain event with the key alone.
+  assert.equal(press('ArrowDown').defaultPrevented, false);
+  assert.equal(press('Enter').defaultPrevented, true, 'a shortcut on it works');
+  assert.equal(h.window.location.hash, '#/home.html');
 });
 
 test('events: letters typed into a dropdown or an editable element are not shortcuts', t => {

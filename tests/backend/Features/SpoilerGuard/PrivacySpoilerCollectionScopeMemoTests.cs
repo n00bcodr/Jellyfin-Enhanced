@@ -17,8 +17,9 @@ namespace JE.Tests.Features.SpoilerGuard;
 [Collection("Plugin singleton")]
 public class PrivacySpoilerCollectionScopeMemoTests : IDisposable
 {
-    // The memo's time, which only a test moves.
-    private readonly VirtualClock _clock = new(DateTimeOffset.UtcNow);
+    // The memo's time, which only a test moves. It starts at a moment (about one in 700 is such) at which a virtual clock
+    // that is less exact than a real one makes 5000 ms of 4999.
+    private readonly VirtualClock _clock = new(new DateTimeOffset(639340614675709940, TimeSpan.Zero));
     private DateTime Now => _clock.GetUtcNow().UtcDateTime;
 
     public PrivacySpoilerCollectionScopeMemoTests()

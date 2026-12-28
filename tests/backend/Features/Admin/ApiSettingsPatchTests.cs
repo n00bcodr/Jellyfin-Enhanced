@@ -111,6 +111,17 @@ public class ApiSettingsPatchTests
         Assert.IsType<OkObjectResult>(controller.PatchSettings(Patch(new { SpoilerStripSeriesOverview = (bool?)null })));
     }
 
+    // The settings page asks so as it opens, and changes nothing.
+    [Fact]
+    public void AnEmptySaveSaysWhyTheSettingsAreUnknown()
+    {
+        using var f = new ApiPluginFixture();
+        var controller = Controller(f);
+        Assert.Contains("No changes.", Body(Assert.IsType<BadRequestObjectResult>(controller.PatchSettings(Patch(new { })))));
+        f.SettingsCannotBeRead();
+        Assert.Contains("nobody can tell what is set", Body(Assert.IsType<BadRequestObjectResult>(controller.PatchSettings(Patch(new { })))));
+    }
+
     [Fact]
     public void ARemovalToolSettingTheSaveWouldPutBackIsRefusedWithoutItsValue()
     {

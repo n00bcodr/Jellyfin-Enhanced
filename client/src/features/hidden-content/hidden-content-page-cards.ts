@@ -1,7 +1,7 @@
 import { getApi } from './host';
 import { installOnce, selectionLease } from './host';
 import { pageLease } from './host';
-import type { HiddenItem, ListedItem } from './model';
+import { kindText, type HiddenItem, type ListedItem } from './model';
 import type { Group, GroupCardOptions } from './page-model';
 import { posterFallback } from './poster-fallback';
 import { hiddenContentContext, host, registry, seerrPeers } from './host';
@@ -122,7 +122,7 @@ import { tmdbImage } from '../../core/tmdb-image';
     meta.className = 'je-hidden-group-meta';
     if (totalItems === 1 && !hasEpisodes) {
       const hiddenDate = mainItem.hiddenAt ? new Date(mainItem.hiddenAt).toLocaleDateString(dateLocale()) : '';
-      meta.textContent = ['Series', hiddenDate].filter(Boolean).join(' \u00B7 ');
+      meta.textContent = [kindText(JE.t, 'Series'), hiddenDate].filter(Boolean).join(' \u00B7 ');
     } else if (totalItems === 1) {
       meta.textContent = JE.t('hidden_content_1_hidden_item');
     } else {
@@ -205,6 +205,7 @@ import { tmdbImage } from '../../core/tmdb-image';
     // Expand/collapse button
     const expandBtn = document.createElement('button');
     expandBtn.className = 'je-hidden-group-expand';
+    expandBtn.setAttribute('aria-expanded', 'false');
     const expandLabel = document.createElement('span');
     expandLabel.textContent = totalItems === 1
       ? JE.t('hidden_content_1_hidden_item')
@@ -281,6 +282,7 @@ import { tmdbImage } from '../../core/tmdb-image';
     const setOpen = (open: boolean) => {
       if (open && !itemsList.firstChild) fillItemsList();
       for (const element of [itemsList, expandBtn, unhideAllBtn]) element.classList.toggle('expanded', open);
+      expandBtn.setAttribute('aria-expanded', String(open));
     };
     // Toggle expand/collapse
     expandBtn.addEventListener('click', () => {

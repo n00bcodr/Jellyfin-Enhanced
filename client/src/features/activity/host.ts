@@ -8,7 +8,7 @@ export interface SocialSession {
 export interface RequestOptions { skipCache?: boolean; skipRetry?: boolean; method?: string; body?: unknown; timeoutMs?: number }
 export interface ActivityHost {
  pluginConfig?: { ColoredActivityIconsEnabled?: boolean; ActivityFeedEnabled?: boolean; ActivityFeedUseCustomTabs?: boolean; ActivityFeedUseNativeTab?: boolean;
- ActiveStreamsEnabled?: boolean; ActivityFeedShowActiveStreams?: boolean; ActivityFeedShowWatched?: boolean; ActivityFeedShowFavorited?: boolean; ActivityFeedShowReviewed?: boolean };
+ ActiveStreamsEnabled?: boolean; ActivityFeedShowActiveStreams?: boolean; ActivityFeedShowWatched?: boolean; ActivityFeedShowFavorited?: boolean; ActivityFeedShowReviewed?: boolean; ShowUserReviews?: boolean };
  session?: SocialSession; live?: Live;
  t(key: string): string;
  themer?: {getThemeVariables(): {primaryAccent?: string}};

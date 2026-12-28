@@ -1,3 +1,4 @@
+// je-test: with admin-bare-2
 // Upstream b0a8a963 on the generated configuration page: an icon on every setting the usage report carries (the list
 // comes from GET usage/fields), and the page's address keeping the tab and card shown, so a reload or a shared link
 // returns there. The page runs as the host runs it (bootGenerated): engine, sections, page script.

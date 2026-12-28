@@ -78,10 +78,13 @@ export function install(deps: Dependencies) {
     return Array.from(statuses.entries()).sort((a, b) => compareStatus(a[0], b[0]));
   }
 
-  /** The queue without what Hidden Content hides. */
+  /**
+   * The queue without what Hidden Content hides. TMDB numbers films and shows separately, and a row says only by its
+   * service which of the two it is.
+   */
   function withoutHidden(items: Item[]): Item[] {
     const hiddenContent = ctx.peer('hiddenContent');
-    return hiddenContent ? hiddenContent.filterRequestItems(items) : items;
+    return hiddenContent ? hiddenContent.filterRequestItems(items.map(item => ({ ...item, type: item.source === 'Sonarr' ? 'tv' : 'movie' }))) : items;
   }
 
   /**
@@ -217,7 +220,7 @@ export function install(deps: Dependencies) {
     const releaseDay = new Date(date.getFullYear(), date.getMonth(), date.getDate());
 
     const diffMs = releaseDay.getTime() - today.getTime();
-    const diffDays = Math.ceil(diffMs / 86400000);
+    const diffDays = Math.round(diffMs / 86400000); // the day the clocks change has 25 or 23 hours
 
     if (diffDays < 0) return null;
 

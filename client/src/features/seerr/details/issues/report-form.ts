@@ -11,12 +11,21 @@ const t = translator(JE);
 const logPrefix = `${SEERR_LOG} Issue Reporter:`;
 
 /** The lists as Jellyfin last gave them: a dialog opened again has them at once, and reads them again behind that. */
-const lists = new Map<string, unknown>();
-JE.session?.onUserChange?.('issue-reporter-lists', () => { lists.clear(); });
+let lists = new Map<string, unknown>();
+const forget = (): void => { lists = new Map(); };
+JE.session?.onUserChange?.('issue-reporter-lists', forget);
+// Nor is a title shown from before Spoiler Guard was switched on: heard of at once when it is pressed here, and by JE.live from elsewhere.
+JE.core?.lifecycle?.register('issue-reporter-lists').addListener(window, 'je:spoiler-state-changed', forget);
+JE.live?.feature({ name: 'issue-reporter-lists', first: true, answers: true, apply: forget });
+/** Whether what Jellyfin called something then may still be shown. */
+export function namesFromNow(): () => boolean {
+    const then = lists;
+    return () => then === lists;
+}
 
 /** Reads what a series or a season has. `show` gets what is known already, then what Jellyfin says if that is something else. */
 async function readList<T>(parentId: string, type: 'Season' | 'Episode', fields: string, parse: (reply: unknown) => T[], open: () => boolean, show: (items: T[]) => void): Promise<void> {
-    const key = `${type}:${parentId}`, before = lists.get(key) as T[] | undefined;
+    const key = `${type}:${parentId}`, before = lists.get(key) as T[] | undefined, current = namesFromNow();
     if (before) show(before);
     const client = apiClient();
     const items = parse(await client.ajax({
@@ -24,6 +33,7 @@ async function readList<T>(parentId: string, type: 'Season' | 'Episode', fields:
         url: client.getUrl('/Items', { ParentId: parentId, IncludeItemTypes: type, SortBy: 'IndexNumber', SortOrder: 'Ascending', Fields: fields, userId: client.getCurrentUserId() ?? '' }),
     }));
     if (!open()) return;
+    if (!current()) return readList(parentId, type, fields, parse, open, show);
     lists.set(key, items);
     if (JSON.stringify(items) !== JSON.stringify(before)) show(items);
 }

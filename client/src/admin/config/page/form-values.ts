@@ -282,9 +282,8 @@ export function createFormValues(m: FormValuesDeps) {
             var __sbSigmaSave = asControl(document.querySelector('#spoilerBlurIntensity'));
             if (__sbSigmaSave) {
                 var __sbSigmaVal = parseInt(__sbSigmaSave.value, 10);
-                if (!isFinite(__sbSigmaVal) || __sbSigmaVal < 5) __sbSigmaVal = 5;
-                if (__sbSigmaVal > 100) __sbSigmaVal = 100;
-                config.SpoilerBlurIntensity = __sbSigmaVal;
+                // Emptied, it is the default of a new server, as the field's text says.
+                config.SpoilerBlurIntensity = isNaN(__sbSigmaVal) ? 40 : Math.min(100, Math.max(5, __sbSigmaVal));
             }
             // Field-strip toggles
             [

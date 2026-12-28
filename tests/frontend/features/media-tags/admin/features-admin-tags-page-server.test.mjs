@@ -373,6 +373,31 @@ test('the settings failing to load show an error with Retry, not an endless load
 });
 
 
+test('settings that stand in for ones the server cannot read are not shown as the stored ones', async t => {
+  const server = structuredClone(BASE);
+  let unread = true;
+  const h = boot(t, { sections: ['layout-display'], server, apiClient: { getPluginConfiguration: async () => ({ ...structuredClone(server), ...unread && { ClearTranslationCacheTimestamp: -1 } }) } });
+  h.expectConsoleError(/could not load the Media Tags settings/);
+  h.document.body.innerHTML = '<div class="page" data-role="page" id="JellyfinEnhancedPage"><div id="media-tags" class="jellyfin-tab-content je-mt-tab active"><div class="je-tag-admin"></div></div></div>';
+  const page = h.document.querySelector('.page');
+  const root = page.querySelector('.je-tag-admin');
+  assert.equal(await h.A.activate(page), null);
+  assert.equal(root.querySelector('.je-ta-tabs'), null, 'nothing to look at, to change or to export');
+  assert.match(root.querySelector('[role="alert"]').textContent, /could not be loaded from the server/);
+  unread = false;
+  root.querySelector('[data-je-reload]').click();
+  for (let i = 0; i < 50 && !root.querySelector('.je-ta-tabs'); i++) await h.settle();
+  const ctx = await h.A.activate(page);
+  h.cleanup.push(() => ctx.dispose());
+  assert.ok(root.querySelector('.je-ta-tabs'), 'Retry builds the page once they can be read');
+  // Unread again while the page is open: it keeps what it shows.
+  ctx.config.TagsHideOnHover = server.TagsHideOnHover;
+  unread = true;
+  server.TagsHideOnHover = !server.TagsHideOnHover;
+  await h.A.activate(page);
+  assert.equal(ctx.config.TagsHideOnHover, !server.TagsHideOnHover);
+});
+
 test('Server: cache off keeps the browser cache on, excluded libraries and the clear signal are saved', async t => {
   const h = setup(t, { sections: ['server'], config: { TagCacheExcludeLibraries: true, TagCacheExcludedLibraryIds: OTHER_LIBRARY } });
   await h.settle(); await h.settle();
@@ -1094,4 +1119,37 @@ test('Custom rules: one press removes one rule, however long the key is held', a
   pressEnter(h); pressEnter(h, true);
   await h.save();
   assert.deepEqual(h.server.CustomTagRules.map((rule) => rule.Label), ['Classic', 'Anime']);
+});
+
+test('Custom rules: a rule given the match of another one takes neither away', async t => {
+  const h = setup(t, { sections: ['group-custom'], config: { CustomTagsEnabled: true, CustomTagRules: [{ Match: 'tag', Value: 'Classic', Label: 'Vintage' }, { Match: 'tag', Value: 'Kids', Label: 'Children' }] } });
+  await settleMany(h, 4);
+  h.ctx.openTab('groups');
+  const input = (index) => h.$(`#customTagRuleRows .je-ct-row[data-index="${index}"] .je-ct-value input`);
+  const marked = () => h.$$('#customTagRuleRows .je-ct-value input').map((el) => el.getAttribute('aria-invalid'));
+  const saved = () => h.server.CustomTagRules.map((r) => [r.Match, r.Value, r.Label]);
+  const status = () => h.$('#customTagRulesStatus').textContent;
+  const before = saved(), count = status();
+  input(0).focus();
+  // Typed letter by letter: what was typed on the way there is not saved either.
+  for (const value of ['Kid', ' kids']) {
+    input(0).value = value;
+    input(0).dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  }
+  await h.save();
+  await settleMany(h, 4);
+  assert.deepEqual(saved(), before, 'the stored rules are as they were');
+  assert.deepEqual(marked(), ['true', 'true']);
+  assert.notEqual(status(), count, 'and the table says why');
+  // The settings are read again meanwhile: what is being typed stays.
+  h.ctx.reload(structuredClone(h.server));
+  assert.equal(input(0).value, ' kids');
+  // A collection of that name is another match: both rules are saved.
+  const match = h.$('#customTagRuleRows .je-ct-row[data-index="0"] select');
+  match.value = 'collection';
+  match.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+  await h.save();
+  assert.deepEqual(saved(), [['collection', 'kids', 'Vintage'], ['tag', 'Kids', 'Children']]);
+  assert.deepEqual(marked(), ['false', 'false']);
+  assert.equal(status(), count);
 });

@@ -24,11 +24,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         private static readonly TimeSpan FoundTtl = TimeSpan.FromHours(12);
         private static readonly TimeSpan MissTtl = TimeSpan.FromHours(2);
         private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
+        // How long AniList is left alone after a 429 that does not say how long, and at most.
+        private static readonly TimeSpan DefaultPause = TimeSpan.FromMinutes(1);
+        private static readonly TimeSpan MaxPause = TimeSpan.FromHours(1);
 
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly ConcurrentDictionary<int, (DateTime ExpiresUtc, AnilistReviewsResult Result)> _cache = new();
         // Any signed-in user can ask for any id: one AniList request is shared by everyone asking for the same id at once.
         private readonly ConcurrentDictionary<int, Lazy<Task<AnilistReviewsResult>>> _inFlight = new();
+
+        // Set after a 429: AniList is asked nothing before this time.
+        private long _pausedUntilUnixMs;
+
+        /// <summary>The time a pause is measured by; tests set their own.</summary>
+        internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
         public AnilistReviewsService(IHttpClientFactory httpClientFactory)
         {
@@ -40,6 +49,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             if (_cache.TryGetValue(anilistId, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
             {
                 return cached.Result;
+            }
+
+            if (Clock.GetUtcNow().ToUnixTimeMilliseconds() < Volatile.Read(ref _pausedUntilUnixMs))
+            {
+                throw new HttpRequestException("AniList refused a request a moment ago and is not asked again yet.", null, System.Net.HttpStatusCode.TooManyRequests);
             }
 
             // The shared fetch runs on its own timeout, not the first caller's token, so one caller leaving does not
@@ -98,6 +112,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
 
             using var response = await Shared.Arr.PublicServiceHttp.CreateClient(_httpClientFactory, RequestTimeout).SendAsync(request, timeout.Token).ConfigureAwait(false);
 
+            if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+            {
+                var wait = response.Headers.RetryAfter?.Delta ?? DefaultPause;
+                if (wait < TimeSpan.FromSeconds(1)) wait = DefaultPause;
+                Volatile.Write(ref _pausedUntilUnixMs, (Clock.GetUtcNow() + (wait < MaxPause ? wait : MaxPause)).ToUnixTimeMilliseconds());
+            }
+
             AnilistReviewsResult result;
             // 404 means AniList has no such media
             if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
@@ -120,6 +141,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object
                 || !data.TryGetProperty("Media", out var media) || media.ValueKind != JsonValueKind.Object)
             {
+                // AniList can also answer 200 and only name an error: a failed lookup, not a title without reviews.
+                if (root.TryGetProperty("errors", out _)) throw new HttpRequestException("AniList answered with an error.");
                 return AnilistReviewsResult.Empty;
             }
 

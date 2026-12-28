@@ -196,6 +196,22 @@ test('translation cache already newer than invalidation avoids redundant reload'
   assert.equal(h.window.localStorage.getItem('JE_translation_en'), 'new');
 });
 
+/** Browsers that cannot keep anything: the store has no room left, or is not allowed, and then the word `localStorage` throws already. */
+const storeless = {
+  'whose store is full': window => { window.Storage.prototype.setItem = () => { throw new window.DOMException('full', 'QuotaExceededError'); }; },
+  'whose store is switched off': window => {
+    for (const store of ['localStorage', 'sessionStorage']) Object.defineProperty(window, store, { get() { throw new window.DOMException('denied', 'SecurityError'); } });
+  }
+};
+for (const [browser, limit] of Object.entries(storeless)) test(`a browser ${browser} starts JE after the server had its translations read anew`, async t => {
+  const h = setup(t, { data: payload({ PublicConfig: { ClearTranslationCacheTimestamp: 2000 } }), storage: { JE_translation_en: 'old', JE_translation_ts_en: '1000' } });
+  limit(h.window);
+  await until(() => h.plugin.initialized);
+  assert.equal(h.calls.filter(path => path !== '/JellyfinEnhanced/bootstrap').length, 0, 'the one answer was used');
+  // The words of before the clear are not shown, also where nothing can be noted down.
+  assert.equal(h.translationLoads, browser === 'whose store is full' ? 2 : 1);
+});
+
 for (const expired of [false, true]) test(`maintenance banner treats message as text and suppresses expired=${expired}`, async t => {
   const h = setup(t, { data: payload({ PublicConfig: { MaintenanceModeEnabled: true,
     MaintenanceModeMessage: '<img src=x onerror=alert(1)>', MaintenanceModeEndsAt: expired ? '2000-01-01T00:00:00Z' : null,

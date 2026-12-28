@@ -1,3 +1,4 @@
+// je-test: with admin-bare-1
 // What the settings page says about the answer to a test of the TMDB key.
 import test from 'node:test';
 import assert from 'node:assert/strict';

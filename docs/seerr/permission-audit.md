@@ -77,7 +77,7 @@ The enabled features determine which permissions the audit checks. A linked Seer
     | Request capability | Every linked non-Seerr-admin account | Any of `REQUEST`, `REQUEST_MOVIE`, `REQUEST_TV` |
     | 4K movies | **Enable 4K Requests** is on (default off) | `REQUEST_4K` or `REQUEST_4K_MOVIE` |
     | 4K series | **Enable 4K TV Requests** is on (default off) | `REQUEST_4K` or `REQUEST_4K_TV` |
-    | Advanced options | **Show advanced request options** is on (default off) and request capability is present | Specifically `REQUEST_ADVANCED` |
+    | Advanced options | **Show advanced request options** is on (default off) and request capability is present | `REQUEST_ADVANCED` or `MANAGE_REQUESTS`; Jellyfin administrators pass without either |
     | Other users' requests | **Enable Requests Page** is on (default off) | `REQUEST_VIEW` or `MANAGE_REQUESTS` |
     | Create issues | **Show "Report Issue" button on items** is on (default off) | `CREATE_ISSUES` or `MANAGE_ISSUES` |
     | Issue indicator | **Show open issue indicator** is on (default off) | `VIEW_ISSUES` or `MANAGE_ISSUES` |
@@ -96,9 +96,7 @@ An **OK** result confirms only the checks performed. It does not validate quotas
 
     Passing the generic request check with movie-only permission does not prove TV request access.
 
-    The advanced-options audit specifically checks `REQUEST_ADVANCED`. Actual advanced-option authorization also accepts `MANAGE_REQUESTS` and linked Jellyfin/Seerr administrators, so the audit can warn about a user whose advanced options work.
-
-    More generally, the audit does not apply the linked Jellyfin-administrator bypass used by actual proxy permission checks. It evaluates the linked Seerr account's permissions.
+    Except for the advanced options, the audit does not apply the linked Jellyfin-administrator bypass used by actual proxy permission checks. It evaluates the linked Seerr account's permissions.
 
     **Show Seerr Issues Section** does not independently activate an audit check. An OK result does not prove a user can read that section: ordinary linked users still need `VIEW_ISSUES` or `MANAGE_ISSUES`. See [issue permissions](seerr-features.md#issues-on-the-requests-page).
 

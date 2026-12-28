@@ -135,7 +135,7 @@ public class WatchlistSyncStateTests
         {
             if (which == "monitor")
             {
-                using var monitor = new WatchlistMonitor(library.Object, users.Object, userData.Object, seerr, plugin.Core.Manager, plugin.Core.Logger);
+                using var monitor = new WatchlistMonitor(library.Object, users.Object, userData.Object, new UserTable(), seerr, plugin.Core.Manager, plugin.Core.Logger);
                 await (Task)typeof(WatchlistMonitor).GetMethod("ProcessItemForWatchlist", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                     .Invoke(monitor, [new ItemChangeEventArgs { Item = movie }, "ItemAdded"])!;
                 return;
@@ -144,7 +144,7 @@ public class WatchlistSyncStateTests
             IScheduledTask task = which switch
             {
                 "to Seerr" => new JellyfinToSeerrWatchlistSyncTask(library.Object, users.Object, userData.Object, new UserTable(user).Likes([user], movie.Id), seerr, plugin.Core.Manager, plugin.Core.Logger),
-                "from Seerr" => new JellyseerrWatchlistSyncTask(library.Object, users.Object, userData.Object, seerr, plugin.Core.Manager, plugin.Core.Logger),
+                "from Seerr" => new JellyseerrWatchlistSyncTask(library.Object, users.Object, userData.Object, new UserTable(), seerr, plugin.Core.Manager, plugin.Core.Logger),
                 _ => new WatchlistRemovalSyncTask(library.Object, users.Object, userData.Object, new UserTable(user).Likes([user], movie.Id), seerr, plugin.Core.Manager, plugin.Core.Logger),
             };
             Assert.Equal(fails, (await Record.ExceptionAsync(() => task.ExecuteAsync(new Progress<double>(), default)))?.Message.Contains("1 user(s) could not be synced") == true);

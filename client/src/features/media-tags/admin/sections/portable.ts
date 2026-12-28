@@ -28,7 +28,7 @@ registerSection({
 */
 import type { JsonValue } from '../../../../contracts/generated';
 import { apiClient, currentUserId, settingsUi } from '../host';
-import { SERVER_BYTES, withinLimit } from '../../settings/portable-model';
+import { SERVER_BYTES, takenBack, withinLimit } from '../../settings/portable-model';
 import type { PortableDialog, TagPortableTools } from '../../settings/ui-panel-tag-portable';
 import { closest, find, findAs } from '../dom';
 import type { PageContext } from '../types';
@@ -36,6 +36,8 @@ import { copy, isObject, type Config, type JsonObject } from '../values';
 import { installSection } from './install';
 
 const MAX_OFFERED = 20;
+/** The looks of single titles the server takes (TagLookValidation.MaxItemOverrides). */
+const MAX_ITEM_LOOKS = 500;
 const MAX_NAME = 60;
 const MAX_DESCRIPTION = 240;
 
@@ -83,6 +85,14 @@ function changesOf(answer: unknown): PreviewChange[] {
         out.push({ field, from: copy(Reflect.get(c, 'from') ?? null), to: copy(Reflect.get(c, 'to') ?? null) });
     }
     return out;
+}
+
+/** Looks of single titles as Undo leaves them: where a full list has no room for all of them, the ones from `before` come first. */
+function withRoom(looks: JsonValue, before: JsonValue | undefined): JsonValue {
+    if (!Array.isArray(looks) || looks.length <= MAX_ITEM_LOOKS) return looks;
+    const idOf = (look: JsonValue): unknown => (isObject(look) ? look.ItemId : null);
+    const old = new Set((Array.isArray(before) ? before : []).map(idOf));
+    return [...looks.filter((look) => old.has(idOf(look))), ...looks.filter((look) => !old.has(idOf(look)))].slice(0, MAX_ITEM_LOOKS);
 }
 
 /** A member of an untrusted answer object. */
@@ -232,10 +242,13 @@ installSection((A, JE) => {
                     d.status(A.fmt('Another administrator changed some of these settings meanwhile: choose Keep mine or Take theirs at the top of the page. The other settings were saved.'), 'error');
                     return;
                 }
+                // What the import made of each field, as the server stored it: Undo leaves what was changed after it.
+                const made = changes.map(({ field }) => ({ field, from: before[field], to: copy(ctx.config[field]) }));
                 d.close();
                 await reloadPage(ctx);
                 ctx.snack(A.fmt('{count} server {count|setting|settings} changed.', { count: changes.length }), () => {
-                    ctx.setMany(before);
+                    const back = takenBack(made, {}, { chosen: (field) => ctx.config[field] });
+                    ctx.setMany(Object.fromEntries(back.map(({ field, to }) => [String(field), field === 'TagLookItemOverrides' ? withRoom(copy(to), before[field]) : copy(to)])));
                     void ctx.flush().then((ok) => (ok ? reloadPage(ctx) : null));
                 }, () => body.querySelector('#jeTaImport'));
             };

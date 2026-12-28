@@ -1,7 +1,7 @@
 (() => {
-"use strict";(()=>{function _(i){let a=window.JellyfinEnhanced?.core?.sharedModules?.[i];if(!a)throw new Error(`${i} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);return a}function q(i,a){return i[a]}var X=_("features/media-tags/host");var H=q(X,"tagRuntimeHost");var B=[".quality-overlay-label",".rating-tag",".age-rating-tag",".status-tag",".awards-tag",".je-logo-chip",".custom-tag",".language-chip"],b=[...B,".genre-tag"],E=[...b,".language-flag",".awards-link",".language-link",".je-tag-more"],F=E.map(i=>`:where(${i})`);function N(i){let a=(r,o,I="")=>o.map(U=>`${r}${U}${I}`).join(", "),n=":where([data-je-group])",k=":is(:is(.card, .listItem):is(:hover, :focus-within), .je-tag-reveal)",R="body.je-tags-hide-on-hover .card:hover",A=':is(.je-mtp, .je-tie-side)[data-je-hide-on-hover="true"] .je-tag-reveal',e=".je-tag-host > .je-tag-slot",t=r=>`.je-tag-host[data-je-layout="${r}"] > .je-tag-slot`,w=".cardScalable:has(.countIndicator, .playedIndicator) > .je-tag-host",u="@supports not selector(:has(*))",g=".cardScalable > .je-tag-host",C="clamp(20px, 3vw, 30px)",p="calc(clamp(20px, 3vw, 30px) * var(--je-tag-scale, 1))",T=`${e}:is([data-je-slot="tl"], [data-je-slot="tr"], [data-je-slot="bl"], [data-je-slot="br"])`,v=`:is([data-je-group="rating"], [data-je-group="ageRating"], [data-je-group="status"])${n}`,h=r=>`.je-tag-host[data-je-legacy] > .je-tag-slot[data-je-slot="${r}"] > ${v}`,l='.je-tag-host[data-je-layout="corners"][data-je-edge] > .je-tag-slot',O=`border-top-color: transparent !important; --je-flush-clip-top: -1px;
+"use strict";(()=>{function q(i){let a=window.JellyfinEnhanced?.core?.sharedModules?.[i];if(!a)throw new Error(`${i} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);return a}function _(i,a){return i[a]}var X=q("features/media-tags/host");var H=_(X,"tagRuntimeHost");var B=[".quality-overlay-label",".rating-tag",".age-rating-tag",".status-tag",".awards-tag",".je-logo-chip",".custom-tag",".language-chip"],b=[...B,".genre-tag"],E=[...b,".language-flag",".awards-link",".language-link",".je-tag-more"],F=E.map(i=>`:where(${i})`);function N(i){let a=(r,o,I="")=>o.map(U=>`${r}${U}${I}`).join(", "),n=":where([data-je-group])",k=":is(:is(.card, .listItem):is(:hover, :focus-within), .je-tag-reveal)",R="body.je-tags-hide-on-hover .card:hover",A=':is(.je-mtp, .je-tie-side)[data-je-hide-on-hover="true"] .je-tag-reveal',e=".je-tag-host > .je-tag-slot",t=r=>`.je-tag-host[data-je-layout="${r}"] > .je-tag-slot`,w=".cardScalable:has(.countIndicator, .playedIndicator) > .je-tag-host",u="@supports not selector(:has(*))",g=".cardScalable > .je-tag-host",p=r=>`max(${r} + clamp(20px, 3vw, 30px) * var(--je-tag-scale, 1), 2em + 2px)`,C="max(clamp(20px, 3vw, 30px), 2em - 2px)",P=`${e}:is([data-je-slot="tl"], [data-je-slot="tr"], [data-je-slot="bl"], [data-je-slot="br"])`,v=`:is([data-je-group="rating"], [data-je-group="ageRating"], [data-je-group="status"])${n}`,h=r=>`.je-tag-host[data-je-legacy] > .je-tag-slot[data-je-slot="${r}"] > ${v}`,l='.je-tag-host[data-je-layout="corners"][data-je-edge] > .je-tag-slot',O=`border-top-color: transparent !important; --je-flush-clip-top: -1px;
                 --je-flush-ring-top: 0px; --je-flush-ring-content: ''; --je-tag-ring-outline: transparent;
-                border-top-left-radius: 0; border-top-right-radius: 0;`,S='.je-tag-host[data-je-layout="corners"][data-je-edge="flush"] > .je-tag-slot',j=".je-tag-host[data-je-flow]:not([data-je-live])",d=`${j} > .je-tag-slot`,$=`${d}:is([data-je-slot="bl"], [data-je-slot="br"])`,z=12,m="var(--je-snap-x, 0px)",c="var(--je-snap-y, 0px)",s=":is(.awards-link, .language-link)",x=[".awards-tag",".language-chip"],P=[".je-tag-fit-text",".custom-tag-text",".rating-text"],M=[".rating-tag",".quality-overlay-label",".age-rating-tag",".status-tag"],f=`:is(${e}[data-je-slot="poster"], ${e}[data-je-slot="corner"], .je-tag-host[data-je-layout="minimal"] > .je-tag-slot[data-je-slot="top"])`,y=(r,o="")=>[a(`${r} [data-je-group][data-je-group] > `,b,o),a(`${r} [data-je-group] > ${s} > `,x,o),`${r} .je-tag-more.je-tag-more.je-tag-more${o}`].join(", ");function L(r=""){let o=r?`${r} ${S}`:S;return`
+                border-top-left-radius: 0; border-top-right-radius: 0;`,S='.je-tag-host[data-je-layout="corners"][data-je-edge="flush"] > .je-tag-slot',j=".je-tag-host[data-je-flow]:not([data-je-live])",d=`${j} > .je-tag-slot`,$=`${d}:is([data-je-slot="bl"], [data-je-slot="br"])`,z=12,m="var(--je-snap-x, 0px)",c="var(--je-snap-y, 0px)",s=":is(.awards-link, .language-link)",x=[".awards-tag",".language-chip"],T=[".je-tag-fit-text",".custom-tag-text",".rating-text"],M=[".rating-tag",".quality-overlay-label",".age-rating-tag",".status-tag"],f=`:is(${e}[data-je-slot="poster"], ${e}[data-je-slot="corner"], .je-tag-host[data-je-layout="minimal"] > .je-tag-slot[data-je-slot="top"])`,y=(r,o="")=>[a(`${r} [data-je-group][data-je-group] > `,b,o),a(`${r} [data-je-group] > ${s} > `,x,o),`${r} .je-tag-more.je-tag-more.je-tag-more${o}`].join(", ");function L(r=""){let o=r?`${r} ${S}`:S;return`
             /* Flush removes the visible edge seam while preserving the chip's
                border-box metrics. Clip only the touching sides of its shadow;
                the inward sides keep the group's original border and shadow.
@@ -76,12 +76,12 @@
             }
             .cardScalable:has(.countIndicator, .playedIndicator) > ${j}[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"],
             .cardIndicators ~ ${j}[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"] {
-                margin-top: calc(var(--je-edge, 6px) + ${p});
+                margin-top: ${p("var(--je-edge, 6px)")};
             }
             ${u} {
                 ${g}[data-je-flow]:not([data-je-live])[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"],
                 .cardIndicators ~ ${j}[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"] {
-                    margin-top: calc(var(--je-edge, 6px) + ${p});
+                    margin-top: ${p("var(--je-edge, 6px)")};
                 }
             }
             ${$} {
@@ -156,11 +156,11 @@
             ${e} > :is(.quality-overlay-container, .rating-overlay-container, .age-rating-overlay-container, .status-overlay-container, .logo-overlay-container)${n} {
                 max-width: 100%;
             }
-            ${T} > :is(.quality-overlay-container, .language-overlay-container, .genre-overlay-container)${n} {
+            ${P} > :is(.quality-overlay-container, .language-overlay-container, .genre-overlay-container)${n} {
                 max-height: calc(90% + 10.8px);
             }
             @media (max-width: 480px) {
-                ${T} > :is(.quality-overlay-container, .genre-overlay-container)${n} { max-height: calc(85% + 10.2px); }
+                ${P} > :is(.quality-overlay-container, .genre-overlay-container)${n} { max-height: calc(85% + 10.2px); }
             }
             /* Centre anchors only: leave the original four corner rules untouched.
                Measured reserves keep rows between corner stacks and columns
@@ -179,7 +179,7 @@
             ${t("corners")}[data-je-slot="c"] { top: 50%; transform: translate(-50%, -50%); max-width: calc(100% - 12px); }
             ${t("corners")}:is([data-je-slot="tc"], [data-je-slot="bc"], [data-je-slot="c"]) > [data-je-group] { display: contents; }
             ${t("corners")}:is([data-je-slot="ml"], [data-je-slot="mr"]) {
-                top: 50%; transform: translateY(-50%);
+                top: calc(50% + var(--je-anchor-shift, 0px)); transform: translateY(-50%);
                 max-height: max(0px, calc(100% - 2 * var(--je-anchor-reserve, 6px)));
                 max-width: var(--je-anchor-width, calc(100% - 12px));
                 /* Fitting hides excess chips explicitly; hover names must be
@@ -205,7 +205,7 @@
             }
             /* Truncate only the shrinking label, retaining flex height and
                icon alignment as measured before the constraint was applied. */
-            ${a(`${t("corners")} [data-je-fit-width] `,P)},
+            ${a(`${t("corners")} [data-je-fit-width] `,T)},
             ${t("corners")} [data-je-fit-width].awards-tag > span:last-child {
                 display: block; min-width: 0;
                 overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -231,7 +231,7 @@
             }
             ${f} > [data-je-group] > [data-je-fit-width] { overflow: visible; }
             ${f} > [data-je-group] > ${s}[data-je-fit-width] { display: inline-flex; }
-            ${a(`${f} [data-je-fit-width] `,P)},
+            ${a(`${f} [data-je-fit-width] `,T)},
             ${f} [data-je-fit-width].awards-tag > span:last-child,
             ${f} ${s}[data-je-fit-width] > .awards-tag > span:last-child {
                 display: block; min-width: 0;
@@ -242,12 +242,12 @@
                with a group set to top-right moves that stack below it. */
             ${w}[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"],
             .cardIndicators ~ .je-tag-host[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"] {
-                top: calc(6px + ${p});
+                top: ${p("6px")};
             }
             ${u} {
                 ${g}[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"],
                 .cardIndicators ~ .je-tag-host[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"] {
-                    top: calc(6px + ${p});
+                    top: ${p("6px")};
                 }
             }
             /* Settings saved before layouts (data-je-legacy) keep the original
@@ -326,12 +326,12 @@
             ${l}[data-je-slot="mr"] { right: var(--je-edge); }
             ${w}[data-je-indicator-gap][data-je-edge] > .je-tag-slot[data-je-slot="tr"],
             .cardIndicators ~ .je-tag-host[data-je-indicator-gap][data-je-edge] > .je-tag-slot[data-je-slot="tr"] {
-                top: calc(var(--je-edge) + ${p});
+                top: ${p("var(--je-edge)")};
             }
             ${u} {
                 ${g}[data-je-indicator-gap][data-je-edge] > .je-tag-slot[data-je-slot="tr"],
                 .cardIndicators ~ .je-tag-host[data-je-indicator-gap][data-je-edge] > .je-tag-slot[data-je-slot="tr"] {
-                    top: calc(var(--je-edge) + ${p});
+                    top: ${p("var(--je-edge)")};
                 }
             }
             ${L()}
@@ -385,11 +385,11 @@
                 margin-right: auto;
             }
             ${w}[data-je-layout="bands"] > .je-tag-slot[data-je-slot="top"] {
-                padding-right: calc(10px + ${p});
+                padding-right: ${p("10px")};
             }
             ${u} {
                 ${g}[data-je-layout="bands"] > .je-tag-slot[data-je-slot="top"] {
-                    padding-right: calc(10px + ${p});
+                    padding-right: ${p("10px")};
                 }
             }
             /* At most two rows; the fitting pass hides the rest behind "+N", and

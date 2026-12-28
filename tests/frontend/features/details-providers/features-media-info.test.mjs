@@ -14,6 +14,13 @@ test('watch progress cycles percentage/time/remaining and persists preference',a
  const h=setup(t);h.api.displayWatchProgress('item',h.container);await h.settle();const chip=h.container.firstChild;
  chip.click();assert.equal(h.JE.currentSettings.watchProgressMode,'time');assert.match(chip.textContent,/1m.*2m/);chip.click();assert.equal(h.JE.currentSettings.watchProgressMode,'remaining');assert.match(chip.textContent,/-1m/);chip.click();assert.equal(h.JE.currentSettings.watchProgressMode,'percentage');assert.equal(h.saved.length,3);
 });
+test('a title nobody has begun keeps its length when its page is opened again',async t=>{
+ const h=setup(t,async()=>({...stats(0,100),totalPlaybackTicks:0}));for(const [mode,text] of [['time',/0m.*2m/],['remaining',/-2m/]]){
+  h.JE.currentSettings.watchProgressMode=mode;h.container.replaceChildren();h.api.displayWatchProgress(mode,h.container);await h.settle();const first=h.container.textContent;assert.match(first,text);
+  h.container.replaceChildren();h.api.displayWatchProgress(mode,h.container);await h.settle();assert.equal(h.container.textContent,first,mode);
+ }
+ assert.equal(h.calls.length,2,'the second time is drawn from what is known');
+});
 test('file-size cache distinguishes media source and failure keeps unavailable chip',async t=>{
  let fail=false;const h=setup(t,async()=>{if(fail)throw new Error('offline');return {size:100};});h.api.displayItemSize('item',h.container,'first');await h.settle();h.api.displayItemSize('item',h.container,'second');await h.settle();assert.equal(h.calls.length,2);assert.match(h.calls[1][0],/mediaSourceId=second/);
  fail=true;h.expectConsoleError(/Error fetching item size/);h.api.displayItemSize('other',h.container);await h.settle();assert.match(h.container.textContent,/-/);
@@ -31,6 +38,14 @@ test('audio language projection deduplicates tracks, omits undetermined and non-
 test('audio language selected native source fallback excludes other versions',async t=>{
  const h=setup(t);h.JE.cdn={flagSvg:code=>`/flags/${code}.svg`};h.load('core/media-language.js');h.window.ApiClient.ajax=async()=>{throw new Error('not available');};h.window.ApiClient.getItem=async()=>({Type:'Movie',MediaSources:[{Id:'a',MediaStreams:[{Type:'Audio',Language:'en'}]},{Id:'b',MediaStreams:[{Type:'Audio',Language:'fr'}]}]});
  h.api.displayAudioLanguages('item',h.container,'b');await h.settle();assert.deepEqual(Array.from(h.container.querySelectorAll('.audio-language-item'),e=>e.dataset.lang),['fr']);
+});
+for(const [dir,on] of [['ltr',1],['rtl',-1]])test(`the wheel moves a long line of audio languages on, and back again (${dir})`,async t=>{
+ const h=setup(t);h.document.documentElement.dir=dir;h.JE.cdn={flagSvg:code=>`/flags/${code}.svg`};h.load('core/media-language.js');
+ h.window.ApiClient.ajax=async()=>({Items:[{Type:'Movie',MediaStreams:['en','fr','de','ja'].map(Language=>({Type:'Audio',Language}))}]});
+ h.api.displayAudioLanguages('item',h.container);await h.settle();
+ // From right to left a line begins at its right end, and scrollLeft counts down from 0.
+ const line=h.container.querySelector('.audio-languages-container'),turn=deltaY=>{line.dispatchEvent(new h.window.WheelEvent('wheel',{deltaY,cancelable:true}));return line.scrollLeft;};
+ assert.deepEqual([turn(100),turn(-40)],[on*100,on*60]);
 });
 // Chromium 80 to 83 (older TVs) has no gap in a flex row: old-styles.ts says it as a margin, which counts instead of one in the style attribute.
 for(const [what,streams,row,first] of [
@@ -91,6 +106,12 @@ test('a failed lookup is not cached as a result: the next visit asks again and s
  episodeDown=false;h.container.replaceChildren();h.api.displayAudioLanguages('show',h.container);await h.settle();
  assert.deepEqual(Array.from(h.container.querySelectorAll('.audio-language-item'),e=>e.dataset.lang),['de']);
 });
+for(const [mode,known] of [['percentage','50%'],['time','1m / 2m'],['remaining','-1m / 2m']])test(`a watch progress that could not be read is not shown as nothing watched (${mode})`,async t=>{
+ let fail=true;const h=setup(t,async()=>{if(fail)throw new Error('server restarting');return stats(50,1073741824);}),text=()=>h.container.textContent.trim();h.JE.currentSettings.watchProgressMode=mode;h.expectConsoleError(/Error fetching watch progress/);
+ h.api.displayWatchProgress('item',h.container);await h.settle();assert.equal(text(),'-','as the file size beside it');
+ h.container.firstChild.click();assert.equal(text(),'-');assert.deepEqual(h.saved,[]);
+ fail=false;h.container.replaceChildren();h.api.displayWatchProgress('item',h.container);await h.settle();assert.equal(text(),known);
+});
 test('bitrate chip shows the selected version\'s video bitrate and cycles to total on click',async t=>{
  const h=setup(t);h.JE.helpers={getItemCached:async()=>({MediaSources:[{Id:'a',Bitrate:2000000},{Id:'b',Bitrate:12345678,MediaStreams:[{Type:'Video',BitRate:11000000}]}]})};
  await h.api.displayItemBitrate('item',h.container,'b');const chip=h.container.querySelector('.mediaInfoItem-bitrate');
@@ -108,4 +129,15 @@ test('the watch progress chip is a button for the keyboard too',async t=>{
  const h=setup(t);h.api.displayWatchProgress('item',h.container);await h.settle();const chip=h.container.firstChild;
  assert.equal(chip.getAttribute('role'),'button');assert.equal(chip.tabIndex,0);
  for(const [key,mode] of [['Enter','time'],[' ','remaining'],['a','remaining']]){chip.dispatchEvent(new h.window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));assert.equal(h.JE.currentSettings.watchProgressMode,mode,key);}
+});
+test('the bitrate chip is a button for the keyboard and the remote when there is something to switch to',async t=>{
+ const h=setup(t);let MediaSources=[{Id:'a',Bitrate:12345678,MediaStreams:[{Type:'Video',BitRate:11000000}]}];h.JE.helpers={getItemCached:async()=>({MediaSources})};
+ await h.api.displayItemBitrate('item',h.container,'a');const chip=h.container.querySelector('.mediaInfoItem-bitrate');
+ assert.equal(chip.getAttribute('role'),'button');assert.equal(chip.tabIndex,0);assert.equal(chip.classList.contains('focusable'),true,'where the remote stops');
+ const press=(key,repeat=false)=>{const event=new h.window.KeyboardEvent('keydown',{key,repeat,bubbles:true,cancelable:true});chip.dispatchEvent(event);return event.defaultPrevented;};
+ chip.focus();
+ assert.equal(press('Enter'),true);assert.match(chip.textContent,/12\.3 Mbps/);assert.equal(press('Enter',true),true);assert.match(chip.textContent,/12\.3 Mbps/,'a key held down is one press');
+ assert.equal(press(' '),true);assert.match(chip.textContent,/11\.0 Mbps/);assert.equal(press('a'),false);assert.equal(h.saved.length,2);assert.equal(h.document.activeElement,chip);
+ MediaSources=[{Id:'b',Bitrate:2000000}];await h.api.displayItemBitrate('other',h.container,'b');const only=h.container.querySelector('.mediaInfoItem-bitrate');
+ assert.equal(only.hasAttribute('role'),false);assert.equal(only.tabIndex,-1);assert.equal(only.classList.contains('focusable'),false);
 });

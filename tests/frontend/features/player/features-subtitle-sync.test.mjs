@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness } from '../../helpers/harness.mjs';
 import { playbackManager } from '../../helpers/watch-group.mjs';
-import { pressEnter } from '../../helpers/window-keys.mjs';
+import { checkPhoneBack, pressEnter } from '../../helpers/window-keys.mjs';
 
 // Subtitle sync (#1061, upstream 9d1d5e8f): client/src/features/player/subtitle-sync/ driven through its real
 // entry points (the OSD button, JE.toggleSubtitleSync, the shortcut in events.js) with the real
@@ -136,6 +136,9 @@ function setup(t, {
   };
   video.play = () => { paused = false; return Promise.resolve(); };
   video.currentTime = time;
+  // Its first picture came long ago; before that a browser's list of what was played is empty.
+  const played = { length: 1 };
+  Object.defineProperty(video, 'played', { get: () => played });
 
   const listeners = [];
   const tracks = [];
@@ -160,7 +163,7 @@ function setup(t, {
   const text = sel => overlay()?.querySelector(sel)?.textContent;
   const rows = () => [...overlay().querySelectorAll('.je-subsync-row')];
   const row = startText => rows().find(r => r.textContent.includes(startText));
-  return { ...h, api, video, tracks, listeners, session, toasts, requests, offsets, ajaxCalls, overlay, text, rows, row, sliderEl, isPaused: () => paused, setPaused: v => { paused = v; }, report, trackListChanged: () => listeners.forEach(fn => fn()) };
+  return { ...h, api, video, tracks, listeners, session, toasts, requests, offsets, ajaxCalls, overlay, text, rows, row, sliderEl, played, isPaused: () => paused, setPaused: v => { paused = v; }, report, trackListChanged: () => listeners.forEach(fn => fn()) };
 }
 
 // ── Pure helpers ──────────────────────────────────────────────────────────────────────────
@@ -519,6 +522,72 @@ test('opened on paused video right after a subtitle change, it waits for the nex
   assert.deepEqual(h.requests.map(r => r.path), ['/Videos/item1/src1/Subtitles/2/0/Stream.js']);
 });
 
+/** What Jellyfin's player in this page has, with a German track 3 and an image track 4 beside track 2; its choice is `subtitle`. */
+const playsHere = (item = 'item1') => ({ item: { Id: item }, audio: 1, subtitle: 2, source: { Id: 'src1', MediaStreams: [
+  { Type: 'Subtitle', Index: 2, DisplayTitle: 'English - SRT', IsTextSubtitleStream: true }, { Type: 'Subtitle', Index: 3, DisplayTitle: 'German', IsTextSubtitleStream: true },
+  { Type: 'Subtitle', Index: 4, DisplayTitle: 'Danish - PGSSUB', IsTextSubtitleStream: false }] } });
+const GERMAN_LINES = { TrackEvents: STREAM.TrackEvents.map((e, i) => ({ ...e, Text: 'Deutsche Zeile ' + i })) };
+
+// jellyfin-web reports nothing about a choice on paused video, and it sends reports up to ten seconds after it wrote them:
+// the next one can still name the track before.
+for (const renderer of ['cues', 'ass']) test(`right after another subtitle was chosen, its lines are listed at once and never those of the one before (${renderer})`, async t => {
+  const h = setup(t, { renderer, jf: async (path) => { h.requests.push({ path }); return structuredClone(path.includes('/Subtitles/3/') ? GERMAN_LINES : STREAM); } }), plays = playsHere();
+  playbackManager(h, { group: false, plays });
+  h.setPaused(true);
+  h.JE.addSubtitleSyncButton(); // the page update before the choice
+  plays.subtitle = 3;
+  if (renderer === 'cues') h.tracks[0].cues = GERMAN_LINES.TrackEvents.map(e => ({ startTime: e.StartPositionTicks / TICKS, text: e.Text }));
+  else {
+    const old = h.document.querySelector('.libassjs-canvas-parent');
+    old.replaceWith(old.cloneNode());
+  }
+  h.JE.toggleSubtitleSync();
+  await flush();
+  h.report(); // written before the choice
+  await flush();
+  assert.equal(h.requests.map(r => r.path).join(), '/Videos/item1/src1/Subtitles/3/0/Stream.js');
+  assert.equal(h.text('.je-subsync-track'), 'German');
+  assert.match(h.rows()[0].textContent, /Deutsche Zeile 0/);
+  // Another choice while the window is closed, both told without a question to the server.
+  for (const [subtitle, says] of [[-1, /Turn on a subtitle track first/], [4, /made of images/]]) {
+    h.JE.toggleSubtitleSync();
+    plays.subtitle = subtitle;
+    h.JE.toggleSubtitleSync();
+    await flush(2);
+    assert.match(h.text('.je-subsync-status'), says);
+  }
+  assert.deepEqual([h.requests.length, h.ajaxCalls], [1, []]);
+});
+
+// An HLS stream names no title and two episodes can be equally long: there Jellyfin's rating button still names the one on screen.
+for (const [stream, src] of [['a file', id => `http://jellyfin.test/Videos/${id}/stream.mp4?Static=true`], ['HLS', () => 'blob:http://jellyfin.test/1']]) {
+  test(`while the next title loads, Jellyfin's player has it already: its lines are not listed over the title still on screen (${stream})`, async t => {
+    const shown = 'a'.repeat(32), h = setup(t, { src: src(shown), nowPlaying: { Id: shown } });
+    h.document.querySelector('.videoOsdBottom').insertAdjacentHTML('beforeend', `<button class="btnUserRating" data-id="${shown}"></button>`);
+    playbackManager(h, { group: false, plays: { ...playsHere('b'.repeat(32)), subtitle: 3 } });
+    h.JE.toggleSubtitleSync();
+    await flush();
+    assert.deepEqual(h.requests.map(r => r.path), [`/Videos/${shown}/src1/Subtitles/2/0/Stream.js`]);
+  });
+}
+
+// Jellyfin's player takes up a title's own track with its first picture; until then it still names the one of the title before.
+// (A browser that lets nothing start by itself shows a picture and has played nothing: there a track can have been chosen.)
+for (const [when, readyState, own, says, tracks] of [
+  ['its own', 1, 2, '', [2]], ['none of its own', 1, undefined, 'Turn on a subtitle track first', []], ['one chosen before it was started', 4, 2, '', [3]]
+]) {
+  test(`before a title has played its track is listed, not the number of the title before (${when})`, async t => {
+    const h = setup(t), plays = playsHere();
+    playbackManager(h, { group: false, plays: { ...plays, subtitle: 3, source: { ...plays.source, DefaultSubtitleStreamIndex: own } } });
+    h.played.length = 0;
+    Object.defineProperty(h.video, 'readyState', { value: readyState });
+    h.JE.toggleSubtitleSync();
+    await flush();
+    assert.deepEqual(h.requests.map(r => r.path), tracks.map(index => `/Videos/item1/src1/Subtitles/${index}/0/Stream.js`));
+    assert.ok(h.text('.je-subsync-status').includes(says), h.text('.je-subsync-status'));
+  });
+}
+
 test('without a newer report the dialog says it can\'t tell, and Try again asks again', async t => {
   const h = setup(t, { before: { SubtitleStreamIndex: -1 } });
   h.setPaused(true);
@@ -561,6 +630,24 @@ test('lines that do not match the cues on screen are not offered', async t => {
   await flush();
   assert.match(h.text('.je-subsync-status'), /don't match the subtitles on screen/);
   assert.equal(h.overlay().querySelectorAll('.je-subsync-row').length, 0);
+});
+
+test('Reload asks the server for the lines again: the file can have been corrected under the same number', async t => {
+  let file = STREAM;
+  const h = setup(t, { jf: async () => structuredClone(file) });
+  await openReported(h);
+  assert.equal(h.rows().length, 7);
+  h.JE.toggleSubtitleSync();
+  file = { TrackEvents: STREAM.TrackEvents.map((event, i) => ({ ...event, Text: `Corrected line ${i}` })) };
+  h.tracks[0].cues = file.TrackEvents.map(event => ({ startTime: event.StartPositionTicks / TICKS, text: event.Text }));
+  await openReported(h);
+  assert.match(h.text('.je-subsync-status'), /don't match the subtitles on screen/);
+  h.overlay().querySelector('.je-subsync-status button').click();
+  await flush();
+  h.report();
+  await flush();
+  assert.deepEqual([h.text('.je-subsync-status'), h.rows().length], ['', 7]);
+  assert.ok(h.row('Corrected line 0'));
 });
 
 test('the offset shown is the one on the cues, not a slider left over from another track', async t => {
@@ -623,6 +710,22 @@ test('a track switched while the dialog is open makes its lines unusable until r
   await flush();
   assert.equal(h.rows().length, 7);
   assert.match(h.rows()[0].textContent, /Deutsche Zeile 0/);
+});
+
+// jellyfin-web draws each ASS file it loads on a surface of its own, and leaves no cues to compare the lines with.
+test('an ASS file that was corrected is listed as it is now once Jellyfin shows it anew', async t => {
+  let file = STREAM;
+  const h = setup(t, { renderer: 'ass', jf: async (path) => { h.requests.push({ path }); return structuredClone(file); } });
+  h.setPaused(true);
+  const shows = async () => { h.JE.toggleSubtitleSync(); await flush(); const rows = h.rows().map(row => row.textContent); h.JE.toggleSubtitleSync(); return rows; };
+  playbackManager(h, { group: false, plays: playsHere() });
+  assert.match((await shows())[6], /Aah!/);
+  assert.match((await shows())[6], /Aah!/);
+  assert.equal(h.requests.length, 1, 'the same subtitles are asked for once');
+  file = { TrackEvents: STREAM.TrackEvents.map((event, i) => ({ ...event, Text: `Corrected line ${i}` })) };
+  const old = h.document.querySelector('.libassjs-canvas-parent');
+  old.replaceWith(old.cloneNode());
+  assert.match((await shows())[6], /Corrected line 6/);
 });
 
 test('a new libass surface (another ASS track) makes the listed lines unusable', async t => {
@@ -1159,6 +1262,12 @@ test('keys typed in the dialog never reach the player; Escape closes and resumes
   assert.deepEqual(reached, [], 'no key reached the player\'s own listener');
   h.document.activeElement.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.equal(h.overlay(), null);
+  assert.equal(h.isPaused(), false);
+});
+
+test('on a phone Back closes the dialog, and the film stays and plays on', async t => {
+  const h = setup(t);
+  await checkPhoneBack(h, { open: () => openReported(h), find: h.overlay });
   assert.equal(h.isPaused(), false);
 });
 

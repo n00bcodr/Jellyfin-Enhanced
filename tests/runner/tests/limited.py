@@ -2,16 +2,33 @@
 import os
 import signal
 import subprocess
+import sys
 import threading
+from pathlib import Path
 
-HANG = 120  # seconds; nothing here takes a tenth of it
+sys.path.append(str(Path(__file__).resolve().parents[1] / 'all'))
+import machine
+
+HANG = 120  # seconds, longer on a busy machine (machine.py, Clock); nothing here takes a tenth of it
 # After a commit git tidies the repository in the background. In one that a test has just made, the test's copy or clean-up then meets files that come and go.
-os.environ |= {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'maintenance.auto', 'GIT_CONFIG_VALUE_0': 'false'}
+# A run that a test starts belongs to the run of the tests: in the line of the machine's runs (machine.py) it would wait for its own.
+os.environ |= {machine.PLACE: '1', 'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'maintenance.auto', 'GIT_CONFIG_VALUE_0': 'false'}
 
 
 def environment(*prefixes):
-    """The environment without the settings whose names begin like that. What marks the processes of a full run stays: it stops them by it."""
-    return {k: v for k, v in os.environ.items() if k in ('JE_TEST_RUN', 'JE_TEST_SUITE') or not k.startswith(prefixes)}
+    """The environment without the settings whose names begin like that. What marks the processes of a full run stays: it stops them by it. And so does PLACE."""
+    return {k: v for k, v in os.environ.items() if k in ('JE_TEST_RUN', 'JE_TEST_SUITE', machine.PLACE) or not k.startswith(prefixes)}
+
+
+def patiently(wait, limit):
+    """wait(seconds), which raises TimeoutExpired, again and again until so much time has passed on a clock that a busy machine does not hurry."""
+    clock = machine.Clock()
+    while True:
+        try:
+            return wait(min(1, limit))
+        except subprocess.TimeoutExpired:
+            if clock() >= limit:
+                raise
 
 
 class Program(subprocess.Popen):
@@ -34,17 +51,27 @@ class Program(subprocess.Popen):
 
     def reads(self, read, *size):
         """What `read`, of one of its outputs, returns. A program that says nothing for too long is stopped, which ends its output."""
-        watch = threading.Timer(HANG, self.stop)
-        watch.start()
+        done, clock = threading.Event(), machine.Clock()
+
+        def watch():
+            while not done.wait(min(1, HANG)):
+                if clock() >= HANG:
+                    self.stop()
+                    return
+        threading.Thread(target=watch, daemon=True).start()
         try:
             return read(*size)
         finally:
-            watch.cancel()
+            done.set()
+
+    def wait(self, timeout=None):
+        return super().wait() if timeout is None else patiently(super().wait, timeout)
 
     def output(self, timeout=HANG, input=None):
         """What it prints until it ends, as communicate() gives it."""
         try:
-            return self.communicate(input, timeout=timeout)
+            first = [input]
+            return patiently(lambda seconds: self.communicate(first.pop() if first else None, timeout=seconds), timeout)
         except subprocess.TimeoutExpired:
             self.stop()
             said = [text if isinstance(text, str) else text.decode(errors='replace') for text in self.communicate(timeout=HANG) if text]

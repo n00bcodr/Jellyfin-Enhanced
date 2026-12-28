@@ -9,7 +9,7 @@ import { baseOptions, browserFlags, flag, profileWindow, webProfile, withHostSet
 interface Answer { r: DirectPlayResult | null; t: number; m?: string }
 interface LookupKey { id: string; source?: string }
 interface LookupJob extends LookupKey { cards: Set<HTMLElement>; media: string; source: string; prior?: Answer | undefined }
-interface TrackedCard extends LookupKey { onResult: (itemIds: Set<string>) => void; media: string; source: string }
+interface TrackedCard extends LookupKey { onResult: (itemIds: Set<string>) => void; media: string; source: string; /** Drawn from the answer in memory, or told of it. */ told: boolean }
 interface BuiltProfile { profile: DeviceProfile; hash: string; reads: string[]; settings: string }
 interface BaseProfile { profile: DeviceProfile; hash: string }
 interface RatedProfile { profile: DeviceProfile; bitrate: number; hash: string }
@@ -453,8 +453,8 @@ export function createDirectPlay(JE: TagRuntimeBridge) {
                     const memoryKey = `${hash}|${itemKey(entry)}`;
                     const known = memory.get(memoryKey);
                     if (!known || inFlight.has(memoryKey) || !sameMedia(known, entry.media)) continue;
-                    // The pass covers every restored item: cards off screen are drawn from memory too.
-                    if (visible.has(card)) { queue.delete(memoryKey); notifySoon(entry, loaded); }
+                    // On screen or not yet known to be (a new tab): each is told. One pass covers every restored item, other cards of them too.
+                    if (visible.has(card)) { queue.delete(memoryKey); notifySoon(entry, loaded); } else notifySoon(entry);
                     // Answered, on screen or not: nothing left to watch it for.
                     cards.settle(card);
                 }
@@ -469,7 +469,7 @@ export function createDirectPlay(JE: TagRuntimeBridge) {
     function notifySoon(entry: TrackedCard, more?: readonly string[]): void {
         let ids = pendingNotify.get(entry.onResult);
         if (!ids) pendingNotify.set(entry.onResult, ids = new Set());
-        ids.add(entry.id);
+        ids.add(entry.id); entry.told = true;
         if (more) for (const id of more) ids.add(id);
     }
 
@@ -565,7 +565,7 @@ export function createDirectPlay(JE: TagRuntimeBridge) {
                 // A report queued before the card was released.
                 if (cards.isSettled(card)) continue;
                 const whereOnly = cards.takeRewatched(card);
-                if (isIntersecting) { visible.add(card); if (!whereOnly) enqueue(card); }
+                if (isIntersecting) { visible.add(card); if (!whereOnly) enqueue(card, true); }
                 else { visible.delete(card); cards.settle(card); }
             }
             // A slice only when there is something to ask or tell (most reports are of cards already waiting).
@@ -578,9 +578,9 @@ export function createDirectPlay(JE: TagRuntimeBridge) {
     }
 
     /**
-     * Queue a visible card's item when its answer is due.
+     * Queue a visible card's item when its answer is due. One that just came on screen (`seen`) may not show a kept one yet: without WeakRef nobody told it.
      */
-    function enqueue(card: HTMLElement) {
+    function enqueue(card: HTMLElement, seen = false) {
         const entry = tracked.get(card);
         if (!entry) return;
         const key = `${current().hash}|${itemKey(entry)}`;
@@ -588,7 +588,7 @@ export function createDirectPlay(JE: TagRuntimeBridge) {
         // A request for these media already on the network answers this card too.
         const running = inFlight.get(key);
         if (running && running.media === media) { running.cards.add(card); return; }
-        if (!inFlight.has(key) && !due(key, media)) { counters.fromMemory++; cards.settle(card); return; }
+        if (!inFlight.has(key) && !due(key, media)) { counters.fromMemory++; if (!cards.settle(card) && seen && !entry.told) notifySoon(entry); return; }
         const job: LookupJob = queue.get(key) || { id: entry.id, source: entry.source || '', cards: new Set(), media };
         job.media = media;
         job.cards.add(card);
@@ -606,7 +606,7 @@ export function createDirectPlay(JE: TagRuntimeBridge) {
     function track(card: HTMLElement, itemId: string, onResult: (itemIds: Set<string>) => void, media: string = '', source: string = ''): void {
         hookSession();
         const previous = tracked.get(card);
-        const entry: TrackedCard = { id: itemId, onResult, media, source };
+        const entry: TrackedCard = { id: itemId, onResult, media, source, told: !!peek(itemId, media, source) };
         tracked.set(card, entry);
         listen(true);
         prime();

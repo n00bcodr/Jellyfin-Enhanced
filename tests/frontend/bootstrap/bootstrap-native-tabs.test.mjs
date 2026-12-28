@@ -232,6 +232,18 @@ test("the Android app's Back selects Home from our tabs, closes our windows, and
   assert.equal(calls, 1); assert.deepEqual(h.clicks, []);
 });
 
+test("the Android app's Back closes a small window of JE's over Home and stays there", async t => {
+  const h = await backSetup(t, { nav: { goBack: () => assert.fail('the app is left') } });
+  h.document.documentElement.classList.add('layout-mobile');
+  const small = h.document.body.appendChild(h.document.createElement('div')), at = h.window.location.href;
+  const leave = h.JE.core.ui.windowStep?.(small, () => { small.remove(); leave(); });
+  h.window.NavigationHelper.goBack();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual([small.isConnected, h.window.location.href, h.clicks], [false, at, []]);
+  h.window.NavigationHelper.goBack();
+  assert.deepEqual(h.clicks, ['tab 0'], 'and then it is for the tab');
+});
+
 test('unregister removes button, panel and allows a clean future mount', async t => {
   const h = setup(t); h.register(); await until(() => h.panel());
   h.JE.nativeTabs.unregister('requests');

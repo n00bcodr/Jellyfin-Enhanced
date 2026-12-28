@@ -392,7 +392,10 @@ function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelContext(JE))
                 moved = false;
                 JE.saveUserSettings('settings.json', JE.currentSettings);
             });
-            posGrid.addEventListener('blur', () => { posGrid.classList.remove('je-held'); });
+            const letGo = () => { posGrid.classList.remove('je-held'); };
+            posGrid.addEventListener('blur', letGo);
+            // (Firefox sends no "blur" for what leaves the page with the panel, which is shown again as it was.)
+            ctx.onHide?.(letGo);
 
             // The drag follows the pointer anywhere on the page; these document
             // listeners go with the panel (they used to outlive every closed one).

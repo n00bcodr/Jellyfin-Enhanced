@@ -171,13 +171,17 @@
     const label = clean(value);
     return label !== "" && /^[\p{P}\p{White_Space}]+$/u.test(label);
   }
+  var matchKey = (row) => row.match + ":" + clean(row.value).toLowerCase();
+  function isDouble(rows, row) {
+    return clean(row.value) !== "" && rows.some((other) => other !== row && matchKey(other) === matchKey(row));
+  }
   function collectRules(rows) {
     const seen = /* @__PURE__ */ new Set();
     const out = [];
     rows.forEach((r) => {
       const value = clean(r.value);
       const label = clean(r.label).slice(0, MAX_LABEL).replace(/ $/, "");
-      const key = r.match + ":" + value.toLowerCase();
+      const key = matchKey(r);
       if (!value || !label || isReservedLabel(label) || seen.has(key) || out.length >= MAX_RULES) return;
       seen.add(key);
       out.push({ Match: r.match, Value: value, Label: label, Icon: r.icon !== null && ICONS.indexOf(r.icon) >= 0 ? r.icon : null });
@@ -222,17 +226,29 @@
     let rows = [];
     let sourcesLoaded = false;
     let onLabels = null;
+    let kept = [];
+    const toSave = () => rows.some((r) => isDouble(rows, r)) ? kept : collectRules(rows);
     function labels() {
       const out = [];
-      collectRules(rows).forEach((r) => {
+      toSave().forEach((r) => {
         if (out.indexOf(r.Label) < 0) out.push(r.Label);
       });
       return out;
     }
     function changed() {
       if (!isCurrent()) return;
-      onChange(collectRules(rows));
+      mark();
+      onChange(toSave());
       if (typeof onLabels === "function") onLabels();
+    }
+    function mark() {
+      root.querySelectorAll("#customTagRuleRows .je-ct-value input").forEach((input, index) => {
+        const row = rows[index];
+        input.setAttribute("aria-invalid", String(!row || !clean(row.value) || isDouble(rows, row)));
+      });
+      const status = byId("customTagRulesStatus");
+      const text = rows.some((r) => isDouble(rows, r)) ? tr("Two rules match the same tag or collection. The rules are not saved until you change or remove one of them.") : tr("{count} of {max} rules", { count: rows.length, max: MAX_RULES });
+      if (status && status.textContent !== text) status.textContent = text;
     }
     function loadSources() {
       const client = optionalApiClient();
@@ -325,11 +341,9 @@
         value.placeholder = tr("e.g. 4K Remaster");
         value.setAttribute("list", r.match === "collection" ? "customTagCollectionOptions" : "customTagTagOptions");
         value.setAttribute("aria-label", tr("Rule {n} tag or collection name", { n }));
-        value.setAttribute("aria-invalid", String(!clean(r.value)));
         value.addEventListener("focus", loadSources);
         value.addEventListener("input", () => {
           r.value = value.value;
-          value.setAttribute("aria-invalid", String(!clean(r.value)));
           changed();
         });
         cell("je-ct-value", value);
@@ -418,7 +432,7 @@
           selected?.focus();
         });
         row.addEventListener("keydown", (e) => {
-          if (e.key !== "Escape" || choices.hidden) return;
+          if (e.key !== "Escape" || e.keyCode === 229 || choices.hidden) return;
           e.preventDefault();
           e.stopPropagation();
           closeIcons();
@@ -456,19 +470,22 @@
       }
       const add2 = findAs(root, "#customTagRuleAdd", HTMLButtonElement);
       if (add2) add2.disabled = rows.length >= MAX_RULES;
-      const status = byId("customTagRulesStatus");
-      if (status) status.textContent = tr("{count} of {max} rules", { count: rows.length, max: MAX_RULES });
+      mark();
     }
-    const matches = (config) => JSON.stringify(collectRules(readRows(config.CustomTagRules))) === JSON.stringify(collectRules(rows));
+    const matches = (config) => JSON.stringify(collectRules(readRows(config.CustomTagRules))) === JSON.stringify(toSave());
     function load(config) {
       rows = readRows(config.CustomTagRules);
+      kept = collectRules(rows);
       render();
       if (typeof onLabels === "function") onLabels();
     }
     function collect(config) {
-      const out = collectRules(rows).map((r) => ({ ...r }));
+      const out = toSave().map((r) => ({ ...r }));
       config.CustomTagRules = out;
     }
+    byId("customTagRuleRows")?.addEventListener("focusin", () => {
+      kept = toSave();
+    });
     const add = byId("customTagRuleAdd");
     if (!add) throw new Error("The Custom rules table markup (CUSTOM_HTML) is missing");
     add.addEventListener("click", () => {
@@ -485,7 +502,7 @@
       matches,
       collect,
       labels,
-      snapshot: () => JSON.stringify(collectRules(rows)),
+      snapshot: () => JSON.stringify(toSave()),
       onLabelsChanged: (fn) => {
         onLabels = fn;
       }

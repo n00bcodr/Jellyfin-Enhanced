@@ -102,10 +102,54 @@ on-disk migration is necessary. Legacy typed whole-document saves retain their
 existing replacement semantics; callers needing unknown-field retention should
 mutate the raw document rather than round-tripping it through a reduced DTO.
 
-The administrator's settings are Jellyfin's to read and write (`BasePlugin`): it answers
-an XML file it cannot parse by writing the defaults over it. `JellyfinEnhanced.LoadStoredConfiguration`
-therefore reads the file first, when the plugin starts, and copies an unreadable one to
-`.corrupt-{ts}` beside it.
+The administrator's settings are Jellyfin's file (`BasePlugin`), with the keys of every service in it. Jellyfin empties it
+and then fills it, and answers an XML file it cannot parse by writing the defaults over it. So JE does both itself.
+`JellyfinEnhanced.SaveConfiguration` makes the text in memory, and `WholeFile.ReplaceWithKeys` writes it to `.je-new`
+beside the file, flushes it and puts it in the file's place: one save after the other, with the owner, the rights and the
+access list the file had (`FileOwner`, `AccessList`; on Windows `File.Replace` keeps the list, and the new file gets it before
+the keys are in it). Without room the old file stays and the save fails. A link stays one; what is swapped is the file it
+leads to. Where a swap is impossible (the file is mounted into a container by itself, it belongs to another account and Jellyfin
+is not root, the system does not say whose it is, or the new file cannot have its list), the file is written over in its place, and without room its old text
+is put back. The `.je-new` goes only after the file itself was read back and is whole; whether it can be deleted then does not
+decide whether the save worked, and one that stays is removed at the next save or start. A start that finds the file damaged,
+or gone, has the settings of a whole `.je-new` in force. When it cannot put them back (`WholeFile.PutLeftover`), both files stay,
+the log says so, and every save and every start tries that first (`_putBack`). A `.je-new` beside a good file is removed unread.
+One that cannot be read is no proof that there is none: the settings count as not read then. Where the folder takes no new file
+there is no `.je-new`, and a power cut in that moment can still cut the file off. The folder itself is not flushed after a swap
+(.NET has no call for that), so after a power cut the file can be the older one, whole.
+XML cannot hold most characters below 0x20: .NET writes them as `&#xB;` and refuses the whole file when it reads one, so
+`XmlText.Readable` leaves them out of what is saved, and out of a file an earlier version saved.
+
+`JellyfinEnhanced.LoadStoredConfiguration` reads the file first, when the plugin starts. One that was read and is damaged is
+copied to `.corrupt-{ts}` beside it, and JE goes on with the defaults. One that could not be read (another account's, locked,
+on a share that does not answer) may be whole: `PluginConfiguration.StandIn` is in force in memory only, and as long as
+`_unread` says why, nothing is written over the file. A damaged file of which no copy can be made is treated the same way, and
+so is a file that is gone after it could not be read, or that could not be made at the start: only the next start makes one then.
+
+Damage is what cannot be parsed at a start. While JE runs, such a text can be a file that somebody is copying into its place at
+this moment, so it is only "not readable yet" (`IsDamaged`): the settings in force stay, nothing is saved, and it is read again until it
+parses. It counts as damaged once it has been the same, to the byte, for a minute. Then it is copied to `.corrupt-{ts}` as well.
+Settings that JE had read or saved before stay in force and are written into the file again; only the stand-in gives way to the defaults.
+
+Unknown is not "off". The stand-in has Spoiler Guard and hidden titles on, as strict as they can be, and every other setting at
+its default, by which nothing is shown to others, asked for or sent. Code that would undo or keep something by a setting asks
+for `IsStandIn` and waits: a maintenance window neither starts nor ends, new titles wait guarded in memory
+(`SpoilerLibraryAddAutoEnabler`), an opt-out of the statistics and films that wait for a watchlist stay noted, the entries in
+Plugin Pages stay, and nobody's own settings are reset. A new reader of a setting that does such a thing has to ask too.
+
+Nothing made from the stand-in is stored. A user's first `settings.json` and first `hidden-content.json` begin with what the
+administrator has set for new users, so the store makes neither meanwhile, whoever asks (`BeginsWithWhatStandsIn`): a page load
+shows JE's defaults without storing them, and a first change or a first hide fails. A new file that begins with the
+administrator's values belongs into that rule.
+
+JE's own saves do nothing meanwhile (`UpdateConfiguration` returns false), and an administrator's is refused with the reason
+(`SettingsNotReadException`). The settings page draws nothing from the stand-in: it asks `POST admin/settings` with no changes,
+which answers with that reason. Asking for a setting (at most once a second) and every save look at the
+file again; once it can be read it is in force, and `ConfigurationChanged` and all else that follows a save tell the rest of JE.
+A full save that finds it so is refused once more: it was made with the stand-in in view. That carries a mark
+(`ClearTranslationCacheTimestamp` is -1), so a script that read all settings then and sends them back later is refused
+too. Every save looks first whether the file still has the text JE last read or wrote (`IsAnotherFile`). Another one is an edit by
+hand, or the file of a drive that was late: it is read and counts, and the save is refused once.
 
 HTTP preconditions, settings validation/merging, and client conflict handling are
 integration work for the endpoint owner. The persistence API alone does not make

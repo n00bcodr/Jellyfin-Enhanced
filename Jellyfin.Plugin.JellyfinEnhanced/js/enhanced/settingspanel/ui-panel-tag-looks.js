@@ -75,6 +75,17 @@
     }
     return [...names];
   }
+  function withNames(control, next) {
+    if (control instanceof HTMLSelectElement) {
+      const { value } = next;
+      control.replaceChildren(...next.childNodes);
+      control.value = value;
+      return control;
+    }
+    if (next instanceof HTMLInputElement || control === document.activeElement) return control;
+    control.replaceWith(next);
+    return next;
+  }
 
   // client/src/features/shared/dom.ts
   function querySelect(root, selector) {
@@ -590,7 +601,7 @@
       const condList = el("div");
       conditions.appendChild(condList);
       form.appendChild(conditions);
-      let rowSeq = 0;
+      const named = [];
       const clearError = (control) => {
         control.removeAttribute("aria-invalid");
         control.removeAttribute("aria-describedby");
@@ -658,7 +669,7 @@
         condCount.textContent = JE.t("tag_looks_condition_count", { count: rows.length, max: look.MAX_CONDITIONS });
       };
       const addRow = (cond) => {
-        const n = ++rowSeq;
+        const n = named.length + 1;
         const row = el("div", "je-tag-looks-cond");
         row.dataset.jeCond = "1";
         const fieldId = `jeTagLooksField${n}`;
@@ -679,6 +690,9 @@
           if (control.nextElementSibling?.tagName === "DATALIST") control.nextElementSibling.remove();
           control.replaceWith(next);
           control = next;
+        });
+        named.push(() => {
+          if (["library", "genre"].includes(fieldSelect.value)) control = withNames(control, valueControl(fieldSelect.value, control.value, valueId));
         });
         const remove = button("✕", () => {
           touch();
@@ -786,7 +800,7 @@
         saveRules(next, "tag_looks_saved_toast");
         onSaved(candidate.id, !still);
       });
-      return { form, syncCapacity };
+      return { form, syncCapacity, named };
     }
     let active = null;
     internal.wireTagLooks = function(ctx) {
@@ -808,7 +822,7 @@
         } catch {
         }
       };
-      let syncFormCapacity = null;
+      let syncFormCapacity = null, formNames = [];
       const saveRules = (next, doneKey) => {
         touch();
         view.settle(look.saveRules(next), doneKey);
@@ -829,7 +843,7 @@
       const openForm = (focus = true) => {
         const rules = look.read().rules;
         if (state.editing && !rules.some((r) => r.id === state.editing)) state.editing = "";
-        const { form, syncCapacity } = buildForm(state, rules, touch, saveRules, (savedId, added) => {
+        const { form, syncCapacity, named } = buildForm(state, rules, touch, saveRules, (savedId, added) => {
           state.editing = "";
           openForm(false);
           const row = view.rows.get(savedId);
@@ -844,7 +858,7 @@
           focusOn(view.rows.get(was)?.edit);
         });
         view.side.replaceChildren(form);
-        syncFormCapacity = syncCapacity;
+        [syncFormCapacity, formNames] = [syncCapacity, named];
         formObserver?.disconnect();
         formObserver?.observe(form);
         if (scroller) formObserver?.observe(scroller);
@@ -885,7 +899,7 @@
       Promise.all([loadLibraries(state), loadGenres(state)]).then(() => {
         if (closed) return;
         renderLists();
-        if (!view.side.contains(document.activeElement)) openForm(false);
+        for (const fill of formNames) fill();
       });
       active = {
         /** The tab is on screen: load the locked items' titles. */

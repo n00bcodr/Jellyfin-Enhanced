@@ -276,6 +276,7 @@
     return own ? `${rowOf(control.closest(ROWS))} ${own}` : "";
   }
   var controlsOf = (root) => Array.from(root.querySelectorAll("input, select, button")).filter((control) => !control.closest(OWN));
+  var valuesOf = (list) => Array.from(list.options, (option) => option.value).join();
   function order(hub, now) {
     const rows = new Map(queryElements(hub, ROWS).map((row) => [rowOf(row), row]));
     for (const next of now.querySelectorAll(ROWS)) {
@@ -298,8 +299,10 @@
         if (next.type === "radio" || next.type === "checkbox") control.checked = next.checked;
       } else if (control instanceof HTMLSelectElement && next instanceof HTMLSelectElement) {
         const chosen = next.querySelector("option[selected]");
-        if (chosen instanceof HTMLOptionElement) control.value = chosen.value;
-        else if (control.id === "qualityTagsAudioLanguageSelect") {
+        if (chosen instanceof HTMLOptionElement) {
+          if (valuesOf(control) !== valuesOf(next)) control.replaceChildren(...next.childNodes);
+          control.value = chosen.value;
+        } else if (control.id === "qualityTagsAudioLanguageSelect") {
           control.querySelector("[data-je-unlisted]")?.remove();
           if (!Array.from(control.options).some((option) => option.value === audioLanguage)) {
             const option = new Option(audioLanguage, audioLanguage);
@@ -479,12 +482,11 @@
       }
       const stylePreset = field(styles, "preset");
       const posterGroupsField = field(styles, "posterGroups");
-      const posterList = Array.isArray(posterGroupsField) ? posterGroupsField : [];
-      const sampled = stylePreset === "poster" || posterList.length ? JE.tagPosterColours : null;
+      const posterGroups = Array.isArray(posterGroupsField) ? posterGroupsField : stylePreset === "poster" ? null : [];
+      const sampled = !posterGroups || posterGroups.length ? JE.tagPosterColours : null;
       queryElements(box, "[data-chip]").forEach((chip) => {
         const chipKind = chip.dataset.chip || "quality";
         const kind = isChipKind(chipKind) ? chipKind : "quality";
-        const posterGroups = stylePreset === "poster" ? null : posterList;
         const art = sampled && (!posterGroups || posterGroups.includes(kind)) ? sampled.normalise(POSTER_SAMPLE_ART[kind]) : null;
         const base = sampled && art ? { background: sampled.css(art.background), color: sampled.css(art.text), border: sampled.css(art.border) } : CHIP_DEFAULTS[kind];
         const colours = { ...base, ...coloursOf(pick[kind]) };

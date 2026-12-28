@@ -83,8 +83,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         /// <summary>
         /// Server tag cache state for the Media Tags admin page's Overview: whether
         /// the cache is on, how many items it holds, when it last changed (Unix ms,
-        /// 0 = never), whether a full build is running and whether the cache is
-        /// idle (on, but not loaded because nothing shows poster tags). Admin only.
+        /// 0 = never), whether a full build is running, whether the last one broke off
+        /// and whether the cache is idle (on, but not loaded because nothing shows
+        /// poster tags). Admin only.
         /// </summary>
         [HttpGet("tag-cache/summary")]
         [Authorize, Authorize(Policy = Policies.RequiresElevation)]
@@ -102,6 +103,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                 entries = enabled ? _tagCacheService.Count : 0,
                 lastModified = enabled ? _tagCacheService.LastModified : 0,
                 rebuilding = enabled && _tagCacheService.IsRebuilding,
+                rebuildFailed = _tagCacheService.LastRebuildFailed,
             });
         }
 
@@ -149,6 +151,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             if (!IsAdminUser()) return Forbid();
             var plugin = JellyfinEnhanced.Instance;
             if (plugin == null) return StatusCode(503);
+            if (plugin.WhySettingsAreUnknown is { } why) return StatusCode(503, new { error = why });
             return Ok(MediaTagsPortable.ExportAdmin(plugin.Configuration, MediaTagsPageFields.Allowed));
         }
 

@@ -14,6 +14,7 @@
   // client/generated-shared/stub/client/src/features/bookmarks/host.ts
   var shared = /* @__PURE__ */ sharedModule("features/bookmarks/host");
   var export1 = /* @__PURE__ */ sharedExport(shared, "bookmarksHost");
+  var export3 = /* @__PURE__ */ sharedExport(shared, "inTime");
   var export4 = /* @__PURE__ */ sharedExport(shared, "lease");
   var export7 = /* @__PURE__ */ sharedExport(shared, "readItem");
   var export8 = /* @__PURE__ */ sharedExport(shared, "readItems");
@@ -487,11 +488,11 @@
         return;
       }
       try {
-        const found = new Map(export8(await api.ajax({
+        const found = new Map(export8(await export3(api.ajax({
           type: "GET",
           url: api.getUrl("/Items", { userId, Ids: batch.join(",") }),
           dataType: "json"
-        })).map((item) => [plainId(item.Id), item]));
+        }))).map((item) => [plainId(item.Id), item]));
         for (const id of batch) {
           const item = found.get(plainId(id));
           if (item) answers.set(id, { item, orphaned: false, loadFailed: false });
@@ -508,7 +509,7 @@
         return;
       }
       try {
-        answers.set(id, { item: export7(await (JE.helpers?.getItemCached ? JE.helpers.getItemCached(id, { userId }) : api.getItem(userId, id))), orphaned: false, loadFailed: false });
+        answers.set(id, { item: export7(await export3(JE.helpers?.getItemCached ? JE.helpers.getItemCached(id, { userId }) : api.getItem(userId, id))), orphaned: false, loadFailed: false });
       } catch (error) {
         console.warn(`Failed to fetch item ${id}:`, error);
         answers.set(id, isMissingItem(error) ? { item: null, orphaned: true, loadFailed: false } : { ...FAILED, error });
@@ -711,7 +712,13 @@
       recalled = true;
     };
     lifetime.keep(JE.session?.onUserChange("bookmarks-library-answers", forgetAnswers));
-    lifetime.listen(window, "je:spoiler-state-changed", forgetAnswers);
+    lifetime.listen(window, "je:spoiler-state-changed", () => {
+      forgetAnswers();
+      if (list?.container.isConnected) for (const element of list.container.children) {
+        const card = cards.get(element);
+        if (card) void readCard(card);
+      }
+    });
     lifetime.listen(document, "click", followTitleLink);
     function recall() {
       if (recalled) return;
@@ -944,7 +951,8 @@
         const saved = await ctx.own.bookmarks.update(bookmark.id, {
           // The field shows whole seconds: send the time only when it was edited, or its fraction is lost.
           ...now.time.trim() !== formatTimestamp(bookmark.timestamp) ? { timestamp: parsedTime } : {},
-          label: now.label.trim()
+          // Nor a name that was not: another device may have given it a newer one.
+          ...now.label.trim() !== (bookmark.label || "").trim() ? { label: now.label.trim() } : {}
         });
         if (!isCurrent()) return;
         if (saved) JE.toast(JE.t("toast_bookmark_updated"), 2e3);

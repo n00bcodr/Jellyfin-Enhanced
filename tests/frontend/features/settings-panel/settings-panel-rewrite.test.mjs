@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, deferred, jsonResponse } from '../../helpers/harness.mjs';
 import { contractValue } from '../../contracts/fixtures.mjs';
+import { countingServer } from '../../helpers/counting-server.mjs';
 import { liveFixture } from '../../helpers/live.mjs';
 import { advance } from '../../helpers/runtime/clock.mjs';
 import { rivalWindow } from '../../helpers/rival-window.mjs';
+import { checkPhoneBack } from '../../helpers/window-keys.mjs';
 
 // The settings panel's TypeScript bundles (client/src/features/settings-panel) loaded as the
 // production scripts. These cover the defects fixed by the rewrite (SETTINGS-PANEL-*) and the
@@ -60,6 +62,16 @@ test('the panel stays open while it is used by keyboard, TV remote or touch, and
   for (const use of uses) for (let i = 0; i < 3; i++) { advance(10000); assert.ok(h.panel(), `open ${now / 1000} s after opening, used every 10 s`); use(); }
   advance(14999); assert.ok(h.panel());
   advance(1); assert.equal(h.panel(), null, 'closed once nobody used it for the configured delay');
+});
+
+test('a delay meant as seconds does not close the panel the moment it opens', async t => {
+  const h = panelHarness(t, { ajax: request => request.type === 'GET' ? h.snapshot('loaded-r1') : null });
+  h.JE.pluginConfig.HelpPanelAutocloseDelay = 15;
+  await h.JE.showEnhancedPanel();
+  await advance(900);
+  assert.ok(h.panel(), 'there is time to reach it');
+  await advance(200);
+  assert.equal(h.panel(), null, 'left alone it still closes');
 });
 
 test('SETTINGS-PANEL-01: opening the panel loads the revisioned document and the next save uses its revision', async t => {
@@ -710,6 +722,22 @@ test('the release notes panel and its failure are translated, with the date in t
   failed.remove();
 });
 
+test('a link in the release notes leads where it says, and the button below them to the release', async t => {
+  const h = createHarness({
+    JE: { t: key => key, icon: () => '', IconName: {}, escapeHtml: value => String(value ?? ''), themer: { getThemeVariables: () => ({}) } },
+    fetch: async () => jsonResponse({ body: 'Read the [guide](https://example.org/guide) first', tag_name: 'v12.1', published_at: '2026-11-01T12:00:00Z', html_url: 'https://github.com/x/releases/v12.1' }),
+  });
+  t.after(() => h.close());
+  h.load('enhanced/settingspanel/ui-release-notes.js');
+  for (const time of ['first', 'second']) {
+    await h.JE.internals.enhancedUi.showReleaseNotesNotification();
+    const panel = h.document.getElementById('jellyfin-release-notes-notification');
+    assert.deepEqual([...panel.querySelectorAll('a')].map(link => [link.textContent, link.getAttribute('href')]),
+      [['guide', 'https://example.org/guide'], ['release_notes_view_full', 'https://github.com/x/releases/v12.1']], `opened for the ${time} time`);
+  }
+  h.document.getElementById('jellyfin-release-notes-notification').remove();
+});
+
 test('the release notes window comes with the press and is complete at once the second time', async t => {
   let asked = 0, answer;
   const h = createHarness({
@@ -740,6 +768,41 @@ test('the release notes window comes with the press and is complete at once the 
   assert.equal(panel().querySelector('strong').textContent, 'Much faster');
   assert.equal(asked, 1);
   panel().remove();
+});
+
+test('on a phone Back closes the release notes and the page stays', async t => {
+  const h = createHarness({
+    JE: { t: key => key, icon: () => '', IconName: {}, escapeHtml: value => String(value ?? ''), themer: { getThemeVariables: () => ({}) } },
+    fetch: async () => jsonResponse({ body: 'Notes', tag_name: 'v12.1', published_at: '2026-11-01T12:00:00Z', html_url: 'https://github.com/x' }),
+  });
+  t.after(() => h.close());
+  h.load('enhanced/settingspanel/ui-release-notes.js');
+  const panel = () => h.document.getElementById('jellyfin-release-notes-notification');
+  // Left alone they go by themselves.
+  await checkPhoneBack(h, { open: () => h.JE.internals.enhancedUi.showReleaseNotesNotification(), find: panel, shut: () => advance(30000) });
+});
+
+test('on a phone release notes that were opened again are closed by neither the time nor the step of those before', async t => {
+  const h = createHarness({
+    JE: { t: key => key, icon: () => '', IconName: {}, escapeHtml: value => String(value ?? ''), themer: { getThemeVariables: () => ({}) } },
+    fetch: async () => jsonResponse({ body: 'Notes', tag_name: 'v12.1', published_at: '2026-11-01T12:00:00Z', html_url: 'https://github.com/x' }),
+  });
+  t.after(() => h.close());
+  h.load('core/ui-kit.js'); h.load('enhanced/settingspanel/ui-release-notes.js');
+  h.document.documentElement.className = 'layout-mobile';
+  const { history, location } = h.window, show = h.JE.internals.enhancedUi.showReleaseNotesNotification, open = () => h.document.querySelectorAll('#jellyfin-release-notes-notification').length;
+  history.pushState({}, '', '#/details?id=1');
+  await show(); await advance(10000);
+  history.back(); await advance(600);
+  assert.deepEqual([open(), location.hash], [0, '#/details?id=1']);
+  await show(); await advance(15000); // The time of the first ones is over.
+  assert.equal(open(), 1);
+  history.back(); await advance(600);
+  assert.deepEqual([open(), location.hash], [0, '#/details?id=1'], 'Back closes them and the page stays');
+  await show(); await advance(10000); await show(); await advance(15000);
+  assert.equal(open(), 1, 'nor when they were drawn anew over the ones before');
+  await advance(6000);
+  assert.equal(open(), 0, 'their own time');
 });
 
 test('release notes keep a GitHub link only when it is http(s), and escape release text', async t => {
@@ -778,7 +841,56 @@ test('a rebound shortcut the plugin defaults lack is stored under its action nam
   for (const mark of ['?', '\u061f', '\uff1f']) key.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: mark, bubbles: true, cancelable: true }));
   assert.equal(writes.length, 1);
   key.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
+  await new Promise(resolve => setImmediate(resolve)); // It is sent once the first one has its answer.
   assert.deepEqual(writes.at(-1).Shortcuts, [{ Name: 'FrameStepBack', Key: '' }]);
+});
+
+/** The keys in an open panel over the real save path. The page has heard of no save since it opened, not even of its own. */
+function keysHere(t) {
+  const active = { FrameStepBack: ',', GoToHome: 'X', OpenSearch: '/' }, toasts = [], stored = { Shortcuts: [{ Name: 'GoToHome', Key: 'X' }] };
+  const h = createHarness({
+    html: `<div id="p">${Object.keys(active).map(name => `<div style="display: flex; justify-content: space-between;"><div><span class="shortcut-key" tabindex="0" data-action="${name}"></span></div><div></div></div>`).join('')}</div>`,
+    JE: { pluginConfig: {}, userConfig: { settings: {}, shortcuts: structuredClone(stored) }, state: { activeShortcuts: active }, t: key => key, toast: text => { toasts.push(text); },
+      keyCombo: e => e.key.toUpperCase(), live: { ...liveFixture().live, stamp: () => 'b,c.0,u.0' } },
+  });
+  t.after(() => h.close());
+  const server = countingServer(h, stored);
+  h.load('enhanced/settingspanel/ui-panel-shortcut-editor.js');
+  h.JE.internals.enhancedUi.wireShortcutEditor({ help: h.document.getElementById('p'), pluginShortcuts: [], primaryAccentColor: '#0af', kbdBackground: '#222' });
+  return { ...h, server, toasts, active, keys: () => Object.fromEntries(server.stored.Shortcuts.map(({ Name, Key }) => [Name, Key])),
+    set(action, key) { const field = h.document.querySelector(`[data-action="${action}"]`); field.focus(); field.dispatchEvent(new h.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); },
+    async settled() { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)); } };
+}
+const elsewhere = stored => { stored.Shortcuts = [{ Name: 'GoToHome', Key: 'W' }]; };
+for (const [when, happens] of [['of which this page has not heard yet', server => { server.other(elsewhere); }], ['in the moment one is set here', server => { server.between = elsewhere; }]]) {
+  test(`a key set in another tab or on another device ${when} is not lost`, async t => {
+    const h = keysHere(t);
+    happens(h.server);
+    h.set('FrameStepBack', 'q'); await h.settled();
+    assert.deepEqual(h.keys(), { GoToHome: 'W', FrameStepBack: 'Q' });
+    assert.deepEqual(h.server.kinds, ['refused', 'read', 'saved'], 'the list is read again only where the server asks for it');
+    h.set('FrameStepBack', 'Backspace'); await h.settled();
+    assert.deepEqual(h.keys(), { GoToHome: 'W' }, 'the default key again, and only for this one');
+    assert.deepEqual(h.toasts, []);
+  });
+}
+test('a key the server did not take stays, is told, and goes along with the next one, also when another device saved in between', async t => {
+  const h = keysHere(t);
+  h.expectConsoleError(/after a press|Failed to save/);
+  h.server.down = true;
+  h.set('FrameStepBack', 'q'); await h.settled();
+  assert.deepEqual(h.toasts, ['Your settings could not be saved. Please try again.']);
+  assert.equal(h.active.FrameStepBack, 'Q');
+  h.server.down = false; h.server.other(elsewhere);
+  h.set('OpenSearch', 'f'); await h.settled();
+  assert.deepEqual(h.keys(), { GoToHome: 'W', FrameStepBack: 'Q', OpenSearch: 'F' });
+});
+test('several keys set in a row are all saved', async t => {
+  const h = keysHere(t), held = h.server.held = deferred();
+  h.set('FrameStepBack', 'q'); h.set('OpenSearch', 'f'); h.set('GoToHome', 'g'); h.set('FrameStepBack', 'z');
+  held.resolve(); await h.settled(); await h.settled();
+  assert.deepEqual(h.keys(), { GoToHome: 'G', FrameStepBack: 'Z', OpenSearch: 'F' });
+  assert.deepEqual(h.toasts, []);
 });
 
 test('shortcut overrides that failed to load are listed but cannot be rebound over the stored list', t => {

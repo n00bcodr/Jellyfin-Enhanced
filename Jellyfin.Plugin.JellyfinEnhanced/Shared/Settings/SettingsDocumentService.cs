@@ -23,8 +23,20 @@ public sealed class SettingsDocumentService(UserConfigurationManager store)
         }
 
         if (!snapshot.Exists)
-            store.TryUpdateUserConfigurationDocument(userId, "settings.json", snapshot.Revision,
-                _ => JObject.Parse(JsonSerializer.Serialize(defaults())), out snapshot);
+        {
+            try
+            {
+                store.TryUpdateUserConfigurationDocument(userId, "settings.json", snapshot.Revision,
+                    _ => JObject.Parse(JsonSerializer.Serialize(defaults())), out snapshot);
+            }
+            catch (SettingsNotReadException)
+            {
+                // To look at only: their own begin with the administrator's, once those can be read again.
+                var text = JsonSerializer.Serialize(defaults());
+                snapshot = new UserConfigurationDocument(JObject.Parse(text), snapshot.Revision, text);
+            }
+        }
+
         return Project(snapshot, isAdmin);
     }
 

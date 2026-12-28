@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Assets;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
@@ -14,14 +15,33 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
         public ActionResult GetScript(string path)
             => (path?.EndsWith(".js", StringComparison.OrdinalIgnoreCase) == true ? ScriptForOtherBuild(first: false) : null) ?? GetScriptResource($"js/{path}");
         [HttpGet("Configuration/jeAdmin.css")]
-        public ActionResult GetAdminStylesheet() => ServeConcatenated("jeAdmin.css", ".css", "text/css");
+        public ActionResult GetAdminStylesheet() => ServeConcatenated(ref _adminStylesheet, "jeAdmin.css", ".css", "text/css");
 
         [HttpGet("Configuration/jeAdmin.js")]
-        public ActionResult GetAdminScript() => ServeConcatenated("jeAdmin.js", ".js", "application/javascript");
+        public ActionResult GetAdminScript() => ServeConcatenated(ref _adminScript, "jeAdmin.js", ".js", "application/javascript");
+
+        // What the plugin brings with it does not change while it runs: each is put together and packed once, when it is first asked for.
+        private static readonly object _adminFilesLock = new();
+        private static Features.Platform.Services.ServedFile? _adminStylesheet, _adminScript;
+
+        private ActionResult ServeConcatenated(ref Features.Platform.Services.ServedFile? kept, string engineFile, string ext, string contentType)
+        {
+            Features.Platform.Services.ServedFile file;
+            if (JellyfinEnhanced.Instance?.Configuration?.DevMode == true)
+            {
+                file = Concatenate(engineFile, ext);
+            }
+            else
+            {
+                lock (_adminFilesLock) file = kept ??= Concatenate(engineFile, ext);
+            }
+
+            return Serve(file.Select(Request.Headers.AcceptEncoding.ToString()), contentType);
+        }
 
         // Engine file first, then every embedded Configuration/admin/*<ext> file (sorted), so adding a tab's sections or
         // styles never needs a route or csproj change.
-        private ActionResult ServeConcatenated(string engineFile, string ext, string contentType)
+        private Features.Platform.Services.ServedFile Concatenate(string engineFile, string ext)
         {
             const string prefix = "Jellyfin.Plugin.JellyfinEnhanced.Configuration.";
             var asm = Assembly.GetExecutingAssembly();
@@ -38,8 +58,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 sb.Append(reader.ReadToEnd()).Append('\n');
             }
 
-            KeepAsLongAsTheKey();
-            return Content(sb.ToString(), contentType);
+            return new Features.Platform.Services.ServedFile(System.Text.Encoding.UTF8.GetBytes(sb.ToString()), Features.Platform.Services.ServedFile.ScriptLevels, upgradeBrotli: JellyfinEnhanced.Instance?.Configuration?.DevMode != true, _logger);
         }
 
         /// <summary>Whether the address carries the cache key of a build that is not the one running (never in dev mode, which sends no key).</summary>
@@ -89,13 +108,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             }
 
             var devMode = plugin.Configuration?.DevMode == true;
+            var caller = CallerBudget.AddressOf(HttpContext);
             Features.Platform.Services.EncodedBody body;
             try
             {
                 Features.Platform.Services.ServedBundle bundle;
                 if (groupList == null)
                 {
-                    bundle = Features.Platform.Services.ClientScriptBundle.GetServedBundle(plugin.ScriptCacheKey, rebuild: devMode, _logger);
+                    bundle = Features.Platform.Services.ClientScriptBundle.GetServedBundle(plugin.ScriptCacheKey, rebuild: devMode, _logger, caller);
                 }
                 else
                 {
@@ -105,14 +125,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                         return NotFound();
                     }
 
-                    bundle = Features.Platform.Services.ClientScriptBundle.GetServedGroupBundle(plugin.ScriptCacheKey, groups, rebuild: devMode, _logger, CallerBudget.AddressOf(HttpContext));
+                    bundle = Features.Platform.Services.ClientScriptBundle.GetServedGroupBundle(plugin.ScriptCacheKey, groups, rebuild: devMode, _logger, caller);
                 }
 
-                body = (map ? bundle.SourceMap : bundle.Script).Select(Request.Headers.AcceptEncoding.ToString());
+                body = (map ? bundle.SourceMapFor(caller) : bundle.Script).Select(Request.Headers.AcceptEncoding.ToString());
             }
             catch (Features.Platform.Services.ClientScriptBundle.TooManyCombinationsException)
             {
-                // As below: the page then loads the scripts one by one.
+                // As below: the page then loads the scripts one by one. Developer tools show a script without its map as it was sent.
                 Response.Headers.RetryAfter = "60";
                 return StatusCode(429);
             }
@@ -123,6 +143,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 return StatusCode(500);
             }
 
+            return Serve(body, map ? "application/json" : "application/javascript");
+        }
+
+        /// <summary>One representation of a <see cref="Features.Platform.Services.ServedFile"/>, or a 304 for a browser that has it.</summary>
+        private ActionResult Serve(Features.Platform.Services.EncodedBody body, string contentType)
+        {
             KeepAsLongAsTheKey();
             Response.Headers["Vary"] = "Accept-Encoding";
             Response.Headers["ETag"] = body.ETag;
@@ -136,7 +162,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 Response.Headers["Content-Encoding"] = body.Encoding;
             }
 
-            return File(body.Bytes, map ? "application/json" : "application/javascript");
+            return File(body.Bytes, contentType);
         }
 
         [HttpGet("locales")]
@@ -176,7 +202,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 return NotFound();
             }
 
-            var asset = await _cdnAssetService.GetAsync(source, path ?? string.Empty, forceRefresh: false, cancellationToken, CallerBudget.AddressOf(HttpContext)).ConfigureAwait(false);
+            Features.Platform.Services.CdnAssetService.CdnAsset? asset;
+            try
+            {
+                asset = await _cdnAssetService.GetAsync(source, path ?? string.Empty, forceRefresh: false, cancellationToken, CallerBudget.AddressOf(HttpContext)).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return StatusCode(499); // the browser went away; thrown on, Jellyfin writes an error with the address
+            }
+
             if (asset == null)
             {
                 return NotFound();
@@ -235,6 +270,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             return File(stream, "font/woff2");
         }
 
+        // The client's rule for what a language is called (features/shared/translations.ts isLanguageTag).
+        [GeneratedRegex(@"^[a-z]{2,3}(?:[-_][a-z0-9]{2,8}){0,4}\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        private static partial Regex LanguageName();
+
+        // Anybody may ask for a language, and for made-up ones without end. Each is said once, so many a day for one address
+        // that it does not use up the lines of the others.
+        private static readonly BoundedMap<string, bool> _languagesSaid = new(512, comparer: StringComparer.OrdinalIgnoreCase);
+        private static readonly CallerBudget _languageLines = new(20, TimeSpan.FromDays(1), together: 200);
+
+        private bool IsNewLanguage(string lang)
+            => LanguageName().IsMatch(lang) && !_languagesSaid.TryGetValue(lang, out _)
+               && _languageLines.TryUse(CallerBudget.AddressOf(HttpContext), out _) && _languagesSaid.TryAdd(lang, true);
+
         [HttpGet("locales/{lang}.json")]
         public ActionResult GetLocale(string lang)
         {
@@ -251,7 +299,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 var baseLang = sanitizedLang.Split('-')[0];
                 var fallbackPath = $"Jellyfin.Plugin.JellyfinEnhanced.js.locales.{baseLang}.json";
                 stream = OpenForClient(fallbackPath);
-                if (stream != null)
+                if (stream != null && IsNewLanguage(sanitizedLang))
                 {
                     _logger.Info($"Locale file not found for {sanitizedLang}, falling back to base language {baseLang}");
                 }
@@ -259,7 +307,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
 
             if (stream == null)
             {
-                _logger.Warning($"Locale file not found for language: {sanitizedLang}");
+                if (IsNewLanguage(sanitizedLang)) _logger.Warning($"Locale file not found for language: {sanitizedLang}");
                 return NotFound();
             }
 

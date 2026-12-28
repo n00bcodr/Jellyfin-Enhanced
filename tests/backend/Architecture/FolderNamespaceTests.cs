@@ -6,7 +6,7 @@ using Xunit.Abstractions;
 
 namespace JE.Tests.Architecture;
 
-// Guardrail §7.3 (artifacts/restructure-plan/backend.md), FAILING from S3: a file under Features/<F>/ must declare
+// Guardrail, FAILING from S3: a file under Features/<F>/ must declare
 // namespace …Features.<F>[.*], and no .cs file may live in the retired folders.
 //
 // Exemptions (backend.md §7.8, CHANGELOG S8-d and S9-d), and no others: Jellyfin keys a scheduled task's saved
@@ -49,20 +49,23 @@ public partial class FolderNamespaceTests(ITestOutputHelper output)
     [Fact]
     public void FeatureFilesDeclareTheirFolderNamespace()
     {
-        var files = FileSizeTests.SourceFiles().Select(f => f.Path).ToList();
+        var files = SourceFolders.RawSources;
         var mismatches = new List<string>();
         var exempt = new List<string>();
-        foreach (var path in files.Where(p => p.StartsWith("Features/", StringComparison.Ordinal)))
+        var featureCount = 0;
+        foreach (var (path, raw, _) in files)
         {
+            if (!path.StartsWith("Features/", StringComparison.Ordinal)) continue;
+            featureCount++;
             var feature = path.Split('/')[1];
             var expected = $"{Arch.PluginNamespace}.Features.{feature}";
-            var declared = NamespaceDeclaration().Matches(File.ReadAllText(Path.Combine(Arch.PluginSource, path))).Select(m => m.Groups[1].Value).ToList();
+            var declared = NamespaceDeclaration().Matches(raw).Select(m => m.Groups[1].Value).ToList();
             if (declared.Count > 0 && declared.All(ns => ns == expected || ns.StartsWith(expected + ".", StringComparison.Ordinal))) continue;
             var text = $"{path}: namespace {(declared.Count == 0 ? "(none)" : string.Join(", ", declared))}, expected {expected}[.*]";
             if (IsExempt(path, declared)) exempt.Add(text);
             else mismatches.Add(text);
         }
-        output.WriteLine($"files under Features/: {files.Count(p => p.StartsWith("Features/", StringComparison.Ordinal))}; exempt scheduled-task files: {exempt.Count}; mismatches: {mismatches.Count}");
+        output.WriteLine($"files under Features/: {featureCount}; exempt scheduled-task files: {exempt.Count}; mismatches: {mismatches.Count}");
         foreach (var line in exempt) output.WriteLine("exempt (§7.8): " + line);
         Assert.True(mismatches.Count == 0, "Folder/namespace mismatches (backend.md §7.3):\n" + string.Join("\n", mismatches));
     }
@@ -73,19 +76,20 @@ public partial class FolderNamespaceTests(ITestOutputHelper output)
     [Fact]
     public void LayerFilesDeclareTheirFolderNamespace()
     {
-        var files = FileSizeTests.SourceFiles().Select(f => f.Path)
-            .Where(p => p.StartsWith("Shared/", StringComparison.Ordinal) || p.StartsWith("Infrastructure/", StringComparison.Ordinal)).ToList();
+        var files = SourceFolders.RawSources
+            .Where(s => s.Path.StartsWith("Shared/", StringComparison.Ordinal) || s.Path.StartsWith("Infrastructure/", StringComparison.Ordinal)).ToList();
+        var paths = new HashSet<string>(files.Select(s => s.Path), StringComparer.Ordinal);
         var mismatches = new List<string>();
-        foreach (var path in files)
+        foreach (var (path, raw, _) in files)
         {
             var parts = path.Split('/');
             var expected = parts.Length > 2 ? $"{Arch.PluginNamespace}.{parts[0]}.{parts[1]}" : $"{Arch.PluginNamespace}.{parts[0]}";
-            var declared = NamespaceDeclaration().Matches(File.ReadAllText(Path.Combine(Arch.PluginSource, path))).Select(m => m.Groups[1].Value).ToList();
+            var declared = NamespaceDeclaration().Matches(raw).Select(m => m.Groups[1].Value).ToList();
             if (declared.Count > 0 && declared.All(ns => ns == expected || ns.StartsWith(expected + ".", StringComparison.Ordinal))) continue;
             if (LayerExemptions.ContainsKey(path)) continue;
             mismatches.Add($"{path}: namespace {(declared.Count == 0 ? "(none)" : string.Join(", ", declared))}, expected {expected}[.*]");
         }
-        foreach (var stale in LayerExemptions.Keys.Where(k => !files.Contains(k))) mismatches.Add($"{stale}: exempt but not a Shared/ or Infrastructure/ file");
+        foreach (var stale in LayerExemptions.Keys.Where(k => !paths.Contains(k))) mismatches.Add($"{stale}: exempt but not a Shared/ or Infrastructure/ file");
         output.WriteLine($"files under Shared/ and Infrastructure/: {files.Count}; exemptions: {LayerExemptions.Count}; mismatches: {mismatches.Count}");
         Assert.True(mismatches.Count == 0, "Folder/namespace mismatches in Shared/ or Infrastructure/ (round 13):\n" + string.Join("\n", mismatches));
     }
@@ -96,9 +100,9 @@ public partial class FolderNamespaceTests(ITestOutputHelper output)
         var types = Arch.PluginTypes().Where(t => t.GetCustomAttribute<CompilerGeneratedAttribute>() == null).ToList();
         var bad = new List<string>();
         var checkedFiles = 0;
-        foreach (var path in FileSizeTests.SourceFiles().Select(f => f.Path).Where(p => p.StartsWith("Features/", StringComparison.Ordinal)))
+        foreach (var (path, text, _) in SourceFolders.RawSources)
         {
-            var text = File.ReadAllText(Path.Combine(Arch.PluginSource, path));
+            if (!path.StartsWith("Features/", StringComparison.Ordinal)) continue;
             var declared = NamespaceDeclaration().Matches(text).Select(m => m.Groups[1].Value).ToList();
             if (!IsExempt(path, declared)) continue;
             checkedFiles++;

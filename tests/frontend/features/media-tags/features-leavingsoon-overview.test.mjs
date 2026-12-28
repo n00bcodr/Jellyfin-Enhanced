@@ -96,6 +96,19 @@ test('an administrator sees what Reclaimerr holds back, why, and what it removed
   assert.equal(h.$('.je-ls-notice').textContent, 'Reclaimerr: Blocked scheduled deletions could not be read: HTTP 403', 'a half that could not be read is said, with its reason');
 });
 
+test('what was removed a moment ago is said to be, wherever the browser is: Reclaimerr writes these times in UTC without saying so', async t => {
+  const home = process.env.TZ;
+  t.after(() => { if (home === undefined) delete process.env.TZ; else process.env.TZ = home; });
+  for (const zone of ['Asia/Tokyo', 'America/Los_Angeles']) {
+    process.env.TZ = zone;
+    const at = new Date(Date.now() - 1000).toISOString().replace('Z', '');
+    const h = setup(t, base, { ...overview, held: [], removed: [{ id: 'e3', action: 'deleted', at, title: 'Gone', mediaType: 'movie' }] });
+    h.JE.leavingSoonPage.renderForCustomTab(h.$('#host'));
+    await h.settle();
+    assert.equal(h.$('.je-ls-row .je-ls-sub').textContent, 'requests_just_now', zone);
+  }
+});
+
 test('a failed answer clears the sections instead of leaving an old one that looks current', async t => {
   let answer = overview;
   const h = setup(t, base, () => { if (answer instanceof Error) throw answer; return answer; });

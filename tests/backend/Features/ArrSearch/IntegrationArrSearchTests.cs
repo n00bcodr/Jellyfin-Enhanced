@@ -333,6 +333,18 @@ public sealed class IntegrationArrSearchTests : IDisposable
         Assert.Equal(duringWrite ? 1 : 0, _requests.Count(request => request.Method == HttpMethod.Put));
     }
 
+    [Theory]
+    [InlineData("[]", null)]
+    [InlineData("{}", "invalid response")]
+    [InlineData("", "invalid response")]
+    public async Task OnlyAnEmptyListSaysThatThereAreNoReleases(string body, string? error)
+    {
+        Respond(request => request.Path == "/api/v3/release?movieId=42" ? IntegrationTransport.Response(body) : Standard(request));
+        var list = await _service.ListReleasesAsync(Movie, Snapshot, "movies", Caller, default);
+        Assert.Empty(list.Releases);
+        Assert.Equal(error, list.Error);
+    }
+
     /// <summary>Sonarr can save a monitoring change before the read that builds its response fails.</summary>
     [Theory]
     [InlineData(ArrMediaKind.Season, "applied")]
@@ -340,6 +352,7 @@ public sealed class IntegrationArrSearchTests : IDisposable
     [InlineData(ArrMediaKind.Season, "unreadable")]
     [InlineData(ArrMediaKind.Episode, "applied")]
     [InlineData(ArrMediaKind.Episode, "unchanged")]
+    [InlineData(ArrMediaKind.Episode, "half applied")]
     [InlineData(ArrMediaKind.Episode, "unreadable")]
     public async Task Monitor500ReadsBackTheRequestedFlags(ArrMediaKind kind, string outcome)
     {
@@ -364,9 +377,10 @@ public sealed class IntegrationArrSearchTests : IDisposable
             if (sent && outcome == "unreadable")
                 return IntegrationTransport.Response(status: 503);
             var flag = monitored ? "true" : "false";
+            var second = sent && outcome == "half applied" ? "false" : flag;
             return IntegrationTransport.Response(kind == ArrMediaKind.Season
                 ? $$"""{"id":7,"seasons":[{"seasonNumber":1,"monitored":{{flag}}}]}"""
-                : $$"""[{"id":701,"seasonNumber":1,"episodeNumber":2,"monitored":{{flag}}},{"id":702,"seasonNumber":1,"episodeNumber":3,"monitored":{{flag}}}]""");
+                : $$"""[{"id":701,"seasonNumber":1,"episodeNumber":2,"monitored":{{flag}}},{"id":702,"seasonNumber":1,"episodeNumber":3,"monitored":{{second}}}]""");
         });
 
         var result = await _service.SetMonitoredAsync(item, Snapshot, false, "tv", default);
@@ -379,8 +393,8 @@ public sealed class IntegrationArrSearchTests : IDisposable
         {
             Assert.Empty(result.Dispatched);
             var error = Assert.Single(result.Errors);
-            Assert.Equal(outcome == "unreadable", error.OutcomeUnknown);
-            Assert.Equal(outcome == "unreadable" ? ArrHttp.OutcomeUnknown : "HTTP 500", error.Reason);
+            Assert.Equal(outcome != "unchanged", error.OutcomeUnknown);
+            Assert.Equal(outcome != "unchanged" ? ArrHttp.OutcomeUnknown : "HTTP 500", error.Reason);
         }
         Assert.Single(_requests, request => request.Method == HttpMethod.Put);
         Assert.Equal(2, _requests.Count(request => request.Method == HttpMethod.Get && request.Path == path));

@@ -637,6 +637,34 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public long ClearLocalStorageTimestamp { get; set; }
         public long ClearTranslationCacheTimestamp { get; set; }
 
+        /// <summary>
+        /// The <see cref="ClearTranslationCacheTimestamp"/> of <see cref="StandIn"/>. Who reads all settings then, and sends them
+        /// back later, sends it too.
+        /// </summary>
+        internal const long InPlaceOfTheStored = -1;
+
+        /// <summary>Whether these are not the administrator's settings: what those say is unknown.</summary>
+        internal bool IsStandIn => ClearTranslationCacheTimestamp == InPlaceOfTheStored;
+
+        /// <summary>
+        /// The settings in force while the stored ones cannot be read. Unknown is not "off": whatever protects is on, as strict as
+        /// it can be, for the titles somebody has hidden or guards. Everything else is JE's default, by which nothing is shown to
+        /// others, asked for or sent. Work that would keep or undo something by them asks for <see cref="IsStandIn"/> and waits.
+        /// </summary>
+        /// <returns>Settings that are never stored.</returns>
+        internal static PluginConfiguration StandIn() => new()
+        {
+            ClearTranslationCacheTimestamp = InPlaceOfTheStored,
+            HiddenContentEnabled = true,
+            HiddenContentAdmin = false,
+            SpoilerBlurEnabled = true,
+            SpoilerBlurArtwork = true,
+            SpoilerKeepMoviePosters = false,
+            SpoilerStripCastMode = "All",
+            SpoilerAutoEnableOnLibraryAdd = true,
+            TagCacheServerMode = false, // The stored cache is neither read, made nor dropped.
+        };
+
         // Default User Settings
         public bool AutoPauseEnabled { get; set; }
         public bool AutoResumeEnabled { get; set; }

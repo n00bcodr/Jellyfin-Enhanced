@@ -190,6 +190,11 @@ public class PrivacyAutoEnableTests
         var manager = Mock.Of<IUserManager>();
         using var resolver = new SpoilerUserResolver(f.Core.Manager, library.Object, f.Core.Logger, null!);
         var applier = Build<SpoilerExistingTitlesApplier>(library.Object, new UserTable(users), f.Core.Manager, f.Core.Logger, resolver, SeriesProgressFake.Service(library.Object, manager, Mock.Of<IUserDataManager>(), f.Core.Logger, out var progress));
+        // Which types and libraries are to be guarded is unknown while the settings cannot be read: nothing is looked up or written.
+        var settings = f.Plugin.Configuration;
+        f.SettingsCannotBeRead();
+        Assert.NotNull(applier.Run(new SpoilerExistingTitlesApplier.Options(), null, CancellationToken.None).Error);
+        f.InForce(settings);
         var done = applier.Run(new SpoilerExistingTitlesApplier.Options { SkipStarted = skipStarted }, null, CancellationToken.None);
         var started = done.PerUser.FindIndex(u => u.UserId == users[0].Id.ToString("N"));
         Assert.Equal((skipStarted ? 9 : 20, 30), (done.PerUser[started].Series, done.PerUser[1 - started].Series));
@@ -295,6 +300,15 @@ public class PrivacyAutoEnableTests
     {
         var guard = (JeSpoilerGuardController)JE.Tests.ApiAssetTests.Controller(typeof(JeSpoilerGuardController), f.Core, setup.Library.Object, setup.Users.Object, f.Core.Manager);
         guard.HttpContext.User = PrivacyPolicyTests.Principal(setup.Admin.Id, admin: true); return guard;
+    }
+
+    [Fact]
+    public void TheButtonForExistingTitlesSaysThatTheSettingsCannotBeRead()
+    {
+        using var f = new JE.Tests.ApiPluginFixture(); var guard = Repair(f, ParentalSetup.Create());
+        f.SettingsCannotBeRead();
+        foreach (var answer in new[] { guard.PreviewSpoilerApplyExisting(), guard.StartSpoilerApplyExisting() })
+            Assert.Contains("nobody can tell what is set", Newtonsoft.Json.JsonConvert.SerializeObject(Assert.IsType<Microsoft.AspNetCore.Mvc.ConflictObjectResult>(answer).Value), StringComparison.Ordinal);
     }
 
     // The raw GET leaves out what the owner may not see, so a document read, changed and posted back does not name those

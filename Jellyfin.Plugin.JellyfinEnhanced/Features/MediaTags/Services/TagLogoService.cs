@@ -10,6 +10,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Common.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Host;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Tmdb;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
@@ -569,7 +570,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or UnauthorizedAccessException)
             {
                 _imageFailures[key] = _time.GetUtcNow().ToUnixTimeMilliseconds();
-                _logger?.Debug($"[LogoTags] logo image {size}/{file} unavailable: {ex.Message}");
+                // The route is open to everybody, and without a connection every logo fails. Of a logo that could not be stored
+                // only the kind of error is the reason: its text names a temporary file, another one each time.
+                var reason = ex is HttpRequestException ? ex.Message : ex.GetType().Name;
+                if (OutageLog.IsNews("Logo images", reason, OutageLog.Reminder)) _logger?.Debug($"[LogoTags] logo image {size}/{file} unavailable: {ex.Message}");
                 return null;
             }
         }

@@ -2,7 +2,14 @@ import type { PlayerBridge } from './host';
 import type { Item } from './wire';
 import { dateLocale } from '../shared/date-locale';
 type Translate = PlayerBridge['t'];
-export function renderPauseProgress(progressBar: HTMLElement, progressMeta: HTMLElement, current: number, duration: number, t: Translate) {
+/** Draws the progress now, and again as long as the screen is open: its end moves on with the clock, and with the speed and the place somebody chooses meanwhile. Returns what stops it. */
+export function followEnd(draw: () => void): () => void {
+    draw();
+    const timer = setInterval(draw, 30_000), choices = ['ratechange', 'seeked'];
+    for (const choice of choices) document.addEventListener(choice, draw, true);
+    return () => { clearInterval(timer); for (const choice of choices) document.removeEventListener(choice, draw, true); };
+}
+export function renderPauseProgress(progressBar: HTMLElement, progressMeta: HTMLElement, current: number, duration: number, speed: number, t: Translate) {
           const fill = progressBar.firstElementChild;
           const pct = duration > 0 ? Math.max(0, Math.min(100, (current / duration) * 100)) : 0;
           if (fill instanceof HTMLElement) fill.style.width = `${pct}%`;
@@ -21,7 +28,7 @@ export function renderPauseProgress(progressBar: HTMLElement, progressMeta: HTML
 
           if (endsAtEl) {
             if (duration > 0 && current < duration) {
-              const remainingSeconds = duration - current;
+              const remainingSeconds = (duration - current) / (speed || 1);
               const endTime = new Date(Date.now() + remainingSeconds * 1000);
               const formattedEndTime = endTime.toLocaleTimeString(dateLocale(), { hour: 'numeric', minute: '2-digit' });
               endsAtEl.textContent = t('pausescreen_ends_at', { time: formattedEndTime });

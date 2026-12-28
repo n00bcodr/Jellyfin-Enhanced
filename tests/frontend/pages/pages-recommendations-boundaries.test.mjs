@@ -1184,6 +1184,63 @@ test('the disabled feature publishes its facade but touches nothing', async t =>
   assert.deepEqual(Object.keys(h.JE.recommendationsPage).sort(), ['hidePage', 'renderForCustomTab', 'showPage']);
 });
 
+test('the rows that another type takes away leave nothing behind that watches them', async t => {
+  let genres = async () => { throw new Error('Seerr is away'); };
+  const h = setup(t, { genres: type => (type === 'movie' ? genres() : [{ id: 7, name: 'Comedy', backdrops: [] }]) });
+  let listening = 0;
+  for (const [name, by] of [['addEventListener', 1], ['removeEventListener', -1]]) {
+    const own = h.window[name];
+    h.window[name] = function (type, ...rest) { if (type === 'je-hidden-content-changed') listening += by; return own.call(this, type, ...rest); };
+  }
+  const P = h.load(), tab = h.document.getElementById('tab');
+  const sized = () => h.observers.filter(observer => observer.connected).length;
+  const others = [sized(), listening];
+  /** The watchers there are beside one for each row that is up. */
+  const left = () => { const up = tab.querySelectorAll('.je-recommendations-section .itemsContainer').length; return [sized() - others[0] - up, listening - others[1] - up]; };
+  const choose = async mode => { tab.querySelector(`.je-reco-tools [data-mode="${mode}"]`).click(); await until(() => allThere(tab), `the rows of ${mode}`); };
+  void P.renderInto(tab);
+  await until(() => allThere(tab), 'the rows');
+  assert.deepEqual(left(), [0, 0], 'one each');
+  // Another type fills the page again.
+  for (const mode of ['tv', 'mixed', 'movies']) { await choose(mode); assert.deepEqual(left(), [0, 0], `after ${mode}`); }
+  // Asked for again by its own button, the row comes after the page was filled for another type: it is not shown.
+  const late = deferred(), asked = h.sliders.length;
+  genres = () => late.promise;
+  [...tab.querySelectorAll('.je-retry-row button')].at(-1).click();
+  await until(() => h.sliders.length > asked, 'the genres asked for again');
+  tab.querySelector('.je-reco-tools [data-mode="tv"]').click();
+  late.resolve([{ id: 8, name: 'Drama', backdrops: [] }]);
+  await until(() => allThere(tab), 'the rows of tv');
+  assert.deepEqual([sections(tab).includes('Movie Genres'), ...left()], [false, 0, 0], 'the late one');
+  P.disposeRender(tab);
+  assert.deepEqual([sized(), listening], others, 'the page left');
+});
+
+for (const [dir, start, end, on] of [['ltr', 'left', 'right', 1], ['rtl', 'right', 'left', -1]]) test(`a row's arrow and its fading edge are on the side where more titles are, and the arrow goes there (${dir})`, async t => {
+  const h = setup(t);
+  h.document.documentElement.dir = dir;
+  // As browsers count it: 0 where the row begins, and from right to left less with every step on.
+  const sizes = { scrollWidth: 1200, clientWidth: 600, scrollLeft: 0 };
+  for (const name of Object.keys(sizes)) Object.defineProperty(h.window.Element.prototype, name, { configurable: true, get() { return this.classList.contains('emby-scroller') ? sizes[name] : 0; }, set() {} });
+  h.window.Element.prototype.scrollBy = function ({ left }) { sizes.scrollLeft += left; this.dispatchEvent(new h.window.Event('scroll')); };
+  const P = h.load(), tab = h.document.getElementById('tab');
+  void P.renderInto(tab);
+  await until(() => allThere(tab), 'the rows');
+  const row = tab.querySelector('.je-recommendations-section'), strip = row.querySelector('.emby-scroller');
+  const sides = () => ['left', 'right'].filter(side => row.querySelector(`.je-scroll-btn.${side}`).classList.contains('show'));
+  const fades = () => ['left', 'right'].filter(side => strip.classList.contains(`je-fade-${side[0]}`));
+  const says = async (...expected) => { await settled(h); assert.deepEqual([sides(), fades()], [expected, expected]); };
+  await says(end);
+  row.querySelector('.je-scroll-btn.show').click();
+  assert.equal(sizes.scrollLeft, on * 480);
+  await says('left', 'right');
+  sizes.scrollLeft = on * 600;
+  strip.dispatchEvent(new h.window.Event('scroll'));
+  await says(start);
+  row.querySelector('.je-scroll-btn.show').click();
+  assert.equal(sizes.scrollLeft, on * 120);
+});
+
 test('the sticky title reads the host header and stops with its page', async t => {
   const h = setup(t, { hash: '#/recommendations' });
   const P = h.load();

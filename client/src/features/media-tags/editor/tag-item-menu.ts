@@ -2,7 +2,8 @@ import { apiClient, mediaTagsContext, type TagRuntimeBridge } from '../host';
 import { isRecord, text, type JsonRecord } from '../pipeline/dto';
 import { isMediaType, TAG_SETTING_KEYS } from '../pipeline/state';
 import { createCustomElement } from '../../shared/dom';
-import { addMenuRows, leavesHeld, noteMenu, pageItemType } from '../../shared/item-menu';
+import { addMenuRows, leavesHeld, noteMenu, pageItemType, showsAnother } from '../../shared/item-menu';
+import { createMenuTurns } from '../../shared/menu-turns';
 import type { ItemEditorOptions } from './tag-item-editor';
 
 /** The item whose menu is about to open, captured from the press that opens it. */
@@ -40,7 +41,8 @@ interface MenuContext {
 // The item is captured when its ⋮ button is pressed (or a card is
 // right-clicked), as that is the only moment the menu's item is known. A row
 // is added only for a fresh capture, an item type that has poster tags, a
-// sheet with the item menu's own rows, and while a poster tag type is on.
+// sheet with the item menu's own rows, and while a poster tag type is on. A
+// menu that comes late does not say whose it is: shared/menu-turns.ts does.
 //
 // Public surface: JE.tagItemMenu { inject } (tests).
 export function createItemMenu(JE: TagRuntimeBridge, alsoCapture?: (e: Event) => void) {
@@ -57,6 +59,8 @@ export function createItemMenu(JE: TagRuntimeBridge, alsoCapture?: (e: Event) =>
     const featureCtx = mediaTagsContext(JE);
 
     let context: MenuContext|null = null;
+    const turns = createMenuTurns();
+    const offered = (): boolean => TAG_SETTING_KEYS.some((key) => JE.currentSettings?.[key] === true);
 
     /**
      * The id of the item the visible detail page shows (its route's id=).
@@ -72,29 +76,41 @@ export function createItemMenu(JE: TagRuntimeBridge, alsoCapture?: (e: Event) =>
         try { return await (JE.helpers?.getItemCached?.(itemId) ?? apiClient().getItem(apiClient().getCurrentUserId(), itemId)); } catch { return null; }
     }
 
+    /** The item a press asks the menu of; null for one that is not known, undefined for any other press. */
+    function pressed(e: Event): MenuContext | null | undefined {
+        const el = e.target instanceof Element ? e.target : null; // (The ⋮ of a library poster is an svg.)
+        if (!el || el.closest('.actionSheet, .dialogContainer, .je-tie-backdrop')) return undefined;
+        const more = el.closest<HTMLElement>('.btnMoreCommands'), page = more?.closest('#itemDetailPage');
+        if (more && page) {
+            if (e.type === 'command') return undefined;
+            const itemId = detailItemId();
+            if (!itemId || showsAnother(page, itemId)) return null;
+            const type = pageItemType(page, itemId);
+            return { itemId, type, item: type ? null : readItem(itemId), opener: more, ts: Date.now() };
+        }
+        const byClick = e.type === 'click', button = byClick ? el.closest<HTMLElement>('button[data-action="menu"]') : el;
+        if (!button) return undefined;
+        const card = button.closest<HTMLElement>('.card[data-id], .listItem[data-id], [data-id][data-type]');
+        const itemId = card ? JE.core.tagLook?.normalizeId(card.dataset.id || '') : null;
+        if (!itemId) return byClick ? null : undefined;
+        return { itemId, type: card?.dataset.type || null, item: null, opener: byClick && button instanceof HTMLElement ? button : card, ts: Date.now() };
+    }
+
     /**
      * Remember the item whose menu is about to open.
      */
     function capture(e: Event) {
+        // Jellyfin makes a menu command of a right-click, unless it brings no menu. (On a TV every arrow key is a command.)
+        if (e.type === 'contextmenu') document.addEventListener('command', capture, { capture: true, once: true });
+        const command = e.type === 'command';
+        if (command && (e as CustomEvent<{ command?: unknown } | null>).detail?.command !== 'menu') return;
         // The Maintainerr rows (same bundle) learn the menu's item from the same press.
         alsoCapture?.(e);
         if (leavesHeld(e, context?.opener)) context = null;
-        const el = e.target instanceof Element ? e.target : null; // (The ⋮ of a library poster is an svg.)
-        if (!el || el.closest('.actionSheet, .dialogContainer, .je-tie-backdrop')) return;
-        const more = el.closest<HTMLElement>('.btnMoreCommands');
-        if (more && more.closest('#itemDetailPage')) {
-            const itemId = detailItemId();
-            if (!itemId) { context = null; return; }
-            const type = pageItemType(more.closest('#itemDetailPage'), itemId);
-            context = { itemId, type, item: type ? null : readItem(itemId), opener: more, ts: Date.now() };
-            return;
-        }
-        const button = e.type === 'contextmenu' ? el : el.closest<HTMLElement>('button[data-action="menu"]');
-        if (!button) return;
-        const card = button.closest<HTMLElement>('.card[data-id], .listItem[data-id], [data-id][data-type]');
-        const itemId = card ? JE.core.tagLook?.normalizeId(card.dataset.id || '') : null;
-        if (!itemId) { if (e.type !== 'contextmenu') context = null; return; }
-        context = { itemId, type: card?.dataset.type || null, item: null, opener: e.type !== 'contextmenu' && button instanceof HTMLElement ? button : card, ts: Date.now() };
+        const press = pressed(e);
+        if (offered()) turns.heard(e, press); else turns.forget();
+        // (The right-click has said whose menu it is.)
+        if (press !== undefined && !command) context = press;
     }
 
     /**
@@ -169,9 +185,13 @@ export function createItemMenu(JE: TagRuntimeBridge, alsoCapture?: (e: Event) =>
         const existing = scroller.querySelector<HTMLElement>(`[data-id="${DATA_ID}"]`);
         // The menu of several chosen items: the long press on the first of them began the choosing, it opened no menu of its own.
         if (scroller.querySelector('[data-id="selectall"]')) context = null;
-        const ctx = context;
-        if (!scroller.querySelector(ITEM_ROW_SELECTOR) || !ctx || Date.now() - ctx.ts > CONTEXT_TTL_MS) {
-            if (existing && (!ctx || existing.dataset.jeItemId !== ctx.itemId)) existing.remove();
+        const menu = !!scroller.querySelector(ITEM_ROW_SELECTOR), sure = !menu || turns.came(scroller, context?.itemId);
+        // Not the menu of the title pressed last: that one's can still come, unless nobody can tell them apart.
+        if (!sure && !(context && turns.waits(context.itemId))) context = null;
+        const ctx = sure ? context : null;
+        if (!menu || !ctx || Date.now() - ctx.ts > CONTEXT_TTL_MS) {
+            // (The row of this menu's own title stays: it is looked at again while another menu may come.)
+            if (existing && (ctx ? existing.dataset.jeItemId !== ctx.itemId : !menu || !sure)) existing.remove();
             return;
         }
         if (existing?.dataset.jeItemId === ctx.itemId) return;
@@ -187,7 +207,7 @@ export function createItemMenu(JE: TagRuntimeBridge, alsoCapture?: (e: Event) =>
         // One ⋮ press, one item menu: a later sheet (multi-select's, another
         // feature's) never gets a row for this item.
         context = null;
-        if (!isMediaType(type) || !TAG_SETTING_KEYS.some((key) => JE.currentSettings?.[key] === true)) return;
+        if (!isMediaType(type) || !offered()) return;
         if (scroller.querySelector(`[data-id="${DATA_ID}"]`)) return;
         const row = buildRow(scroller);
         row.dataset.jeItemId = ctx.itemId;
@@ -222,14 +242,14 @@ export function createItemMenu(JE: TagRuntimeBridge, alsoCapture?: (e: Event) =>
     document.addEventListener('contextmenu', capture, true);
     // Synchronous priority: the row is in place before the sheet's first frame.
     JE.core.dom?.onBodyMutation?.('tag-item-menu', (mutations) => {
-        if (scheduled || !context || !touchesSheet(mutations)) return;
+        if (scheduled || (!context && !turns.waits()) || !touchesSheet(mutations)) return;
         scheduled = true;
         requestAnimationFrame(() => {
             scheduled = false;
             inject().catch((err) => console.warn('🪼 Jellyfin Enhanced [TagLook]: could not add Media Tags to the item menu:', err));
         });
     }, { priority: 1, outsideCards: true });
-    JE.session?.onUserChange?.('tag-item-menu', () => { context = null; });
+    JE.session?.onUserChange?.('tag-item-menu', () => { context = null; turns.forget(); });
 
     JE.tagItemMenu = { inject, DATA_ID };
 }

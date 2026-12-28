@@ -6,12 +6,12 @@ namespace JE.Tests.Features.MediaTags;
 
 public class IntegrationAwardsTests
 {
-    private static object Row(string award, string result, string detail, int year) => new { awardLabel = new { value = award }, result = new { value = result }, personLabel = new { value = detail }, workLabel = new { value = detail }, year = new { value = year.ToString() } };
+    private static object Row(string award, string result, string? detail, int year) => new { awardLabel = new { value = award }, result = new { value = result }, personLabel = new { value = detail }, workLabel = new { value = detail }, year = new { value = year.ToString() } };
     private static string Body(params object[] rows) => JsonSerializer.Serialize(new { results = new { bindings = rows } });
 
     [Theory]
     [InlineData("movie", "P4947")][InlineData("tv", "P4983")][InlineData("person", "P4985")]
-    public async Task AwardsGroupRecipientsMergeNominationsIntoWinsAndDiscardUnlabelledEntities(string type, string property)
+    public async Task AwardsGroupRecipientsKeepWinnersAndNomineesApartAndDiscardUnlabelledEntities(string type, string property)
     {
         using var env = new IntegrationEnvironment();
         using var transport = new IntegrationTransport((request, _) =>
@@ -24,13 +24,76 @@ public class IntegrationAwardsTests
         using var service = new WikidataAwardsService(transport, env.Paths.Object, env.Logger);
         var result = await service.GetAwardsAsync(type, "1", default);
         Assert.True(result.Found); Assert.True(result.Confirmed);
-        Assert.Equal(1, result.Wins); Assert.Equal(1, result.Nominations);
-        Assert.Equal("Best Picture", result.Awards[0].Name);
-        Assert.Equal(new[] { "Alice", "Bob" }, type == "person" ? result.Awards[0].Works : result.Awards[0].Recipients);
-        Assert.Empty(type == "person" ? result.Awards[0].Recipients : result.Awards[0].Works);
-        Assert.Empty(result.Awards[1].Recipients); Assert.Empty(result.Awards[1].Works);
+        Assert.Equal(1, result.Wins); Assert.Equal(2, result.Nominations);
+        Assert.Equal(["Best Picture", "Best Picture", "Other"], result.Awards.Select(a => a.Name));
+        Assert.Equal([["Alice"], ["Bob"], []], result.Awards.Select(a => type == "person" ? a.Works : a.Recipients));
+        Assert.All(result.Awards, a => Assert.Empty(type == "person" ? a.Recipients : a.Works));
         Assert.Same(result, await service.GetAwardsAsync(type, "1", default));
         Assert.Equal(1, transport.Calls);
+    }
+
+    // Wikidata notes a win and its nomination both, of the film itself (no name) and of a person for the film. A nomination
+    // goes with the win it belongs to; whoever was nominated beside the winner and lost stays nominated.
+    [Theory]
+    [InlineData("movie", "Won Anna, Nominated Anna", "Won Anna")]
+    [InlineData("movie", "Won, Nominated", "Won")]
+    [InlineData("movie", "Won, Nominated, Won Anna, Nominated Anna, Nominated Bea, Nominated Cleo", "Won Anna; Nominated Bea+Cleo")]
+    [InlineData("tv", "Won, Nominated Bea", "Won; Nominated Bea")] // who won is not on record, so nobody is named as the winner
+    [InlineData("person", "Won Film, Nominated Film, Nominated Other film", "Won Film; Nominated Other film")]
+    [InlineData("person", "Won, Nominated Film", "Won Film")] // it is this person who won, and this is all they were nominated for
+    [InlineData("person", "Won, Nominated Film, Nominated Other film", "Won; Nominated Film+Other film")]
+    public async Task OnlyWhoWonIsNamedAsAWinner(string type, string recorded, string shown)
+    {
+        using var env = new IntegrationEnvironment();
+        var rows = recorded.Split(", ").Select(row => row.Split(' ', 2)).Select(row => Row("Academy Award", row[0], row.ElementAtOrDefault(1), 2020)).ToArray();
+        using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response(Body(rows))));
+        using var service = new WikidataAwardsService(transport, env.Paths.Object, env.Logger);
+        var result = await service.GetAwardsAsync(type, "1", default);
+        Assert.Equal(shown, string.Join("; ", result.Awards.Select(a => $"{a.Result} {string.Join("+", a.Recipients.Concat(a.Works))}".TrimEnd())));
+        Assert.Equal((shown.Split("Won").Length - 1, shown.Split("Nominated").Length - 1), (result.Wins, result.Nominations));
+    }
+
+    // Answers of version 1 hold the losers among the winners and do not say which. Those that can hold one are asked for again
+    // when they are needed next, and shown until there is an answer; all others keep their time.
+    [Fact]
+    public async Task OnlyAnswersOnRecordThatCanNameALoserAsAWinnerAreAskedForAgain()
+    {
+        using var env = new IntegrationEnvironment();
+        var path = Path.Combine(env.Root, "configurations/Jellyfin.Plugin.JellyfinEnhanced/awards.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        static AwardsCacheEntry Kept(params AwardEntry[] awards) => new() { Found = awards.Length > 0, Confirmed = true, FetchedAtUnixMs = DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeMilliseconds(), Awards = [.. awards] };
+        File.WriteAllText(path, JsonSerializer.Serialize(new AwardsCacheDiskFormat
+        {
+            SchemaVersion = 1,
+            Items = new()
+            {
+                ["movie-1"] = Kept(new AwardEntry { Name = "Award", Result = "Won", Recipients = ["Anna", "Bea"] }),
+                ["movie-2"] = Kept(new AwardEntry { Name = "Award", Result = "Won", Recipients = ["Bea"] }),
+                ["person-3"] = Kept(new AwardEntry { Name = "Award", Result = "Won", Works = ["Film", "Other film"] }),
+                ["movie-4"] = Kept(new AwardEntry { Name = "Award", Result = "Won" }, new AwardEntry { Name = "Other award", Result = "Nominated", Recipients = ["Anna", "Bea"] }),
+                ["person-5"] = Kept(new AwardEntry { Name = "Award", Result = "Won", Works = ["Film"] }),
+                ["movie-6"] = Kept(),
+            },
+        }));
+        static string[] Due(WikidataAwardsService service) => [.. new[] { "movie-1", "movie-2", "person-3", "movie-4", "person-5", "movie-6" }.Where(key => service.NeedsFetch(key.Split('-')[0], key.Split('-')[1]))];
+        var status = 502;
+        using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response(Body(Row("Award", "Won", "Anna", 2020), Row("Award", "Nominated", "Bea", 2020)), status)));
+
+        using (var service = new WikidataAwardsService(transport, env.Paths.Object, env.Logger))
+        {
+            Assert.Equal(["movie-1", "movie-2", "person-3"], Due(service));
+            Assert.Equal(["Anna", "Bea"], (await service.GetAwardsAsync("movie", "1", default)).Awards[0].Recipients);
+        }
+
+        status = 200;
+        using (var restarted = new WikidataAwardsService(transport, env.Paths.Object, env.Logger))
+        {
+            Assert.Equal(["movie-1", "movie-2", "person-3"], Due(restarted));
+            Assert.Equal(["Anna"], (await restarted.GetAwardsAsync("movie", "1", default)).Awards[0].Recipients);
+        }
+
+        using var again = new WikidataAwardsService(transport, env.Paths.Object, env.Logger);
+        Assert.Equal(["movie-2", "person-3"], Due(again));
     }
 
     [Theory]

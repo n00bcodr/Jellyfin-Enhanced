@@ -147,7 +147,7 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
         part(state, '.je-subsync-foot').textContent = '';
         view.refreshMeta(state);
         view.setStatus(state, tr('subtitle_sync_stale', 'These lines don\'t match the subtitles on screen.'), 'error', {
-            label: tr('subtitle_sync_reload', 'Reload'), run: () => { void populate(state); },
+            label: tr('subtitle_sync_reload', 'Reload'), run: () => { lookup.clearCache(); void populate(state); },
         });
     }
 
@@ -450,6 +450,8 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
         window.addEventListener('hashchange', onGone, { signal });
 
         document.body.appendChild(overlay);
+        const leaveStep = JE.core?.ui?.windowStep?.(overlay, closeDialog);
+        if (leaveStep) signal.addEventListener('abort', leaveStep);
         view.refreshMeta(state);
         pressOnce();
         searchInput(state)?.focus();

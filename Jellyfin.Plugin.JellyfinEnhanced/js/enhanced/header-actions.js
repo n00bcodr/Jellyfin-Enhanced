@@ -54,7 +54,7 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
   }
 
   // client/src/features/shared/dom.ts
@@ -357,10 +357,10 @@ ${SIGNING_IN} > [data-je-header-fallback] { flex-shrink: 0; }
       setAttr(view.previous, "aria-label", label("header_previous_page", "Previous page"));
       setAttr(view.next, "aria-label", label("header_next_page", "Next page"));
     }
-    function closeLauncher() {
+    function closeLauncher(goesOn) {
       if (!ui?.panel.open) return;
       const { launcher, panel } = ui, focused = panel.contains(document.activeElement);
-      ui.release();
+      ui.release(goesOn);
       panel.close();
       if (focused) {
         pressOnce();
@@ -454,15 +454,16 @@ ${SIGNING_IN} > [data-je-header-fallback] { flex-shrink: 0; }
       };
       const html = (element) => element instanceof HTMLElement;
       const page = createPageHold(panel, "je-launcher-sheet", closeLauncher);
-      let back;
+      let back, leaveStep;
       const view = {
         launcher,
         panel,
-        release() {
+        release(goesOn) {
           launcher.setAttribute("aria-expanded", "false");
           page.release();
           back?.destroy();
           back = void 0;
+          leaveStep?.(goesOn);
         },
         grid: pick(".je-launcher-grid", html),
         pager: pick(".je-launcher-pager", html),
@@ -506,6 +507,7 @@ ${SIGNING_IN} > [data-je-header-fallback] { flex-shrink: 0; }
         const steps = { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1, ArrowDown: 1, ArrowUp: -1 };
         let next;
         const step = steps[event.key];
+        if ((event.key === "ArrowUp" && index === 0 || event.key === "ArrowDown" && index === buttons.length - 1) && document.documentElement.classList.contains("layout-tv")) return;
         if (event.key === "Home") next = 0;
         else if (event.key === "End") next = buttons.length - 1;
         else if (step !== void 0) next = Math.max(0, Math.min(buttons.length - 1, index + step));
@@ -533,6 +535,7 @@ ${SIGNING_IN} > [data-je-header-fallback] { flex-shrink: 0; }
           back = new window.CloseWatcher();
           back.onclose = closeLauncher;
         }
+        leaveStep = JE2.core?.ui?.windowStep?.(panel, closeLauncher);
         launcher.setAttribute("aria-expanded", "true");
         layoutPanel();
       });
@@ -550,7 +553,7 @@ ${SIGNING_IN} > [data-je-header-fallback] { flex-shrink: 0; }
           event.preventDefault();
           event.stopPropagation();
           if (isDisabled(source) || !source.isConnected) return;
-          closeLauncher();
+          closeLauncher(true);
           source.click();
         });
         for (const type of ["pointerenter", "pointerdown", "focus"]) created.addEventListener(type, () => source.dispatchEvent(new Event(type)));

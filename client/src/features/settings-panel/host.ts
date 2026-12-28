@@ -1,4 +1,5 @@
 import type { Live } from '../../core/live';
+import type { WindowStep } from '../../core/ui/window-step';
 import type { JsonValue } from '../../contracts/generated';
 import { featureContext, type FeatureContext, type SaveOptions, type SettingsDocument } from '../../host/context';
 import type { MediaLanguage, PosterColours, RatingSources, TagLayout, TagLook } from '../media-tags/public-api';
@@ -44,6 +45,7 @@ export interface HiddenContentSettingsView {
 }
 export type HiddenContentSettingKey = keyof HiddenContentSettingsView;
 export interface HiddenContentSurface {
+    isLoadOk?(): boolean;
     getSettings(): HiddenContentSettingsView;
     getHiddenCount(): number;
     updateSettings(changes: Partial<Record<HiddenContentSettingKey, boolean>>): void;
@@ -96,7 +98,7 @@ export interface CoreSurface {
     navigation: { onNavigate(callback: () => void): () => void; onViewPage(callback: () => void): unknown };
     dom: { afterNextPaint(callback: () => void): unknown };
     lifecycle?: Pick<import('../../core/lifecycle').Lifecycle, 'register'>;
-    ui?: { isTvLayout?(): boolean; swallowTvBack?(): void; injectCss?(id: string, css: string): unknown; removeCss?(id: string): unknown; toast?(message: string, duration?: number): unknown };
+    ui?: { isTvLayout?(): boolean; swallowTvBack?(): void; windowStep?: WindowStep; injectCss?(id: string, css: string): unknown; removeCss?(id: string): unknown; toast?(message: string, duration?: number): unknown };
     tagLayout?: PanelTagLayout;
     tagLook?: TagLook;
     mediaLanguage?: MediaLanguage;

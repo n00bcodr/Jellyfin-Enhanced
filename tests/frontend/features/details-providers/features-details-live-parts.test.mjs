@@ -86,9 +86,9 @@ const both = (a, b) => ({ config: { ...a.config, ...b.config }, settings: { ...a
 
 for (const [what, before, after, more] of CHANGES) {
   test(`an open details page follows: ${what}`, async t => {
-    const then = both(values(before), values(after)), [first, second] = [seen(await open(t, { ...more, ...before })), seen(await open(t, { ...more, ...then }))];
+    const then = both(values(before), values(after));
+    const h = await open(t, { ...more, ...before }), first = seen(h), second = seen(await open(t, { ...more, ...then }));
     assert.notDeepEqual(first, second, 'the setting makes a difference on this page');
-    const h = await open(t, { ...more, ...before });
     const back = { ...after, config: Object.fromEntries(Object.keys(after.config ?? {}).map(key => [key, before.config[key]])), settings: Object.fromEntries(Object.keys(after.settings ?? {}).map(key => [key, before.settings[key]])) };
     for (const [change, expected, when] of [[after, second, 'changed'], [back, first, 'changed back'], [after, second, 'changed again']]) {
       h.change(change); await settle();
@@ -216,6 +216,24 @@ test('the Hide button comes and goes with the settings of Hidden Content, and ch
   assert.deepEqual([...buttons()].map(button => button.title), ['hidden_content_hide_button (de)']);
 });
 
+test('Hide comes before Report issue, whichever of the two is ready first, and does not move when the other comes', async t => {
+  const NAMES = { 'je-detail-hide-btn': 'Hide', 'jellyseerr-report-issue-icon': 'Report issue', btnMoreCommands: 'More' }, mine = { showHideButtons: true, showButtonDetails: true };
+  for (const [id, first] of [['movie', 'Hide'], ['series', 'Hide'], ['movie', 'Report issue'], ['series', 'Report issue'], ['episode', 'the room for Report issue']]) {
+    const series = deferred(), h = detailsPage(t, { ...everything, id, parts: [['jellyseerr/issue-reporter.js']], config: { JellyseerrEnabled: true, JellyseerrShowReportButton: true }, hidden: { getSettings: () => mine, isHidden: () => false } });
+    const item = h.JE.helpers.getItemCached; h.JE.helpers.getItemCached = itemId => itemId === 'show' ? series.promise : item(itemId);
+    const report = () => h.JE.jellyseerrIssueReporter.initialize(), hide = () => { mine.enabled = true; h.window.dispatchEvent(new h.window.CustomEvent('je-hidden-content-changed')); };
+    const buttons = () => [...h.page.querySelectorAll('.mainDetailButtons > button')].map(button => button.style.visibility || (NAMES[button.className.split(' ').at(-1)] ?? button.className));
+    mine.enabled = first === 'Hide';
+    if (first !== 'Hide') report();
+    await settle(); h.draw(); await settle();
+    assert.deepEqual(buttons(), [first.startsWith('the room') ? 'hidden' : first, 'More'], `${id}: only ${first}`);
+    if (first === 'Hide') report(); else hide();
+    await settle();
+    if (first.startsWith('the room')) { assert.deepEqual(buttons(), ['Hide', 'hidden', 'More'], `${id}: before the room too`); series.resolve({ Id: 'show', Type: 'Series', ProviderIds: { Tmdb: '77' } }); await settle(); }
+    assert.deepEqual(buttons(), ['Hide', 'Report issue', 'More'], `${id}: ${first} first`);
+  }
+});
+
 test('a TV remote reaches everything on the page that can be pressed', async t => {
   // Where the navigation of Jellyfin's remote stops (focusManager.js): these elements and nothing else.
   const REACHED = 'input, textarea, select, button, a, .focusable';
@@ -226,4 +244,15 @@ test('a TV remote reaches everything on the page that can be pressed', async t =
   const waiting = await open(t, { answer: async path => path.includes('reviews') ? new Promise(() => {}) : answerTo(path) });
   assert.ok(waiting.page.querySelector('.tmdb-reviews-section summary'), 'the title of the reviews while they load');
   assert.deepEqual(beyond(waiting.page), []);
+});
+
+test('a TV remote does not stop at the room of what an outside service has yet to say, or has nothing to say about', async t => {
+  // It asks whether something has a size, not whether it can be seen (focusManager.js), and stays where it was: nothing below is ever reached.
+  const STOPS = ['input', 'textarea', 'select', 'button', 'a'].map(name => `${name}:not([tabindex="-1"])`).concat('.focusable').join();
+  const never = new Promise(() => {}), OUTSIDE = /\/(awards|mdblist-ratings|ddd|tmdb)\//;
+  const h = await open(t, { answer: path => OUTSIDE.test(path) ? never : Promise.resolve(answerTo(path)) });
+  for (const part of ['.je-awards-section', '.je-mdblist-ratings-section', '.je-ddd-section', '.streaming-lookup-container > div']) {
+    const room = h.page.querySelector(part); assert.equal(room.style.visibility, 'hidden', part);
+    assert.deepEqual([...room.querySelectorAll(STOPS)].map(stop => stop.className || stop.title), [], part);
+  }
 });

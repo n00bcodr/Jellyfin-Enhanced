@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Data.Common;
 using Jellyfin.Data;
 using Jellyfin.Database.Implementations;
@@ -18,6 +19,18 @@ namespace JE.Tests;
 /// </summary>
 internal sealed class SqliteDatabase : IDbContextFactory<JellyfinDbContext>, IDisposable
 {
+    private sealed class PassthroughLocking : IEntityFrameworkCoreLockingBehavior
+    {
+        public void Initialise(DbContextOptionsBuilder optionsBuilder) { }
+        public void OnSaveChanges(JellyfinDbContext context, Action saveChanges) => saveChanges();
+        public Task OnSaveChangesAsync(JellyfinDbContext context, Func<Task> saveChanges) => Task.CompletedTask;
+    }
+
+    private static readonly ConcurrentDictionary<string, WeakReference<SqliteDatabase>> Active = new(StringComparer.Ordinal);
+    private static readonly Counter SharedCounter = new();
+    internal static readonly IEntityFrameworkCoreLockingBehavior SharedLocking = new PassthroughLocking();
+    internal static readonly IJellyfinDatabaseProvider SharedProvider = Mock.Of<IJellyfinDatabaseProvider>();
+
     // Making the tables takes a quarter of a second: once for all tests.
     private static readonly Lazy<byte[]> Empty = new(() =>
     {
@@ -29,13 +42,11 @@ internal sealed class SqliteDatabase : IDbContextFactory<JellyfinDbContext>, IDi
             db.Database.ExecuteSqlRaw("PRAGMA wal_checkpoint(TRUNCATE)");
         }
 
-        SqliteConnection.ClearPool(new SqliteConnection(made.ConnectionString));
-        return File.ReadAllBytes(made._file);
+        return made.Snapshot();
     });
 
     private readonly string _file = Path.Combine(Path.GetTempPath(), $"je-sqlite-{Guid.NewGuid():N}.db");
     private readonly DbContextOptions<JellyfinDbContext> _options;
-    private readonly IEntityFrameworkCoreLockingBehavior _locking;
     private int _reads;
 
     public SqliteDatabase()
@@ -43,13 +54,20 @@ internal sealed class SqliteDatabase : IDbContextFactory<JellyfinDbContext>, IDi
     {
     }
 
-    private SqliteDatabase(byte[] content)
+    internal SqliteDatabase(byte[] content)
     {
         File.WriteAllBytes(_file, content);
-        var locking = new Mock<IEntityFrameworkCoreLockingBehavior>();
-        locking.Setup(l => l.OnSaveChanges(It.IsAny<JellyfinDbContext>(), It.IsAny<Action>())).Callback<JellyfinDbContext, Action>((_, save) => save());
-        _locking = locking.Object;
-        _options = new DbContextOptionsBuilder<JellyfinDbContext>().UseSqlite(ConnectionString).AddInterceptors(new Counter(this)).Options;
+        Active[_file] = new WeakReference<SqliteDatabase>(this);
+        // One shared interceptor instance lets EF Core reuse its internal service provider and compiled model across tests.
+        _options = new DbContextOptionsBuilder<JellyfinDbContext>().UseSqlite(ConnectionString).AddInterceptors(SharedCounter).Options;
+    }
+
+    /// <summary>Checkpoints WAL into the main database file and returns its bytes for fast per-test copies.</summary>
+    internal byte[] Snapshot()
+    {
+        using (var db = CreateDbContext()) db.Database.ExecuteSqlRaw("PRAGMA wal_checkpoint(TRUNCATE)");
+        using (var connection = new SqliteConnection(ConnectionString)) SqliteConnection.ClearPool(connection);
+        return File.ReadAllBytes(_file);
     }
 
     public string ConnectionString => $"Data Source={_file}";
@@ -60,7 +78,7 @@ internal sealed class SqliteDatabase : IDbContextFactory<JellyfinDbContext>, IDi
     /// <summary>Called before each such statement.</summary>
     public Action? Reading { get; set; }
 
-    public JellyfinDbContext CreateDbContext() => new(_options, NullLogger<JellyfinDbContext>.Instance, Mock.Of<IJellyfinDatabaseProvider>(), _locking);
+    public JellyfinDbContext CreateDbContext() => new(_options, NullLogger<JellyfinDbContext>.Instance, SharedProvider, SharedLocking);
 
     /// <summary>Changes something the way Jellyfin does: with a context of its own.</summary>
     public void Write(Action<JellyfinDbContext> change)
@@ -105,16 +123,23 @@ internal sealed class SqliteDatabase : IDbContextFactory<JellyfinDbContext>, IDi
 
     public void Dispose()
     {
+        Active.TryRemove(_file, out _);
         using (var connection = new SqliteConnection(ConnectionString)) SqliteConnection.ClearPool(connection);
         foreach (var file in new[] { _file, _file + "-wal", _file + "-shm" }) File.Delete(file);
     }
 
-    private sealed class Counter(SqliteDatabase database) : DbCommandInterceptor
+    private sealed class Counter : DbCommandInterceptor
     {
         public override InterceptionResult<DbDataReader> ReaderExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)
         {
-            Interlocked.Increment(ref database._reads);
-            database.Reading?.Invoke();
+            if (command.Connection is SqliteConnection sqlite
+                && Active.TryGetValue(sqlite.DataSource, out var reference)
+                && reference.TryGetTarget(out var database))
+            {
+                Interlocked.Increment(ref database._reads);
+                database.Reading?.Invoke();
+            }
+
             return result;
         }
 

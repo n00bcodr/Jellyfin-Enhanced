@@ -1171,9 +1171,13 @@
         pointer-events: none;
       }
 
+      /* Gone, not only without height: Tab and a remote stop at what is merely out of sight. It goes when the bar has
+         closed (at once in a browser that cannot wait with it) and is back before the bar opens. */
       .je-calendar-sidebar.is-collapsed .je-calendar-legend {
+        display: none;
         padding: 0;
         border-width: 0;
+        transition: display 0.25s allow-discrete;
       }
     }
   `;

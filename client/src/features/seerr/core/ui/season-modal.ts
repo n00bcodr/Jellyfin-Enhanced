@@ -409,10 +409,13 @@ export function installSeasonModal(host: SeerrCoreHost): void {
             if (!repeat) target.click();
         });
         if (singleSeasonOnly && seasonList) {
+            const only = (kept: Element | null) => { for (const box of seasonList.querySelectorAll<HTMLInputElement>('.jellyseerr-season-checkbox:checked')) if (box !== kept) box.checked = false; };
+            // (What Seerr did not take can be from before this rule.)
+            only(seasonList.querySelector('.jellyseerr-season-checkbox:checked'));
             seasonList.addEventListener('change', event => {
                 const target = event.target;
                 if (!(target instanceof HTMLInputElement) || !target.classList.contains('jellyseerr-season-checkbox') || !target.checked) return;
-                for (const box of seasonList.querySelectorAll<HTMLInputElement>('.jellyseerr-season-checkbox:checked')) if (box !== target) box.checked = false;
+                only(target);
             });
         }
         let updateSelectAllState: (() => void) | null = null;

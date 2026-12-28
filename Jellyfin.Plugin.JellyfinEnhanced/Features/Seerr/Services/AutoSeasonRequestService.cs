@@ -48,7 +48,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             _userDataManager = userDataManager;
             _libraryManager = libraryManager;
             _parentalFilter = parentalFilter;
-            _sender = new AutoRequestSender(httpClientFactory, logger, "[Auto-Season-Request]");
+            _sender = new AutoRequestSender(httpClientFactory, logger, "[Auto-Season-Request]", config => config.AutoSeasonRequestEnabled);
         }
 
         private async Task<string?> GetSeriesDetailsJsonAsync(string tmdbId)
@@ -473,6 +473,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                         mediaInfoElement.TryGetProperty("requests", out var requestsArray))
                     {
                         _logger.Info($"[Auto-Season-Request] Jellyseerr reports {requestsArray.GetArrayLength()} request(s) for TMDB ID {tmdbId}");
+                        long newest = 0;
                         foreach (var request in requestsArray.EnumerateArray())
                         {
                             // This service asks for the regular copy; a request for the 4K one is another request.
@@ -481,20 +482,29 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                                 continue;
                             }
 
-                            if (request.TryGetProperty("seasons", out var requestSeasons))
+                            if (!request.TryGetProperty("seasons", out var requestSeasons)
+                                || !requestSeasons.EnumerateArray().Any(season => season.TryGetProperty("seasonNumber", out var number) && number.GetInt32() == seasonNumber))
                             {
-                                foreach (var requestSeason in requestSeasons.EnumerateArray())
-                                {
-                                    if (requestSeason.TryGetProperty("seasonNumber", out var requestSeasonNum) &&
-                                        requestSeasonNum.GetInt32() == seasonNumber)
-                                    {
-                                        hasRequest = true;
-                                        _logger.Info($"[Auto-Season-Request] Found existing request for season {seasonNumber}");
-                                        break;
-                                    }
-                                }
-                                if (hasRequest) break;
+                                continue;
                             }
+
+                            // The newest request for the season decides: the one with the highest id.
+                            var requestId = request.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number ? id.GetInt64() : 0;
+                            if (requestId < newest)
+                            {
+                                continue;
+                            }
+
+                            newest = requestId;
+                            // A finished request stays in the list and brings nothing any more: what became of its season is in the
+                            // season's own state. (Seerr takes a new request then. A declined one still counts: somebody said no.)
+                            hasRequest = !(request.TryGetProperty("status", out var requestStatus) && requestStatus.ValueKind == JsonValueKind.Number
+                                && requestStatus.GetInt32() == RequestRemovalPlanner.RequestCompleted);
+                        }
+
+                        if (hasRequest)
+                        {
+                            _logger.Info($"[Auto-Season-Request] Found existing request for season {seasonNumber}");
                         }
                     }
                     else
@@ -556,12 +566,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             {
                 if (season.TryGetProperty("seasonNumber", out var number) && number.GetInt32() == seasonNumber)
                 {
-                    return season.TryGetProperty("status", out var status) && status.GetInt32() is not (Unknown or Deleted);
+                    return season.TryGetProperty("status", out var status) && status.GetInt32() is not Unknown and var known
+                        && (known != Deleted || IsDownloading(mediaInfo, seasonNumber));
                 }
             }
 
             return false;
         }
+
+        // A deleted season stays one in Seerr until its new files are in the library, also while they download.
+        private static bool IsDownloading(JsonElement mediaInfo, int seasonNumber)
+            => mediaInfo.TryGetProperty("downloadStatus", out var downloads) && downloads.ValueKind == JsonValueKind.Array
+                && downloads.EnumerateArray().Any(download => download.TryGetProperty("episode", out var episode) && episode.ValueKind == JsonValueKind.Object
+                    && episode.TryGetProperty("seasonNumber", out var season) && season.ValueKind == JsonValueKind.Number && season.GetInt32() == seasonNumber);
 
         // Requests the next season from Jellyseerr
         private async Task<AutoRequestResult> RequestNextSeason(string tmdbId, int seasonNumber, string jellyfinUserId)

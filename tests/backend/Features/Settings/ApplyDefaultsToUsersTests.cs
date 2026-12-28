@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Settings;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Settings;
 using Microsoft.AspNetCore.Mvc;
 
 namespace JE.Tests.Features.Settings;
@@ -55,6 +56,75 @@ public class ApplyDefaultsToUsersTests
         Assert.Empty(Ids(body, "unsupported"));
         var stored = f.Core.Manager.GetUserConfiguration<JellyfinEnhancedUserSettings>(Good, "settings.json");
         Assert.Equal(("time", "full", true), (stored.WatchProgressMode, stored.WatchProgressTimeFormat, stored.ShowFileSizes));
+    }
+
+    // JE's own defaults stand in for the administrator's then: everybody's settings would be gone for those.
+    [Fact]
+    public void NobodyIsGivenDefaultsThatCannotBeRead()
+    {
+        using var f = new ApiPluginFixture();
+        const string Own = "{\"WatchProgressMode\":\"time\",\"ShowFileSizes\":true}";
+        Write(f, Good, "settings.json", Own);
+        f.SettingsCannotBeRead();
+        foreach (var result in new[] { Controller(f).ResetAllUsersSettings(), Controller(f).ApplyUserSettings(new() { Properties = ["ShowFileSizes"] }) })
+            Assert.Equal(503, Assert.IsType<ObjectResult>(result).StatusCode);
+        Assert.Equal(Own, File.ReadAllText(Path.Combine(f.Core.ConfigRoot, Good, "settings.json")));
+    }
+
+    // Who has no settings of their own yet is given JE's defaults to look at. Stored, they would stay for good. (A full drive leaves an empty file.)
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void WhoOpensJellyfinWhileTheSettingsCannotBeReadHasTheAdministratorsDefaultsAfterwards(string? stored)
+    {
+        using var f = new ApiPluginFixture();
+        if (stored != null) Write(f, Good, "settings.json", stored);
+        var administrators = new PluginConfiguration { DefaultLanguage = "de", ShowFileSizes = true };
+        f.SettingsCannotBeRead();
+        var mine = Path.Combine(f.Core.ConfigRoot, Good, "settings.json");
+        var service = new SettingsDocumentService(f.Core.Manager);
+        var shown = service.Read(Good, SettingsDefaults.Create, isAdmin: false);
+        Assert.NotEqual("de", shown.Settings.DisplayLanguage);
+        // A change of theirs, or of the administrator for everybody, would store all the others with it.
+        Assert.ThrowsAny<IOException>(() => service.TrySave(Good, new() { Revision = shown.Revision, Settings = shown.Settings }, isAdmin: false, out _));
+        Assert.Equal(stored, File.Exists(mine) ? File.ReadAllText(mine) : null);
+
+        f.InForce(administrators);
+        var settings = service.Read(Good, SettingsDefaults.Create, isAdmin: false).Settings;
+        Assert.Equal(("de", true), (settings.DisplayLanguage, settings.ShowFileSizes));
+        Assert.Contains("\"de\"", File.ReadAllText(mine), StringComparison.Ordinal);
+    }
+
+    // The one rule for every way to a first file, whoever asks for it: the page, an administrator, a task. Own files are saved as always.
+    [Theory]
+    [InlineData("settings.json", null, false)]
+    [InlineData("settings.json", "{}", true)]
+    [InlineData("hidden-content.json", null, false)]
+    [InlineData("hidden-content.json", "{}", true)]
+    [InlineData("bookmark.json", null, true)]
+    [InlineData("spoilerblur.json", null, true)]
+    public void NobodysFirstFileIsMadeFromWhatStandsIn(string file, string? stored, bool isSaved)
+    {
+        using var f = new ApiPluginFixture();
+        if (stored != null) Write(f, Good, file, stored);
+        f.SettingsCannotBeRead();
+        Action[] ways =
+        [
+            () => f.Core.Manager.SaveUserConfiguration(Good, file, new Dictionary<string, bool> { ["Mine"] = true }),
+            () => f.Core.Manager.RmwUserConfiguration<Dictionary<string, object>>(Good, file, mine => { mine["Mine"] = true; return 1; }),
+            () => Assert.True(f.Core.Manager.TryUpdateUserConfigurationDocument(Good, file, f.Core.Manager.ReadUserConfigurationDocument(Good, file).Revision, _ => new Newtonsoft.Json.Linq.JObject { ["Mine"] = true }, out _)),
+        ];
+        foreach (var way in ways)
+        {
+            var path = Path.Combine(f.Core.ConfigRoot, Good, file);
+            if (isSaved) way();
+            else Assert.ThrowsAny<IOException>(way);
+            Assert.Equal(isSaved, File.Exists(path) && File.ReadAllText(path).Contains("Mine", StringComparison.Ordinal));
+        }
+
+        // Known by the time it is written, but made from what stood in before.
+        if (isSaved) return;
+        Assert.ThrowsAny<IOException>(() => f.Core.Manager.RmwUserConfiguration<Dictionary<string, object>>(Good, file, mine => { f.InForce(new()); return 1; }));
     }
 
     // The player draws the colours, not the style's number: with the old colours kept, the new style would show in the panel only.

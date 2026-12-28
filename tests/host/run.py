@@ -2,6 +2,7 @@
 """Real Jellyfin smoke tests. Every resource belongs to this invocation."""
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import ipaddress
@@ -106,7 +107,7 @@ class Host:
             try:
                 self.request("/JellyfinEnhanced/version")
                 return
-            except (OSError, AssertionError):
+            except (OSError, AssertionError, http.client.HTTPException):  # the last: an answer that broke off
                 time.sleep(0.5)
         raise AssertionError("Jellyfin did not become ready within 180 seconds; see server.log")
 

@@ -204,7 +204,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             => NormalizeRules(rules, null);
 
         // Persistence uses the exact source-to-result correspondence, including repaired IDs.
-        internal static List<TagLookRule>? NormalizeRules(IEnumerable<TagLookRule?>? rules, Action<TagLookRule, TagLookRule>? onNormalized)
+        // keepPositions: what the administrator's page stores also has the positions of a rule's earlier layout.
+        internal static List<TagLookRule>? NormalizeRules(IEnumerable<TagLookRule?>? rules, Action<TagLookRule, TagLookRule>? onNormalized, bool keepPositions = false)
         {
             if (rules == null) return null;
             var result = new List<TagLookRule>();
@@ -242,7 +243,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                     Layout = layout,
                     Density = density,
                     ColourPreset = NormalizePreset(rule.ColourPreset),
-                    Slots = TagLayoutRules.NormalizeProfile(layout, rule.Slots == null ? null : new TagLayoutProfile { Groups = rule.Slots })?.Groups,
+                    Slots = keepPositions ? KeepPositions(layout, rule.Slots) : TagShapeRules.NormalizeSlots(layout, rule.Slots, null),
                     Shapes = TagShapeRules.NormalizeDefaults(rule.Shapes),
                 };
                 result.Add(normalized);
@@ -250,6 +251,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             }
 
             return result;
+        }
+
+        /// <summary>The positions valid in this layout, then those of the groups without one that another layout has.</summary>
+        private static List<TagLayoutGroupSlot>? KeepPositions(string layout, List<TagLayoutGroupSlot>? slots)
+        {
+            var own = TagShapeRules.NormalizeSlots(layout, slots, null) ?? new List<TagLayoutGroupSlot>();
+            var all = TagShapeRules.NormalizeSlots(null, slots, null) ?? new List<TagLayoutGroupSlot>();
+            own.AddRange(all.Where(other => !own.Exists(slot => slot.Group == other.Group)).ToList());
+            return own.Count == 0 ? null : own;
         }
 
         /// <summary>

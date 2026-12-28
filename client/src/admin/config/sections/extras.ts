@@ -96,7 +96,7 @@ export function defineExtras(define: DefineSections): void {
                     ['bannerLight', 'Banner Light', 'Splash Screen Banner for Dark Mode', '1302×378px &nbsp;·&nbsp; PNG, JPG, or WebP'],
                     ['touchicon', 'Apple Touch Icon', 'Icon shown when adding to iOS Home Screen', '180×180px &nbsp;·&nbsp; PNG']
                 ].map(([k, name, what, size]) => '<div class="je-branding-card">'
-                    + '<label class="je-branding-label-bold">' + name + '</label>'
+                    + '<label class="je-branding-label-bold" for="' + k + 'Input">' + name + '</label>'
                     + '<label class="je-branding-label">' + what + '</label>'
                     + '<div class="je-branding-size-hint">' + size + '</div>'
                     + '<div class="je-branding-dropzone" id="' + k + 'DropZone">'

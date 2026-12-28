@@ -49,7 +49,7 @@ export async function tagPage(t, html, { library = {}, server = {}, kept = null,
   const h = createHarness({ html,
     globals: {
       requestIdleCallback: fn => { idle.push(fn); return idle.length; }, requestAnimationFrame: fn => { frames.push(fn); return frames.length; }, cancelAnimationFrame() {},
-      setTimeout: (fn, ms = 0) => { timers.set(++seq, { fn, ms }); return seq; }, clearTimeout: id => timers.delete(id),
+      setTimeout: (fn, ms = 0) => { timers.set(++seq, { fn, ms, at: clock.now + ms }); return seq; }, clearTimeout: id => timers.delete(id),
       ...(observer ? { IntersectionObserver: NearObserver } : {}),
       ...(layouts ? { ResizeObserver: LayoutObserver } : {}),
     },
@@ -58,7 +58,7 @@ export async function tagPage(t, html, { library = {}, server = {}, kept = null,
       getUrl: (path, params) => `http://jellyfin.test${path}${params ? `?${new URLSearchParams(params)}` : ''}`,
       ajax: options => {
         const url = new URL(options.url), reply = deferred();
-        const request = { method: options.type, path: url.pathname.replace('/JellyfinEnhanced/', ''), ids: (url.searchParams.get('ids')?.split(',') ?? JSON.parse(options.data ?? '[]')).map(labelOf), params: url.searchParams, ...reply };
+        const request = { method: options.type, path: url.pathname.replace('/JellyfinEnhanced/', ''), ids: (url.searchParams.get('ids')?.split(',') ?? JSON.parse(options.data ?? '[]')).map(labelOf), params: url.searchParams, at: clock.now, ...reply };
         requests.push(request);
         answers?.(request);
         return reply.promise;
@@ -76,7 +76,8 @@ export async function tagPage(t, html, { library = {}, server = {}, kept = null,
   for (const [name, value] of [['innerWidth', 1024], ['innerHeight', 768]]) Object.defineProperty(h.window, name, { get: () => { sizeReads++; return value; } });
   const scroll = { y: 0 };
   const boxOf = el => {
-    const [left, top, width, height] = el.dataset?.rect && el.isConnected && !el.closest('.je-hidden, .hide') ? el.dataset.rect.split(',').map(Number) : [0, 0, 0, 0];
+    const rect = el.getAttribute?.('data-rect');
+    const [left, top, width, height] = rect && el.isConnected && !el.closest('.je-hidden, .hide') ? rect.split(',').map(Number) : [0, 0, 0, 0];
     return { left, top: top - scroll.y, width, height, right: left + width, bottom: top - scroll.y + height };
   };
   h.window.Element.prototype.getBoundingClientRect = function () { if (this.classList.contains('cardImageContainer')) boxReads++; return boxOf(this); };
@@ -124,6 +125,19 @@ export async function tagPage(t, html, { library = {}, server = {}, kept = null,
     async runFrames() { for (let i = 0; i < 200 && frames.length; i++) { frames.shift()(clock.now); await settle(); } },
     /** Run the timers set for at most `ms`. */
     async runTimers(ms) { for (const [id, timer] of [...timers]) if (timer.ms <= ms) { timers.delete(id); timer.fn(); } await settle(); },
+    /** `ms` go by: each timer runs when it is over, and what it leaves for idle time right after it. */
+    async pass(ms) {
+      const until = clock.now + ms;
+      for (let ran = 0; ; ran++) {
+        if (ran > 1000) throw new Error('A timer is set again and again without any time going by');
+        const [id, timer] = [...timers].filter(([, { at }]) => at <= until).sort(([, one], [, other]) => one.at - other.at)[0] ?? [];
+        if (!timer) break;
+        clock.now = Math.max(clock.now, timer.at);
+        timers.delete(id); timer.fn();
+        await settle(); await page.runIdle();
+      }
+      clock.now = until;
+    },
     /** Everything that is due without the clock moving. */
     async rest() { await page.look(); await page.paint(); await page.runIdle(); await page.look(); },
     /** The next frame, and what was left for right after it (afterNextPaint: a timer of 0 ms set in the frame). */

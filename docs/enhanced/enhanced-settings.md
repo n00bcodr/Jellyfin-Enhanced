@@ -469,7 +469,7 @@ Under [**Display** → **Default Language**](../open-in-jellyfin.md?tab=display&
 
 Set starting playback preferences for your users, including tab switching, auto-skip, and subtitles. Users can override the personal preferences in **Playback Settings**, **Auto-Skip Settings**, and **Subtitle Settings**.
 
-Open [**Playback** → **Player Behaviour**](../open-in-jellyfin.md?tab=playback&card=player-behaviour) to set these starting preferences. The playback-start rating badge is a server setting with no personal toggle.
+Open [**Playback** → **Player Behaviour**](../open-in-jellyfin.md?tab=playback&card=player-behaviour) to set these starting preferences. The two rating settings are server settings with no personal toggle.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -480,13 +480,8 @@ Open [**Playback** → **Player Behaviour**](../open-in-jellyfin.md?tab=playback
 | **Show Picture-in-Picture Button in the Player** | Off | Starts personal **Picture-in-Picture Button** enabled: a button before Settings in the player controls, on touch devices whose browser supports Picture-in-Picture, and not where the player shows its own. |
 | **Show Jump to Last Position Button in the Player** | Off | Starts personal **Jump to Last Position Button** enabled: a button before Settings in the player controls that returns to the position before the last seek, on touch devices. |
 | **Enable Custom Pause Screen** | On | Starts personal **Custom Pause Screen** enabled. |
+| **Show Rating in the Video Player** | On | Adds community/critic rating chips beside the player's time information. No personal-panel toggle. |
 | **Show Age Rating When Playback Starts** | Off | Shows the official age rating, up to three recognized advisory tags and up to three genres for five seconds when playback starts. No personal-panel toggle. |
-
-Player rating chips have a separate admin server control under [**Media Tags** → **Groups**](../open-in-jellyfin.md?jeSection=media-tags&tab=groups) → **Rating**:
-
-| Setting | Default | What it does |
-| --- | --- | --- |
-| **Show Rating in the Video Player** | On | Adds community/critic rating chips beside the player's time information. Uses the server setting and has no personal-panel toggle. |
 
 Under [**Playback** → **Auto-Skip**](../open-in-jellyfin.md?tab=playback&card=auto-skip), choose starting preferences for **Auto-Skip Settings**:
 
@@ -534,7 +529,7 @@ Choose the starting values:
 | **Enable Random Button** | On | Starts the header dice button enabled. |
 | **Show unwatched only** | Off | Starts **Unwatched Only** enabled. |
 | **Include movies** | On | Starts **Movies** selected. |
-| **Include shows** | On | Starts **Shows** selected. |
+| **Include shows** | On | Starts **Shows** selected. At least one item type must remain selected. |
 | **Scope to the current playlist or collection** | Off | Starts **Use the playlist or collection I'm viewing** enabled. |
 
 Users choose their own pinned source; no admin control sets it. See [Random Button Settings](#random-button-settings) for source priority and sampling limits.

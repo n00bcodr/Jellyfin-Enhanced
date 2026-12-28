@@ -8,6 +8,7 @@ import { BITRATE_MODES, formatBitrate, formatSize, nextWatchProgressMode, progre
 import type { BitrateMode, ItemStats, WatchProgress } from './media-info-domain';
 import { navigateRoute, tagListRoute } from './links';
 import { onUserData } from '../shared/user-data';
+import { isPressKey } from '../../core/ui/held-key';
 
 const JE = bridge<MediaInfoBridge>('Media info chips');
 const ctx = detailsContext(JE);
@@ -139,6 +140,20 @@ function persistWatchProgressMode(mode: string): void {
     if (typeof JE.saveUserSettings === 'function') JE.saveUserSettings('settings.json', settings);
 }
 
+/** Makes `chip` a button for the pointer, the keyboard and Jellyfin's TV remote, which stops at `focusable`. A key held down is one press. */
+function makeButton(chip: HTMLElement, press: () => void): void {
+    chip.classList.add('focusable');
+    chip.setAttribute('role', 'button');
+    chip.tabIndex = 0;
+    chip.style.cursor = 'pointer';
+    chip.addEventListener('click', press);
+    chip.addEventListener('keydown', event => {
+        if (!isPressKey(event)) return;
+        event.preventDefault();
+        if (!event.repeat) press();
+    });
+}
+
 /** Total watch progress (in %) of an item and its children. */
 async function displayWatchProgress(itemId: string, container: HTMLElement, mediaSourceId: string | null = null): Promise<void> {
     watchUserData();
@@ -158,16 +173,15 @@ async function displayWatchProgress(itemId: string, container: HTMLElement, medi
     const cached = watchProgressCache.get(itemId);
 
     const placeholder = document.createElement('div');
-    placeholder.className = 'mediaInfoItem mediaInfoItem-watchProgress focusable';
+    placeholder.className = 'mediaInfoItem mediaInfoItem-watchProgress';
     placeholder.dataset.itemId = itemId;
     placeholder.title = JE.t('watch_progress_tooltip');
     placeholder.style.display = 'flex';
     placeholder.style.verticalAlign = 'middle';
     placeholder.style.alignItems = 'center';
-    placeholder.style.cursor = 'pointer';
 
     // Cycles percentage → time → remaining on this chip (not another view's).
-    const cycle = () => {
+    makeButton(placeholder, () => {
         const watchProgress = watchProgressCache.get(itemId);
         if (!watchProgress) return;
         const div = placeholder.querySelector<HTMLElement>('.mediaInfoItem-watchProgress-value');
@@ -177,14 +191,6 @@ async function displayWatchProgress(itemId: string, container: HTMLElement, medi
         div.dataset.format = timeFormat();
         div.innerHTML = watchProgressText(watchProgress, newMode, timeFormat());
         persistWatchProgressMode(newMode);
-    };
-    placeholder.addEventListener('click', cycle);
-    placeholder.setAttribute('role', 'button');
-    placeholder.tabIndex = 0;
-    placeholder.addEventListener('keydown', event => {
-        if (event.key !== 'Enter' && event.key !== ' ') return;
-        event.preventDefault();
-        cycle();
     });
     placeholder.innerHTML = LOADING_HTML;
     // Insert first so subsequent observer runs dedupe against it.
@@ -205,7 +211,7 @@ async function displayWatchProgress(itemId: string, container: HTMLElement, medi
         placeholder.innerHTML = progressIconSvg(watchProgress.progress);
         placeholder.appendChild(valueElement(watchProgress));
     };
-    const renderUnavailable = () => render({ progress: 0, totalPlaybackTicks: 0, totalRuntimeTicks: 0 });
+    const renderUnavailable = () => { placeholder.innerHTML = `${progressIconSvg(0)}-`; };
 
     const useCached = !!(cached && (now - cached.ts) < WATCHPROGRESS_CACHE_TTL);
     const statsPromise = useCached ? null : fetchItemStats(itemId, mediaSourceId);
@@ -214,10 +220,6 @@ async function displayWatchProgress(itemId: string, container: HTMLElement, medi
     const performFetch = async (answer: Promise<unknown> | null, redrawn = false) => {
         if (cached && useCached && !redrawn) {
             // Known value: fill it in straight away, so a re-placed chip never flashes "...".
-            if (!cached.progress) {
-                renderUnavailable();
-                return;
-            }
             render(cached);
             return;
         }
@@ -378,8 +380,7 @@ async function displayItemBitrate(itemId: string, container: HTMLElement, mediaS
     render(chosen());
     if (modes.length < 2) return;
     bitrateChips.set(chip, () => { if (chip.dataset.type !== chosen()) render(chosen()); });
-    chip.style.cursor = 'pointer';
-    chip.addEventListener('click', () => {
+    makeButton(chip, () => {
         const next = modes[(modes.indexOf(chip.dataset.type as BitrateMode) + 1) % modes.length] ?? 'video';
         render(next);
         const settings = JE.currentSettings ??= {};
@@ -595,7 +596,8 @@ async function displayAudioLanguages(itemId: string, container: HTMLElement, med
             scrollContainer.style.overflowY = 'hidden';
             scrollContainer.addEventListener('wheel', event => {
                 if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
-                    scrollContainer.scrollLeft += event.deltaY;
+                    // (From right to left the line goes on to the left.)
+                    scrollContainer.scrollLeft += document.documentElement.dir === 'rtl' ? -event.deltaY : event.deltaY;
                     event.preventDefault();
                 }
             }, { passive: false });

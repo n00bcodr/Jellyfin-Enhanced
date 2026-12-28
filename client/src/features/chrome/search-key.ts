@@ -71,8 +71,8 @@ export function createSearchKey(JE: SearchKeyBridge, isTyping: () => boolean) {
         takes(event: KeyboardEvent): boolean {
             if (MODIFIERS.has(event.key)) return false;
             if (event.repeat && event.code === held?.code) return keep(event);
-            // By its sign, too: where the slash is Shift+7, a 7 is one.
-            const again = event.code === held?.code && event.key === held.key;
+            // By its sign, too: where the slash is Shift+7, a 7 is one. (A key of a game controller has no code at all.)
+            const again = held !== null && event.code === held.code && event.key === held.key;
             held = null;
             if (!coming) return false;
             const field = document.querySelector(FIELD);

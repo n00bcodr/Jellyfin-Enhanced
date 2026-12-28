@@ -24,6 +24,7 @@ for (const file of ['playwright-core/lib/mcpBundle.js', 'playwright/lib/transfor
 require('./prepare.cjs').useSmallScript();
 require('./stack.cjs');
 require('./retry.cjs');
+require('./patient.cjs');
 const { createPlaywright, DispatcherConnection, RootDispatcher, PlaywrightDispatcher } = require(internal('playwright-core/lib/server/index.js'));
 const { BrowserContextDispatcher } = require(internal('playwright-core/lib/server/dispatchers/browserContextDispatcher.js'));
 const { BrowserContext } = require(internal('playwright-core/lib/server/browserContext.js'));
@@ -157,9 +158,10 @@ function slot(name, impl, launchOptions) {
     if (reuse?.hash !== hash || !reuse.context.canResetForReuse()) {
       const old = reuse?.context;
       reuse = null;
-      reuse = { context: await this._object.newContext(progress, params), hash };
+      const created = await this._object.newContext(progress, params);
+      reuse = { context: created, hash };
       // Whether the browser may have cached anything of a host other than the fixture server, which says itself what to keep (reset() clears the cache then).
-      reuse.context.on(BrowserContext.Events.Request, request => { const url = new URL(request.url()); if (url.protocol.startsWith('http') && url.hostname !== '127.0.0.1') reuse.context.jeCached = true; });
+      created.on(BrowserContext.Events.Request, request => { const url = new URL(request.url()); if (url.protocol.startsWith('http') && url.hostname !== '127.0.0.1') created.jeCached = true; });
       if (old) await old.close({ reason: 'Context reused' });
     }
     const context = BrowserContextDispatcher.from(this, reuse.context);

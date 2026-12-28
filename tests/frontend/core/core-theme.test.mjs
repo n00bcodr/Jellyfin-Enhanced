@@ -103,8 +103,8 @@ test('the CSS <!-- and --> markers before the statements are passed over like sp
  assert.equal(picker(t,`<!--\n${BASE}\n-->\n${RULES}`).pick('Coal'),`<!--\n${BASE}\n${line('coal')}\n-->\n${RULES}`);
  assert.equal(picker(t,`-->${line('ocean')}<!--${RULES}`).shown,'Ocean');
 });
-function newDay(t,{refuse}={}){
- const h=setup(t),ls=h.window.localStorage;ls.setItem('user-a-randomThemeEnabled','true');ls.setItem('user-a-customCss','.mine{}');
+function newDay(t,{refuse,last}={}){
+ const h=setup(t),ls=h.window.localStorage;ls.setItem('user-a-randomThemeEnabled','true');ls.setItem('user-a-customCss','.mine{}');if(last)ls.setItem('user-a-lastRandomThemeDate',last);
  const set=h.window.Storage.prototype.setItem;h.window.Storage.prototype.setItem=function(key,value){if(refuse&&key.endsWith(refuse))throw new h.window.DOMException('full','QuotaExceededError');return set.call(this,key,value);};
  if(refuse)h.expectConsoleError(/storage write error/);
  h.JE.initializeThemeSelector();
@@ -114,4 +114,7 @@ test('the daily random theme reloads the page only when the day and the theme we
  const stored=newDay(t);assert.equal(stored.reloads,1);assert.match(stored.css,/colors\/\w+\.css/);assert.ok(stored.date);
  const noDate=newDay(t,{refuse:'lastRandomThemeDate'});assert.deepEqual(noDate,{reloads:0,css:'.mine{}',date:null,applied:null},'the next load would do the same, for ever');
  const noTheme=newDay(t,{refuse:'customCss'});assert.equal(noTheme.reloads,0);assert.equal(noTheme.css,'.mine{}');assert.equal(noTheme.applied,null);
+});
+test('a daily theme there was no room for is still due the same day',t=>{
+ for(const last of [null,'2026-01-01'])assert.equal(newDay(t,{refuse:'customCss',last}).date,last);
 });

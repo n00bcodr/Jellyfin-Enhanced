@@ -7,8 +7,8 @@ interface Router { show?(path: string): unknown; showItem?(id: string): unknown;
  */
 export function openTitle(hash: string): void {
     const host: Window & { Emby?: { Page?: Router } } = window, router = host.Emby?.Page;
-    // JE's pages at their own addresses are unknown to it: over one of them it can stand at this very title still (opened from
-    // there and left again in Firefox, or the page was opened over it) and would load nothing. An address with `#!` it does.
+    // JE's pages at their own addresses are unknown to it: over one of them it can stand at this very title still (the page was
+    // opened over it by its link) and would load nothing. An address with `#!` it does.
     if (router?.show && router.lastPath !== hash.slice(1)) void router.show(hash);
     else window.location.hash = router?.show ? hash.replace('#/', '#!/') : hash;
 }

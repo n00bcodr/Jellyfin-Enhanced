@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createHarness, deferred, englishT, plain } from '../helpers/harness.mjs';
 import { chromeJs, fakeSession, isBaseline, settle } from './helpers.mjs';
 import { advance } from '../helpers/runtime/clock.mjs';
+import { checkPhoneBack } from '../helpers/window-keys.mjs';
 
 const playing = (extra = {}) => ({ UserId: 'u2', UserName: '<b>Viewer</b>', Client: 'Web', DeviceName: 'Chrome', UserHasPrimaryImage: true,
   NowPlayingItem: { Id: 'movie', Name: '<img src=x onerror=alert(1)>', RunTimeTicks: 600000000, ProductionYear: 2020, ImageTags: { Primary: 'tag' },
@@ -280,6 +281,21 @@ test('active streams: the panel takes the keyboard as it opens, and Escape or a 
   assert.equal(h.calls.filter(([name]) => name === 'swallowed').length, 2, 'the page behind does not see the same Back');
   const other = h.document.getElementById('native'); button.click(); other.focus(); other.click();
   assert.ok(!isOpen(), 'a click beside it closes it'); assert.equal(h.document.activeElement, other, 'and keeps the focus where it went');
+});
+
+test('active streams: on a phone Back closes the panel and the page stays', async t => {
+  const h = streams(t, { api: async () => [playing()] });
+  h.JE.activeStreams.initialize(); await settle();
+  await checkPhoneBack(h, { open: async () => { h.open(); await settle(); }, find: () => h.$('#je-active-streams-panel.je-as-panel-open'), shut: () => h.open(), opens: () => h.document.getElementById('native').click() });
+});
+
+test('active streams: the panel closes with the press that opens a title, and on a phone Back from there finds the page without it', async t => {
+  const h = streams(t, { api: async () => [playing()] }), { history, location } = h.window;
+  h.window.Emby = { Page: { showItem: id => history.pushState({}, '', `#/details?id=${id}`) } };
+  h.JE.activeStreams.initialize(); await settle();
+  const isOpen = () => !!h.$('#je-active-streams-panel.je-as-panel-open');
+  await checkPhoneBack(h, { open: async () => { h.open(); await settle(); }, find: () => h.$('#je-active-streams-panel.je-as-panel-open'), opens: () => h.$('.je-as-card-title-link').click() });
+  assert.deepEqual([location.hash, isOpen()], ['#/before', false]);
 });
 
 test('active streams: a title is loaded anew over a page of JE\'s that Jellyfin\'s router does not know, and left alone on its own page', async t => {

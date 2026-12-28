@@ -382,14 +382,28 @@ export function createFitMeasure(s: LayoutState, JE: LayoutHost, deps: LayoutFns
         const bottomRow = host.height - bottom - centreRowLimit(host.height, bottom);
         topReserve = Math.max(topReserve, crossing(['bl', 'br'], top, topRow));
         const bottomReserve = Math.max(width(['bl', 'br']), crossing(['tl', 'tr'], bottomRow, host.height - bottom));
+        // A side column keeps its first chip whatever room there is. Where a corner stack reaches past the middle, the chip
+        // goes on beside that stack while there is room up to the other one, and does not lie on it.
+        // It does not go up under Jellyfin's count or watched mark either.
+        const mark = scalable?.querySelector('.countIndicator, .playedIndicator')?.getBoundingClientRect();
+        const markBottom = mark?.height ? mark.bottom - host.top : 0;
+        const shiftOf = (el: HTMLElement, above: number, below: number, highest = above) => {
+            const chip = slotChips(el)[0]?.getBoundingClientRect().height || 0;
+            const room = Math.max(0, host.height - 2 * Math.max(above, below)), from = (host.height - room) / 2;
+            if (chip <= room || highest + chip > host.height - below) return 0;
+            return Math.min(Math.max(from, highest), host.height - below - chip) - from;
+        };
         return centres.map((el) => {
             const slot = el.dataset.jeSlot;
-            return { el, top, bottom, reserve: slot === 'tc' ? topReserve : slot === 'bc' ? bottomReserve : slot === 'ml' ? height(['tl', 'bl']) : slot === 'mr' ? height(['tr', 'br']) : edge };
+            const shift = slot === 'ml' ? shiftOf(el, height(['tl']), height(['bl'])) : slot === 'mr' ? shiftOf(el, height(['tr']), height(['br']), Math.max(height(['tr']), markBottom)) : 0;
+            return { el, top, bottom, shift, reserve: slot === 'tc' ? topReserve : slot === 'bc' ? bottomReserve : slot === 'ml' ? height(['tl', 'bl']) : slot === 'mr' ? height(['tr', 'br']) : edge };
         });
     }
 
     function applyAnchors(anchors: ReturnType<typeof measureAnchors>) {
-        for (const { el, reserve, top, bottom } of anchors) {
+        for (const { el, reserve, top, bottom, shift } of anchors) {
+            if (shift) el.style.setProperty('--je-anchor-shift', `${shift}px`);
+            else el.style.removeProperty('--je-anchor-shift');
             el.style.setProperty('--je-anchor-reserve', `${reserve}px`);
             el.style.setProperty('--je-anchor-top', `${top}px`);
             el.style.setProperty('--je-anchor-bottom', `${bottom}px`);

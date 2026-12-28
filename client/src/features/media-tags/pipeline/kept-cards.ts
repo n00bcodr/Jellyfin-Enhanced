@@ -26,13 +26,14 @@ type LiftedHost = NonNullable<ReturnType<NonNullable<TagRuntimeBridge['core']['t
 
 /**
  * What tells one spot on the site from another for a card's tags: where they show and how they look can depend on the
- * page, the row, the card's kind and its link, and on a video playing (the renderers' ignore rules, "Where to show", the page's CSS).
+ * page, the row, the card's kind and its link, on a video playing (the renderers' ignore rules, "Where to show", the page's CSS),
+ * and on Jellyfin's layout, for a desktop, a phone or a TV, which a user can change without a page load.
  * @param holders - The paths found so far in one pass; a row's cards share theirs.
  */
 function spotOf(card: Element, holders: Map<Element | null, string>): string {
     let path = holders.get(card.parentElement);
     if (path === undefined) {
-        path = playerOnPage() ? 'video' : '';
+        path = `${/\blayout-\w+/.exec(document.documentElement.className)?.[0] ?? ''}${playerOnPage() ? 'video' : ''}`;
         for (let at = card.parentElement; at && at !== document.body; at = at.parentElement) path += `>${at.id}.${at.getAttribute('class') ?? ''}`;
         holders.set(card.parentElement, path);
     }

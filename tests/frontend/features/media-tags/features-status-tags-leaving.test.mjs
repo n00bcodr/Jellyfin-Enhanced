@@ -1187,6 +1187,29 @@ test('direct play: stored answers that arrive after the cards were drawn badge e
   assert.equal(h.requests.length, 0, 'and nothing is asked when one comes on screen');
 });
 
+for (const [what, old] of [['', false], [', in a browser without WeakRef', true]]) {
+  test(`direct play: stored answers that arrive before the browser first said what is on screen are drawn, and nothing is asked${what}`, async t => {
+    const stored = { r: { directPlay: false, remux: true, reasons: ['ContainerNotSupported'], container: 'mkv', video: 'h264', audio: 'aac' }, t: NOW - 1000, m: (0x811c9dc5).toString(36) };
+    const store = { available: () => true, getDirectPlay: async () => new Map([['m1', stored], ['m2', stored]]), putDirectPlay: async () => {} };
+    const h = setup(t, { settings: { statusTagsDirectPlay: true }, store, autoIntersect: false });
+    if (old) {
+      const Real = h.window.WeakRef;
+      h.window.WeakRef = undefined;
+      t.after(() => { h.window.WeakRef = Real; });
+    }
+    h.show(movie(), h.hosts[0], 'm1');
+    h.show(movie(), h.hosts[1], 'm2');
+    await h.settle(); // the store answers first
+    h.intersect(h.hosts[0]);
+    for (let i = 0; i < 3; i++) await h.slice();
+    assert.deepEqual([h.badge(h.hosts[0]), h.requests.length], ["Won't direct play", 0]);
+    // The other one too: where a card is does not matter once its answer is there.
+    if (old) { h.intersect(h.hosts[1]); for (let i = 0; i < 3; i++) await h.slice(); }
+    assert.equal(h.badge(h.hosts[1]), "Won't direct play");
+    assert.equal(h.idle.length, 0, 'nothing goes on being drawn');
+  });
+}
+
 test('direct play: without WeakRef, stored answers that arrive after the cards were drawn still reach the cards on screen, and nothing is asked', async t => {
   // Older TV browsers have no WeakRef, so no card is remembered as watched; the cards on screen must still hear.
   const stored = { r: { directPlay: false, remux: true, reasons: ['ContainerNotSupported'], container: 'mkv', video: 'h264', audio: 'aac' }, t: NOW - 1000, m: (0x811c9dc5).toString(36) };

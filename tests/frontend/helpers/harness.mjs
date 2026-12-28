@@ -32,7 +32,7 @@ const { provideSharedRuntime } = featureContextHelper;
 // yet, unless the harness was created with sharedModules: false.
 /** Before evaluating `source` (the script js/`path`) in `window`: publish what its providers would have published. */
 export function provideFeatureContext(window, source, path, options) {
-  provideSharedRuntime(code => evaluate(window, code, 'je-test-shared-runtime.js'), source, path, options);
+  provideSharedRuntime(code => evaluate(window, code, 'je-test-shared-runtime.js'), source, path, options, window);
 }
 if (process.env.JE_COVERAGE_DIR) process.on('exit', () => {
   mkdirSync(process.env.JE_COVERAGE_DIR, { recursive: true });

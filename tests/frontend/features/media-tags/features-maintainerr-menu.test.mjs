@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createApiClient, createHarness } from '../../helpers/harness.mjs';
 import { sharedWindow } from '../../helpers/shared-window.mjs';
 import { rivalWindow } from '../../helpers/rival-window.mjs';
+import { checkPhoneBack } from '../../helpers/window-keys.mjs';
 
 const MOVIE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const SERIES = 'cccccccccccccccccccccccccccccccc';
@@ -53,7 +54,7 @@ function setup(t, { admin = true, available = true, requests: requestsOn = false
     pluginConfig: { MaintainerrActionsAvailable: available, RemovalRequestsAvailable: requestsOn, LeavingSoonProvider: provider, ToastDuration: 1500 },
     client: {
       getCurrentUser: async () => ({ Policy: { IsAdministrator: admin } }),
-      getItem: async (userId, id) => { reads.push(id); return { Id: id, Type: 'Movie' }; },
+      getItem: async (userId, id) => { reads.push(id); return { Id: id, Type: 'Movie', Name: 'Film', ProductionYear: 2019 }; },
       ajax: async ({ type, url, data }) => {
         const u = new URL(url);
         // Each removal tool has its own routes (upstream da0ea773): JellyfinEnhanced/maintainerr/... or /reclaimerr/....
@@ -260,7 +261,7 @@ const detailPage = (selected, cards = '') => '<div id="itemDetailPage" class="pa
   + `<div class="trackSelections"><div class="selectContainer selectSourceContainer"><select is="emby-select" class="selectSource detailTrackSelect"><option value="${VERSION_4K}"${selected === VERSION_4K ? ' selected' : ''}>4K</option><option value="${VERSION_HD}"${selected === VERSION_HD ? ' selected' : ''}>1080p</option></select></div></div>`
   + `<div class="moreLikeThis">${cards}</div></div>`;
 
-test('Mark from the detail page sends the version picked there (and so does Keep\'s Undo); a card\'s menu sends none', async t => {
+test('Mark from the detail page sends the version picked there; Keep\'s Undo and a card\'s menu send none', async t => {
   const h = setup(t, {
     url: `http://jellyfin.test/web/index.html#/details?id=${MOVIE}`,
     html: detailPage(VERSION_HD, card(SERIES, 'Series')),
@@ -288,7 +289,7 @@ test('Mark from the detail page sends the version picked there (and so does Keep
   await h.settle();
   assert.deepEqual(h.requests.at(-1), { type: 'POST', tool: 'maintainerr', path: 'mark', body: { itemId: SERIES } });
 
-  // Keep's Undo marks the movie again, with the version picked on the page.
+  // Keep was about the whole movie: its Undo puts that back, and is not about the version picked on the page.
   const k = setup(t, {
     url: `http://jellyfin.test/web/index.html#/details?id=${MOVIE}`,
     html: detailPage(VERSION_4K),
@@ -300,7 +301,7 @@ test('Mark from the detail page sends the version picked there (and so does Keep
   assert.deepEqual(k.requests.at(-1), { type: 'POST', tool: 'maintainerr', path: 'unmark', body: { itemId: MOVIE } });
   k.click(k.$('.jellyfin-enhanced-toast-action'));
   await k.settle();
-  assert.deepEqual(k.requests.at(-1), { type: 'POST', tool: 'maintainerr', path: 'mark', body: { itemId: MOVIE, mediaSourceId: VERSION_4K } });
+  assert.deepEqual(k.requests.at(-1), { type: 'POST', tool: 'maintainerr', path: 'mark', body: { itemId: MOVIE, undo: true } });
 });
 
 /** Lets what is already known reach the page, without another frame or timer. */
@@ -753,4 +754,371 @@ test('the day chooser does not fight over the focus with a menu that closes, and
   assert.ok(menu.answers < 10, `the menu had to take the focus back ${menu.answers} times`);
   menu.close();
   assert.ok(h.$('.je-mt-dialog').contains(h.document.activeElement), 'the day chooser has the focus');
+});
+
+// What removes a title must reach the one its window names, whatever comes late or changes meanwhile.
+const COPIES = { copies: [{ id: 1, name: 'Sonarr' }, { id: 2, name: 'Sonarr 4K' }], guess: 2 };
+const MEANWHILE = {
+  'another page is open': h => { h.window.history.replaceState(null, '', '#/details?id=ffffffffffffffffffffffffffffffff'); h.window.dispatchEvent(new h.window.Event('hashchange')); },
+  'another user is signed in': h => h.switchUser(),
+  'another title\'s menu was asked for': h => h.click(h.$(`.card[data-id="${MOVIE}"] [data-action="menu"]`)),
+  'the other tool is in use': h => { h.JE.pluginConfig = { ...h.JE.pluginConfig, LeavingSoonProvider: 'maintainerr' }; },
+};
+for (const [what, happens] of Object.entries(MEANWHILE)) for (const late of ['copies', 'name']) test(`the removal window of a show does not open when its ${late} came late and ${what}`, async t => {
+  const h = setup(t, { provider: 'reclaimerr', html: card(SERIES, 'Series') + card(MOVIE, 'Movie'), states: { [SERIES]: { Marked: false }, [MOVIE]: { Marked: false }, copies: COPIES } });
+  await h.open(SERIES);
+  const { ajax, getItem } = h.window.ApiClient;
+  let answer = null;
+  const wait = ask => new Promise(resolve => { answer = () => resolve(ask()); });
+  if (late === 'copies') h.window.ApiClient.ajax = o => (o.url.includes('/copies') ? wait(() => ajax(o)) : ajax(o));
+  else h.window.ApiClient.getItem = (...of) => wait(() => getItem(...of));
+  h.click(h.$('[data-id="je-maintainerr-mark"]'));
+  await h.settle();
+  assert.ok(answer, 'it is asked for');
+  h.$('#sheets').textContent = '';
+  happens(h);
+  await h.settle();
+  answer();
+  await h.settle();
+  assert.equal(h.$('.je-mt-dialog')?.textContent, undefined, 'no window');
+  assert.deepEqual(h.requests.filter(r => r.type === 'POST'), []);
+});
+
+test('the removal window says which title it is about, and which version or season, in the words of the item whose id it sends', async t => {
+  const named = () => h.$('.je-mt-name').textContent;
+  const items = { [MOVIE]: { Type: 'Movie', Name: 'Film', ProductionYear: 2019 }, [SERIES]: { Type: 'Series', Name: 'Show', ProductionYear: 2010 }, [SEASON]: { Type: 'Season', Name: 'Season 2', SeriesName: 'Show', ProductionYear: 2012 } };
+  const h = setup(t, {
+    provider: 'reclaimerr', url: `http://jellyfin.test/web/index.html#/details?id=${MOVIE}`, html: detailPage(VERSION_4K, card(SERIES, 'Series') + card(SEASON, 'Season')),
+    states: { [MOVIE]: { Marked: false }, [SERIES]: { Marked: true, CollectionId: -3, DeleteAt: Date.now() + 5 * 86400000 }, [SEASON]: { Marked: false }, copies: COPIES },
+  });
+  h.window.ApiClient.getItem = async (user, id) => ({ Id: id, ...items[id] });
+  for (const [selector, row, name] of [
+    ['#itemDetailPage .btnMoreCommands', 'mark', 'Film (2019) · 4K'],
+    [`.card[data-id="${SERIES}"] [data-action="menu"]`, 'postpone', 'Show (2010)'],
+    [`.card[data-id="${SEASON}"] [data-action="menu"]`, 'mark', 'Show · Season 2'],
+  ]) {
+    h.$('#sheets').textContent = '';
+    await h.openFrom(selector);
+    h.click(h.$(`[data-id="je-maintainerr-${row}"]`));
+    await h.settle();
+    assert.equal(named(), name);
+    assert.ok(h.$(`#${h.$('.je-mt-dialog').getAttribute('aria-labelledby')}`).contains(h.$('.je-mt-name')), 'a screen reader says it with the window');
+    h.click(h.$('.je-mt-x'));
+  }
+  assert.deepEqual(h.requests.filter(r => r.type === 'POST'), []);
+});
+
+test('a title that cannot be read gets no removal window, and is not marked without one, and the press says so', async t => {
+  for (const provider of ['reclaimerr', 'maintainerr']) for (const getItem of [async (user, id) => ({ Id: id, Type: 'Movie' }), async () => { throw Object.assign(new Error('gone'), { status: 404 }); }]) {
+    const h = setup(t, { provider, html: card(MOVIE, 'Movie'), states: { [MOVIE]: { Marked: false } } });
+    h.window.ApiClient.getItem = getItem;
+    await h.open(MOVIE);
+    h.click(h.$('[data-id="je-maintainerr-mark"]'));
+    await h.settle();
+    assert.equal(h.$('.je-mt-dialog')?.textContent, undefined, 'no window');
+    assert.equal(h.toasts().length, 1);
+    assert.ok(h.toasts()[0].startsWith('maintainerr_failed'), h.toasts()[0]);
+  }
+});
+
+test('an open removal window, a row and Undo keep to the tool and the user they were made for', async t => {
+  const h = setup(t, { provider: 'reclaimerr', html: card(MOVIE, 'Movie') + card(SERIES, 'Series'), states: { [MOVIE]: { Marked: false }, [SERIES]: { Marked: true, CollectionId: 4 } } });
+  const use = provider => { h.JE.pluginConfig = { ...h.JE.pluginConfig, LeavingSoonProvider: provider }; };
+  const posts = () => h.requests.filter(r => r.type === 'POST'), posted = () => [posts().at(-1).tool, posts().at(-1).path];
+  await h.open(MOVIE);
+  h.click(h.$('[data-id="je-maintainerr-mark"]'));
+  await h.settle();
+  use('maintainerr');
+  h.click(h.$('.je-mt-dialog').querySelector('.je-mt-day'));
+  await h.settle();
+  assert.deepEqual(posted(), ['reclaimerr', 'mark'], 'Reclaimerr refuses it: it is off');
+  h.click(h.$('.jellyfin-enhanced-toast-action'));
+  await h.settle();
+  assert.deepEqual(posted(), ['reclaimerr', 'unmark']);
+
+  h.$('#sheets').textContent = '';
+  await h.open(SERIES);
+  use('reclaimerr');
+  h.click(h.$('[data-id="je-maintainerr-keep"]'));
+  await h.settle();
+  assert.deepEqual(posted(), ['maintainerr', 'unmark']);
+
+  const undo = h.$$('.jellyfin-enhanced-toast-action').at(-1);
+  h.$('#sheets').textContent = '';
+  await h.open(SERIES);
+  const sent = posts().length;
+  h.switchUser();
+  h.click(undo);
+  for (const row of h.$$('.actionSheetScroller [data-id^="je-maintainerr-"]')) h.click(row);
+  await h.settle();
+  assert.equal(posts().length, sent, 'nothing is sent for the next user');
+});
+
+test('two titles whose ⋮ were pressed before the first menu came get no removal rows: either menu can come first', async t => {
+  const h = setup(t, { html: card(MOVIE, 'Movie') + card(SERIES, 'Series'), states: { [MOVIE]: { Marked: false }, [SERIES]: { Marked: true } } });
+  const press = id => h.click(h.$(`.card[data-id="${id}"] [data-action="menu"]`));
+  const menu = async () => { h.$('#sheets').textContent = ''; h.openSheet(['addtocollection', 'share']); await h.frame(); await h.settle(); };
+  press(MOVIE); press(SERIES);
+  await menu();
+  assert.deepEqual(h.rowIds(), []);
+  await menu();
+  assert.deepEqual(h.rowIds(), []);
+  // Both have come: the next menu is its own title's again.
+  h.$('#sheets').textContent = '';
+  await h.open(MOVIE);
+  assert.deepEqual(h.rowIds(), ['je-maintainerr-mark']);
+});
+
+test('a right-click counts as a press when a menu comes of it: Jellyfin makes a menu command of it, but on a computer with a touch screen a selection', async t => {
+  for (const [brings, rows] of [[true, []], [false, ['je-maintainerr-keep', 'je-maintainerr-postpone']]]) {
+    const h = setup(t, { html: card(MOVIE, 'Movie') + card(SERIES, 'Series'), states: { [MOVIE]: { Marked: false }, [SERIES]: { Marked: true } } }), poster = h.$(`.card[data-id="${MOVIE}"]`);
+    if (brings) poster.addEventListener('contextmenu', () => { poster.dispatchEvent(new h.window.CustomEvent('command', { bubbles: true, detail: { command: 'menu' } })); });
+    poster.dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await h.settle();
+    await h.open(SERIES);
+    assert.deepEqual(h.rowIds(), rows, `it brings a menu: ${brings}`);
+  }
+});
+
+/** Jellyfin's own part of a card's ⋮: it reads the title in the press, and without an answer there is no menu. */
+function jellyfinAsks(h, answers) {
+  h.window.ApiClient.getItem = (user, id) => answers[id];
+  for (const button of h.$$('.card [data-action="menu"]')) button.addEventListener('click', () => { h.window.ApiClient.getItem('me', button.closest('.card').dataset.id).catch(() => {}); });
+}
+
+test('a menu is told by whose title Jellyfin has read: a ⋮ it could not read, or is still reading, does not keep the rows from the other title', async t => {
+  const KEEP = ['je-maintainerr-keep', 'je-maintainerr-postpone'], read = id => Promise.resolve({ Id: id });
+  const failed = Promise.reject(Object.assign(new Error('HTTP 500'), { status: 500 }));
+  failed.catch(() => {});
+  for (const [what, first, second, menus] of [
+    ['the first could not be read', failed, read(SERIES), [KEEP]],
+    ['the first is still being read', new Promise(() => {}), read(SERIES), [KEEP]],
+    ['the second is still being read: the first menu is the first title\'s', read(MOVIE), null, [[], KEEP]],
+    ['both are read', read(MOVIE), read(SERIES), [[], []]],
+  ]) {
+    const h = setup(t, { html: card(MOVIE, 'Movie') + card(SERIES, 'Series'), states: { [MOVIE]: { Marked: false }, [SERIES]: { Marked: true } } });
+    let answer = null;
+    jellyfinAsks(h, { [MOVIE]: first, [SERIES]: second ?? new Promise(resolve => { answer = resolve; }) });
+    for (const id of [MOVIE, SERIES]) h.click(h.$(`.card[data-id="${id}"] [data-action="menu"]`));
+    await h.settle();
+    for (const rows of menus) {
+      h.$('#sheets').textContent = '';
+      h.openSheet(['addtocollection', 'share']);
+      // (Twice: the rows change the menu themselves, and it is looked at again while another one may come.)
+      for (let look = 0; look < 2; look++) {
+        await h.frame();
+        await h.settle();
+        assert.deepEqual(h.rowIds(), rows, what);
+      }
+      answer?.({ Id: SERIES });
+      await h.settle();
+    }
+  }
+});
+
+test('a menu that never came keeps the rows away for its own 30 seconds, however many ⋮ are pressed meanwhile', async t => {
+  const h = setup(t, { html: card(MOVIE, 'Movie') + card(SERIES, 'Series'), states: { [MOVIE]: { Marked: false }, [SERIES]: { Marked: false } } });
+  const realNow = h.window.Date.now, start = Date.now(), rows = [];
+  let now = start;
+  h.window.Date.now = () => now;
+  t.after(() => { h.window.Date.now = realNow; });
+  h.click(h.$(`.card[data-id="${MOVIE}"] [data-action="menu"]`));
+  for (const [i, second] of [2, 10, 18, 26, 34, 42].entries()) {
+    now = start + second * 1000;
+    h.$('#sheets').textContent = '';
+    await h.open(i % 2 ? MOVIE : SERIES);
+    rows.push(h.rowIds().length);
+  }
+  assert.deepEqual(rows, [0, 0, 0, 0, 1, 1]);
+});
+
+test('a menu that comes when another page is open gets no removal rows', async t => {
+  for (const provider of ['maintainerr', 'reclaimerr']) {
+    const h = setup(t, { provider, html: card(MOVIE, 'Movie'), states: { [MOVIE]: { Marked: false } } });
+    h.click(h.$(`.card[data-id="${MOVIE}"] [data-action="menu"]`));
+    MEANWHILE['another page is open'](h);
+    h.openSheet(['addtocollection', 'share']);
+    await h.frame();
+    await h.settle();
+    assert.deepEqual(h.rowIds(), [], provider);
+  }
+});
+
+test('what was done names its title: Mark and its Undo, Keep, Postpone and a request', async t => {
+  const says = async (h, button) => { h.click(button); await h.settle(); return h.toasts().at(-1); };
+  let h = setup(t, { url: `http://jellyfin.test/web/index.html#/details?id=${MOVIE}`, html: detailPage(VERSION_4K), states: { [MOVIE]: { Marked: false } } });
+  await h.openFrom('#itemDetailPage .btnMoreCommands');
+  assert.match(await says(h, h.$('[data-id="je-maintainerr-mark"]')), /^maintainerr_marked.*Film \(2019\) · 4K/);
+  assert.match(await says(h, h.$('.jellyfin-enhanced-toast-action')), /^maintainerr_kept.*Film \(2019\) · 4K/);
+
+  const marked = { html: card(MOVIE, 'Movie'), states: { [MOVIE]: { Marked: true, DeleteAt: Date.now() + 5 * 86400000 } } };
+  h = setup(t, marked);
+  await h.open(MOVIE);
+  assert.match(await says(h, h.$('[data-id="je-maintainerr-keep"]')), /^maintainerr_kept.*Film \(2019\)/);
+
+  h = setup(t, marked);
+  await h.open(MOVIE);
+  h.click(h.$('[data-id="je-maintainerr-postpone"]'));
+  await h.settle();
+  assert.match(await says(h, h.$('.je-mt-day')), /^maintainerr_postponed.*Film \(2019\)/);
+
+  h = setup(t, { provider: 'reclaimerr', admin: false, requests: true, html: card(MOVIE, 'Movie'), states: { [MOVIE]: { Marked: false, canRequest: true } } });
+  await h.open(MOVIE);
+  assert.match(await says(h, h.$('[data-id="je-maintainerr-request"]')), /^reclaimerr_requested.*Film \(2019\)/);
+});
+
+test('while the address is ahead of the page, the ⋮ of the title that is leaving the screen gets no removal rows', async t => {
+  const stamped = id => detailPage(VERSION_4K).replace('⋮</button>', `⋮</button><button class="btnPlaystate" data-id="${id}" data-type="Movie"></button>`);
+  for (const [shown, rows] of [[SERIES, []], [MOVIE, ['je-maintainerr-mark']]]) {
+    const h = setup(t, { url: `http://jellyfin.test/web/index.html#/details?id=${MOVIE}`, html: stamped(shown), states: { [MOVIE]: { Marked: false }, [SERIES]: { Marked: false } } });
+    await h.openFrom('#itemDetailPage .btnMoreCommands');
+    assert.deepEqual(h.rowIds(), rows);
+  }
+});
+
+test('the copy that was chosen is sent with the Reclaimerr that numbered it', async t => {
+  const h = setup(t, { provider: 'reclaimerr', html: card(SERIES, 'Series'), states: { [SERIES]: { Marked: false }, copies: { ...COPIES, source: 'ab12' } } });
+  await h.open(SERIES);
+  h.click(h.$('[data-id="je-maintainerr-mark"]'));
+  await h.settle();
+  h.click(h.$('.je-mt-dialog').querySelector('.je-mt-day'));
+  await h.settle();
+  assert.deepEqual([h.requests.at(-1).body.copyIds, h.requests.at(-1).body.source], [[2], 'ab12']);
+});
+
+test('with more than one copy, the window and what was done name the one it is about: by its folder, and by its version', async t => {
+  const says = async (h, button) => { h.click(button); await h.settle(); return h.toasts().at(-1); };
+  // One of two entries of the film; without a version picked, Reclaimerr takes the film's own file.
+  let h = setup(t, { provider: 'reclaimerr', html: card(MOVIE, 'Movie'), states: { [MOVIE]: { Marked: false, Copy: 'movies4k', Version: '2160p' } } });
+  await h.open(MOVIE);
+  h.click(h.$('[data-id="je-maintainerr-mark"]'));
+  await h.settle();
+  assert.equal(h.$('.je-mt-name').textContent, 'Film (2019) · 2160p · movies4k');
+  assert.match(await says(h, h.$('.je-mt-day')), /^maintainerr_marked.*Film \(2019\) · 2160p · movies4k(maintainerr_undo)?$/);
+
+  // Picked on the page: that one.
+  h = setup(t, { provider: 'reclaimerr', url: `http://jellyfin.test/web/index.html#/details?id=${MOVIE}`, html: detailPage(VERSION_HD), states: { [MOVIE]: { Marked: false, Copy: 'movies4k', Version: '4K' } } });
+  await h.openFrom('#itemDetailPage .btnMoreCommands');
+  h.click(h.$('[data-id="je-maintainerr-mark"]'));
+  await h.settle();
+  assert.equal(h.$('.je-mt-name').textContent, 'Film (2019) · 1080p · movies4k');
+  h.click(h.$('.je-mt-x'));
+
+  // Maintainerr is asked by the press: its answer says which version leaves.
+  h = setup(t, { html: card(MOVIE, 'Movie'), states: { [MOVIE]: { Marked: false } } });
+  const { ajax } = h.window.ApiClient;
+  h.window.ApiClient.ajax = async o => ({ ...await ajax(o), ...(o.type === 'POST' ? { Version: '1080p' } : {}) });
+  await h.open(MOVIE);
+  assert.match(await says(h, h.$('[data-id="je-maintainerr-mark"]')), /^maintainerr_marked.*Film \(2019\) · 1080p(maintainerr_undo)?$/);
+  assert.match(await says(h, h.$('.jellyfin-enhanced-toast-action')), /^maintainerr_kept.*Film \(2019\)(maintainerr_undo)?$/);
+
+  // The Leaving Soon page knows the title: the window adds which copy it is.
+  h = setup(t, { provider: 'reclaimerr', states: { [SERIES]: { Marked: true, CollectionId: -3, Copy: 'tv4k' } } });
+  h.JE.removalMenu.postpone(SERIES, { Marked: true, DeleteAt: Date.now() + 5 * 86400000, Name: 'Show (2010)', Tool: 'reclaimerr' }, null);
+  await h.settle();
+  assert.equal(h.$('.je-mt-name').textContent, 'Show (2010) · tv4k');
+  assert.match(await says(h, h.$('.je-mt-day')), /^maintainerr_postponed.*Show \(2010\) · tv4k(maintainerr_undo)?$/);
+});
+
+test('what was done, its Undo and a failure name the copy that was sent, not the one whose menu was opened', async t => {
+  // The menu of the 4K entry. Where the copy cannot be told, somebody has to choose.
+  for (const guess of [2, null]) for (const [chosen, label, sent] of [['1', 'Sonarr', { copyIds: [1] }], ['2', 'Sonarr 4K', { copyIds: [2] }], ['all', 'reclaimerr_copy_all', { allCopies: true }]]) {
+    const h = setup(t, { provider: 'reclaimerr', html: card(SERIES, 'Series'), states: { [SERIES]: { Marked: false, Copy: 'tv4k' }, copies: { ...COPIES, guess } } });
+    const name = `Film (2019) · ${label}`, open = async () => { h.$('#sheets').textContent = ''; await h.open(SERIES); h.click(h.$('[data-id="je-maintainerr-mark"]')); await h.settle(); };
+    const choose = value => { const select = h.$('.je-mt-copy'); select.value = value; select.dispatchEvent(new h.window.Event('change', { bubbles: true })); };
+    await open();
+    assert.equal(h.$('.je-mt-name').textContent, 'Film (2019) · tv4k');
+    choose(chosen);
+    assert.equal(h.$('.je-mt-name').textContent, name, 'the window follows the choice');
+    // By a number of days; the other way is the exact date.
+    if (guess) h.click(h.$('.je-mt-day'));
+    else h.click(h.$('.je-mt-applydate'));
+    await h.settle();
+    const { copyIds, allCopies } = h.requests.at(-1).body;
+    assert.deepEqual(copyIds ? { copyIds } : { allCopies }, sent);
+    assert.deepEqual(h.toasts(), [`maintainerr_marked${name}maintainerr_undo`]);
+    const undo = h.$('.jellyfin-enhanced-toast-action');
+    h.click(undo);
+    await h.settle();
+    assert.equal(h.requests.at(-1).path, 'unmark');
+    assert.equal(h.toasts().at(-1), `maintainerr_kept${name}`);
+
+    h.window.ApiClient.ajax = (ajax => async o => { if (o.type === 'POST') throw Object.assign(new Error('HTTP 400'), { status: 400, json: async () => ({ error: 'It is off.' }) }); return ajax(o); })(h.window.ApiClient.ajax);
+    h.click(undo);
+    await h.settle();
+    assert.equal(h.toasts().at(-1), `maintainerr_failed:It is off.${name}`, 'Undo');
+    await open();
+    choose(chosen);
+    h.click(h.$('.je-mt-day'));
+    await h.settle();
+    assert.equal(h.toasts().at(-1), `maintainerr_failed:It is off.${name}`);
+  }
+
+  // Nothing chosen: the copy the window came with is what is sent and said.
+  const h = setup(t, { provider: 'reclaimerr', html: card(SERIES, 'Series'), states: { [SERIES]: { Marked: false, Copy: 'tv4k' }, copies: COPIES } });
+  await h.open(SERIES);
+  h.click(h.$('[data-id="je-maintainerr-mark"]'));
+  await h.settle();
+  h.click(h.$('.je-mt-day'));
+  await h.settle();
+  assert.deepEqual([h.requests.at(-1).body.copyIds, h.toasts()], [[2], ['maintainerr_markedFilm (2019) · Sonarr 4Kmaintainerr_undo']]);
+});
+
+test('a title that Maintainerr took no notice of is not called marked, and has no Undo', async t => {
+  const h = setup(t, { html: card(MOVIE, 'Movie'), states: { [MOVIE]: { Marked: false } } }), { ajax } = h.window.ApiClient;
+  h.window.ApiClient.ajax = async o => ({ ...await ajax(o), ...(o.type === 'POST' ? { Marked: false, Problem: 'It is not on the list.' } : {}) });
+  await h.open(MOVIE);
+  h.click(h.$('[data-id="je-maintainerr-mark"]'));
+  await h.settle();
+  assert.deepEqual(h.toasts(), ['maintainerr_failed:It is not on the list.']);
+  assert.equal(h.$('.jellyfin-enhanced-toast-action'), null);
+  // It can be marked again.
+  h.$('#sheets').textContent = '';
+  await h.open(MOVIE);
+  assert.deepEqual(h.rowIds(), ['je-maintainerr-mark']);
+});
+
+test('Jellyfin\'s reads are listened to only for somebody who has the removal rows, and no longer than that', async t => {
+  const PEOPLE = {
+    'no tool': [{ available: false }, false],
+    'an administrator': [{}, true],
+    'somebody who may ask for removals': [{ admin: false, provider: 'reclaimerr', requests: true }, true],
+    'somebody who may not': [{ admin: false }, false],
+  };
+  for (const [who, [options, listens]] of Object.entries(PEOPLE)) for (const type of ['Movie', 'Episode']) {
+    const h = setup(t, { ...options, html: card(MOVIE, type), states: { [MOVIE]: { Marked: false } } }), client = h.window.ApiClient, own = client.getItem;
+    h.click(h.$(`.card[data-id="${MOVIE}"] [data-action="menu"]`));
+    await h.settle();
+    assert.equal(client.getItem !== own, listens, `${who}, ${type}`);
+    h.switchUser();
+    assert.equal(client.getItem, own, `${who}, ${type}: signed out`);
+  }
+
+  // Somebody else has wrapped it since: theirs stays, and reads as before.
+  const h = setup(t, { html: card(MOVIE, 'Movie'), states: { [MOVIE]: { Marked: false } } }), client = h.window.ApiClient;
+  h.click(h.$(`.card[data-id="${MOVIE}"] [data-action="menu"]`));
+  const inner = client.getItem, outer = client.getItem = (user, id) => inner.call(client, user, id);
+  h.switchUser();
+  assert.equal(client.getItem, outer);
+  assert.equal((await client.getItem('me', MOVIE)).Name, 'Film');
+});
+
+test('switching the removal tool off takes the listening off again', async t => {
+  let feature;
+  const h = createHarness({ JE: { pluginConfig: { MaintainerrActionsAvailable: true }, t: key => key, live: { switched(one) { if (one.name === 'removal-menu') feature = one; return () => {}; } } } });
+  t.after(() => h.close?.());
+  for (const file of ['enhanced/config.js', 'core/ui-kit.js', 'core/dom-observer.js', 'tags/tag-item-menu.js']) h.load(file);
+  h.document.body.innerHTML = card(MOVIE, 'Movie');
+  const client = h.window.ApiClient = createApiClient({ getCurrentUser: async () => ({ Policy: { IsAdministrator: true } }), getItem: async (user, id) => ({ Id: id }), ajax: async () => ({ Supported: true }) }), own = client.getItem;
+  const undo = [];
+  feature.start(done => { undo.push(done); });
+  h.document.querySelector('[data-action="menu"]').click();
+  assert.notEqual(client.getItem, own);
+  for (const done of undo.reverse()) done();
+  assert.equal(client.getItem, own);
+});
+
+test('on a phone Back closes the window that asks for the days of a postponement, and the page stays', async t => {
+  const h = setup(t);
+  await checkPhoneBack(h, { open: async () => { h.JE.removalMenu.postpone(SERIES, { Marked: true, DeleteAt: null }, null); await h.settle(); }, find: () => h.$('.je-mt-dialog') });
 });

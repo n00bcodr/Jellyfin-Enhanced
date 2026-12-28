@@ -546,7 +546,7 @@ public class CustomTagRulesTests
             var member = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Member", Tags = ["Signed"] };
             var series = new Series { Id = Guid.NewGuid(), Name = "Show" };
             var episode = new TagCacheSubtitleLanguagesTests.Episode { Id = Guid.NewGuid(), Name = "Pilot", SeriesId = series.Id, ParentId = series.Id, IndexNumber = 1, ParentIndexNumber = 1 };
-            var box = new BoxSet { Id = Guid.NewGuid(), Name = "Hidden Box", LinkedChildren = [new LinkedChild { ItemId = member.Id }, new LinkedChild { ItemId = series.Id }] };
+            var box = new PlacedLibrary.BoxSet(shows: true) { Id = Guid.NewGuid(), Name = "Hidden Box", LinkedChildren = [new LinkedChild { ItemId = member.Id }, new LinkedChild { ItemId = series.Id }] };
             library.Items.AddRange(new BaseItem[] { member, series, episode, box });
             var admin = new User("admin", "default", "default") { Id = Guid.NewGuid() };
             var viewer = new User("viewer", "default", "default") { Id = Guid.NewGuid() };

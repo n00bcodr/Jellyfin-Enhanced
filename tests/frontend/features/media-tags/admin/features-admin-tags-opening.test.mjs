@@ -1,13 +1,14 @@
 // What the Media Tags tab draws when it opens, and what waits: a section's own content for its tab, a phone's preview for the first frame.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { deferred } from '../../../helpers/harness.mjs';
 import { boot, BASE } from '../../../helpers/admin-tags-page.mjs';
 import { advance } from '../../../helpers/runtime/clock.mjs';
 
 /** The page as it opens in a window of this width, with the whole preview. */
-function open(t, { config = {}, width = 1280, target } = {}) {
+function open(t, { config = {}, width = 1280, target, routes } = {}) {
   const server = { ...structuredClone(BASE), ...config };
-  const h = boot(t, { server, asOpened: true, modules: ['enhanced/settingspanel/ui-panel-tag-preview.js'] });
+  const h = boot(t, { server, asOpened: true, routes, modules: ['enhanced/settingspanel/ui-panel-tag-preview.js'] });
   h.window.matchMedia = query => ({ matches: width <= Number(/max-width: (\d+)px/.exec(query)?.[1] ?? 0), addEventListener() {}, removeEventListener() {} });
   const root = h.document.getElementById('jeTaRoot');
   const ctx = h.A.createPage(root, server, target ? { target } : {});
@@ -41,6 +42,28 @@ test('a link to a place in another section finds it there', t => {
   const h = open(t, { target: { tab: 'layout', group: 'placement-quality' } });
   assert.deepEqual(h.drawn(), ['layout']);
   assert.ok(h.root.querySelector('[data-je-anchor="placement-quality"]'));
+});
+
+test('the link from a group to its tags opens them, also when it is what draws that section and the list of tags is still on its way', async t => {
+  const TAGS = { presets: ['default'], age: [], groups: { genre: [{ key: 'action', name: 'Action' }, { key: 'drama', name: 'Drama' }], status: [{ key: 'trending', name: 'Trending' }] } };
+  for (const [group, landsOn] of [['genre', 'drama'], ['status', '*']]) {
+    const list = deferred();
+    const h = open(t, { target: { tab: 'groups' }, config: { TagHiddenValues: { Genre: ['drama'] } }, routes: { '/tag-styles/catalog': () => list.promise } });
+    const link = h.root.querySelector(`[data-je-colours-group="${group}"]`), tag = () => h.document.activeElement.dataset.label;
+    link.click();
+    await advance(0);
+    assert.equal(h.ctx.currentTab(), 'colours');
+    list.resolve(TAGS);
+    await advance(0);
+    assert.equal(h.root.querySelector('#tagStyleTabs .je-ts-tab.active').dataset.group, group);
+    assert.ok(h.root.querySelector('#tagStyleTargets').contains(h.document.activeElement), 'on the list of its tags');
+    const first = tag();
+    h.ctx.openTab('groups');
+    link.click();
+    await advance(0);
+    assert.deepEqual([first, tag()], [first, first], 'the second click leads to the same place');
+    assert.equal(first ?? '*', landsOn);
+  }
 });
 
 test('on a phone the closed preview is drawn after the first frame, or as soon as it is opened or asked for', async t => {

@@ -200,6 +200,77 @@ test('import previews, confirms and writes the changed fields through the locked
   assert.equal(h.server.TagLayout, 'corners');
 });
 
+/** Import a server document through the dialog; `undo()` then presses Undo. */
+async function importServer(h, settings) {
+  h.click(h.$('#jeTaImport'));
+  h.paste(JSON.stringify({ v: 1, kind: 'je-media-tags-admin', settings }));
+  h.click(h.action('next'));
+  await h.settle();
+  h.click(h.action('apply'));
+  await h.settle();
+  return { async undo() { h.click(h.root.querySelector('.je-ta-snack button')); await h.ctx.flush(); await h.settle(); } };
+}
+
+test('Undo of an import takes back each part of it, and leaves each part that was changed on the page after it', async t => {
+  const itemLook = (ItemId, Layout, LockedAt) => ({ ItemId, Layout, Density: 'full', LockedAt });
+  const h = setup(t, {
+    sections: ['server-portable', 'layout-look', 'layout-groups', 'layout-shapes', 'group-genre', 'rules', 'item-looks'],
+    config: { TagGap: 'tight', TagGroupCaps: { Genre: 1 }, TagLayouts: { Corners: null, Bands: { Groups: [{ Group: 'quality', Slot: 'bottom' }] } }, TagLookItemOverrides: [itemLook('a'.repeat(32), 'caption', 3)] },
+  });
+  const last = await importServer(h, {
+    TagLayout: 'bands', TagGap: 'roomy', TagGroupCaps: { Genre: 2, Language: 2 }, TagLayouts: { Bands: { Groups: [{ Group: 'genre', Slot: 'top' }, { Group: 'language', Slot: 'top' }] } },
+    TagShapeOverrides: { Landscape: { Layout: 'bands' }, List: null }, TagGroupScopes: { Genre: { Episodes: false } }, TagLookItemOverrides: [itemLook('b'.repeat(32), 'bands', 5)],
+  });
+  h.click(h.$('#tagGroupAdminRows .je-ta-lrow[data-group="language"] [data-act="cap"][data-dir="1"]'));
+  h.click(h.$('#tagGroupAdminRows .je-ta-lrow[data-group="language"] [data-slot="bottom"]'));
+  h.change(h.$('#tagShapeListDefault'), 'recommended');
+  h.change(h.$('[data-je-scope-admin="genre"][data-je-scope="movies"]'), false);
+  h.ctx.setMany({ TagLookItemOverrides: [itemLook('c'.repeat(32), 'minimal', 9), ...h.ctx.config.TagLookItemOverrides] });
+  await h.ctx.flush();
+  const list = plain(h.server.TagShapeOverrides.List);
+  assert.ok(list, 'the choice for list rows is stored');
+  await last.undo();
+  const { TagLayout, TagGap, TagGroupCaps, TagLayouts, TagShapeOverrides, TagGroupScopes, TagLookItemOverrides } = plain(h.server);
+  assert.deepEqual({ TagLayout, TagGap, TagGroupCaps, TagShapeOverrides, TagGroupScopes }, { TagLayout: 'corners', TagGap: 'tight', TagGroupCaps: { Genre: 1, Language: 3 }, TagShapeOverrides: { List: list }, TagGroupScopes: { Genre: { Movies: false } } });
+  assert.deepEqual(TagLayouts.Bands.Groups.map((g) => `${g.Group} ${g.Slot}`).sort(), ['language bottom', 'quality bottom']);
+  assert.deepEqual(TagLookItemOverrides.map((o) => o.ItemId[0]).sort(), ['a', 'c']);
+  assert.equal(h.$('#tagGroupAdminRows .je-ta-lrow[data-group="language"] output').textContent.trim(), '3', 'and shown');
+});
+
+test('Undo of an import keeps a later look of one title only where the full list has room for it beside the ones from before', async t => {
+  const looks = (first, n) => Array.from({ length: n }, (_, i) => ({ ItemId: (first + i).toString(16).padStart(32, '0'), Layout: 'caption', Density: 'full', LockedAt: 1000 - i }));
+  for (const [stored, kept] of [[500, 0], [499, 1]]) {
+    const h = setup(t, { sections: ['server-portable', 'rules', 'item-looks'], config: { TagLookItemOverrides: looks(1, stored) } });
+    const last = await importServer(h, { TagLookItemOverrides: looks(1001, 500) });
+    h.ctx.setMany({ TagLookItemOverrides: h.server.TagLookItemOverrides.map((look, i) => (i < 2 ? { ...look, Layout: 'bands' } : look)) });
+    await h.ctx.flush();
+    await last.undo();
+    const after = h.server.TagLookItemOverrides;
+    assert.deepEqual([after.length, after.filter((look) => look.Layout === 'caption').length], [500, stored], 'every look from before is back, and the server takes the list');
+    assert.equal(after.filter((look) => look.Layout === 'bands').length, kept);
+  }
+});
+
+test('Undo of an import hides a group again that the import had shown, also when nothing else is hidden any more', async t => {
+  const hidden = (Group) => ({ Corners: { Groups: [{ Group, Slot: 'off' }] } });
+  const h = setup(t, { sections: ['server-portable', 'layout-groups'], config: { TagLayouts: hidden('genre') } });
+  const last = await importServer(h, { TagLayouts: hidden('language') });
+  h.click(h.$('#tagGroupAdminRows .je-ta-lrow[data-group="language"] [data-slot="tl"]'));
+  await h.ctx.flush();
+  assert.equal(h.server.TagLayouts, null, 'the page stores Hidden only');
+  await last.undo();
+  assert.deepEqual([plain(h.server.TagLayouts), h.server.LanguageTagsPosition], [hidden('genre'), 'top-left']);
+});
+
+test('Undo of an import leaves another value chosen after it', async t => {
+  const h = setup(t, { sections: [...SECTIONS, 'rules'], config: { TagLookRules: [{ Id: 'old', Enabled: true, When: [{ Field: 'type', Value: 'Movie' }], Layout: 'bands' }] } });
+  const last = await importServer(h, { TagLayout: 'bands', StatusTagsJustAddedDays: 9, TagLookRules: [] });
+  h.ctx.set('TagLayout', 'caption');
+  await h.ctx.flush();
+  await last.undo();
+  assert.deepEqual([h.server.TagLayout, h.server.StatusTagsJustAddedDays, h.server.TagLookRules.map((r) => r.Id)], ['caption', 7, ['old']]);
+});
+
 test('a field another administrator changed meanwhile waits for Keep mine / Take theirs; the others save', async t => {
   const h = setup(t);
   h.click(h.$('#jeTaImport'));
@@ -990,4 +1061,30 @@ test('Age rating row updates to the new public count once an in-flight TagHidden
   assert.equal(tabRedraws, 0, 'the tab is not redrawn');
   assert.equal(h.requests.length, requestsBefore, 'no extra server request');
   assert.equal(h.flags.configReads, readsBefore, 'configuration is not read again');
+});
+
+test('Import: another order of the quality tags shows at once, and moving another row keeps it', async t => {
+  const h = setup(t, { sections: ['server-portable', 'group-quality'] });
+  const rows = () => Array.from(h.root.querySelectorAll('li[data-ordered]'));
+  const order = () => rows().map((li) => li.dataset.ordered);
+  const [first, second, ...rest] = order();
+  h.click(h.$('#jeTaImport'));
+  h.paste(JSON.stringify({ v: 1, kind: 'je-media-tags-admin', settings: { ResolutionTagOrder: 2, SourceTagOrder: 1 } }));
+  h.click(h.action('next'));
+  await h.settle();
+  h.click(h.action('apply'));
+  await h.settle();
+  assert.deepEqual([h.server.ResolutionTagOrder, h.server.SourceTagOrder], [2, 1], 'the import itself');
+  assert.deepEqual(order(), [second, first, ...rest]);
+  assert.deepEqual(rows().slice(0, 2).map((li) => [li.querySelector('.je-ta-rank').textContent, li.querySelector('[data-move="-1"]').disabled]), [['1', true], ['2', false]]);
+  h.click(h.root.querySelector(`li[data-ordered="${rest[3]}"] [data-move="-1"]`));
+  await h.ctx.flush();
+  await h.settle();
+  assert.deepEqual([h.server.ResolutionTagOrder, h.server.SourceTagOrder], [2, 1], 'moving another row keeps the imported order');
+  // Another administrator's order, read while a row has the keyboard: it stays on that row.
+  const held = h.root.querySelector(`li[data-ordered="${first}"] input`);
+  held.focus();
+  h.ctx.reload({ ...structuredClone(h.server), ResolutionTagOrder: 1, SourceTagOrder: 2 });
+  assert.deepEqual(order().slice(0, 2), [first, second]);
+  assert.equal(h.document.activeElement, held);
 });

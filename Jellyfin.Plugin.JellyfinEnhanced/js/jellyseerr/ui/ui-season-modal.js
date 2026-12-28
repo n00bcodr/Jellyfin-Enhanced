@@ -844,10 +844,14 @@
         if (!repeat) target.click();
       });
       if (singleSeasonOnly && seasonList) {
+        const only = (kept) => {
+          for (const box of seasonList.querySelectorAll(".jellyseerr-season-checkbox:checked")) if (box !== kept) box.checked = false;
+        };
+        only(seasonList.querySelector(".jellyseerr-season-checkbox:checked"));
         seasonList.addEventListener("change", (event) => {
           const target = event.target;
           if (!(target instanceof HTMLInputElement) || !target.classList.contains("jellyseerr-season-checkbox") || !target.checked) return;
-          for (const box of seasonList.querySelectorAll(".jellyseerr-season-checkbox:checked")) if (box !== target) box.checked = false;
+          only(target);
         });
       }
       let updateSelectAllState = null;

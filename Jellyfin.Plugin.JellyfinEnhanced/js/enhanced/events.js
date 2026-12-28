@@ -199,7 +199,7 @@
       takes(event) {
         if (MODIFIERS.has(event.key)) return false;
         if (event.repeat && event.code === held?.code) return keep(event);
-        const again = event.code === held?.code && event.key === held.key;
+        const again = held !== null && event.code === held.code && event.key === held.key;
         held = null;
         if (!coming) return false;
         const field = document.querySelector(FIELD);
@@ -248,6 +248,7 @@
   }
   var KEEPS_FOCUS = '.MuiModal-root, [aria-modal="true"]:not(#pause-screen-overlay)';
   var SHEET_SELECTOR = ".actionSheet, .actionSheetScroller, .dialogContainer";
+  var ASKED_ABOUT_TWICE = '[data-playlistid], [data-type="Playlist"]';
   function createEvents(ctx2) {
     const JE = ctx2.core;
     const search = createSearchKey(JE, isTyping);
@@ -426,17 +427,46 @@
         const surface = typeof JE.detectCardSurface === "function" ? JE.detectCardSurface(card) : null;
         JE.state.removeContext = { itemId, surface, card, ts: Date.now() };
       };
+      let hearNoMore = () => void 0;
+      const follow = (event) => {
+        var _a;
+        const { target } = event;
+        if (!(target instanceof Element) || (event.type === "click" ? !target.closest('button[data-action="menu"]') : event.detail?.command !== "menu")) return;
+        const card = target.closest(".card[data-id]") || target.closest("[data-id]");
+        hearNoMore();
+        const press = { itemId: card?.dataset.id ?? null, ts: Date.now() }, client = hostClient(), ask = client?.getItem;
+        ((_a = JE.state).removePresses || (_a.removePresses = [])).push(press);
+        if (!client || !ask) return;
+        const heard = client.getItem = (userId, itemId) => {
+          const answer = ask.call(client, userId, itemId);
+          if (event.eventPhase) {
+            press.ts = Infinity;
+            answer.then(() => {
+              press.ts = Date.now();
+              press.read = !card?.closest(ASKED_ABOUT_TWICE);
+            }, () => {
+              press.ts = 0;
+            });
+          }
+          return answer;
+        };
+        setTimeout(hearNoMore = () => {
+          if (client.getItem === heard) client.getItem = ask;
+        });
+      };
       const insideOpenMenu = (target) => !!target.closest(".actionSheetContent, .actionSheet, .dialogContainer, dialog");
       document.body.addEventListener("mousedown", (event) => {
         if (!JE.currentSettings.removeContinueWatchingEnabled || !(event.target instanceof Element)) return;
         const menuButton = event.target.closest('button[data-action="menu"]');
         if (!menuButton) return;
         capture(menuButton.closest(".card[data-id]") || menuButton.closest("[data-id]"));
+        document.body.addEventListener("click", follow, { capture: true, once: true });
       }, true);
       document.body.addEventListener("contextmenu", (event) => {
         if (!JE.currentSettings.removeContinueWatchingEnabled || !(event.target instanceof Element)) return;
         if (insideOpenMenu(event.target)) return;
-        capture(event.target.closest(".card[data-id]"));
+        capture(event.pointerType === "touch" ? null : event.target.closest(".card[data-id]"));
+        document.body.addEventListener("command", follow, { capture: true, once: true });
       }, true);
     }
     function clearLocalStorageIfRequested() {
@@ -540,6 +570,20 @@
         waiting.observe(button, { attributes: true, attributeFilter: ["disabled"] });
       }, 200);
     }
+    async function askForMissingShortcuts() {
+      const owner = JE.userConfig, client = hostClient(), userId = client?.getCurrentUserId();
+      if (owner?.shortcuts !== null || !client || !userId) return;
+      try {
+        const stored = await client.ajax({ type: "GET", url: client.getUrl(`/JellyfinEnhanced/user-settings/${userId}/shortcuts.json?_=${Date.now()}`), dataType: "json" });
+        const list = Object(stored).Shortcuts;
+        if (JE.userConfig !== owner || owner.shortcuts !== null || !Array.isArray(list)) return;
+        owner.shortcuts = { Shortcuts: list };
+        for (const action of Object.keys(JE.state.activeShortcuts ?? {})) delete JE.state.activeShortcuts?.[action];
+        JE.initializeShortcuts?.();
+      } catch (error) {
+        console.warn("🪼 Jellyfin Enhanced: The keyboard shortcuts could not be loaded:", error);
+      }
+    }
     function initializeEnhancedScript() {
       clearLocalStorageIfRequested();
       JE.injectGlobalStyles?.();
@@ -558,6 +602,10 @@
       finishTypedWords(words.signal);
       document.addEventListener("keydown", panelKeyListener);
       document.addEventListener("keydown", keyListener, true);
+      document.addEventListener("je:user-data-loaded", () => {
+        void askForMissingShortcuts();
+      }, { signal: words.signal });
+      void askForMissingShortcuts();
       installLongPress();
       installVisibility();
     }

@@ -18,6 +18,7 @@ import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import machine from './all/machine.cjs';
 
 const LEDGER = 'client/generated-manifest.json', INVENTORY = 'docs/rewrite/migration-inventory.json';
 const FAILURES = 'tests/baselines/npm-failures.txt';
@@ -78,6 +79,10 @@ const buildInputs = files => {
   for (const path of [...files.keys()].sort()) if (!NOT_BUILT.test(path)) hash.update(`${path} ${files.get(path)}\n`);
   return hash.digest('hex');
 };
+
+// All of it has one place in the line of this machine's runs; its steps then take their cores for themselves.
+const place = machine.joinMachine({ group: root, name: 'quick', most: 2 * availableParallelism(), line: 'much' });
+await place.turn;
 
 step(`features ${plan.features.join(' ') || '(none; architecture and guards only)'}`);
 const before = await tree();
@@ -251,4 +256,5 @@ const tests = (count, kind) => count && `${count} skipped ${kind} test${count > 
 const notRun = [plan.skipped.replace(/:.*/s, ''), tests(left, 'node'), tests(leftThere, 'dotnet')].filter(Boolean).join(', ');
 const aside = failed ? '' : `${notRun && `; not run: ${notRun}`}${expected ? `; ${expected} known failure${expected > 1 ? 's' : ''}` : ''}`;
 say(`QUICK: ${failed ? 'failed' : 'passed'} in ${inTime()} s (${took.join(', ')})${aside}`);
+place.close();
 process.exitCode = failed ? 1 : 0;

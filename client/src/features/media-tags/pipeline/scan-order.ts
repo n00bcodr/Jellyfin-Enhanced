@@ -90,3 +90,17 @@ export function placeCards(cards: readonly HTMLElement[]): Map<HTMLElement, Card
         return [el, box.top < vh ? 'screen' : 'below'];
     }));
 }
+
+/** Cards of a page noted at least before those that left it are looked for (dropGone). */
+export const NOTED_CARDS = 200;
+/**
+ * Let go of the cards that left the page: a search replaces its results with every letter, and the page stays.
+ * @param cards - Item id → its card image.
+ * @param limit - How many of them there may be before each is looked at.
+ * @returns The next limit: twice what is left, so a page of thousands of cards that fills up looks at each a few times at most.
+ */
+export function dropGone(cards: Map<string, HTMLElement>, limit: number): number {
+    if (cards.size <= limit) return limit;
+    for (const [itemId, el] of cards) if (!el.isConnected) cards.delete(itemId);
+    return Math.max(NOTED_CARDS, 2 * cards.size);
+}

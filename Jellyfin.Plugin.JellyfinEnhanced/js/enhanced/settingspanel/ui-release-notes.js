@@ -63,24 +63,36 @@
     const GITHUB_REPO = "n00bcodr/Jellyfin-Enhanced";
     const escapeHtml = JE.escapeHtml;
     const notificationId = "jellyfin-release-notes-notification";
-    JE.session?.onUserChange?.("release-notes", () => document.getElementById(notificationId)?.remove());
+    let remove = () => {
+    };
+    JE.session?.onUserChange?.("release-notes", () => remove());
     let known = null;
     const KEPT_MS = 36e5;
     async function showReleaseNotesNotification() {
-      const existing = document.getElementById(notificationId);
-      if (existing) existing.remove();
+      remove();
       const notification = document.createElement("div");
       notification.id = notificationId;
       let autoCloseTimer = null;
       let isMouseInside = false;
       let readable = false;
       const AUTOCLOSE_DELAY = 2e4;
-      const closePanel = () => {
-        if (document.getElementById(notificationId)) {
-          notification.style.transform = "translateY(-50%) translateX(100%)";
-          setTimeout(() => notification.remove(), 300);
-        }
+      let leaveStep;
+      const left = () => {
+        if (autoCloseTimer) clearTimeout(autoCloseTimer);
+        leaveStep?.();
       };
+      const closePanel = () => {
+        notification.style.transform = "translateY(-50%) translateX(100%)";
+        setTimeout(() => notification.remove(), 300);
+        left();
+      };
+      remove = () => {
+        notification.remove();
+        left();
+      };
+      notification.addEventListener("click", (event) => {
+        if (event.target instanceof Element && event.target.closest("button")) left();
+      });
       const resetAutoCloseTimer = () => {
         if (autoCloseTimer) clearTimeout(autoCloseTimer);
         if (!readable) return;
@@ -154,11 +166,12 @@
         const about = notification.querySelector("[data-release]");
         if (about) about.textContent = `${String(release.tagName)} - ${release.published.toLocaleDateString(JE.core?.mediaLanguage?.uiLocale?.() || void 0)}`;
         if (notes) notes.innerHTML = markdown(releaseNotesText(release.body, JE.t("release_notes_none")));
-        notification.querySelector("a")?.setAttribute("href", release.htmlUrl);
+        notification.lastElementChild?.querySelector("a")?.setAttribute("href", release.htmlUrl);
       };
       const kept = known && Date.now() - known.at < KEPT_MS ? known.release : null;
       if (kept) fill(kept);
       document.body.appendChild(notification);
+      leaveStep = JE.core?.ui?.windowStep?.(notification, closePanel);
       setTimeout(() => {
         notification.style.transform = "translateY(-50%) translateX(0)";
       }, 10);

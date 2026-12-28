@@ -43,6 +43,9 @@ public class ActiveStreamsSpoilerGuardTests
         public SpoilerSeerrRedactor Redactor { get; }
         public SeriesProgressFake Progress { get; }
 
+        /// <summary>What the viewer has watched, as the seasons go by it.</summary>
+        public Mock<IUserDataManager> Marks { get; } = new();
+
         public Lab()
         {
             Config.ActiveStreamsEnabled = true;
@@ -66,9 +69,8 @@ public class ActiveStreamsSpoilerGuardTests
             var identities = new RequestIdentityService(Sessions.Object, Users.Object,
                 new SpoilerIdentityService(Users.Object, Plugin.Core.Logger, Plugin.Core.Paths.Object), Plugin.Core.Logger);
             var resolver = new SpoilerUserResolver(Plugin.Core.Manager, Library.Object, Plugin.Core.Logger, identities);
-            var data = new Mock<IUserDataManager>();
-            Redactor = new SpoilerSeerrRedactor(resolver, Library.Object, Users.Object, data.Object,
-                SeriesProgressFake.Service(Library.Object, Users.Object, data.Object, Plugin.Core.Logger, out var progress));
+            Redactor = new SpoilerSeerrRedactor(resolver, Library.Object, Users.Object, Marks.Object,
+                SeriesProgressFake.Service(Library.Object, Users.Object, Marks.Object, Plugin.Core.Logger, out var progress));
             Progress = progress;
         }
 
@@ -141,14 +143,17 @@ public class ActiveStreamsSpoilerGuardTests
         }
 
         /// <summary>GET /JellyfinEnhanced/active-streams/sessions as the administrator: the names of what is playing.</summary>
-        public List<string?> Names()
+        public List<string?> Names() => Playing(item => item.GetProperty("Name").GetString());
+
+        /// <summary>One thing of each item in that list.</summary>
+        public List<string?> Playing(Func<JsonElement, string?> read)
         {
             var controller = (JeChromeController)ApiAssetTests.Controller(typeof(JeChromeController), Plugin.Core,
                 Users.Object, Plugin.Core.Manager, Sessions.Object, Redactor);
             controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([
                 new Claim("Jellyfin-UserId", Viewer.Id.ToString()), new Claim(ClaimTypes.Role, "Administrator")], "test"));
             var body = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(controller.GetActiveSessions()).Value);
-            return body.EnumerateArray().Select(s => s.GetProperty("NowPlayingItem").GetProperty("Name").GetString()).ToList();
+            return body.EnumerateArray().Select(s => read(s.GetProperty("NowPlayingItem"))).ToList();
         }
 
         /// <summary>The same list as the bootstrap payload carries it.</summary>
@@ -220,6 +225,35 @@ public class ActiveStreamsSpoilerGuardTests
         lab.GuardShow();
         Assert.Equal(["Trailer", "Deleted Scene"], lab.Names());
         Assert.Equal(["Trailer", "Deleted Scene"], lab.BootstrapNames());
+    }
+
+    // The page asks for a picture by the version in this list, and a browser keeps what it got for a year without a question.
+    [Fact]
+    public void ThePicturesOfAGuardedTitleHaveOtherVersionsInTheList()
+    {
+        using var lab = new Lab();
+        var film = new MediaBrowser.Controller.Entities.Movies.Movie { Id = Guid.NewGuid(), Name = "Film" };
+        lab.Library.Setup(l => l.GetItemById(film.Id)).Returns(film);
+        lab.Sessions.SetupGet(s => s.Sessions).Returns(new[] { (film.Id, BaseItemKind.Movie, (Guid?)null), (lab.Unwatched.Id, BaseItemKind.Episode, lab.Show.Id) }.Select(row => new SessionInfo(lab.Sessions.Object, NullLogger.Instance)
+        {
+            UserId = Guid.NewGuid(), UserName = "someone",
+            NowPlayingItem = new BaseItemDto { Id = row.Item1, Type = row.Item2, SeriesId = row.Item3, ImageTags = new() { [ImageType.Primary] = "0a" }, SeriesPrimaryImageTag = row.Item3 == null ? null : "0b" }
+        }).ToArray());
+        List<string?> Own() => lab.Playing(item => item.GetProperty("ImageTags").GetProperty("Primary").GetString());
+
+        Assert.Equal(["0a", "0a"], Own());
+        lab.GuardShow();
+        var guarded = Own();
+        Assert.Equal((true, false), (guarded[0] == "0a", guarded[1] == "0a"));
+        var state = new UserSpoilerBlur { Movies = { [film.Id.ToString("N")] = new() } };
+        lab.Plugin.Core.Manager.SaveUserConfiguration(lab.Viewer.Id.ToString("N"), "spoilerblur.json", state);
+        Assert.Equal((false, true), (Own()[0] == "0a", Own()[1] == "0a"));
+        Assert.Equal(["0a", "0a"], Own().Concat(guarded).Where(tag => tag != "0a").Select(ImageTagDecoration.StripAll));
+        // A series' own poster is never covered.
+        Assert.Equal([null, "0b"], lab.Playing(item => item.GetProperty("SeriesPrimaryImageTag").GetString()));
+        // One that cannot be looked up counts as guarded, and the list still comes.
+        lab.Library.Setup(l => l.GetItemById(It.IsAny<Guid>())).Throws(new InvalidOperationException("fixture: database is locked"));
+        Assert.DoesNotContain("0a", Own());
     }
 
     [Fact]

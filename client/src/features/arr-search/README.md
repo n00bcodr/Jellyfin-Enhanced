@@ -19,6 +19,7 @@ They are in two groups of `js/component-groups.json`: `arr-search` (core and men
 
 ## How it fits together
 
+- The rows act for the title whose menu they are in, and Search acts at once. Jellyfin's menu does not say whose it is, and with a slow server two can be on their way: a menu that may be another title's, or that opens over another page, gets no rows; opened again, it has them (`shared/menu-turns.ts`).
 - `core/` fills `JE.internals.arrSearch` (`runtime.ts` is its type) with what the menu and both dialogs share. Those are scripts of their own, so they read it there and import only its types.
 - `decode.ts` is the only place a server answer is read. An answer the server never sends is a failure, not an empty result.
 - `core/opening.ts`: a menu row that somebody points at or moves the focus to asks ahead for its window, which then opens complete; opened again within ten seconds it has the instances it had. Nothing is kept after a write or a change of the settings, for another user, or when something was missing. Opening the menu itself asks for nothing.

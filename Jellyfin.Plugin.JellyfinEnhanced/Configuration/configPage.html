@@ -1104,6 +1104,7 @@
     }
     if (card) Object.assign(card.style, height > 0 ? { display: "", boxSizing: "border-box", minHeight: "".concat(height, "px") } : { display: "none", minHeight: "" });
   }
+  var TURNED = ".je-whats-new-release[open]:not(:first-child), .je-whats-new-release:first-child:not([open])";
   function rememberRoom(lifecycle) {
     let watched = null;
     return (card) => {
@@ -1114,7 +1115,7 @@
       }
       if (typeof ResizeObserver !== "function") return;
       watched ?? (watched = lifecycle.track(new ResizeObserver((entries) => {
-        for (const { target } of entries) if (target instanceof HTMLElement && target.offsetHeight) remember(target.offsetHeight);
+        for (const { target } of entries) if (target instanceof HTMLElement && target.offsetHeight && !target.querySelector(TURNED)) remember(target.offsetHeight);
       })));
       watched.observe(card);
     };
@@ -1375,6 +1376,9 @@
   }
 
   // client/src/admin/config/domain/config.ts
+  function standsIn(config) {
+    return config.ClearTranslationCacheTimestamp === -1;
+  }
   function isObject(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
   }
@@ -2011,6 +2015,8 @@
       query = query.toLowerCase().trim();
       if (!query) {
         if (isSearchMode) exitSearchMode();
+        searchCount.style.display = "none";
+        searchClear.style.display = "none";
         return false;
       }
       if (query.length < 3) {
@@ -2161,6 +2167,7 @@
         }, busyMs);
       });
       searchInput.addEventListener("keydown", (e) => {
+        if (e.keyCode === 229) return;
         if (e.key === "Escape") {
           clearTimeout(searchDebounce);
           searchInput.value = "";
@@ -2477,12 +2484,200 @@
     };
   }
 
+  // client/src/admin/config/page/connections.ts
+  var TESTED = { tmdb: ["TMDB_API_KEY"], seerr: ["jellyseerrUrls", "JellyseerrApiKey"], mdblist: ["mdblistApiKey"] };
+  var testedWith = (service) => TESTED[service].map((id) => (asControl(document.getElementById(id))?.value ?? "").split("\n").map((line) => line.trim()).filter(Boolean).join("\n")).join("\n\n");
+  function createConnections(m) {
+    const { Dashboard } = m.context;
+    const PERSISTED_TEST = "je_conn_test_";
+    function fingerprint(text2) {
+      let print = 2166136261;
+      for (let i = 0; i < text2.length; i++) print = Math.imul(print ^ text2.charCodeAt(i), 16777619);
+      return (print >>> 20).toString(36);
+    }
+    function persistedTestKey(key) {
+      const colon = key.indexOf(":");
+      if (colon < 0) return PERSISTED_TEST + key;
+      return "".concat(PERSISTED_TEST).concat(key.slice(0, colon), "#").concat(fingerprint(key.slice(colon + 1)));
+    }
+    function persistTestResult(key, status, at, of) {
+      try {
+        localStorage.setItem(persistedTestKey(key), JSON.stringify({ status, at, of }));
+      } catch {
+      }
+    }
+    (function forgetAddresses() {
+      try {
+        for (const stored of Object.keys(localStorage)) {
+          if (!stored.startsWith(PERSISTED_TEST)) continue;
+          const raw = localStorage.getItem(stored) || "";
+          if (!stored.includes(":") && !raw.includes('"detail"')) continue;
+          localStorage.removeItem(stored);
+          let result = null;
+          try {
+            result = JSON.parse(raw);
+          } catch {
+          }
+          if (result?.status && typeof result.at === "number") persistTestResult(stored.slice(PERSISTED_TEST.length), result.status, result.at);
+        }
+      } catch {
+      }
+    })();
+    var CONNECTION_TEST_CACHE_TTL_MS = 5 * 60 * 1e3;
+    var _jeConnectionTestCache = /* @__PURE__ */ new Map();
+    var _jeCacheGeneration = 0;
+    function beginConnectionTest() {
+      return _jeCacheGeneration;
+    }
+    var _jeSuppressTestAlerts = false;
+    function jeTestAlert(opts) {
+      if (_jeSuppressTestAlerts) return;
+      try {
+        Dashboard.alert(opts);
+      } catch (e) {
+        console.warn("[JE] Dashboard.alert threw:", e);
+      }
+    }
+    function setConnectionTestResult(key, tested, status, detail, token) {
+      if (token !== void 0 && token !== _jeCacheGeneration) {
+        return;
+      }
+      var now = Date.now();
+      const of = fingerprint(tested);
+      _jeConnectionTestCache.set(key, {
+        status,
+        detail: detail || "",
+        at: now,
+        of
+      });
+      persistTestResult(key, status, now, of);
+      try {
+        m.whatsNew.renderChecklist();
+      } catch (e) {
+        console.warn("[JE] renderChecklist threw after setConnectionTestResult:", e);
+      }
+    }
+    function getPersistedTestResult(key) {
+      var storageKey = persistedTestKey(key);
+      try {
+        var raw = localStorage.getItem(storageKey);
+        if (!raw) return null;
+        var rec = JSON.parse(raw);
+        if (!rec || typeof rec.at !== "number" || typeof rec.status !== "string") {
+          try {
+            localStorage.removeItem(storageKey);
+          } catch (e) {
+          }
+          return null;
+        }
+        return { status: rec.status, detail: "", at: rec.at, of: rec.of };
+      } catch (e) {
+        try {
+          localStorage.removeItem(storageKey);
+        } catch (rmErr) {
+        }
+        return null;
+      }
+    }
+    function formatLastTested(ts) {
+      var d = new Date(ts);
+      var now = /* @__PURE__ */ new Date();
+      if (d.toDateString() === now.toDateString()) {
+        return "Last tested " + d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      }
+      return "Last tested " + m.misc.formatDateDMY(d);
+    }
+    function checklistRowState(cacheKey, tested, fallbackDetail) {
+      const of = fingerprint(tested);
+      var live = getConnectionTestResult(cacheKey);
+      if (live?.of === of) return { state: live.status, detail: live.detail };
+      var persisted = getPersistedTestResult(cacheKey);
+      if (persisted && (persisted.of === void 0 ? cacheKey !== "tmdb" : persisted.of === of)) return { state: persisted.status, detail: formatLastTested(persisted.at) };
+      return { state: "pending", detail: fallbackDetail };
+    }
+    function getConnectionTestResult(key) {
+      var entry = _jeConnectionTestCache.get(key);
+      if (!entry) return null;
+      if (Date.now() - entry.at > CONNECTION_TEST_CACHE_TTL_MS) {
+        _jeConnectionTestCache.delete(key);
+        return null;
+      }
+      return entry;
+    }
+    function clearConnectionTestCache() {
+      _jeConnectionTestCache.clear();
+      _jeCacheGeneration++;
+      try {
+        var doomed = [];
+        for (var i = 0; i < localStorage.length; i++) {
+          var k = localStorage.key(i);
+          if (k && k.indexOf(PERSISTED_TEST) === 0) doomed.push(k);
+        }
+        doomed.forEach(function(k2) {
+          localStorage.removeItem(k2);
+        });
+      } catch (e) {
+      }
+      try {
+        m.whatsNew.renderChecklist();
+      } catch (e) {
+        console.warn("[JE] renderChecklist threw after clearConnectionTestCache:", e);
+      }
+    }
+    function invalidatePersistedTest(key) {
+      try {
+        localStorage.removeItem(persistedTestKey(key));
+      } catch (e) {
+      }
+      _jeConnectionTestCache.delete(key);
+      try {
+        m.whatsNew.renderChecklist();
+      } catch (e) {
+      }
+    }
+    function _jeNormalizeArrUrl(url) {
+      return (url || "").trim().toLowerCase().replace(/\/+$/, "");
+    }
+    return {
+      _jeNormalizeArrUrl,
+      get _jeSuppressTestAlerts() {
+        return _jeSuppressTestAlerts;
+      },
+      set _jeSuppressTestAlerts(value) {
+        _jeSuppressTestAlerts = value;
+      },
+      beginConnectionTest,
+      checklistRowState,
+      clearConnectionTestCache,
+      invalidatePersistedTest,
+      jeTestAlert,
+      setConnectionTestResult
+    };
+  }
+
   // client/src/admin/config/page/probes.ts
   function createProbes(m) {
     const { ApiClient, Dashboard } = m.context;
     const testJellyseerrBtn = needControl(document.getElementById("testJellyseerrBtn"));
     const jellyseerrStatusIndicator = needHtml(document.getElementById("jellyseerrStatusIndicator"));
     const tmdbStatusIndicator = asHtml(document.getElementById("tmdbStatusIndicator"));
+    const marks = /* @__PURE__ */ new Map();
+    function testOf(service, mark, words = null) {
+      const made = testedWith(service);
+      const stillTested = () => {
+        if (marks.get(mark) !== stillTested) return false;
+        if (testedWith(service) === made) return true;
+        marks.delete(mark);
+        if (mark) mark.textContent = "";
+        if (words) words.textContent = "\xA0";
+        return false;
+      };
+      marks.set(mark, stillTested);
+      return { made, stillTested };
+    }
+    function clearOldMarks() {
+      for (const stillTested of marks.values()) stillTested();
+    }
     async function testJellyseerrConnection() {
       const urls = (needControl(document.querySelector("#jellyseerrUrls")).value || "").split("\n").map((u) => u.trim()).filter(Boolean);
       const apiKey = (needControl(document.querySelector("#JellyseerrApiKey")).value || "").trim();
@@ -2491,6 +2686,7 @@
         return;
       }
       const _testToken = m.connections.beginConnectionTest();
+      const { made, stillTested } = testOf("seerr", jellyseerrStatusIndicator);
       testJellyseerrBtn.disabled = true;
       jellyseerrStatusIndicator.textContent = "sync";
       jellyseerrStatusIndicator.classList.add("status-check");
@@ -2514,11 +2710,12 @@
       }
       release(testJellyseerrBtn);
       jellyseerrStatusIndicator.classList.remove("status-check");
+      if (!stillTested()) return;
       if (validated) {
         jellyseerrStatusIndicator.textContent = "check_circle";
         jellyseerrStatusIndicator.style.color = "var(--je-good-text)";
         try {
-          m.connections.setConnectionTestResult("seerr", "ok", "Connected", _testToken);
+          m.connections.setConnectionTestResult("seerr", made, "ok", "Connected", _testToken);
         } catch (e) {
         }
         m.connections.jeTestAlert({ title: "Success", message: "Successfully connected to Seerr!" });
@@ -2526,7 +2723,7 @@
         jellyseerrStatusIndicator.textContent = "error";
         jellyseerrStatusIndicator.style.color = "var(--je-bad-text)";
         try {
-          m.connections.setConnectionTestResult("seerr", "error", lastError && lastError.length < 80 ? lastError : "Connection failed", _testToken);
+          m.connections.setConnectionTestResult("seerr", made, "error", lastError && lastError.length < 80 ? lastError : "Connection failed", _testToken);
         } catch (e) {
         }
         m.connections.jeTestAlert({ title: "Connection Failed", message: lastError || "Could not connect to any provided URL." });
@@ -2546,18 +2743,21 @@
       statusIndicator.textContent = "sync";
       statusIndicator.classList.add("status-check");
       statusIndicator.style.color = "var(--primary-accent-color, #00a4dc)";
+      const { made, stillTested } = testOf("tmdb", statusIndicator);
       try {
         await ApiClient.ajax({ type: "GET", url: ApiClient.getUrl("/JellyfinEnhanced/tmdb/validate"), headers: { "X-Arr-ApiKey": apiKey } });
+        if (!stillTested()) return;
         statusIndicator.textContent = "check_circle";
         statusIndicator.style.color = "var(--je-good-text)";
         try {
-          m.connections.setConnectionTestResult("tmdb", "ok", "API key valid", _testToken);
+          m.connections.setConnectionTestResult("tmdb", made, "ok", "API key valid", _testToken);
         } catch (err) {
         }
         m.connections.jeTestAlert({ title: "Success", message: "Successfully connected to TMDB!" });
       } catch (e) {
         console.error("TMDB validation failed:", e);
         const failure = await requestFailureWithBody(e);
+        if (!stillTested()) return;
         const status = failure.status;
         const answered = failure.body?.code === "NotTmdb" && typeof failure.body.message === "string" ? failure.body.message : "";
         const troubled = failure.body?.code === "TmdbError";
@@ -2577,7 +2777,7 @@
         statusIndicator.style.color = "var(--je-bad-text)";
         try {
           var shortDetail = status === 401 ? "API key rejected" : answered ? "Something else answered" : troubled ? "TMDB error " + status : status === 500 || status === 0 || !status ? "Unreachable" : "Error " + status;
-          m.connections.setConnectionTestResult("tmdb", "error", shortDetail, _testToken);
+          m.connections.setConnectionTestResult("tmdb", made, "error", shortDetail, _testToken);
         } catch (err) {
         }
         m.connections.jeTestAlert({ title: "Connection Failed", message: errorMessage });
@@ -2593,8 +2793,10 @@
       m.gatedHelp.updateAllDependencies();
     }
     return {
+      clearOldMarks,
       testJellyseerrBtn,
       testJellyseerrConnection,
+      testOf,
       testTmdbConnection
     };
   }
@@ -2846,11 +3048,11 @@
     CUSTOM_TAB_MANAGED_ENTRIES.forEach((entry) => {
       var _a;
       const shouldExist = wantsEntry(entry, saved);
-      const index = cfg.Tabs.findIndex((tab) => tab.ContentHtml === entry.html);
       const same = cfg.Tabs.filter((tab) => tab.ContentHtml === entry.html).length;
+      const index = cfg.Tabs.findIndex((tab) => tab.ContentHtml === entry.html && (same === 1 || tab.Title === entry.title));
       if (saved[entry.ownedKey] === true) others[_a = entry.ownedKey] ?? (others[_a] = Math.max(0, same - 1));
       const isOwned = same > (others[entry.ownedKey] ?? same);
-      if (shouldExist && index === -1) {
+      if (shouldExist && !same) {
         cfg.Tabs.push({ Title: entry.title, ContentHtml: entry.html });
         changed = true;
         ownedUpdates.push({ ownedKey: entry.ownedKey, value: true });
@@ -3222,6 +3424,7 @@
 
   // client/src/admin/config/page/arr.ts
   var isText = (value) => typeof value === "string" && value !== "";
+  var isInstance = (entry) => isObject(entry) && ["Name", "Url"].every((name) => typeof (entry[name] ?? "") === "string");
   function createArr(m) {
     const { ApiClient, Dashboard } = m.context;
     function createInstanceCard(type, instance, startOpen) {
@@ -3344,7 +3547,7 @@
       }
       try {
         var parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed)) throw new Error(type + "Instances JSON is not an array");
+        if (!Array.isArray(parsed) || !parsed.every(isInstance)) throw new Error(type + "Instances JSON is not an array of instances");
         _arrParseOK[type] = true;
         return parsed;
       } catch {
@@ -4025,6 +4228,15 @@
     return accounts && remote ? "both" : accounts ? "disable_accounts" : remote ? "disable_remote" : "none";
   }
   var NOBODY_TICKED = "nobody-ticked";
+  function shownMaintenanceUsers(stored) {
+    if (/^\s*(all)?\s*$/i.test(stored)) return "all";
+    try {
+      const ids = JSON.parse(stored);
+      return Array.isArray(ids) && ids.every((id) => typeof id === "string") ? stored : NOBODY_TICKED;
+    } catch {
+      return NOBODY_TICKED;
+    }
+  }
   function maintenanceUserIds(stored) {
     if (!stored || stored === "all") return [];
     try {
@@ -4250,9 +4462,7 @@
       var __sbSigmaSave = asControl(document.querySelector("#spoilerBlurIntensity"));
       if (__sbSigmaSave) {
         var __sbSigmaVal = parseInt(__sbSigmaSave.value, 10);
-        if (!isFinite(__sbSigmaVal) || __sbSigmaVal < 5) __sbSigmaVal = 5;
-        if (__sbSigmaVal > 100) __sbSigmaVal = 100;
-        config.SpoilerBlurIntensity = __sbSigmaVal;
+        config.SpoilerBlurIntensity = isNaN(__sbSigmaVal) ? 40 : Math.min(100, Math.max(5, __sbSigmaVal));
       }
       [
         "spoilerStripSeriesOverview",
@@ -4402,6 +4612,7 @@
       get stored() {
         return stored;
       },
+      movedIn: (config) => [.../* @__PURE__ */ new Set([...Object.keys(stored), ...Object.keys(config)])].filter((name) => !sameSetting(stored[name], config[name])),
       suspend() {
         ready = false;
       },
@@ -4603,11 +4814,13 @@
       owner = m.mediaTagsTab.jeWriteOrigin();
     }
     function filling(config) {
+      const moved = changes.filled ? changes.movedIn(config) : [];
       const edited = changes.filled && m.formWatch.touched && owner?.isCurrent() === true;
       const kept = changes.filled ? null : keptChanges();
       const shown2 = kept ? changes.resume(config, kept.values, kept.over) : changes.read(config, edited ? onScreen() : null);
       lastSeen = null;
       hold(changes.carrying.filter(waitsForApply), shown2);
+      if (moved.length) m.serviceStatus.settingsStored(moved);
       return shown2;
     }
     function loaded() {
@@ -4667,7 +4880,7 @@
     async function takeOver() {
       if (!changes.ready) {
         await m.load.loadConfig();
-        return [];
+        return Object.keys(changes.stored);
       }
       return enqueue(async () => {
         if (timer) await savePending();
@@ -4675,11 +4888,13 @@
         const server = await Promise.race([ApiClient.getPluginConfiguration(pluginId), whenSetAside]);
         if (!server || !form.isConnected) return [];
         scope.throwIfStale();
+        if (standsIn(server)) {
+          await m.load.loadConfig();
+          return [];
+        }
         if (m.formWatch.midEdit) return null;
-        const names = [.../* @__PURE__ */ new Set([...Object.keys(changes.stored), ...Object.keys(server)])].filter((name) => !sameSetting(changes.stored[name], server[name]));
-        if (!names.length) return names;
-        redraw(server, names);
-        m.serviceStatus.settingsStored(names);
+        const names = changes.movedIn(server);
+        if (names.length) redraw(server, names);
         return names;
       });
     }
@@ -4748,6 +4963,7 @@
         if (names.includes("MaintenanceModeEnabled")) m.formValues.maintenanceStored(stored.MaintenanceModeEnabled === true);
         m.serviceStatus.settingsStored(names);
         m.autoMovie.settingsStored(names);
+        m.gatedHelp.renderDashboards();
       }
       await m.customTabsSync.afterSave(names);
       return { ...NOTHING_SAVED, fields: changedFields(names, server, stored) };
@@ -5043,6 +5259,7 @@
           changes.saved(name, values[name], values[name]);
         }
         m.serviceStatus.settingsStored(Object.keys(values));
+        m.gatedHelp.renderDashboards();
         remember2(changedFields(Object.keys(values).filter((name) => name in previous), previous, values), true);
         render();
       }, lifecycle.signal);
@@ -5382,10 +5599,13 @@
     state.settings = null;
     return performance.now() - early.at < EARLY_LIMIT_MS && sameWriteOrigin(early.origin, clientOrigin()) ? early.answer : null;
   }
+  var Unreadable = class extends Error {
+  };
   function createLoad(m) {
     const { ApiClient, Dashboard, JEAdmin, lifecycle, pluginId } = m.context;
     let loadSequence = 0;
     let analyticsConfigured = false;
+    let previewSeq = 0;
     const wired = /* @__PURE__ */ new Set();
     function wireOnce(key, wire2) {
       if (wired.has(key)) return;
@@ -5426,7 +5646,7 @@
       needInput(document.getElementById("mmAction_accounts")).checked = savedAction === "disable_accounts" || savedAction === "both";
       needInput(document.getElementById("mmAction_remote")).checked = savedAction === "disable_remote" || savedAction === "both";
       if (redraw("MaintenanceModeAffectedUsers")) {
-        const savedUsers = text(config.MaintenanceModeAffectedUsers) || "all";
+        const savedUsers = shownMaintenanceUsers(text(config.MaintenanceModeAffectedUsers));
         needHtml(document.getElementById("je-mm-user-list")).dataset.preselect = "";
         if (!maintenanceUserIds(savedUsers).length && savedUsers !== NOBODY_TICKED) {
           needInput(document.querySelector("#mmUsers_all")).checked = true;
@@ -5516,6 +5736,8 @@
         masterEl.checked = !!config.AnalyticsEnabled;
         if (analyticsConfigured && !stored.AnalyticsHasBeenConfigured) masterEl.dataset.jeTouched = "1";
         else delete masterEl.dataset.jeTouched;
+        const selected = () => [flagsEl, countsEl, sizesEl].map((box) => box.checked).join();
+        const selectedBefore = selected();
         flagsEl.checked = config.AnalyticsShareFeatureFlags !== false;
         countsEl.checked = config.AnalyticsShareUsageCounts !== false;
         sizesEl.checked = config.AnalyticsShareDataSizes !== false;
@@ -5535,10 +5757,12 @@
             countsEl.checked = true;
             sizesEl.checked = true;
             analyticsConfigured = true;
-            if (previewContainer.style.display !== "none") runPreview();
+            if (previewed()) runPreview();
           }
         }));
-        var previewSeq = 0;
+        var previewed = function() {
+          return previewContainer.style.display !== "none" || previewBtn.disabled;
+        };
         async function runPreview() {
           var seq = ++previewSeq;
           previewBtn.disabled = true;
@@ -5570,10 +5794,11 @@
           previewBtn.addEventListener("click", runPreview);
           [flagsEl, countsEl, sizesEl].forEach(function(el) {
             el.addEventListener("change", function() {
-              if (previewContainer.style.display !== "none") runPreview();
+              if (previewed()) runPreview();
             });
           });
         });
+        if (previewed() && selected() !== selectedBefore) runPreview();
       })();
       needInput(document.querySelector("#activityFeedUseNativeTab")).checked = config.ActivityFeedUseNativeTab === true;
       needInput(document.querySelector("#activityFeedUsePluginPages")).checked = config.ActivityFeedUsePluginPages === true;
@@ -5678,6 +5903,12 @@
       fill(stored, names);
       m.autosave.loaded();
     }
+    async function readOnceMore() {
+      const answer = await postSettings(ApiClient, {});
+      const again = await ApiClient.getPluginConfiguration(pluginId);
+      if (!standsIn(again)) return again;
+      throw new Unreadable(answer.kind === "refused" ? answer.reason : "");
+    }
     function loadConfig() {
       if (lifecycle.disposed) return Promise.resolve();
       const sequence = ++loadSequence;
@@ -5689,22 +5920,24 @@
         if (!lifecycle.disposed) m.autosave.readAgain();
       });
       const early = takeEarlySettings();
-      return (saving ? saving.then(read) : early ? early.catch(read) : read()).then((stored) => {
+      const show = (stored) => {
         if (sequence !== loadSequence) return;
         if (lifecycle.disposed) {
           Dashboard.hideLoadingMsg();
           return;
         }
+        if (standsIn(stored)) return readOnceMore().then(show);
         fill(stored, null);
         m.plugins.setProbeWarning("config", null);
         Dashboard.hideLoadingMsg();
         m.autosave.loaded();
-      }).catch((err) => {
+      };
+      return (saving ? saving.then(read) : early ? early.catch(read) : read()).then(show).catch((err) => {
         if (sequence !== loadSequence) return;
         Dashboard.hideLoadingMsg();
         console.error("\u{1FABC} Jellyfin Enhanced: could not read the plugin configuration", err);
         if (lifecycle.disposed) return;
-        m.plugins.setProbeWarning("config", "Couldn't read the saved settings, so these controls may not show them and changes are not saved. Retry, or reload this page.");
+        m.plugins.setProbeWarning("config", err instanceof Unreadable && err.message ? err.message : "Couldn't read the saved settings, so these controls may not show them and changes are not saved. Retry, or reload this page.");
         m.autosave.loadFailed();
       });
     }
@@ -6076,7 +6309,7 @@
       return ApiClient.ajax({
         type: "POST",
         url: ApiClient.getUrl("/JellyfinEnhanced/MaintenanceMode/" + action, query),
-        ...body ? { contentType: "application/json", data: JSON.stringify(body) } : {}
+        ...body ? { contentType: "application/json", dataType: "json", data: JSON.stringify(body) } : {}
       });
     }
     async function follow(config, wasOn, scope) {
@@ -6084,15 +6317,20 @@
         await post("Disable", void 0, { includeScheduled: !config.MaintenanceScheduleEnabled });
         return;
       }
-      await post("Enable", {
+      const users = shownMaintenanceUsers(text(config.MaintenanceModeAffectedUsers));
+      if (users === NOBODY_TICKED) throw new Error("the stored choice of affected users cannot be read");
+      const answer = asObject(await post("Enable", {
         message: config.MaintenanceModeMessage || "",
         notificationMessage: config.MaintenanceModeNotificationMessage || "",
         durationMinutes: config.MaintenanceModeDurationMinutes || 0,
         action: config.MaintenanceModeAction || "disable_accounts",
-        affectedUserIds: maintenanceUserIds(text(config.MaintenanceModeAffectedUsers))
-      });
+        affectedUserIds: maintenanceUserIds(users)
+      }));
       scope.throwIfStale();
-      if (wasOn) return;
+      if (!wasOn) await announce(config);
+      if (answer.success === false) throw new Error("Jellyfin could not switch off every account");
+    }
+    async function announce(config) {
       try {
         await post("Broadcast", {
           header: "Server Maintenance",
@@ -6114,7 +6352,7 @@
   }
   function createApplyToUsers(m) {
     const { ApiClient, Dashboard, JEAdmin, lifecycle } = m.context;
-    async function afterSaving(question, title, failed, request) {
+    async function afterSaving(question, title, failed, request, properties) {
       const scope = m.mediaTagsTab.jeWriteOrigin();
       if (!await JEAdmin.confirm(question, title) || !scope.isCurrent()) return;
       Dashboard.showLoadingMsg();
@@ -6123,7 +6361,7 @@
         scope.throwIfStale();
         const answer = await request();
         scope.throwIfStale();
-        JEAdmin.markApplied();
+        JEAdmin.markApplied(properties);
         Dashboard.alert(answer);
       } catch (error) {
         if (isAbortError(error)) return;
@@ -6169,7 +6407,8 @@
             title: "Applied",
             message: "Applied " + result.applied + " setting(s) to " + result.userCount + " user(s). Open pages show the change at once." + (unsupported.length ? "\n\nNot applied (no personal copy exists): " + unsupported.join(", ") : "") + notUpdated(result.skippedUserIds)
           };
-        }
+        },
+        properties
       );
     }
     function wire() {
@@ -6448,6 +6687,9 @@
       return text2;
     }
   }
+  function releasePicture(preview) {
+    if (preview.src.startsWith("blob:")) URL.revokeObjectURL(preview.src);
+  }
   function createBranding(m) {
     const { ApiClient, lifecycle } = m.context;
     let elsewhereIconCheckSeq = 0;
@@ -6463,25 +6705,14 @@
         { inputId: "touchiconInput", dropZoneId: "touchiconDropZone", statusId: "touchiconStatus", fileName: "apple-touch-icon.png", previewId: "touchiconPreview", placeholderId: "touchiconPlaceholder", deleteId: "touchiconDelete", dimensionsId: "touchiconDimensions" },
         { inputId: "elsewhereIconInput", dropZoneId: "elsewhereIconDropZone", statusId: "elsewhereIconStatus", fileName: ELSEWHERE_ICON, previewId: "elsewhereIconPreview", placeholderId: "elsewhereIconPlaceholder", deleteId: "elsewhereIconDelete", dimensionsId: "elsewhereIconDimensions" }
       ];
-      let brandingStatus = null;
-      try {
-        const token = ApiClient.accessToken ? ApiClient.accessToken() : "";
-        const statusResponse = await fetch(ApiClient.getUrl("/JellyfinEnhanced/BrandingStatus"), {
-          headers: { "Authorization": 'MediaBrowser Token="' + token + '"' }
-        });
-        if (statusResponse.ok) {
-          brandingStatus = await statusResponse.json();
-        }
-      } catch (err) {
-        brandingStatus = null;
-      }
-      if (lifecycle.disposed) return;
       uploadConfigs.forEach((config) => {
         const input2 = asInput(document.getElementById(config.inputId));
         const dropZone = asHtml(document.getElementById(config.dropZoneId));
         const statusDiv = asHtml(document.getElementById(config.statusId));
         const deleteButton = asHtml(document.getElementById(config.deleteId));
         if (!input2 || !dropZone || !statusDiv) return;
+        const preview = asImg(document.getElementById(config.previewId));
+        if (preview) lifecycle.onDispose(() => releasePicture(preview));
         input2.addEventListener("change", () => {
           const picked = input2.files?.[0];
           input2.value = "";
@@ -6515,6 +6746,23 @@
             deleteBrandingImage(config, statusDiv);
           });
         }
+      });
+      let brandingStatus = null;
+      try {
+        const token = ApiClient.accessToken ? ApiClient.accessToken() : "";
+        const statusResponse = await fetch(ApiClient.getUrl("/JellyfinEnhanced/BrandingStatus"), {
+          headers: { "Authorization": 'MediaBrowser Token="' + token + '"' }
+        });
+        if (statusResponse.ok) {
+          brandingStatus = await statusResponse.json();
+        }
+      } catch (err) {
+        brandingStatus = null;
+      }
+      if (lifecycle.disposed) return;
+      uploadConfigs.forEach((config) => {
+        if (config.uploaded) return;
+        const deleteButton = asHtml(document.getElementById(config.deleteId));
         if (brandingStatus && brandingStatus[config.fileName] === false) {
           setElsewhereIconUploaded(config, false);
           const previewImg = asHtml(document.getElementById(config.previewId));
@@ -6546,11 +6794,13 @@
         statusDiv.style.color = "var(--je-bad-text)";
         return;
       }
+      config.uploaded = true;
       const previewImg = asImg(document.getElementById(config.previewId));
       const dimensionsDiv = asHtml(document.getElementById(config.dimensionsId));
       const placeholder = asHtml(document.getElementById(config.placeholderId));
       if (previewImg) {
         const objectUrl = URL.createObjectURL(file);
+        releasePicture(previewImg);
         previewImg.src = objectUrl;
         previewImg.style.display = "block";
         if (placeholder) placeholder.style.display = "none";
@@ -6621,8 +6871,9 @@
           return;
         }
         const blob = await response.blob();
-        const objectUrl = URL.createObjectURL(blob);
-        previewImg.src = objectUrl;
+        if (!previewImg.isConnected) return;
+        releasePicture(previewImg);
+        previewImg.src = URL.createObjectURL(blob);
         previewImg.style.display = "block";
         if (placeholder) placeholder.style.display = "none";
         if (deleteButton) deleteButton.style.display = "inline-block";
@@ -6765,7 +7016,10 @@
         try {
           const [localeList, cultures] = await Promise.all([
             ApiClient.ajax({ type: "GET", url: ApiClient.getUrl("/JellyfinEnhanced/locales"), dataType: "json" }),
-            culturesPromise
+            // Only the names: without them a language goes by its code.
+            culturesPromise.catch((err) => {
+              console.warn("Jellyfin Enhanced: Failed to load the names of the languages:", err);
+            })
           ]);
           if (lifecycle.disposed) return;
           const localeCodes = stringList(localeList);
@@ -7397,169 +7651,6 @@
     };
   }
 
-  // client/src/admin/config/page/connections.ts
-  function createConnections(m) {
-    const { Dashboard } = m.context;
-    const PERSISTED_TEST = "je_conn_test_";
-    function persistedTestKey(key) {
-      const colon = key.indexOf(":");
-      if (colon < 0) return PERSISTED_TEST + key;
-      let print = 2166136261;
-      for (let i = colon + 1; i < key.length; i++) print = Math.imul(print ^ key.charCodeAt(i), 16777619);
-      return "".concat(PERSISTED_TEST).concat(key.slice(0, colon), "#").concat((print >>> 20).toString(36));
-    }
-    function persistTestResult(key, status, at) {
-      try {
-        localStorage.setItem(persistedTestKey(key), JSON.stringify({ status, at }));
-      } catch {
-      }
-    }
-    (function forgetAddresses() {
-      try {
-        for (const stored of Object.keys(localStorage)) {
-          if (!stored.startsWith(PERSISTED_TEST)) continue;
-          const raw = localStorage.getItem(stored) || "";
-          if (!stored.includes(":") && !raw.includes('"detail"')) continue;
-          localStorage.removeItem(stored);
-          let result = null;
-          try {
-            result = JSON.parse(raw);
-          } catch {
-          }
-          if (result?.status && typeof result.at === "number") persistTestResult(stored.slice(PERSISTED_TEST.length), result.status, result.at);
-        }
-      } catch {
-      }
-    })();
-    var CONNECTION_TEST_CACHE_TTL_MS = 5 * 60 * 1e3;
-    var _jeConnectionTestCache = /* @__PURE__ */ new Map();
-    var _jeCacheGeneration = 0;
-    function beginConnectionTest() {
-      return _jeCacheGeneration;
-    }
-    var _jeSuppressTestAlerts = false;
-    function jeTestAlert(opts) {
-      if (_jeSuppressTestAlerts) return;
-      try {
-        Dashboard.alert(opts);
-      } catch (e) {
-        console.warn("[JE] Dashboard.alert threw:", e);
-      }
-    }
-    function setConnectionTestResult(key, status, detail, token) {
-      if (token !== void 0 && token !== _jeCacheGeneration) {
-        return;
-      }
-      var now = Date.now();
-      _jeConnectionTestCache.set(key, {
-        status,
-        detail: detail || "",
-        at: now
-      });
-      persistTestResult(key, status, now);
-      try {
-        m.whatsNew.renderChecklist();
-      } catch (e) {
-        console.warn("[JE] renderChecklist threw after setConnectionTestResult:", e);
-      }
-    }
-    function getPersistedTestResult(key) {
-      var storageKey = persistedTestKey(key);
-      try {
-        var raw = localStorage.getItem(storageKey);
-        if (!raw) return null;
-        var rec = JSON.parse(raw);
-        if (!rec || typeof rec.at !== "number" || typeof rec.status !== "string") {
-          try {
-            localStorage.removeItem(storageKey);
-          } catch (e) {
-          }
-          return null;
-        }
-        return { status: rec.status, detail: "", at: rec.at };
-      } catch (e) {
-        try {
-          localStorage.removeItem(storageKey);
-        } catch (rmErr) {
-        }
-        return null;
-      }
-    }
-    function formatLastTested(ts) {
-      var d = new Date(ts);
-      var now = /* @__PURE__ */ new Date();
-      if (d.toDateString() === now.toDateString()) {
-        return "Last tested " + d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-      }
-      return "Last tested " + m.misc.formatDateDMY(d);
-    }
-    function checklistRowState(cacheKey, fallbackDetail) {
-      var live = getConnectionTestResult(cacheKey);
-      if (live) return { state: live.status, detail: live.detail };
-      var persisted = getPersistedTestResult(cacheKey);
-      if (persisted) return { state: persisted.status, detail: formatLastTested(persisted.at) };
-      return { state: "pending", detail: fallbackDetail };
-    }
-    function getConnectionTestResult(key) {
-      var entry = _jeConnectionTestCache.get(key);
-      if (!entry) return null;
-      if (Date.now() - entry.at > CONNECTION_TEST_CACHE_TTL_MS) {
-        _jeConnectionTestCache.delete(key);
-        return null;
-      }
-      return entry;
-    }
-    function clearConnectionTestCache() {
-      _jeConnectionTestCache.clear();
-      _jeCacheGeneration++;
-      try {
-        var doomed = [];
-        for (var i = 0; i < localStorage.length; i++) {
-          var k = localStorage.key(i);
-          if (k && k.indexOf(PERSISTED_TEST) === 0) doomed.push(k);
-        }
-        doomed.forEach(function(k2) {
-          localStorage.removeItem(k2);
-        });
-      } catch (e) {
-      }
-      try {
-        m.whatsNew.renderChecklist();
-      } catch (e) {
-        console.warn("[JE] renderChecklist threw after clearConnectionTestCache:", e);
-      }
-    }
-    function invalidatePersistedTest(key) {
-      try {
-        localStorage.removeItem(persistedTestKey(key));
-      } catch (e) {
-      }
-      _jeConnectionTestCache.delete(key);
-      try {
-        m.whatsNew.renderChecklist();
-      } catch (e) {
-      }
-    }
-    function _jeNormalizeArrUrl(url) {
-      return (url || "").trim().toLowerCase().replace(/\/+$/, "");
-    }
-    return {
-      _jeNormalizeArrUrl,
-      get _jeSuppressTestAlerts() {
-        return _jeSuppressTestAlerts;
-      },
-      set _jeSuppressTestAlerts(value) {
-        _jeSuppressTestAlerts = value;
-      },
-      beginConnectionTest,
-      checklistRowState,
-      clearConnectionTestCache,
-      invalidatePersistedTest,
-      jeTestAlert,
-      setConnectionTestResult
-    };
-  }
-
   // client/src/admin/config/domain/whats-new.ts
   function mediaTagsLocations(value) {
     const places = {};
@@ -7708,6 +7799,9 @@
     toggle.className = "je-whats-new-toggle";
     const show = (collapsed) => {
       list.hidden = collapsed;
+      if (collapsed) list.querySelectorAll("details").forEach((box, index) => {
+        box.open = index === 0;
+      });
       summary.hidden = !collapsed;
       toggle.replaceChildren(collapsed ? "Show" : "Hide", materialIcon(collapsed ? "expand_more" : "expand_less"));
       toggle.setAttribute("aria-expanded", String(!collapsed));
@@ -8146,7 +8240,7 @@
         var el = asControl(document.getElementById(id));
         return el ? (el.value || "").trim() : "";
       }
-      const arrConfigured = anyArrInstance(false);
+      const arrConfigured = anyArrInstance(true);
       function seerrConfigured() {
         return !!val("jellyseerrUrls") && !!val("JellyseerrApiKey");
       }
@@ -8162,7 +8256,7 @@
       var tagCount = ["QualityTagsEnabled", "GenreTagsEnabled", "LanguageTagsEnabled", "RatingTagsEnabled", "AgeRatingTagsEnabled", "StatusTagsEnabled", "AwardsTagsEnabled", "LogoTagsEnabled", "CustomTagsEnabled", "PeopleTagsEnabled"].filter(function(k) {
         return m.displayCards._jeMediaTagsConfig && m.displayCards._jeMediaTagsConfig[k] === true;
       }).length;
-      feat("Media Tags", tagCount > 0, "display", tagCount + " tag type(s) enabled");
+      feat("Media Tags", tagCount > 0, "media-tags", tagCount + " tag type(s) enabled");
       feat("Random Button", bool("randomButtonEnabled"), "display", "Enabled");
       feat("Custom Pause Screen", bool("pauseScreenEnabled"), "playback", "Enabled");
       feat("Age Rating on Playback Start", bool("showPlaybackRatingBadge"), "playback", "Enabled");
@@ -8199,7 +8293,7 @@
         hcWarn ? "Missing required integration plugin" : "Enabled",
         hcWarn
       );
-      var reqWarn = bool("downloadsPageEnabled") && !seerrConfigured() && !arrConfigured;
+      var reqWarn = bool("downloadsPageEnabled") && !m.dependencies.hasJellyseerrConfigured() && !arrConfigured;
       feat(
         "Requests Page",
         bool("downloadsPageEnabled"),
@@ -8207,7 +8301,7 @@
         reqWarn ? "Enabled but neither Seerr nor *arr is configured" : "Enabled",
         reqWarn
       );
-      var calWarn = bool("calendarPageEnabled") && !arrConfigured;
+      var calWarn = bool("calendarPageEnabled") && !arrConfigured && !(val("shokoUrl") && val("shokoApiKey"));
       feat(
         "Calendar Page",
         bool("calendarPageEnabled"),
@@ -8242,7 +8336,7 @@
         seerrLinkWarn ? "Enabled but Seerr URL or API key missing" : "Enabled",
         seerrLinkWarn
       );
-      var watchlistAny = bool("addRequestedMediaToWatchlist") || bool("syncJellyseerrWatchlist");
+      var watchlistAny = bool("jellyseerrEnabled") && (bool("addRequestedMediaToWatchlist") || bool("syncJellyseerrWatchlist") || bool("syncJellyfinWatchlistToSeerr"));
       var watchlistWarn = watchlistAny && m.plugins.hasKefinTweaks !== true;
       feat(
         "Watchlist sync",
@@ -8251,7 +8345,7 @@
         watchlistWarn ? "Enabled but KefinTweaks plugin not installed (watchlist UI won't render)" : "Enabled",
         watchlistWarn
       );
-      var arrLinksWarn = bool("arrLinksEnabled") && !arrConfigured;
+      var arrLinksWarn = bool("arrLinksEnabled") && !arrConfigured && !val("bazarrUrl");
       feat(
         "*arr detail-page links",
         bool("arrLinksEnabled"),
@@ -8259,7 +8353,7 @@
         arrLinksWarn ? "Enabled but no *arr instance is configured" : "Enabled",
         arrLinksWarn
       );
-      var arrSearchWarn = bool("arrSearchEnabled") && !anyArrInstance(true);
+      var arrSearchWarn = bool("arrSearchEnabled") && !arrConfigured;
       feat(
         "*arr Search & Manage",
         bool("arrSearchEnabled"),
@@ -8384,6 +8478,7 @@
       m.displayCards.holdMdblistSources();
       m.context.JEAdmin.followHeld();
       m.actions.updateClearTagCachesQuickBtnVisibility();
+      m.probes.clearOldMarks();
       renderDashboards();
       allEvaluated = true;
     }
@@ -8460,10 +8555,19 @@
           });
         });
       });
+      const kinds = ["randomIncludeMovies", "randomIncludeShows"].map((id) => asInput(document.getElementById(id)));
+      for (const kind of kinds) {
+        kind?.addEventListener("change", () => {
+          if (kinds.some((box) => box?.checked)) return;
+          kind.checked = true;
+          m.context.Dashboard.alert({ title: "Random Button", message: "At least one item type must be selected" });
+        });
+      }
     }
     return {
       wire,
       enforceTabExclusivity,
+      renderDashboards,
       updateAllDependencies,
       updatePluginDependencies
     };
@@ -8491,10 +8595,11 @@
     var _jeUsageAt = {};
     function jeLoadServiceUsage(id) {
       var now = Date.now();
-      const loadedAt = _jeUsageAt[id];
-      if (loadedAt && now - loadedAt < 6e4) return;
-      _jeUsageAt[id] = now;
+      const last = _jeUsageAt[id];
+      if (last && now - last.at < 6e4) return;
+      const asked = _jeUsageAt[id] = { at: now };
       var done = function(v) {
+        if (_jeUsageAt[id] !== asked) return;
         _jeUsage[id] = v;
         try {
           renderServiceStatusDashboard();
@@ -8529,6 +8634,7 @@
           const u = asObject(response);
           done({ remaining: typeof u.RemainingMonth === "number" ? u.RemainingMonth : null, limit: num(u.LimitMonth) || 1e3 });
         }).catch(function() {
+          dddMeasured = false;
           done({ error: "Could not read DoesTheDogDie usage" });
         });
       }
@@ -8610,7 +8716,17 @@
         return loadMaintainerr(false);
       });
     }
+    function askUsageAgain(id) {
+      delete _jeUsage[id];
+      delete _jeUsageAt[id];
+      renderServiceStatusDashboard();
+    }
     function settingsStored(names) {
+      if (names.includes("MdblistApiKey")) askUsageAgain("mdblist");
+      if (names.includes("DoesTheDogDieApiKey")) {
+        dddMeasured = false;
+        askUsageAgain("ddd");
+      }
       if (!names.some(function(name) {
         return /^(LeavingSoon|Reclaimerr)/.test(name);
       })) return;
@@ -8626,13 +8742,14 @@
         cards.push(opts);
       }
       var tmdbKey = readFieldValue("#TMDB_API_KEY");
+      var tmdb = tmdbKey ? m.connections.checklistRowState("tmdb", testedWith("tmdb"), "Configured, not yet verified") : { state: "off", detail: "No API key" };
       pushCard({
         id: "tmdb",
         name: "TMDB",
         tab: "services",
-        scrollTo: "#TMDB_API_KEY",
-        state: tmdbKey ? "ok" : "off",
-        detail: tmdbKey ? "API key set" : "No API key",
+        scrollTo: "#TMDB_API_KEY" + MIRROR,
+        state: tmdb.state === "amber" ? "warn" : tmdb.state,
+        detail: tmdb.detail,
         icon: "vpn_key"
       });
       var seerrEnabled = asInput(document.getElementById("jellyseerrEnabled"));
@@ -8640,7 +8757,7 @@
       var seerrKey = readFieldValue("#JellyseerrApiKey");
       if (seerrEnabled && seerrEnabled.checked) {
         if (seerrUrls && seerrKey) {
-          var r = m.connections.checklistRowState("seerr", "Configured, not yet verified");
+          var r = m.connections.checklistRowState("seerr", testedWith("seerr"), "Configured, not yet verified");
           var urlCount = seerrUrls.split(/\r?\n/).filter(function(u) {
             return u.trim();
           }).length;
@@ -8648,6 +8765,7 @@
             id: "seerr",
             name: "Seerr",
             tab: "seerr",
+            scrollTo: "#jellyseerrEnabled",
             icon: "bolt",
             state: r.state === "amber" ? "warn" : r.state === "pending" ? "pending" : r.state,
             detail: r.detail + (urlCount > 1 ? " \xB7 " + urlCount + " URLs" : "")
@@ -8657,6 +8775,7 @@
             id: "seerr",
             name: "Seerr",
             tab: "seerr",
+            scrollTo: "#jellyseerrEnabled",
             icon: "bolt",
             state: "warn",
             detail: !seerrUrls && !seerrKey ? "Enabled but URL and API key missing" : !seerrUrls ? "URL missing" : "API key missing"
@@ -8667,6 +8786,7 @@
           id: "seerr",
           name: "Seerr",
           tab: "seerr",
+          scrollTo: "#jellyseerrEnabled",
           icon: "bolt",
           state: "off",
           detail: "Configured but integration disabled"
@@ -8674,6 +8794,7 @@
       }
       ["sonarr", "radarr"].forEach(function(type) {
         var list = asHtml(document.getElementById(type + "InstancesList"));
+        var scrollTo = "#" + type + "InstancesList";
         if (!list) return;
         var arrCards = list.querySelectorAll(".arr-instance-card");
         arrCards.forEach(function(card) {
@@ -8694,6 +8815,7 @@
               id: cacheKey,
               name: nameVal,
               tab: "arr",
+              scrollTo,
               icon,
               state: "off",
               detail: "Disabled"
@@ -8705,17 +8827,19 @@
               id: cacheKey,
               name: nameVal,
               tab: "arr",
+              scrollTo,
               icon,
               state: "warn",
               detail: !urlVal ? "URL missing" : "API key missing"
             });
             return;
           }
-          var r2 = m.connections.checklistRowState(cacheKey, "Configured, not yet verified");
+          var r2 = m.connections.checklistRowState(cacheKey, keyVal, "Configured, not yet verified");
           pushCard({
             id: cacheKey,
             name: nameVal,
             tab: "arr",
+            scrollTo,
             icon,
             state: r2.state === "amber" ? "warn" : r2.state === "pending" ? "pending" : r2.state,
             detail: r2.detail
@@ -8729,6 +8853,7 @@
           id: "bazarr",
           name: "Bazarr",
           tab: "arr",
+          scrollTo: "#bazarrUrl",
           icon: "subtitles",
           state: bazarrUrl ? "ok" : "warn",
           detail: bazarrUrl ? "URL configured" : "Only URL mappings set"
@@ -8741,6 +8866,7 @@
           id: "shoko",
           name: "Shoko",
           tab: "arr",
+          scrollTo: "#shokoUrl",
           icon: "live_tv",
           state: shokoUrl && shokoApiKey ? "ok" : "warn",
           detail: shokoUrl && shokoApiKey ? "URL and API key configured" : !shokoUrl ? "URL missing" : "API key missing"
@@ -8749,7 +8875,7 @@
       var reclaimerrOn = !!asInput(document.querySelector("#ReclaimerrEnabled"))?.checked;
       var maintainerrOn = !reclaimerrOn && !!asInput(document.querySelector("#LeavingSoonMaintainerrEnabled"))?.checked;
       var maintainerrUrl = reclaimerrOn ? readFieldValue("#ReclaimerrUrl") : maintainerrOn ? readFieldValue("#LeavingSoonMaintainerrUrl") : "";
-      var maintainerrCard = { id: "maintainerr", name: reclaimerrOn ? "Reclaimerr" : "Maintainerr", tab: "arr", icon: "auto_delete", scrollTo: reclaimerrOn ? "#ReclaimerrUrl" : "#LeavingSoonMaintainerrUrl", state: "off", detail: "" };
+      var maintainerrCard = { id: "maintainerr", name: reclaimerrOn ? "Reclaimerr" : "Maintainerr", tab: "arr", icon: "auto_delete", scrollTo: reclaimerrOn ? "#ReclaimerrUrl" : maintainerrOn ? "#LeavingSoonMaintainerrUrl" : "#LeavingSoonMaintainerrEnabled", state: "off", detail: "" };
       if (!maintainerrUrl) {
         maintainerrCard.detail = "Not set up";
       } else {
@@ -8774,30 +8900,32 @@
       }
       pushCard(maintainerrCard);
       [
-        { id: "mdblist", name: "MDBList", icon: "star_rate", on: "#mdblistRatingsEnabled", key: "#mdblistApiKey", period: "today" },
-        { id: "ddd", name: "DoesTheDogDie", icon: "pets", on: "#doesTheDogDieEnabled", key: "#doesTheDogDieApiKey", period: "this month" }
+        { id: "mdblist", name: "MDBList", icon: "star_rate", on: "#mdblistRatingsEnabled", key: "#mdblistApiKey", stored: "MdblistApiKey", period: "today" },
+        { id: "ddd", name: "DoesTheDogDie", icon: "pets", on: "#doesTheDogDieEnabled", key: "#doesTheDogDieApiKey", stored: "DoesTheDogDieApiKey", period: "this month" }
       ].forEach(function(s) {
         var enabled = !!(asInput(document.querySelector(s.on)) || {}).checked;
         var hasKey = !!readFieldValue(s.key);
+        var scrollTo = (enabled ? s.key : s.on) + MIRROR;
         if (!hasKey && !enabled) {
-          pushCard({ id: s.id, name: s.name, tab: "services", icon: s.icon, state: "off", detail: "Not set up" });
+          pushCard({ id: s.id, name: s.name, tab: "services", scrollTo, icon: s.icon, state: "off", detail: "Not set up" });
           return;
         }
         if (!hasKey) {
-          pushCard({ id: s.id, name: s.name, tab: "services", icon: s.icon, state: "warn", detail: "Enabled but API key missing" });
+          pushCard({ id: s.id, name: s.name, tab: "services", scrollTo, icon: s.icon, state: "warn", detail: "Enabled but API key missing" });
           return;
         }
-        jeLoadServiceUsage(s.id);
-        var u = _jeUsage[s.id];
-        var card = { id: s.id, name: s.name, tab: "services", icon: s.icon, scrollTo: s.key, state: "off", detail: "" };
+        const askable = !!m.autosave.stored[s.stored];
+        if (askable) jeLoadServiceUsage(s.id);
+        var u = askable ? _jeUsage[s.id] : void 0;
+        var card = { id: s.id, name: s.name, tab: "services", icon: s.icon, scrollTo, state: "off", detail: "" };
         if (!u) {
           card.state = enabled ? "pending" : "off";
-          card.detail = enabled ? "Checking usage..." : "Disabled";
+          card.detail = !enabled ? "Disabled" : askable ? "Checking usage..." : "Configured, not yet verified";
         } else if (u.error) {
-          card.state = "error";
-          card.detail = u.error;
+          card.state = enabled ? "error" : "off";
+          card.detail = enabled ? u.error : "Disabled";
         } else if (u.remaining == null) {
-          card.state = enabled ? "ok" : "off";
+          card.state = enabled ? "pending" : "off";
           card.detail = (enabled ? "Key set" : "Disabled") + " \xB7 usage not measured yet";
         } else {
           var ratio = u.limit ? u.remaining / u.limit : null;
@@ -8808,8 +8936,8 @@
         pushCard(card);
       });
       [
-        { id: "anilist", name: "AniList", icon: "reviews", on: "#showAnilistReviews", tab: "services", okMsg: "Reviews enabled, no key needed" },
-        { id: "translate", name: "Review translation", icon: "translate", on: "#reviewTranslationEnabled", key: "#reviewTranslationUrl", tab: "elsewhere", keyMsg: "Server URL missing", okMsg: "Server URL set" }
+        { id: "anilist", name: "AniList", icon: "reviews", on: "#showAnilistReviews", tab: "services", scrollTo: "#showAnilistReviews" + MIRROR, okMsg: "Reviews enabled, no key needed" },
+        { id: "translate", name: "Review translation", icon: "translate", on: "#reviewTranslationEnabled", key: "#reviewTranslationUrl", tab: "elsewhere", scrollTo: "#reviewTranslationUrl", keyMsg: "Server URL missing", okMsg: "Server URL set" }
       ].forEach(function(s) {
         var onEl = asInput(document.querySelector(s.on));
         if (!onEl || !onEl.checked) return;
@@ -8818,6 +8946,7 @@
           id: s.id,
           name: s.name,
           tab: s.tab,
+          scrollTo: s.scrollTo,
           icon: s.icon,
           state: hasKey ? "ok" : "warn",
           detail: hasKey ? s.okMsg || "API key set" : s.keyMsg ?? ""
@@ -8916,6 +9045,11 @@
           return typeof s === "string";
         }) : [];
       };
+      var DESTINATION = ["ReclaimerrUrl", "ReclaimerrToken"];
+      var APPLY_FIRST = "Apply or discard the waiting changes first.";
+      var notAttempted = function(line, why) {
+        if (line) line.textContent = why + " Import was not attempted.";
+      };
       target.addEventListener("click", function() {
         var line = asHtml(document.getElementById("reclaimerrImportUsersLine"));
         var pages = ticked("reclaimerrNewPages");
@@ -8923,15 +9057,36 @@
           if (line) line.textContent = "Pick at least one page.";
           return;
         }
+        if (m.autosave.unapplied().some(function(name) {
+          return DESTINATION.includes(name);
+        })) {
+          notAttempted(line, APPLY_FIRST);
+          return;
+        }
+        var chosen = pick(m.autosave.stored, DESTINATION);
         m.context.Dashboard.confirm("Create and link a Reclaimerr account for every Jellyfin user who has none?", "Import users", function(confirmed) {
-          if (confirmed && !m.context.lifecycle.disposed) importUsers(pages, line);
+          if (confirmed && !m.context.lifecycle.disposed) importUsers(pages, chosen, line);
         });
       }, { signal: m.context.lifecycle.signal });
-      var importUsers = function(pages, line) {
+      var importUsers = function(pages, chosen, line) {
         target.disabled = true;
         if (line) line.textContent = "Importing\u2026";
-        ApiClient.ajax({ type: "POST", url: ApiClient.getUrl("JellyfinEnhanced/reclaimerr/import-users"), data: JSON.stringify({ permissions: ticked("reclaimerrNewPerms"), pages }), contentType: "application/json", dataType: "json" }).then(function(answer) {
-          if (m.context.lifecycle.disposed) return;
+        m.autosave.takeOver().then(function(read) {
+          if (m.context.lifecycle.disposed) return void 0;
+          var other = DESTINATION.filter(function(name) {
+            return !sameSetting(m.autosave.stored[name], chosen[name]);
+          });
+          if (other.length) {
+            notAttempted(line, "Changed elsewhere since this page read it: " + m.settingLabels.labelsOf(other).join(", ") + ".");
+            return void 0;
+          }
+          if (!read) {
+            notAttempted(line, APPLY_FIRST);
+            return void 0;
+          }
+          return ApiClient.ajax({ type: "POST", url: ApiClient.getUrl("JellyfinEnhanced/reclaimerr/import-users"), data: JSON.stringify({ permissions: ticked("reclaimerrNewPerms"), pages }), contentType: "application/json", dataType: "json" });
+        }).then(function(answer) {
+          if (m.context.lifecycle.disposed || answer === void 0) return;
           var result = asObject(answer);
           var review = names(result.needsReview), skipped = names(result.skipped);
           var parts = ["Created " + names(result.created).length, "already linked " + (typeof result.alreadyLinked === "number" ? result.alreadyLinked : 0)];
@@ -9164,7 +9319,9 @@
       ["#jellyseerrUrls", "#JellyseerrApiKey"].forEach(function(sel) {
         needHtml(document.querySelector(sel)).addEventListener("input", debouncedUpdateDeps);
       });
-      document.querySelector("#bazarrUrl")?.addEventListener("input", debouncedUpdateDeps);
+      ["#bazarrUrl", "#bazarrUrlMappings", "#shokoUrl", "#shokoApiKey", "#LeavingSoonMaintainerrUrl", "#ReclaimerrUrl", "#mdblistApiKey", "#doesTheDogDieApiKey", "#reviewTranslationUrl"].forEach(function(sel) {
+        document.querySelector(sel)?.addEventListener("input", debouncedUpdateDeps);
+      });
       _wireInvalidate("#TMDB_API_KEY", "tmdb");
       _wireInvalidate("#jellyseerr_TMDB_API_KEY", "tmdb");
       _wireInvalidate("#jellyseerrUrls", "seerr");
@@ -9243,7 +9400,7 @@
         indicator.style.color = "var(--je-good-text)";
         indicator.classList.remove("status-check");
         try {
-          m.connections.setConnectionTestResult(arrCacheKey, "ok", "Connected", _testToken);
+          m.connections.setConnectionTestResult(arrCacheKey, apiKeyVal, "ok", "Connected", _testToken);
         } catch (err) {
         }
         m.connections.jeTestAlert({ title: "Success", message: "Successfully connected to " + nameVal + "!" });
@@ -9256,7 +9413,7 @@
         var msg = connectionErrorMessage(failed, nameVal, urlVal);
         try {
           var shortArrDetail = failed.status === 401 ? "API key rejected" : failed.status === 500 || failed.status === 0 || !failed.status ? "Unreachable" : "Error " + failed.status;
-          m.connections.setConnectionTestResult(arrCacheKey, "error", shortArrDetail, _testToken);
+          m.connections.setConnectionTestResult(arrCacheKey, apiKeyVal, "error", shortArrDetail, _testToken);
         } catch (err) {
         }
         m.connections.jeTestAlert({ title: "Connection Failed", message: msg });
@@ -10082,11 +10239,6 @@
         var toastBtn = asHtml(document.getElementById("jeTestToast"));
         var panelInput = asInput(document.getElementById("HelpPanelAutocloseDelay"));
         var toastInput = asInput(document.getElementById("ToastDuration"));
-        function readMs(input2, fallback) {
-          var raw = parseInt(input2 ? input2.value : "", 10);
-          if (!Number.isFinite(raw) || raw < 200) return fallback;
-          return Math.min(raw, 12e4);
-        }
         function fmtSeconds(ms) {
           return (ms / 1e3).toFixed(1) + "s";
         }
@@ -10096,7 +10248,7 @@
           panelBtn.dataset.jeWired = "1";
           panelBtn.addEventListener("click", function() {
             if (_activePanelPreviewCleanup) _activePanelPreviewCleanup();
-            var ms = readMs(panelInput, 15e3);
+            var ms = Math.max(1e3, parseInt(panelInput ? panelInput.value : "", 10) || 15e3);
             var overlay = document.createElement("div");
             overlay.className = "je-preview-panel-overlay";
             var card = document.createElement("div");
@@ -10179,7 +10331,7 @@
               el.remove();
             });
             var rawToastMs = parseInt(toastInput ? toastInput.value : "", 10);
-            var toastMs = Number.isFinite(rawToastMs) && rawToastMs >= 0 ? Math.min(rawToastMs, 12e4) : 3e3;
+            var toastMs = Number.isFinite(rawToastMs) && rawToastMs >= 0 ? Math.min(rawToastMs, 12e4) : 1500;
             var toastOff = toastMs === 0;
             var ms = toastOff ? 3e3 : toastMs;
             var toast = document.createElement("div");
@@ -10302,6 +10454,7 @@
       const statusLine = asHtml(document.getElementById("mdblistStatusLine"));
       const statusIndicator = asHtml(document.getElementById("mdblistStatusIndicator"));
       const apiKey = (asControl(document.querySelector("#mdblistApiKey"))?.value || "").trim();
+      const { stillTested } = m.probes.testOf("mdblist", statusIndicator, statusLine);
       if (statusIndicator) {
         statusIndicator.textContent = "sync";
         statusIndicator.classList.add("status-check");
@@ -10312,6 +10465,7 @@
         const unsaved = apiKey && apiKey !== text(m.autosave.stored.MdblistApiKey).trim();
         const url = ApiClient.getUrl("/JellyfinEnhanced/mdblist-ratings/account-status");
         const status = asObject(await ApiClient.ajax({ type: "GET", url, dataType: "json", headers: unsaved ? { "X-Arr-ApiKey": apiKey } : {} }));
+        if (!stillTested()) return;
         if (statusIndicator) {
           statusIndicator.textContent = "check_circle";
           statusIndicator.style.color = "var(--je-good-text)";
@@ -10326,6 +10480,7 @@
           statusLine.textContent = remaining + " / " + limit + " requests remaining today (" + plan + " plan) \xB7 resets " + resetText;
         }
       } catch (e) {
+        if (!stillTested()) return;
         if (statusIndicator) {
           statusIndicator.textContent = "error";
           statusIndicator.style.color = "var(--je-bad-text)";

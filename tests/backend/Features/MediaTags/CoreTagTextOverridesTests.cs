@@ -70,6 +70,25 @@ public class CoreTagTextOverridesTests
         Assert.False(MediaTagsPageFields.TryNormalize("TagTextOverrides", "{\"rating\":{\"imdb\":\"x\"}}", out _, out _));
     }
 
+    /// <summary>What the page accepts is what posters read again; what would not fit once stored (emoji are written escaped) is refused, and the names from before stay.</summary>
+    [Theory]
+    [InlineData("\u0416", true)]
+    [InlineData("\u6F22", true)]
+    [InlineData("\U0001F3AC", false)]
+    public void NamesInAnyScriptAreReadAgainOnceAccepted(string letter, bool fits)
+    {
+        var labels = TagStyleCatalog.Labels(TagStyleKeys.Quality).Select(l => l.Key).Where(l => TagTextRules.IsRenamable(TagStyleKeys.Quality, l)).Take(45).ToArray();
+        Assert.Equal(45, labels.Length);
+        var text = string.Concat(Enumerable.Repeat(letter, 30 / letter.Length));
+        var doc = "{\"quality\":{" + string.Join(",", labels.Select(l => "\"" + l + "\":\"" + text + "\"")) + "}}";
+        Assert.Equal(fits, MediaTagsPageFields.TryNormalize("TagTextOverrides", doc, out var stored, out var error));
+        if (!fits) { Assert.Contains("longer than", error); return; }
+        Assert.Equal(45, TagTextRules.Parse((string?)stored).GetValueOrDefault("quality")?.Count ?? 0);
+        // The browser and the posters get it normalized once more.
+        Assert.Equal(stored, TagTextRules.Normalize((string?)stored));
+        Assert.All(labels, l => Assert.Equal(text, TagTextSet.For((string?)stored).Of("quality", l)));
+    }
+
     [Fact]
     public void QualityChipTakesTheTextWholeAndOthersKeepTheirOwn()
     {

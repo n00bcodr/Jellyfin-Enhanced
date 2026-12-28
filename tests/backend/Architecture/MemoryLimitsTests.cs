@@ -47,7 +47,7 @@ public class MemoryLimitsTests
         ],
         ["only what is under way at this moment"] =
         [
-            "AnilistReviewsService._inFlight", "ArrOrphanLookup.InFlight", "AutoSeasonRequestService._seriesDetailsInFlight", "CompositeImageCache._inFlight", "ContinueWatchingLibraryHook._pending",
+            "AnilistReviewsService._inFlight", "ArrOrphanLookup.InFlight", "AutoSeasonRequestService._seriesDetailsInFlight", "CompositeImageCache._inFlight",
             "DoesTheDogDieService._inFlight", "HistoryRead.Episodes", "HistoryRead.Imports", "ImageBlurService._resizing",
             "MdblistService._inFlight", "MdblistService._lookedUpAlone", "MovieVersionIndex._duringRead", "PosterTagDataProvider._building", "RequestedTitleFetches.InFlight", "SeerrCaches._tmdbEnrichmentInFlight",
             "SeerrParentalFilter._inFlight", "SeerrResponseCache._underway", "SeerrUserListDownloads._userListFlights", "SpoilerLibraryAddAutoEnabler._primaryOf", "SpoilerLibraryAddAutoEnabler._queue",
@@ -142,14 +142,18 @@ public class MemoryLimitsTests
         return found;
     }
 
-    private static readonly string[] Sources = FileSizeTests.SourceFiles().Select(file => SourceFolders.Code(File.ReadAllText(Path.Combine(Arch.PluginSource, file.Item1)))).ToArray();
-
     /// <summary>Whether a static field is made without entries; one that is made with them is a table nobody adds to.</summary>
     private static bool StartsEmpty(FieldInfo field)
     {
         var name = Regex.Escape(Name(field).Split('.')[1]);
-        var type = new Regex($@"\b(?:class|struct|record)\s+{Regex.Escape(field.DeclaringType!.Name.Split('`')[0])}\b", RegexOptions.CultureInvariant);
-        var made = Sources.Where(source => type.IsMatch(source))
+        var declaring = field.DeclaringType!;
+        var type = new Regex($@"\b(?:class|struct|record)\s+{Regex.Escape(declaring.Name.Split('`')[0])}\b", RegexOptions.CultureInvariant);
+        var outer = Arch.Outermost(declaring);
+        if (outer.IsGenericType) outer = outer.GetGenericTypeDefinition();
+        IEnumerable<string> candidates = outer.FullName is { } full && SourceFolders.TypeFiles.TryGetValue(full, out var files)
+            ? files.Select(path => SourceFolders.BlankedByPath[path])
+            : SourceFolders.BlankedSources.Select(s => s.Code);
+        var made = candidates.Where(source => type.IsMatch(source))
             .Select(source => Regex.Match(source, $@"\s{name}\s*(?:\{{[^}}]*\}}\s*)?(?<with>=(?!>)[^;]*)?;", RegexOptions.CultureInvariant)).FirstOrDefault(match => match.Success);
         return made is not { } match || !match.Groups["with"].Success
             || Regex.IsMatch(match.Groups["with"].Value, @"^=\s*(?:null!?|\[\s*\]|new\b[^({]*\(\s*(?:[^,{]*Comparer[^,{]*|\d+)?\s*\))\s*\z", RegexOptions.CultureInvariant);

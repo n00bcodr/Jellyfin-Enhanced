@@ -42,6 +42,7 @@ function tokensOf(value) {
 
   _attach() {`],
     ['  _attrModified(name, value, oldValue) {', `  _attrModified(name, value, oldValue) {
+    this._jeAttrVer = (this._jeAttrVer || 0) + 1;
     const index = this._attached ? this._ownerDocument._jeIndex : undefined;
     if (name === "class") {
       const link = this[LINK], before = link.classes;
@@ -154,7 +155,72 @@ class JSDOMParse5Adapter {`],
     ['  return parse5.parse(markup, config);', '  if (jeParser.document(parse5, markup, ownerDocument, config.treeAdapter)) return ownerDocument;\n  return parse5.parse(markup, config);'],
   ],
   'jsdom/lib/jsdom/living/helpers/mutation-observers.js': [
-    ['  const interestedObservers = new Map();\n', `  if (!jeTree.observed(target)) { queueMutationObserverMicrotask(); return; }\n  const interestedObservers = new Map();\n`],
+    ['const { domSymbolTree } = require("./internal-constants");', `const { domSymbolTree } = require("./internal-constants");\nconst { LINK: jeLink } = require(${own('symbol-tree.cjs')});`],
+    [`  const interestedObservers = new Map();
+
+  const nodes = domSymbolTree.ancestorsToArray(target);
+
+  for (const node of nodes) {
+    for (const registered of node._registeredObserverList) {
+      const { options, observer: mo } = registered;
+
+      if (
+        !(node !== target && options.subtree === false) &&
+        !(type === MUTATION_TYPE.ATTRIBUTES && options.attributes !== true) &&
+        !(type === MUTATION_TYPE.ATTRIBUTES && options.attributeFilter &&
+          !options.attributeFilter.some(value => value === name || value === namespace)) &&
+        !(type === MUTATION_TYPE.CHARACTER_DATA && options.characterData !== true) &&
+        !(type === MUTATION_TYPE.CHILD_LIST && options.childList === false)
+      ) {
+        if (!interestedObservers.has(mo)) {
+          interestedObservers.set(mo, null);
+        }
+
+        if (
+          (type === MUTATION_TYPE.ATTRIBUTES && options.attributeOldValue === true) ||
+          (type === MUTATION_TYPE.CHARACTER_DATA && options.characterDataOldValue === true)
+        ) {
+          interestedObservers.set(mo, oldValue);
+        }
+      }
+    }
+  }
+
+  for (const [observer, mappedOldValue] of interestedObservers.entries()) {`, `  const jeBit = type === MUTATION_TYPE.ATTRIBUTES ? 1 : type === MUTATION_TYPE.CHILD_LIST ? 4 : 2;
+  if (((target._globalObject._jeObsMask || 0) & jeBit) === 0) { queueMutationObserverMicrotask(); return; }
+  let interestedObservers = null;
+  const link = target[jeLink];
+  const visit = node => {
+    const list = node._registeredObserverList;
+    for (let i = 0; i < list.length; i++) {
+      const { options, observer: mo } = list[i];
+      if (
+        !(node !== target && options.subtree === false) &&
+        !(type === MUTATION_TYPE.ATTRIBUTES && options.attributes !== true) &&
+        !(type === MUTATION_TYPE.ATTRIBUTES && options.attributeFilter &&
+          !options.attributeFilter.some(value => value === name || value === namespace)) &&
+        !(type === MUTATION_TYPE.CHARACTER_DATA && options.characterData !== true) &&
+        !(type === MUTATION_TYPE.CHILD_LIST && options.childList === false)
+      ) {
+        if (interestedObservers === null) interestedObservers = new Map();
+        if (!interestedObservers.has(mo)) interestedObservers.set(mo, null);
+        if (
+          (type === MUTATION_TYPE.ATTRIBUTES && options.attributeOldValue === true) ||
+          (type === MUTATION_TYPE.CHARACTER_DATA && options.characterDataOldValue === true)
+        ) {
+          interestedObservers.set(mo, oldValue);
+        }
+      }
+    }
+  };
+  if (link !== undefined) {
+    for (let cur = link; cur !== null; cur = cur.parent) if (cur.object._registeredObserverList.length > 0) visit(cur.object);
+  } else if (target._registeredObserverList.length > 0) {
+    visit(target);
+  }
+  if (interestedObservers === null) { queueMutationObserverMicrotask(); return; }
+
+  for (const [observer, mappedOldValue] of interestedObservers.entries()) {`],
   ],
   'jsdom/lib/jsdom/living/helpers/node.js': [
     ['  while (domSymbolTree.parent(node)) {\n    node = domSymbolTree.parent(node);\n  }\n\n  return node;', `  return jeTree.root(node);`],
@@ -195,7 +261,10 @@ Object.assign(module.exports, {
     ['    if (!this._eventListeners[type]) {\n      this._eventListeners[type] = [];', '    if (this._eventListeners === jeState.NO_LISTENERS) this._eventListeners = Object.create(null);\n    if (!this._eventListeners[type]) {\n      this._eventListeners[type] = [];'],
   ],
   'jsdom/lib/jsdom/living/mutation-observer/MutationObserver-impl.js': [
+    ['    this._callback = callback;', '    this._globalObject = globalObject;\n    this._callback = callback;'],
     ['      target._registeredObserverList.push({', '      if (Object.isFrozen(target._registeredObserverList)) target._registeredObserverList = [];\n      target._registeredObserverList.push({'],
+    ['      this._nodeList.push(target);\n    }\n  }', '      this._nodeList.push(target);\n    }\n    jeState.syncObserver(this._globalObject, this, true, options, target, Boolean(existingRegisteredObserver));\n  }'],
+    ['    this._recordQueue = [];\n  }', '    this._recordQueue = [];\n    jeState.syncObserver(this._globalObject, this, false);\n  }'],
   ],
   'jsdom/lib/jsdom/living/range/Range-impl.js': [
     ['      this._start.node._referencedRanges.delete(this);', `      jeState.removeRange(this._start.node, this);`],
@@ -272,10 +341,14 @@ function jeDataName(attribute) {
 
 function attrSnakeCase(name) {`],
   ],
-  // A stylesheet's text is parsed once; every document gets its own copy of the result.
-  'jsdom/lib/jsdom/living/helpers/stylesheets.js': [['sheet = cssom.parse(sheetText);', 'sheet = jeStyles.parseSheet(sheetText, cssom);']],
-  // Computed styles: the result of a list of declarations, or of a value's text, is worked out once.
+  // A stylesheet's text is parsed once; every document gets a lazy copy-on-write shell sharing its rule index.
+  'jsdom/lib/jsdom/living/helpers/stylesheets.js': [
+    ['sheet = cssom.parse(sheetText);', 'sheet = jeStyles.parseSheet(sheetText, cssom);'],
+    ['scanForImportRules(elementImpl, sheet.cssRules, baseURL);', 'if (jeStyles.hasImports(sheet)) scanForImportRules(elementImpl, sheet.cssRules, baseURL);'],
+  ],
+  // Computed styles: the result of a list of declarations, or of a value's text, is worked out once, and stylesheet rules are indexed by rightmost key.
   'jsdom/lib/jsdom/living/helpers/style-rules.js': [
+    ['  function handleSheet(sheet) {\n    forEach.call(sheet.cssRules, rule => {', `  function handleSheet(sheet) {\n    if (jeStyles.forEachMatchingRule(sheet, elementImpl, matches, handleRule)) return;\n    forEach.call(sheet.cssRules, rule => {`],
     ['  const declaration = new CSSStyleDeclaration();\n\n  function handleProperty', `  const blocks = [];
   forEachMatchingSheetRuleOfElement(elementImpl, rule => { blocks.push(rule.style); });
   const inline = jeStyles.inlineStyle(elementImpl);

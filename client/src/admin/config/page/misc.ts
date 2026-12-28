@@ -49,6 +49,7 @@ export function createMisc(m: MiscDeps) {
             const statusLine = asHtml(document.getElementById('mdblistStatusLine'));
             const statusIndicator = asHtml(document.getElementById('mdblistStatusIndicator'));
             const apiKey = (asControl(document.querySelector('#mdblistApiKey'))?.value || '').trim();
+            const { stillTested } = m.probes.testOf('mdblist', statusIndicator, statusLine);
 
             if (statusIndicator) {
                 statusIndicator.textContent = 'sync';
@@ -63,6 +64,7 @@ export function createMisc(m: MiscDeps) {
                 const unsaved = apiKey && apiKey !== text(m.autosave.stored.MdblistApiKey).trim();
                 const url = ApiClient.getUrl('/JellyfinEnhanced/mdblist-ratings/account-status');
                 const status = asObject(await ApiClient.ajax({ type: 'GET', url: url, dataType: 'json', headers: unsaved ? { 'X-Arr-ApiKey': apiKey } : {} }));
+                if (!stillTested()) return;
 
                 if (statusIndicator) {
                     statusIndicator.textContent = 'check_circle';
@@ -78,6 +80,7 @@ export function createMisc(m: MiscDeps) {
                     statusLine.textContent = remaining + ' / ' + limit + ' requests remaining today (' + plan + ' plan) · resets ' + resetText;
                 }
             } catch (e) {
+                if (!stillTested()) return;
                 if (statusIndicator) {
                     statusIndicator.textContent = 'error';
                     statusIndicator.style.color = 'var(--je-bad-text)';

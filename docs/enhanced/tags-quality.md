@@ -294,7 +294,7 @@ Admin settings below are under [**Display**](../open-in-jellyfin.md?tab=display)
 |---|---|---|
 | Admin: **Show available audio languages on item detail page** / personal: **Show Audio Languages** | On | Displays the audio-language row on movie, series, season, and episode detail pages |
 | Admin: **Enable Audio Language Tags Sync** | Off | Writes audio languages as Jellyfin tags on movies and series |
-| Admin: **Tag Prefix** | `JE Language: ` (trailing space) | Prefixes synchronized language tags |
+| Admin: **Tag Prefix** | `JE Language: ` (trailing space) | Prefixes synchronized language tags; other tags with the same prefix are left alone |
 | Admin: **Link audio languages to their tag page** | On | Turns a displayed language into a link when a matching synchronized tag exists on the item |
 
 !!! note "Schedule language synchronization"
@@ -309,7 +309,9 @@ Admin settings below are under [**Display**](../open-in-jellyfin.md?tab=display)
 
     Synchronization directly tags movies and series, not seasons or episodes. With the server cache on, cache updates can sync new or changed items after library changes. Cache-excluded items skip that update path but can still be processed by the standalone task.
 
-    Updates remove stale tags only under the current prefix. Changing the prefix leaves old-prefix tags behind. Disabling synchronization does not delete existing tags.
+    Updates remove a tag only when it is the current prefix followed by a language name exactly as Jellyfin Enhanced writes it, and the title no longer has that language. Your own tags with the same prefix, such as `Audio: Commentary` with the prefix `Audio: `, stay. A tag you made by hand that reads exactly like one of these, such as `Audio: French`, cannot be told apart and is treated as one of them.
+
+    Changing the prefix leaves old-prefix tags behind; remove them in Jellyfin if you no longer want them. Disabling synchronization does not delete existing tags.
 
 ## Languages
 

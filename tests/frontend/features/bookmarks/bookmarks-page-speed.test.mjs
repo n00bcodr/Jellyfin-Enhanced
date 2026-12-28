@@ -104,6 +104,24 @@ test('Bookmarks: left and opened again within a minute, the page is drawn anew w
   assert.equal(h.page.textContent, '', 'but as soon as it is left');
   await look(true); assert.equal(h.cards().length, 1);
 });
+test('Bookmarks: left open and untouched, the page follows a change of the spoiler guard; the search, the cards and an open form stay', async t => {
+  const h = await bookmarks(t, 1, { kind: 'tv' }), look = async () => { h.JE.internals.bookmarksLibrary.renderIfSectionExists(); await settle(); };
+  let name = 'Who did it';
+  h.JE.helpers = { isActiveTabContainer: () => true, getItemCached: async () => { if (!name) throw Object.assign(new Error('away'), { status: 503 }); return { Id: 'item0', Type: 'Episode', SeriesName: 'Real show', Name: name, ParentIndexNumber: 1, IndexNumber: 2 }; } };
+  await look();
+  const [card] = h.cards(), search = h.page.querySelector('.je-bookmark-search'), guard = async () => { h.window.dispatchEvent(new h.window.CustomEvent('je:spoiler-state-changed')); await settle(); };
+  assert.match(card.textContent, /Who did it/);
+  search.value = 'scene'; search.dispatchEvent(new h.window.Event('input', { bubbles: true })); await settle();
+  h.page.querySelector('.btnEditBookmark').click(); h.page.querySelector('.je-input-label').value = 'half typed';
+  const asked = h.reads.length;
+  name = 'Episode 2'; await guard();
+  assert.match(h.page.textContent, /Episode 2/); assert.doesNotMatch(h.page.textContent, /Who did it/);
+  assert.equal(h.reads.length, asked + 1, 'asked for once');
+  await look(); // The tab watcher, after any change of the page.
+  assert.deepEqual([h.cards()[0] === card, h.page.querySelector('.je-bookmark-search').value, h.page.querySelector('.je-input-label')?.value], [true, 'scene', 'half typed']);
+  name = ''; await guard();
+  assert.doesNotMatch(h.page.textContent, /Episode 2/, 'when Jellyfin cannot say what it is called now, the name it had does not stay');
+});
 
 /** What a person did not touch: the cards, the search with what is typed in it, the focus. */
 test('Bookmarks: a change draws its own row in the task of the press; every other card, the search and the focus stay, and nothing is asked again', async t => {
@@ -179,6 +197,31 @@ test('Bookmarks: one that another device saved is on the page, and can be edited
   assert.equal(row('phone'), null, 'in the task of the press');
   await settle();
   assert.deepEqual(Object.keys(h.saves.at(-1).bookmarks), ['b0']);
+});
+/** The bookmark's form, with only its time changed in it. */
+async function changeTime(h, meanwhile = async () => {}) {
+  h.page.querySelector('.btnEditBookmark').click();
+  h.page.querySelector('.je-btn-edit-row .je-input').value = '0:09';
+  await meanwhile();
+  h.page.querySelector('.je-btn-edit-row button').click(); await settle(); await settle();
+}
+test('Bookmarks: a changed time leaves the name that another device gave the bookmark while its form was open', async t => {
+  const h = await bookmarks(t, 1);
+  await changeTime(h, async () => { fromPhone(h, records => { records.b0 = { ...records.b0, label: 'Renamed on the phone' }; }); await settle(); });
+  const { timestamp, label } = h.saves.at(-1).bookmarks.b0;
+  assert.deepEqual([timestamp, label], [9, 'Renamed on the phone']);
+});
+test('Bookmarks: a changed time leaves the name that another device gave the bookmark and this page has not heard of', async t => {
+  const h = await bookmarks(t, 1), sent = [];
+  h.window.ApiClient.ajax = async request => {
+    if (request.type === 'GET') return { Document: JSON.stringify({ Bookmarks: { b0: { ItemId: 'item0', MediaType: 'movie', Name: 'Film 0', Label: 'Renamed on the phone', Timestamp: 5 } } }), Revision: 'phone:2' };
+    sent.push(JSON.parse(request.data).Operations);
+    if (sent.length === 1) throw { status: 409 };
+    return { Revision: 'phone:3' };
+  };
+  await changeTime(h);
+  assert.deepEqual(sent.map(([{ Fields }]) => Fields), [{ timestamp: 9 }, { timestamp: 9 }]);
+  assert.equal(h.JE.userConfig.bookmark.bookmarks.b0.label, 'Renamed on the phone');
 });
 test('Bookmarks: one press deletes one bookmark, however long the key is held', async t => {
   const h = await bookmarks(t, 3), deletes = () => [...h.page.querySelectorAll('.btnDeleteBookmark')];
@@ -256,6 +299,43 @@ test('Bookmarks: what the previous user pressed and was not sent yet never is, a
   assert.ok('b1' in theirs.bookmark.bookmarks, 'it was not deleted, so it does not look as if it were');
   assert.doesNotMatch(h.page.textContent, /Scene/);
   assert.deepEqual(h.toasts, []);
+});
+const never = () => deferred().promise;
+/** What the loader does when somebody signs in on this page. `known`: whether their bookmarks came with the start-up answers. */
+const signIn = async (h, film, known = true) => {
+  const bookmarks = { mine: { itemId: `item${film}`, mediaType: 'movie', name: `Film ${film}`, label: `Scene ${film}`, timestamp: 5 } };
+  h.JE.userConfig = { bookmark: { bookmarks: known ? bookmarks : {} } };
+  h.server(); if (!known) h.JE.userConfig.bookmarkRevision = null;
+  h.document.dispatchEvent(new h.window.CustomEvent('je:user-data-loaded')); await settle();
+};
+for (const known of [true, false]) test(`Bookmarks: the next user's page does not wait for a request of the one before that is never answered (${known ? 'their items' : 'their bookmarks'})`, async t => {
+  const h = await bookmarks(t, 1), answers = h.window.ApiClient.ajax;
+  h.JE.helpers = { isActiveTabContainer: () => true };
+  let asked = 0; h.window.ApiClient.ajax = () => { asked++; return never(); };
+  await signIn(h, 1, known); assert.equal(asked, 1);
+  h.changeUser(); assert.equal(h.page.textContent, '');
+  h.window.ApiClient.ajax = async request => request.type === 'GET' && request.url.includes('/bookmark-document')
+    ? { Document: '{"Bookmarks":{"mine":{"ItemId":"item2","MediaType":"movie","Name":"Film 2","Label":"Scene 2","Timestamp":5}}}', Revision: 'server:1' } : answers(request);
+  await signIn(h, 2, known);
+  assert.match(h.page.textContent, /Scene 2/);
+  const [card] = h.cards();
+  await advance(60_000); await settle();
+  assert.deepEqual(h.cards(), [card], 'nor does it change when that request is given up');
+});
+test('Bookmarks: an item nobody answers for says so after a while, and can be asked for again', async t => {
+  const h = await bookmarks(t, 1), answers = h.window.ApiClient.ajax, retry = () => h.page.querySelector('.btnRetryItem');
+  h.JE.helpers = { isActiveTabContainer: () => true };
+  h.window.ApiClient.ajax = never;
+  await signIn(h, 1); assert.equal(retry(), null);
+  await advance(60_000); await settle();
+  assert.equal(retry()?.disabled, false);
+  // Now the list answers without it, and its own address does not answer.
+  h.window.ApiClient.ajax = async () => ({ Items: [] }); h.window.ApiClient.getItem = never;
+  retry().click(); await advance(60_000); await settle();
+  assert.equal(retry()?.disabled, false);
+  h.window.ApiClient.getItem = async (_user, id) => ({ Id: id, Type: 'Movie', Name: 'Film 1' }); h.window.ApiClient.ajax = answers;
+  retry().click(); await settle();
+  assert.equal(retry(), null);
 });
 test('Bookmarks: the next page load shows the items before the server has answered, unless the spoiler guard changed; where the file is, is not kept', async t => {
   const browser = keptFixture(), episode = { Type: 'Episode', SeriesName: 'Real show', Name: 'Pilot', ParentIndexNumber: 1, IndexNumber: 2, Path: '/marked/pilot.mkv', MediaSources: [{ Path: '/marked/pilot.mkv' }] };

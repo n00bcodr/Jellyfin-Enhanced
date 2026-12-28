@@ -802,9 +802,11 @@ public class ApiSeerrTests
 
     private const string TmdbBody = "{\"id\":603,\"title\":\"Film\",\"overview\":\"Secret plot\"}";
 
-    internal static SeerrFixture GuardedSeerr(out Guid movieId)
+    internal static SeerrFixture GuardedSeerr(out Guid movieId, IUserDataManager? marks = null)
     {
         var library = new Mock<ILibraryManager>();
+        object[] film = marks == null ? [] : [marks];
+        marks ??= Mock.Of<IUserDataManager>();
         var movie = new MediaBrowser.Controller.Entities.Movies.Movie { Id = Guid.NewGuid() };
         movie.ProviderIds["Tmdb"] = "603";
         library.Setup(l => l.GetItemById(movie.Id)).Returns(movie);
@@ -814,10 +816,11 @@ public class ApiSeerrTests
         library.Setup(l => l.GetItemById(series.Id)).Returns(series);
         var f = new SeerrFixture((fixture, users) =>
         {
+            if (film.Length > 0) Mock.Get(users).Setup(u => u.GetUserById(fixture.UserId)).Returns(new User("viewer", "default", "default") { Id = fixture.UserId });
             var identities = new RequestIdentityService(Mock.Of<MediaBrowser.Controller.Session.ISessionManager>(), users,
                 new SpoilerIdentityService(users, fixture.Plugin.Core.Logger, fixture.Plugin.Core.Paths.Object), fixture.Plugin.Core.Logger);
             var resolver = new SpoilerUserResolver(fixture.Plugin.Core.Manager, library.Object, fixture.Plugin.Core.Logger, identities);
-            return [fixture.Plugin.Core.Manager, resolver, new JE.Tests.Features.Calendar.IntegrationCalendarTests.CalendarDatabase(), new SpoilerSeerrRedactor(resolver, library.Object, users, Mock.Of<IUserDataManager>(), SeriesProgressFake.Service(library.Object, users, Mock.Of<IUserDataManager>(), fixture.Plugin.Core.Logger)), new TmdbResponseCache(new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response(TmdbBody))), TimeProvider.System)];
+            return [fixture.Plugin.Core.Manager, resolver, library.Object, new JE.Tests.Features.Calendar.IntegrationCalendarTests.CalendarDatabase(), .. film, new SpoilerSeerrRedactor(resolver, library.Object, users, marks, SeriesProgressFake.Service(library.Object, users, marks, fixture.Plugin.Core.Logger)), new TmdbResponseCache(new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response(TmdbBody))), TimeProvider.System)];
         });
         f.Plugin.Plugin.Configuration.SpoilerBlurEnabled = true;
         var state = new Jellyfin.Plugin.JellyfinEnhanced.Configuration.UserSpoilerBlur();
@@ -964,6 +967,21 @@ public class ApiSeerrTests
         Assert.False(Body(JsonSerializer.Serialize(other.Value)).GetProperty("inScope").GetBoolean());
         Assert.IsType<BadRequestObjectResult>(f.SpoilerGuard().GetSpoilerMovieScope("not-a-guid"));
         Assert.IsType<BadRequestObjectResult>(f.SpoilerGuard().GetSpoilerMovieScope(Guid.Empty.ToString("N")));
+    }
+
+    // Jellyfin shares a watched mark only among the versions that exist when it is set. The film's page opens by any of them, and
+    // asks here when the version it shows has no mark itself.
+    [Fact]
+    public void SpoilerMovieScopeSaysWhetherTheFilmWasWatched()
+    {
+        var marks = new Mock<IUserDataManager>();
+        using var f = GuardedSeerr(out var movieId, marks.Object);
+        bool? Watched() => Body(JsonSerializer.Serialize(Assert.IsType<OkObjectResult>(f.SpoilerGuard().GetSpoilerMovieScope(movieId.ToString("N"))).Value)).TryGetProperty("watched", out var said) ? said.GetBoolean() : null;
+        Assert.False(Watched());
+        marks.Setup(m => m.GetUserData(It.Is<User>(u => u.Id == f.UserId), It.IsAny<MediaBrowser.Controller.Entities.BaseItem>())).Returns(new MediaBrowser.Controller.Entities.UserItemData { Key = "film", Played = true });
+        Assert.True(Watched());
+        marks.Setup(m => m.GetUserData(It.IsAny<User>(), It.IsAny<MediaBrowser.Controller.Entities.BaseItem>())).Throws(new InvalidOperationException("The marks cannot be read."));
+        Assert.False(Watched());
     }
 
     internal static JsonElement Rows(IActionResult result, string name) => JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(result).Value).GetProperty(name);

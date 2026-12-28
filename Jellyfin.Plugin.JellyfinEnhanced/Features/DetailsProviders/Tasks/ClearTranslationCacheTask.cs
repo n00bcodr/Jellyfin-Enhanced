@@ -48,7 +48,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             // Set and saved inside the configuration write lock, so a save or Media Tags patch swapping the
             // configuration at the same moment cannot put the previous signal back.
             var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            plugin.UpdateConfiguration(
+            var saved = plugin.UpdateConfiguration(
                 config =>
                 {
                     config.ClearTranslationCacheTimestamp = timestamp;
@@ -56,7 +56,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 },
                 fullSave: false);
 
-            _logger.Info($"[Clear Translation Cache] Translation cache clear signal set at {new DateTimeOffset(DateTimeOffset.FromUnixTimeMilliseconds(timestamp).DateTime, TimeSpan.Zero):O}. Open pages fetch the translations again now, others when they are opened.");
+            if (saved) _logger.Info($"[Clear Translation Cache] Translation cache clear signal set at {new DateTimeOffset(DateTimeOffset.FromUnixTimeMilliseconds(timestamp).DateTime, TimeSpan.Zero):O}. Open pages fetch the translations again now, others when they are opened.");
+            else _logger.Warning("[Clear Translation Cache] Pages fetch no translations again: the settings file cannot be read, so nothing is saved.");
 
             progress?.Report(100);
             return Task.CompletedTask;

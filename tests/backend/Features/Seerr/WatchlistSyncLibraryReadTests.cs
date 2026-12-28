@@ -61,7 +61,7 @@ public class WatchlistSyncLibraryReadTests
             request.RequestUri!.AbsolutePath == "/api/v1/user"
                 ? JsonSerializer.Serialize(new { results = new[] { new { id = 27, jellyfinUserId = first.Id.ToString("N") }, new { id = 28, jellyfinUserId = second.Id.ToString("N") } } })
                 : watchlist)));
-        var task = new JellyseerrWatchlistSyncTask(libraryManager.Object, Users(first, second).Object, data.Object, seerr, f.Core.Manager, f.Core.Logger);
+        var task = new JellyseerrWatchlistSyncTask(libraryManager.Object, Users(first, second).Object, data.Object, new UserTable(), seerr, f.Core.Manager, f.Core.Logger);
 
         var summary = await task.RunAsync(null, default);
 

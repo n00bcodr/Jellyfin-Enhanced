@@ -78,3 +78,77 @@ export function withinLimit(document: unknown, bytes = USER_BYTES): string {
 
 /** The HTTP status of a failed request (a fetch Response from ApiClient.ajax), when it has one. */
 export const statusOf = (err: unknown): unknown => get(err, 'status');
+
+const camel = (key: string): string => key.charAt(0).toLowerCase() + key.slice(1);
+/** A value without its empty parts and whatever the spelling of its keys: the server and the panel write the same one differently. */
+function plain(value: unknown): unknown {
+    if (Array.isArray(value)) return value.length ? value.map(plain) : undefined;
+    if (value === null || typeof value !== 'object') return value ?? undefined;
+    const parts = Object.entries(value).map(([key, part]) => [camel(key), plain(part)] as const).filter(([, part]) => part !== undefined);
+    return parts.length ? Object.fromEntries(parts.sort(([a], [b]) => (a < b ? -1 : 1))) : undefined;
+}
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(plain(a)) === JSON.stringify(plain(b));
+
+/** The parts of a value by name: a list has one for each group, kind of tag or title. Null when it is one choice. */
+function partsOf(value: unknown): Map<string, unknown> | null {
+    if (value === null || value === undefined) return new Map();
+    if (typeof value !== 'object') return null;
+    if (!Array.isArray(value)) return new Map(Object.entries(value).map(([key, part]) => [camel(key), part]));
+    const names = value.map((entry) => get(entry, 'group') ?? get(entry, 'Group') ?? get(entry, 'kind') ?? get(entry, 'Kind') ?? get(entry, 'ItemId'));
+    return names.every((name) => typeof name === 'string') ? new Map(value.map((entry, i) => [String(names[i]), entry])) : null;
+}
+
+/**
+ * What Undo of an import leaves of a value: what is still as the import `made` it is again as it `was`, and what was
+ * chosen since stays. `shapes`: the value is a look for each card shape (each one choice), and without any of the
+ * user's own these are the administrator's.
+ */
+export function undone(now: unknown, made: unknown, was: unknown, shapes?: { inherited: unknown }): unknown {
+    if (same(now, made)) return was ?? null;
+    const parts = [now, made ?? shapes?.inherited, was ?? shapes?.inherited].map(partsOf);
+    const [current, imported, before] = parts;
+    if (!current || !imported || !before) return now ?? null;
+    const list = [now, made, was].some(Array.isArray);
+    const left = [...new Set(parts.flatMap((part) => [...part?.keys() ?? []]))].map((key) => {
+        const [a, b, c] = [current.get(key), imported.get(key), before.get(key)];
+        return [key, list || shapes ? (same(a, b) ? c : a) : undone(a, b, c)] as const;
+    }).filter(([, part]) => part !== null && part !== undefined);
+    if (!left.length && !shapes) return null;
+    // (Each name as it is spelled where it stands: the panel and the administrator's page write them differently.)
+    const spelled = new Map([shapes?.inherited, was, made, now].flatMap((value) => Object.keys(record(value)).map((key) => [camel(key), key] as const)));
+    return list ? left.map(([, part]) => part) : Object.fromEntries(left.map(([key, part]) => [spelled.get(key) ?? key, part]));
+}
+
+const VERSION = 'TagLayoutSettingsVersion';
+/** What a control turns a document from before the layouts into one with layouts for (looks.ts promoteLegacySettings). */
+const LAYOUT = ['TagLayout', 'TagLabelDensity', 'TagScale', 'TagGap', 'TagEdgeSpacing', 'TagLayouts', 'TagGroupOrder', 'TagGroupCaps', 'TagKindLooks', 'TagShapeOverrides'];
+/** The fields `takenBack` has to know from before an import, also those the import leaves alone. */
+export const LAYOUT_FIELDS: readonly string[] = [VERSION, 'TagLookRules', ...LAYOUT];
+
+/**
+ * What Undo writes for an import's `changes`: each field as `undone` leaves it.
+ * A document from before the layouts is one again only when no layout setting was chosen since. Otherwise that choice
+ * needs the layouts to show, and the rest becomes what the choice alone would have made of the old document.
+ * @param before - LAYOUT_FIELDS as they were chosen before the import.
+ * @param now - `chosen`: a field as it is chosen now; `inherited`: the administrator's; `promote`: promoteLegacySettings.
+ *   The administrator's own page has neither of the last two.
+ */
+export function takenBack(changes: readonly PortableChange[], before: Readonly<Record<string, unknown>>, now: {
+    chosen(field: string): unknown; inherited?(field: string): unknown; promote?(settings: Record<string, unknown>): void;
+}): PortableChange[] {
+    const made = new Map([...Object.entries(before), ...changes.map(({ field, to }) => [String(field), to] as const)]);
+    const was = new Map(changes.map(({ field, from }) => [String(field), from]));
+    const legacy = !(Number(before[VERSION]) >= 1);
+    if (legacy && Number(now.chosen(VERSION)) >= 1 && LAYOUT.some((field) => !same(now.chosen(field), made.get(field)))) {
+        const old = Object.fromEntries(LAYOUT_FIELDS.map((field) => [camel(field), before[field]]));
+        now.promote?.(old);
+        for (const field of LAYOUT_FIELDS) was.set(field, old[camel(field)]);
+        was.delete(VERSION);
+    }
+    return [...was].map(([field, from]) => {
+        const [value, to] = [now.chosen(field), made.get(field)];
+        // Reset writes the administrator's placements and limits as one choice, whichever of them the import had.
+        const reset = !!now.inherited && (field === 'TagLayouts' || field === 'TagGroupCaps') && !same(value, to) && same(value, now.inherited(field));
+        return { field, from: to, to: reset ? value : undone(value, to, from, field === 'TagShapeOverrides' ? { inherited: now.inherited?.(field) } : undefined) };
+    });
+}

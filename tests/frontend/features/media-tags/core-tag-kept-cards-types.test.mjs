@@ -56,9 +56,9 @@ test('quality tags: another version picked on the item\'s page is what its card 
   assert.deepEqual([page.chips().includes('4K'), page.chips().includes('1080p')], [false, true]);
 });
 
-test('rating tags: what Spoiler Guard withholds by now does not come back, and what it no longer withholds is there', async t => {
+for (const [where, hover] of [['', true], [', on a phone and a TV', false]]) test(`rating tags: what Spoiler Guard withholds by now does not come back, and what it no longer withholds is there${where}`, async t => {
   const guarded = new Set(), guard = { isEnabledFor: id => guarded.has(id), isLoadOk: () => true, isLoaded: () => true };
-  const page = await drawnCard(t, 'rating', { Type: 'Series', CommunityRating: 8.4 }, { config: { SpoilerBlurEnabled: true }, before: ({ JE }) => { JE.spoilerBlur = guard; } });
+  const page = await drawnCard(t, 'rating', { Type: 'Series', CommunityRating: 8.4 }, { config: { SpoilerBlurEnabled: true }, before: ({ JE }) => { JE.spoilerBlur = guard; }, kind: card('one', undefined, { type: 'Series', hover }) });
   assert.match(page.chips().join(), /8\.4/);
   await page.away();
   await page.home();
@@ -111,7 +111,11 @@ const SAME = async page => {
 };
 const TOUCH = card('one', undefined, { type: 'Series', hover: false }), FAR_DOWN = card('one', [0, 9000, 180, 200], { type: 'Series' });
 const LIST_ROW = `<div class="listItem listItem-largeImage" data-id="${idOf('one')}" data-type="Series"><div class="listItemImage listItemImage-large" data-rect="0,0,180,200"></div></div>`;
-for (const [what, change, tag, { kind, second = '' } = {}] of [
+const THREE_THOUSAND = Array.from({ length: 3000 }, (_, i) => `f${i}`);
+const THREE_THOUSAND_HTML = THREE_THOUSAND.map(label => card(label)).join('');
+/** Hidden Content hid it when the page was built, and shows it now. */
+const SHOWN = async page => { page.document.querySelector('.card').classList.remove('je-hidden'); await page.settle(); };
+for (const [what, change, tag, { kind, second = '', first = () => {} } = {}] of [
   ['its series is marked watched', ({ document }) => {
     document.querySelector('.cardScalable').insertAdjacentHTML('beforeend', '<div class="playedIndicator indicator"></div>');
   }, []],
@@ -119,14 +123,17 @@ for (const [what, change, tag, { kind, second = '' } = {}] of [
   ['its series has no new episode by now, on a phone or a TV', NOTHING_NEW, [], { kind: TOUCH }],
   ['its series has no new episode by now, and has a second card far down', NOTHING_NEW, [], { second: FAR_DOWN }],
   ['its series has no new episode by now, in a list with large images', NOTHING_NEW, [], { kind: LIST_ROW }],
+  ['its series has no new episode by now, and Hidden Content had hidden it', NOTHING_NEW, [], { kind: card('one', undefined, { type: 'Series', cls: 'je-hidden' }), first: SHOWN }],
   ['nothing is new when it comes near the screen again', SAME, ['status_tag_new_episode']],
   ['nothing is new when it comes near the screen again, on a phone or a TV', SAME, ['status_tag_new_episode'], { kind: TOUCH }],
 ]) test(`status tags: the first card of a page after 3,000 more titles, and ${what}`, async t => {
   const page = await drawnCard(t, 'status', { Type: 'Series', DateCreated: NOW - 400 * DAY, PremiereDate: NOW - 900 * DAY, LatestEpisodeAdded: NOW - DAY }, { kind });
+  await first(page);
   assert.deepEqual(page.chips(), ['status_tag_new_episode']);
-  const others = Array.from({ length: 3000 }, (_, i) => `f${i}`);
-  for (const label of others) page.library[label] = {};
-  await page.add(second + others.map(label => card(label)).join(''), page.document.querySelector('.itemsContainer'));
+  for (const label of THREE_THOUSAND) page.library[label] = {};
+  const container = page.document.querySelector('.itemsContainer');
+  if (second) await page.add(second, container);
+  await page.add(THREE_THOUSAND_HTML, container);
   await page.settle();
   assert.equal(new Set(page.requests.flatMap(({ ids }) => ids)).size, 3001);
   await change(page);

@@ -2,6 +2,7 @@ using System.Net;
 using Jellyfin.Plugin.JellyfinEnhanced;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services;
 using MediaBrowser.Controller;
+using Microsoft.AspNetCore.Mvc;
 using Moq;
 
 namespace JE.Tests.Features.Platform;
@@ -151,5 +152,86 @@ public class CdnFetchLimitTests
         Assert.NotNull(await service.GetAsync("selfhst", NewPath(), false, CancellationToken.None, "somebody else"));
         Assert.NotNull(await service.GetAsync("selfhst", known, false, CancellationToken.None));
         Assert.NotNull(await service.GetAsync("selfhst", known, forceRefresh: true, CancellationToken.None));
+    }
+
+    /// <summary>A page asks for a flag once for each poster it is on. That is one question to the outside, whoever leaves meanwhile.</summary>
+    [Fact]
+    public async Task PagesThatWantTheSameFileShareOneFetch()
+    {
+        using var f = new CoreFixture();
+        var arrives = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var transport = new IntegrationTransport((_, _) => arrives.Task);
+        var service = new CdnAssetService(f.Logger, transport, f.Paths.Object);
+        using var leaves = new CancellationTokenSource();
+        var path = NewPath();
+        Task<IActionResult> Ask(string file, CancellationToken token) => ApiAssetTests.Controller(f, service).GetCdnAsset("selfhst", file, token);
+        try
+        {
+            var first = Ask(path, leaves.Token);
+            var others = Enumerable.Range(0, 5).Select(_ => Ask(path, CancellationToken.None)).ToArray();
+            Assert.Equal(1, transport.Calls);
+
+            await leaves.CancelAsync();
+            Assert.Equal(499, Assert.IsType<StatusCodeResult>(await first).StatusCode);
+            arrives.SetResult(Icon());
+            Assert.All(await Task.WhenAll(others), answer => Assert.Equal("<svg/>"u8.ToArray(), Assert.IsType<FileContentResult>(answer).FileContents));
+            Assert.Equal(1, transport.Calls);
+        }
+        finally
+        {
+            // The fetch slots are the process's: none stays taken for the tests after this one.
+            arrives.TrySetResult(Icon());
+        }
+    }
+
+    /// <summary>The outside is not asked for a file that cannot be there: a flag has a size and a country, and of the small sources JE uses a few files.</summary>
+    [Theory]
+    [InlineData("flagcdn", "w20/us.png", true)]
+    [InlineData("flagcdn", "w1280/gb-eng.png", true)]
+    [InlineData("flagcdn", "h24/us-ca.png", true)]
+    [InlineData("flagcdn", "108x81/de.png", true)]
+    [InlineData("flagcdn", "w20/made-up.png", false)]
+    [InlineData("flagcdn", "w20/US.png", false)]
+    [InlineData("flagcdn", "us.png", false)]
+    [InlineData("flagcdn", "w20/us/us.png", false)]
+    [InlineData("flag-icons", "flags/4x3/gb.svg", true)]
+    [InlineData("flag-icons", "flags/1x1/es-ct.svg", true)]
+    [InlineData("flag-icons", "flags/4x3/sh-ac.svg", true)]
+    [InlineData("flag-icons", "flags/4x3/arab.svg", true)]
+    [InlineData("flag-icons", "flags/4x3/cefta.svg", true)]
+    [InlineData("flag-icons", "flags/4x3/madeup.svg", false)]
+    [InlineData("flag-icons", "css/flag-icons.min.css", false)]
+    [InlineData("zesty", "images/logo/jellyfin-logo-light.png", true)]
+    [InlineData("zesty", "images/other.png", false)]
+    [InlineData("jelly-helper", "media/favicon.ico", true)]
+    [InlineData("jelly-helper", "media/other.png", false)]
+    [InlineData("icon-metadata", "public-icon.css", true)]
+    [InlineData("icon-metadata", "other.css", false)]
+    [InlineData("elsewhere-res", "regions.txt", true)]
+    [InlineData("elsewhere-res", "providers.txt", true)]
+    [InlineData("elsewhere-res", "other.txt", false)]
+    public async Task OnlyFilesThatCanBeThereAreAskedFor(string source, string path, bool asked)
+    {
+        using var f = new CoreFixture();
+        using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response(string.Empty, 404)));
+        await new CdnAssetService(f.Logger, transport, f.Paths.Object).GetAsync(source, path, forceRefresh: true, CancellationToken.None);
+        Assert.Equal(asked ? 1 : 0, transport.Calls);
+    }
+
+    /// <summary>All that JE's pages can name, in one minute from one address: a full house behind one proxy on the first evening. The numbers are at CdnAssetService._fetches.</summary>
+    [Fact]
+    public async Task EveryFileThePagesCanNameFitsIntoOneMinuteOfOneAddress()
+    {
+        using var f = new CoreFixture();
+        using var transport = new IntegrationTransport((request, _) => Task.FromResult(IntegrationTransport.Response("flag", type: request.RequestUri!.AbsolutePath.EndsWith(".svg", StringComparison.Ordinal) ? "image/svg+xml" : "image/png")));
+        var service = new CdnAssetService(f.Logger, transport, f.Paths.Object);
+        for (var n = 0; n < 544 / 2; n++)
+        {
+            var country = $"{(char)('a' + (n / 26))}{(char)('a' + (n % 26))}";
+            Assert.NotNull(await service.GetAsync("flagcdn", $"w40/{country}.png", false, CancellationToken.None, "one address"));
+            Assert.NotNull(await service.GetAsync("flag-icons", $"flags/1x1/{country}.svg", false, CancellationToken.None, "one address"));
+        }
+
+        Assert.Equal(544, transport.Calls);
     }
 }

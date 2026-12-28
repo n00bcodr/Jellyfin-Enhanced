@@ -2,7 +2,7 @@ using Xunit.Abstractions;
 
 namespace JE.Tests.Architecture;
 
-// Guardrail §7.1 (artifacts/restructure-plan/backend.md), FAILING from S3: any *.cs under Features/** or Shared/** over
+// Guardrail, FAILING from S3: any *.cs under Features/** or Shared/** over
 // 1,500 lines, and any Je*Controller*.cs over 1,200 lines, fails. Generated *.g.cs files are exempt. Over-cap
 // controllers are split into partials Je<Feature>Controller.<Area>.cs (§7.9) and never allow-listed.
 //
@@ -18,14 +18,7 @@ public class FileSizeTests(ITestOutputHelper output)
     public static readonly IReadOnlyDictionary<string, int> AllowList = new Dictionary<string, int>(StringComparer.Ordinal);
 
     internal static IEnumerable<(string Path, int Lines)> SourceFiles()
-    {
-        var root = Arch.PluginSource;
-        return Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
-            .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/'))
-            .Where(f => !f.StartsWith("bin/", StringComparison.Ordinal) && !f.StartsWith("obj/", StringComparison.Ordinal))
-            .Order(StringComparer.Ordinal)
-            .Select(f => (f, File.ReadLines(Path.Combine(root, f)).Count()));
-    }
+        => SourceFolders.RawSources.Select(s => (s.Path, s.Lines));
 
     internal static int? LimitFor(string path)
     {

@@ -39,8 +39,8 @@ internal static class LibraryReads
     internal static IEnumerable<BaseItem> ReadInPages(this ILibraryManager library, IEnumerable<Guid> ids, CancellationToken cancellationToken = default)
         => library.ReadPages(ids, cancellationToken).SelectMany(page => page);
 
-    /// <summary>The pages <see cref="ReadInPages"/> reads.</summary>
-    internal static IEnumerable<IReadOnlyList<BaseItem>> ReadPages(this ILibraryManager library, IEnumerable<Guid> ids, CancellationToken cancellationToken = default)
+    /// <summary>The pages <see cref="ReadInPages"/> reads. With the states of everybody only for a few titles.</summary>
+    internal static IEnumerable<IReadOnlyList<BaseItem>> ReadPages(this ILibraryManager library, IEnumerable<Guid> ids, CancellationToken cancellationToken = default, bool withStates = false)
     {
         foreach (var page in ids.Chunk(PageSize))
         {
@@ -48,6 +48,7 @@ internal static class LibraryReads
             var read = new Dictionary<Guid, BaseItem>(page.Length);
             // Asked for by its id, another version of a film counts too: Jellyfin leaves it out of every list otherwise.
             var asked = new InternalItemsQuery { ItemIds = page, IncludeOwnedItems = true, DtoOptions = WithProviderIds };
+            asked.DtoOptions.EnableUserData = withStates;
             foreach (var item in library.GetItemList(asked)) read.TryAdd(item.Id, item);
             yield return page.Where(read.ContainsKey).Select(id => read[id]).ToArray();
         }
@@ -69,12 +70,21 @@ internal static class LibraryReads
     }
 
     /// <summary>
-    /// A user's watch state of titles, by title id, to change with <see cref="SavedMarks"/>. A title looked up by its id is an
-    /// object Jellyfin keeps, and the state in it can be from before the user watched the film. This is the state as it is stored
-    /// now. It is the very object Jellyfin keeps: a change in it would show for done before it is saved.
+    /// A user's watch state of titles, by title id, to change with <see cref="SavedMarks"/>: as the database has it now. A title
+    /// looked up by its id is an object Jellyfin keeps, and the state in it can be from before the user watched the film.
+    /// <see cref="WatchStates"/> answers with what Jellyfin remembers, which can be from before it gave a title that was deleted
+    /// and is back what the user had of it (<see cref="ReturningTitles"/>).
     /// </summary>
     internal static Dictionary<Guid, UserItemData> StatesToSave(this IUserDataManager userData, ILibraryManager library, User user, params IEnumerable<Guid> titles)
-        => userData.WatchStates(user, library.ReadInPages(titles));
+    {
+        var states = new Dictionary<Guid, UserItemData>();
+        foreach (var title in library.ReadPages(titles, withStates: true).SelectMany(page => page))
+        {
+            if (userData.GetUserData(user, title) is { } state) states[title.Id] = state;
+        }
+
+        return states;
+    }
 
     /// <summary>
     /// The ids of the titles a collection or playlist holds. The links it was read with have them; reading the members

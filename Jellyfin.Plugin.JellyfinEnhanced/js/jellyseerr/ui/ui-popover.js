@@ -113,7 +113,7 @@
   }
   function showStatus(info, analysis) {
     const bySeasons = analysis?.overallStatus ?? export1.UNKNOWN;
-    return bySeasons === export1.UNKNOWN || bySeasons === export1.DELETED ? info?.status || export1.UNKNOWN : bySeasons;
+    return info?.status || (bySeasons === export1.DELETED ? export1.UNKNOWN : bySeasons);
   }
   function hasDownloads(item) {
     return (item.mediaInfo?.downloadStatus?.length ?? 0) > 0 || (item.mediaInfo?.downloadStatus4k?.length ?? 0) > 0;

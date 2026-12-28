@@ -277,8 +277,9 @@
     if (typeof value !== "boolean") throw new TypeError(`Invalid calendar ${key}`);
     return value;
   }
+  var DAY = /^\d{4}-\d{2}-\d{2}$/;
   function releaseDate(value) {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    if (DAY.test(value)) {
       const [y = 0, m = 0, d = 0] = value.split("-").map(Number);
       const result = new Date(y, m - 1, d);
       if (result.getFullYear() !== y || result.getMonth() !== m - 1 || result.getDate() !== d) return /* @__PURE__ */ new Date(NaN);
@@ -691,9 +692,8 @@
     function onOwnDays(events, start, end) {
       return events.flatMap((event) => {
         if (event.source !== "Radarr") return [event];
-        const releaseDate2 = `${event.releaseDate.slice(0, 10)}T00:00:00`;
-        const day = new Date(releaseDate2);
-        return day >= start && day <= end ? [{ ...event, releaseDate: releaseDate2 }] : [];
+        const day = event.releaseDate.slice(0, 10), date = releaseDate(day);
+        return date >= start && date <= end ? [{ ...event, releaseDate: day }] : [];
       });
     }
     async function readMonth(month, { afresh, background, opening }) {

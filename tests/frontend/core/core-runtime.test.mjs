@@ -209,6 +209,18 @@ for (const [when, handed] of [
     assert.deepEqual(sent, [[window.ApiClient, ['usersettings', saved, 'a', 'emby']]]);
 });
 
+test('a setting the server refused is asked for again by the page after a reload; one it took is not', async t => {
+    const { window, kept, store, newClient, save } = savedSettings(t);
+    let answer = Promise.resolve();
+    window.ApiClient = Object.assign(newClient(), { updateDisplayPreferences: () => answer });
+    window.history.pushState({}, '', '#/refuses');
+    await save(kept.a.state.data);
+    assert.ok(!store.a.isInvalidated);
+    answer = Promise.reject(new Error('refused'));
+    await assert.rejects(save(kept.a.state.data), /refused/, 'Jellyfin hears of it as ever');
+    assert.equal(store.a.isInvalidated, true, 'what the query library calls an answer to be asked for again, however new');
+});
+
 test('settings that are saved with another client of Jellyfin, for another server, are in the browser\'s store too', t => {
     const { window, kept, store, newClient, save } = savedSettings(t);
     window.ApiClient = newClient();

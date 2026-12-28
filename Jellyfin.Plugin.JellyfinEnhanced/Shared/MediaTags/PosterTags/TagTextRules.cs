@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
@@ -19,6 +20,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
 
         /// <summary>Longest stored document.</summary>
         public const int MaxDocumentLength = 8192;
+
+        // As the page writes it: an escaped letter is six characters, and the stored document would outgrow the limit it was accepted under.
+        private static readonly JsonSerializerOptions AsWritten = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
         /// <summary>Groups whose chips take a text: the ones that draw plain words (the others draw scores, logos, flags or a rule's own label).</summary>
         public static readonly IReadOnlyList<string> Groups = new[] { TagStyleKeys.Quality, TagStyleKeys.Genre, TagStyleKeys.Status, TagStyleKeys.Awards };
@@ -72,7 +76,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
             if (parsed.Count == 0) return null;
             var ordered = parsed.OrderBy(g => g.Key, StringComparer.Ordinal)
                 .ToDictionary(g => g.Key, g => g.Value.OrderBy(l => l.Key, StringComparer.Ordinal).ToDictionary(l => l.Key, l => l.Value), StringComparer.Ordinal);
-            return JsonSerializer.Serialize(ordered);
+            return JsonSerializer.Serialize(ordered, AsWritten);
         }
 
         /// <summary>Checks a document the page sends: it must be valid JSON of the shape above, with texts a chip can show.</summary>

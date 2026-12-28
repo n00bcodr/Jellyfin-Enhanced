@@ -5,6 +5,7 @@ using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -33,7 +34,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
 
     // Message holds the technical text (URL, cf-ray, status) for admins/logs.
     // UserMessage is plain English for non-admin callers — never leaks the URL.
-    public class SeerrError
+    public partial class SeerrError
     {
         public SeerrErrorCode Code { get; set; }
         public int HttpStatus { get; set; }
@@ -45,8 +46,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
         /// <summary>Seerr's own explanation from a 4xx JSON body, when it gave one.</summary>
         public string? SeerrMessage { get; set; }
 
-        /// <summary>The text for callers who are not administrators: <see cref="UserMessage"/>, or the sentence for this kind of error.</summary>
-        internal string PublicMessage => !string.IsNullOrEmpty(UserMessage) ? UserMessage : DefaultUserMessage(Code);
+        /// <summary>The text for callers who are not administrators: <see cref="UserMessage"/> without addresses, or the sentence for this kind of error.</summary>
+        internal string PublicMessage => !string.IsNullOrEmpty(UserMessage) ? SanitizeMessage(UserMessage) : DefaultUserMessage(Code);
 
         /// <summary>A write that Seerr answered with success, but with a body that is not whole JSON: it may have been applied.</summary>
         internal static SeerrError UnusableWriteAnswer(int status, string requestUri) => new()
@@ -149,16 +150,32 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
             _                                => "Seerr is unavailable right now.",
         };
 
+        /// <summary>
+        /// The message with "&lt;seerr-url&gt;" for each address of a service in it: one with http://, an IP address, and a
+        /// computer's name with its port. A name alone stays, because it looks like any other word.
+        /// </summary>
         public static string SanitizeMessage(string message)
-        {
-            if (string.IsNullOrEmpty(message)) return message;
-            return System.Text.RegularExpressions.Regex.Replace(
-                message,
-                @"https?://(?:\[[^\]\s]+\]|[^\s)\]""'<>/]+)(?:[^\s)\]""'<>]*?)(?=[.,;:!?)\]""'>]*(?:\s|$))",
-                "<seerr-url>",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase
-            );
-        }
+            => string.IsNullOrEmpty(message) ? message : ServiceAddress().Replace(message, "<seerr-url>");
+
+        // Numbers people read are none of these: 12:30, S01:E02, Dune:2021, tmdb:12345, status:404, version 10.11.0.0.
+        [GeneratedRegex(
+            """
+            (?: https?:(?:\\?/){2} (?:\[[^\]\s]+\]|[^\s)\]"'<>/]) [^\s)\]"'<>]*    # with http://, also as "http:\/\/" in JSON
+              | (?<![\w.:-])
+                (?: \[[0-9a-f:.]*::?[0-9a-f:.]+(?:%\w+)?\]:[0-9]{1,5}                # [fd00::7]:5055
+                  | (?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?::[0-9a-f][0-9a-f:.]*(?<=[0-9a-f])(?:%\w+)?    # fd00::7, ::ffff:192.0.2.7
+                  | (?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?::[0-9]{1,5})?
+                  | (?<!version\s)(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?::[0-9]{1,5})?       # 192.0.2.7:5055
+                  | (?:(?:[a-z0-9_-]+\.)+[a-z][a-z0-9-]*|localhost):[0-9]{1,5}         # seerr.home.lan:80
+                  | (?!(?:[a-z]*id|(?:tm|tv|im|ani)db):)[a-z][a-z0-9_-]+:(?!(?:19|20)[0-9]{2}\b)[0-9]{4,5}    # seerr:5055
+                )
+                (?![\w-]|[.:][0-9])
+                (?:[/?][^\s)\]"'<>]*)?
+            )
+            (?<![.,;:!?])
+            """,
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.IgnorePatternWhitespace)]
+        private static partial Regex ServiceAddress();
     }
 
     public static class SeerrHttpHelper

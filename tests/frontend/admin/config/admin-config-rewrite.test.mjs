@@ -158,6 +158,34 @@ test('ADMIN-CONFIG-02: a failed read hides the spinner, says so, and a change ca
   assert.equal(h.calls.puts[0].Unknown, 1, 'fields this page does not know survive a save');
 });
 
+test('ADMIN-CONFIG-02: settings the server cannot read itself are not shown as empty ones: it says why as the page opens', async t => {
+  const why = 'Jellyfin Enhanced could not read its settings file (access denied).';
+  const stored = { ShowFileSizes: true, TMDB_API_KEY: 'keep-me' };
+  let readable = false;
+  const h = boot(t, {
+    getConfig: async () => (readable ? { ...stored } : { ShowFileSizes: true, SpoilerBlurEnabled: true, ClearTranslationCacheTimestamp: -1 }),
+    ajax: ({ type, url, data }) => {
+      if (readable || type !== 'POST' || !/admin\/settings$/.test(url)) return undefined;
+      assert.deepEqual(JSON.parse(data).Changes, {}, 'nothing is changed by asking');
+      throw Object.assign(new Error('400'), { status: 400, json: async () => ({ error: why }) });
+    },
+  });
+  await h.ready();
+  h.window.console.error = () => {};
+  h.show();
+  await settle(h.window);
+  const warning = h.document.getElementById('je-probe-warning');
+  assert.notEqual(warning.style.display, 'none');
+  assert.equal(h.document.getElementById('je-probe-warning-msg').textContent, ': ' + why);
+  assert.equal(h.document.getElementById('spoilerBlurEnabled').checked, false, 'what stands in for the settings is not shown as stored');
+  assert.match(h.document.getElementById('jeChangesText').textContent, /did not load, so changes are not saved/);
+  readable = true;
+  h.document.getElementById('je-probe-retry-btn').click();
+  await settle(h.window);
+  assert.equal(h.document.getElementById('TMDB_API_KEY').value, 'keep-me');
+  assert.equal(warning.style.display, 'none');
+});
+
 test('ADMIN-CONFIG-02: Apply all plugin settings cannot write the empty form either', async t => {
   const h = boot(t, { getConfig: async n => { if (n <= 2) throw new Error('offline'); return { TMDB_API_KEY: 'keep-me' }; } });
   await h.ready();
@@ -178,6 +206,40 @@ test('ADMIN-CONFIG-03: showing the page again does not stack handlers on its own
   h.document.getElementById('analyticsPreviewBtn').click();
   await settle(h.window);
   assert.equal(previews(), 1, 'one click, one preview request');
+});
+
+for (const [what, answered, flip, on] of [
+  ['switched off', { AnalyticsHasBeenConfigured: true }, 'analyticsShareUsageCounts', false],
+  ['switched on by turning statistics on for the first time', { AnalyticsHasBeenConfigured: false, AnalyticsShareUsageCounts: false }, 'analyticsEnabled', true],
+]) test(`the first preview of the usage report goes by the switches as they are when it shows: counts ${what} meanwhile`, async t => {
+  const waiting = [];
+  const h = await shown(t, { saved: answered, ajax: request => (/usage\/preview/.test(request.url) ? new Promise(resolve => {
+    const { shareUsageCounts } = JSON.parse(request.data);
+    waiting.push(() => resolve({ Payload: shareUsageCounts ? { UsageCounts: { users: 7 } } : {} }));
+  }) : undefined) });
+  h.document.getElementById('analyticsPreviewBtn').click();
+  await settle(h.window);
+  h.document.getElementById(flip).click();
+  await settle(h.window);
+  while (waiting.length) { waiting.shift()(); await settle(h.window); }
+  assert.equal(h.document.getElementById('analyticsShareUsageCounts').checked, on);
+  assert.equal(h.document.getElementById('analyticsPreviewContainer').style.display, '');
+  assert.equal(h.document.getElementById('analyticsPreviewJson').textContent.includes('UsageCounts'), on);
+  assert.equal(h.document.getElementById('analyticsPreviewBtn').disabled, false);
+});
+
+test('a preview of the usage report on screen follows the switches when their change is discarded', async t => {
+  const h = await shown(t, { saved: { AnalyticsHasBeenConfigured: true }, ajax: request => (/usage\/preview/.test(request.url) ? { Payload: JSON.parse(request.data).shareUsageCounts ? { UsageCounts: { users: 7 } } : {} } : undefined) });
+  const counts = h.document.getElementById('analyticsShareUsageCounts');
+  const previewed = () => h.document.getElementById('analyticsPreviewJson').textContent.includes('UsageCounts');
+  const seen = [];
+  for (const id of ['analyticsPreviewBtn', 'analyticsShareUsageCounts', 'jeDiscardBtn']) {
+    h.document.getElementById(id).click();
+    await advance(700);
+    await settle(h.window);
+    seen.push([counts.checked, previewed()]);
+  }
+  assert.deepEqual(seen, [[true, true], [false, false], [true, true]], '[switch, in the preview]');
 });
 
 test('ADMIN-CONFIG-04: dropping the view releases what it registered outside its own elements', async t => {
@@ -333,6 +395,12 @@ test('preservation: defaults, conversions and field order survive collect', () =
   numbers.forEach(f => { document.getElementById(f.id).value = ''; });
   const cleared = JEAdmin.collect({});
   numbers.forEach(f => assert.equal(cleared[f.prop], f.default, f.prop));
+  // That is what a new server has, and what the field's own text says.
+  const server = JSON.parse(readFileSync(join(repo, 'tests/frontend/fixtures/plugin-configuration.json'), 'utf8'));
+  assert.deepEqual(Object.fromEntries(numbers.map(f => [f.prop, f.default])), Object.fromEntries(numbers.map(f => [f.prop, server[f.prop]])));
+  const named = numbers.flatMap(f => (/Default: (\d+)/.exec(f.desc)?.[1] ? [[f.prop, Number(/Default: (\d+)/.exec(f.desc)[1])]] : []));
+  assert.ok(named.some(([prop]) => prop === 'ToastDuration'), 'the texts are read');
+  for (const [prop, number] of named) assert.equal(number, server[prop], `the text of ${prop}`);
 });
 
 test('an emptied arr Tag Prefix stores the prefix the field suggests, which is the server default', () => {
@@ -346,6 +414,26 @@ test('an emptied arr Tag Prefix stores the prefix the field suggests, which is t
   assert.equal(field.placeholder, serverDefault);
   JEAdmin.load({ ArrTagsPrefix: '' });
   assert.equal(field.value, serverDefault, 'a stored empty prefix shows as the default it is saved as');
+});
+
+// Whichever code reads the box: the engine for most of them, form-values.ts for the others.
+test('an emptied number box stores what a new server has, whatever it held before', async t => {
+  const server = JSON.parse(readFileSync(join(repo, 'tests/frontend/fixtures/plugin-configuration.json'), 'utf8'));
+  const names = new Map(Object.keys(server).map(name => [name.toLowerCase(), name]));
+  const h = await loadedPage(t, { saved: server });
+  const boxes = new Map([...h.document.querySelectorAll('#JellyfinEnhancedForm input[type="number"]')]
+    .flatMap(box => (names.has(box.id.toLowerCase()) ? [[names.get(box.id.toLowerCase()), box]] : [])));
+  assert.ok(boxes.has('SpoilerBlurIntensity') && boxes.has('ToastDuration'), 'boxes of both kinds are on the page');
+  const type = (box, value) => { box.value = value; for (const event of ['input', 'change']) box.dispatchEvent(new h.window.Event(event, { bubbles: true })); };
+  // Two of them wait for Apply.
+  const saved = async () => { await savedNow(h); await h.apply(); await savedNow(h); };
+  const stored = () => { const last = h.calls.puts.at(-1); return Object.fromEntries([...boxes.keys()].map(name => [name, last[name]])); };
+  for (const [name, box] of boxes) type(box, String(server[name] + 1));
+  await saved();
+  assert.deepEqual(stored(), Object.fromEntries([...boxes.keys()].map(name => [name, server[name] + 1])));
+  for (const box of boxes.values()) type(box, '');
+  await saved();
+  assert.deepEqual(stored(), Object.fromEntries([...boxes.keys()].map(name => [name, server[name]])));
 });
 
 test('the generated page has no handwritten script, no synchronous load and no literal the host would rewrite', () => {
@@ -1010,10 +1098,41 @@ test('the toast preview uses the typed duration, and says toasts are off at 0', 
   assert.equal(preview('0'), 'Toasts are turned off (0 ms). Nothing will pop up.');
   assert.equal(preview('50'), 'Example toast, disappears in 0.1s');
   assert.equal(preview('4000'), 'Example toast, disappears in 4.0s');
-  assert.equal(preview(''), 'Example toast, disappears in 3.0s');
-  assert.equal(preview('-20'), 'Example toast, disappears in 3.0s');
+  assert.equal(preview(''), 'Example toast, disappears in 1.5s', 'as an emptied box is stored');
+  assert.equal(preview('-20'), 'Example toast, disappears in 1.5s');
   assert.equal(preview('999999'), 'Example toast, disappears in 120.0s');
   assert.match(h.document.querySelector('[data-desc-for="ToastDuration"]').textContent, /Set to 0 to turn toasts off\./);
+});
+
+test('the preview of the shortcuts panel lasts as long as the panel does with the typed delay', async t => {
+  const h = await shown(t);
+  const preview = value => {
+    h.document.getElementById('HelpPanelAutocloseDelay').value = value;
+    h.document.getElementById('jeTestShortcutsPanel').click();
+    return h.document.querySelector('.je-preview-panel-countdown').textContent;
+  };
+  // 15 is meant as seconds: the panel closes after one second then, not after 15.
+  assert.deepEqual(['15', '100', '5000', '150000', '0', ''].map(preview), ['1.0s', '1.0s', '5.0s', '150.0s', '15.0s', '15.0s']);
+});
+
+// As in the users' own settings: with neither the dice has nothing to draw from.
+test('one of "Include movies" and "Include shows" of the Random button stays on, and the page says why', async t => {
+  const h = await loadedPage(t, { saved: { RandomButtonEnabled: true, RandomIncludeMovies: true, RandomIncludeShows: true } });
+  const [movies, shows] = ['randomIncludeMovies', 'randomIncludeShows'].map(id => h.document.getElementById(id));
+  const alerts = [], { alert } = h.window.JEAdmin;
+  h.window.JEAdmin.alert = async said => { alerts.push(said.message); };
+  t.after(() => { h.window.JEAdmin.alert = alert; });
+  const stored = () => { const { RandomIncludeMovies, RandomIncludeShows } = h.calls.puts.at(-1); return [RandomIncludeMovies, RandomIncludeShows]; };
+  movies.click();
+  await savedNow(h);
+  assert.deepEqual([movies.checked, shows.checked, alerts, stored()], [false, true, [], [false, true]]);
+  shows.click();
+  await savedNow(h);
+  assert.deepEqual([movies.checked, shows.checked, alerts, stored()], [false, true, ['At least one item type must be selected'], [false, true]]);
+  movies.click();
+  shows.click();
+  await savedNow(h);
+  assert.deepEqual([movies.checked, shows.checked, alerts.length, stored()], [true, false, 1, [true, false]]);
 });
 
 // Upstream 2e1f123d (#1032): "Don't re-add" and its days only apply when removals are Seerr decides or Never.
@@ -1222,8 +1341,11 @@ test('applying a removal tool address, saving its switch and undoing it read the
     : answer ? new Promise(resolve => { answer = resolve; }) : status()) }, started);
   const line = () => h.document.getElementById('maintainerrStatusLine').textContent;
   const reads = () => h.calls.ajax.filter(r => /leaving-soon$/.test(r.url)).length;
+  // The button and its linked copy on the Services tab.
+  const locked = () => ['', '--mirror'].map(end => h.document.getElementById('maintainerrRefreshBtn' + end).disabled);
   await settle(h.window, 20);
   assert.match(line(), /No source set/);
+  assert.deepEqual(locked(), [true, true]);
   // The read answers with what was stored before the apply.
   answer = () => {};
   h.document.querySelector('.jellyfin-tab-button[data-tab="services"]').click();
@@ -1242,6 +1364,7 @@ test('applying a removal tool address, saving its switch and undoing it read the
   before(stale);
   await settle(h.window, 20);
   assert.match(line(), /^2 item\(s\) leaving/);
+  assert.deepEqual(locked(), [false, false]);
   // A setting that saves by itself, and its undo.
   const known = reads();
   h.document.getElementById('LeavingSoonHomeRow').click();
@@ -1463,9 +1586,15 @@ test('the User audit draws its answer as text into both copies of the Reclaimerr
   assert.equal($('reclaimerrAuditBtn').textContent, 'Run Audit');
   assert.equal($('reclaimerrAuditBtn').disabled, false);
 
-  answer = Object.assign(new Error('Bad Request'), { status: 400, responseText: '{"error":"Turn on Use Reclaimerr and save its URL and API token first."}' });
+  let refuse;
+  answer = new Promise((_, reject) => { refuse = reject; });
+  const buttons = () => ['reclaimerrAuditBtn', 'reclaimerrAuditBtn--mirror'].map(id => `${$(id).textContent} ${$(id).disabled}`);
   $('reclaimerrAuditBtn--mirror').click();
   await settle(h.window, 20);
+  assert.deepEqual(buttons(), ['Running\u2026 true', 'Running\u2026 true']);
+  refuse(Object.assign(new Error('Bad Request'), { status: 400, responseText: '{"error":"Turn on Use Reclaimerr and save its URL and API token first."}' }));
+  await settle(h.window, 20);
+  assert.deepEqual(buttons(), ['Run Audit false', 'Run Audit false']);
   for (const id of ['reclaimerrAuditResult', 'reclaimerrAuditResult--mirror']) {
     assert.equal($(id).textContent, 'Audit failed: Turn on Use Reclaimerr and save its URL and API token first.', id);
   }
@@ -1532,6 +1661,23 @@ test('a changed per-user setting offers Apply the above, which posts just that s
   await settle(h.window, 80);
   assert.deepEqual(h.calls.ajax.filter(r => /apply-user-settings/.test(r.url)).map(r => JSON.parse(r.data)), [{ properties: ['ShowFileSizes'] }]);
   assert.equal(offered(), false);
+});
+
+test('Apply the above on one card leaves the offer of another card, and applying everything takes it away', async t => {
+  const h = await loadedPage(t, { saved: { ShowWatchProgress: false, RandomButtonEnabled: false } });
+  h.window.JEAdmin.confirm = async () => true;
+  const banner = id => h.document.getElementById(id).closest('fieldset').querySelector('.jea-apply');
+  const offered = () => ['showWatchProgress', 'randomButtonEnabled'].filter(id => !banner(id).hidden);
+  for (const id of ['showWatchProgress', 'randomButtonEnabled']) h.document.getElementById(id).click();
+  await settle(h.window, 80);
+  assert.deepEqual(offered(), ['showWatchProgress', 'randomButtonEnabled']);
+  banner('showWatchProgress').querySelector('.jea-apply-sel').click();
+  await settle(h.window, 80);
+  assert.deepEqual(h.calls.ajax.filter(r => /apply-user-settings/.test(r.url)).map(r => JSON.parse(r.data)), [{ properties: ['ShowWatchProgress'] }]);
+  assert.deepEqual(offered(), ['randomButtonEnabled'], 'users still have their own value of this one');
+  h.document.getElementById('resetAllUserSettingsBtn').click();
+  await settle(h.window, 80);
+  assert.deepEqual(offered(), []);
 });
 
 test('a Sonarr instance added on the page is saved as an instance document', async t => {
@@ -1927,4 +2073,37 @@ test('without Sonarr and Radarr the *arr tab says so and leaves open what still 
 test('with a Sonarr or Radarr nothing of the *arr tab is held for want of one', async t => {
   const h = await loadedPage(t, { saved: { ...ARR_ON, SonarrInstances: JSON.stringify([{ Name: 'TV', Url: 'http://sonarr.test', ApiKey: 'k', Enabled: true }]) } });
   assert.deepEqual(arrTab(h), { says: null, locked: [], held: [] });
+});
+
+test('Escape and Enter that belong to an input method neither empty the search nor go to a match', async t => {
+  const h = await shown(t);
+  const input = h.document.getElementById('settingsSearchInput');
+  const count = () => h.document.getElementById('settingsSearchCount').textContent;
+  input.focus();
+  input.value = 'seerr';
+  input.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  await advance(700);
+  const before = count();
+  for (const key of ['Escape', 'Enter']) {
+    input.dispatchEvent(new h.window.KeyboardEvent('keydown', { key, keyCode: 229, isComposing: true, bubbles: true, cancelable: true }));
+    await advance(700);
+    assert.deepEqual([input.value, count(), h.document.activeElement.id], ['seerr', before, 'settingsSearchInput'], key);
+  }
+});
+
+for (const [how, empty] of [
+  ['Escape', (h, input) => input.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))],
+  ['the cross', h => h.document.getElementById('settingsSearchClear').click()],
+  ['the keyboard', (h, input) => { input.value = ''; input.dispatchEvent(new h.window.Event('input', { bubbles: true })); }],
+]) test(`a search emptied with ${how} after two letters shows neither the hint nor the cross`, async t => {
+  const h = await shown(t);
+  const input = h.document.getElementById('settingsSearchInput');
+  const beside = () => ['settingsSearchCount', 'settingsSearchClear'].map(id => h.document.getElementById(id).style.display);
+  input.value = 'ab';
+  input.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  await advance(700);
+  assert.deepEqual(beside(), ['block', 'block']);
+  empty(h, input);
+  await advance(700);
+  assert.deepEqual([input.value, ...beside()], ['', 'none', 'none']);
 });

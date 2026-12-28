@@ -107,6 +107,12 @@ async function loadScripts(sources: readonly string[]): Promise<void> {
     for (const script of await Promise.allSettled(sources.map(loadScript))) if (script.status === 'rejected') throw script.reason;
 }
 
+/** The settings of an answer; null for none, and for what the server uses while it cannot read its settings file (PluginConfiguration.StandIn). */
+function storedOf(answer: unknown): Config | null {
+    const config = configOf(answer);
+    return config?.ClearTranslationCacheTimestamp === -1 ? null : config;
+}
+
 /** Creates the tab's lifecycle (one per document). */
 export function createLifecycle(deps: LifecycleDeps) {
     const { mount, saves } = deps;
@@ -165,7 +171,7 @@ export function createLifecycle(deps: LifecycleDeps) {
             let fresh: Config | null = null;
             try {
                 const answer = await deps.getConfiguration(deps.pluginId);
-                fresh = configOf(answer);
+                fresh = storedOf(answer);
                 // A malformed answer is not the stored settings: the page keeps what it shows.
                 if (!fresh && saves.sameSession(mark)) console.warn('🪼 Jellyfin Enhanced: the configuration the server returned is not a settings document');
             } catch (err) { if (saves.sameSession(mark)) console.warn('🪼 Jellyfin Enhanced: could not reload the configuration', err); }
@@ -192,7 +198,7 @@ export function createLifecycle(deps: LifecycleDeps) {
         let failure: unknown = null;
         try {
             const answer = await deps.getConfiguration(deps.pluginId);
-            config = configOf(answer);
+            config = storedOf(answer);
             if (!config) failure = new TypeError('The configuration the server returned is not a settings document');
         } catch (err) {
             failure = err ?? new Error('The configuration could not be read');

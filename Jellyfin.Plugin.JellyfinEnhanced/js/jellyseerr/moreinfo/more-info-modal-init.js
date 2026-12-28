@@ -194,7 +194,7 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
   }
 
   // client/src/features/seerr/details/moreinfo/child-dialog.ts
@@ -1416,6 +1416,7 @@
   var historyToken = "";
   var shown = null;
   var isGuarded = (data) => data.jeSpoilerGuard === true;
+  var followed = 0;
   var restoreFocus = null;
   var isTitle = (value) => isRecord(value) && value.id != null;
   var dialogOpen = () => document.body.classList.contains(DIALOG_OPEN_CLASS);
@@ -1475,6 +1476,7 @@
   }
   async function refreshModalData(data, mediaType, modal, button2) {
     if (!isLive(state, modal)) return;
+    const before = followed;
     const idle = () => {
       button2.classList.remove("loading");
       button2.disabled = false;
@@ -1489,10 +1491,11 @@
         idle();
         return;
       }
+      idle();
+      if (before !== followed) return;
       replaceDetails(data, fresh);
       sibling(internal, "renderActions")(data, mediaType, modal);
       if (mediaType === "tv") void sibling(internal, "enrichSeasonCardsWithJellyfinLinks")(data, modal, { refresh: true });
-      idle();
     } catch (error) {
       if (!isLive(state, modal)) return;
       console.error("Error refreshing modal data:", error);
@@ -1706,11 +1709,14 @@
         dismissModal();
         return;
       }
-      if (fresh !== data) replaceDetails(data, fresh);
+      if (fresh !== data) {
+        replaceDetails(data, fresh);
+        followed++;
+      }
     } catch {
       return;
     }
-    const guarded = isGuarded(data), switched = guarded !== open2.guarded;
+    const guarded = isGuarded(data), switched = guarded !== open2.guarded || guarded && change.answers;
     if (switched) delete data.ratings;
     const { ratings: _later, ...rest } = data;
     const html = sibling(internal, "buildModalContent")(rest, mediaType);

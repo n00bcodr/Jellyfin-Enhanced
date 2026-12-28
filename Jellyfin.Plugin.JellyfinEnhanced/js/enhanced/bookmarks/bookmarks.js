@@ -258,7 +258,7 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
   }
 
   // client/src/features/shared/modal-focus.ts
@@ -311,10 +311,12 @@
     };
     document.addEventListener("keydown", onKey2, true);
     window.addEventListener("popstate", onLeave);
+    const leaveStep = ui?.windowStep?.(dialog, close);
     focusWindow(JE, dialog);
-    return () => {
+    return (goesOn) => {
       document.removeEventListener("keydown", onKey2, true);
       window.removeEventListener("popstate", onLeave);
+      leaveStep?.(goesOn);
       dialog.removeAttribute("data-je-window");
       const active = document.activeElement;
       if (active && active !== document.body && !dialog.contains(active)) return;
@@ -766,11 +768,11 @@
         return;
       }
       try {
-        const found = new Map(readItems(await api.ajax({
+        const found = new Map(readItems(await inTime(api.ajax({
           type: "GET",
           url: api.getUrl("/Items", { userId, Ids: batch.join(",") }),
           dataType: "json"
-        })).map((item) => [plainId(item.Id), item]));
+        }))).map((item) => [plainId(item.Id), item]));
         for (const id of batch) {
           const item = found.get(plainId(id));
           if (item) answers.set(id, { item, orphaned: false, loadFailed: false });
@@ -787,7 +789,7 @@
         return;
       }
       try {
-        answers.set(id, { item: readItem(await (JE.helpers?.getItemCached ? JE.helpers.getItemCached(id, { userId }) : api.getItem(userId, id))), orphaned: false, loadFailed: false });
+        answers.set(id, { item: readItem(await inTime(JE.helpers?.getItemCached ? JE.helpers.getItemCached(id, { userId }) : api.getItem(userId, id))), orphaned: false, loadFailed: false });
       } catch (error) {
         console.warn(`Failed to fetch item ${id}:`, error);
         answers.set(id, isMissingItem(error) ? { item: null, orphaned: true, loadFailed: false } : { ...FAILED, error });
@@ -921,7 +923,7 @@
           providerMatches.push({ ...bookmark, id: bookmarkId, exactMatch: false });
         }
       }
-      const isCopied = (old) => exactMatches.some((own) => !!own.syncedFrom && own.syncedFrom === old.itemId || !!own.createdAt && own.createdAt === old.createdAt || own.timestamp === old.timestamp && (own.label || "") === (old.label || ""));
+      const isCopied = (old) => exactMatches.some((own) => (old.createdAt ? own.createdAt === old.createdAt : !!own.syncedFrom && own.syncedFrom === old.itemId && (own.label || "") === (old.label || "")) || own.timestamp === old.timestamp && (own.label || "") === (old.label || ""));
       const bookmarks = [...exactMatches, ...providerMatches.filter((old) => !isCopied(old))];
       const hasIdMismatch = exactMatches.length === 0 && providerMatches.length > 0;
       return { bookmarks, hasIdMismatch, exactMatches, providerMatches };
@@ -1866,7 +1868,10 @@
         const backfill = () => {
           if (backfilled === JE.userConfig) return;
           backfilled = JE.userConfig;
-          backfillEpisodeMetadata().catch((e) => console.warn(`${logPrefix} Backfill failed:`, e));
+          const there = JE.userConfig?.bookmarkRevision !== null ? Promise.resolve() : loadBookmarks(JE, getApi).then((loaded) => {
+            if (loaded) document.dispatchEvent(new CustomEvent("je-bookmarks-updated", { detail: { reason: "elsewhere" } }));
+          });
+          there.then(backfillEpisodeMetadata).catch((e) => console.warn(`${logPrefix} Backfill failed:`, e));
         };
         backfill();
         document.addEventListener("je:user-data-loaded", backfill);

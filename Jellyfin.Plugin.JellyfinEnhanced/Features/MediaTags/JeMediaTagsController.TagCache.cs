@@ -396,6 +396,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                                 && (clrProperty.Name == nameof(Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.TagCacheEntry.LatestEpisodeId)
                                     || clrProperty.Name == nameof(Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.TagCacheEntry.StatusEpisodeIds)
                                     || clrProperty.Name == nameof(Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.TagCacheEntry.QualityEpisodeIds)
+                                    || clrProperty.Name == nameof(Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.TagCacheEntry.OtherFileIds)
+                                    || clrProperty.Name == nameof(Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.TagCacheEntry.VersionOf)
+                                    || clrProperty.Name == nameof(Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.TagCacheEntry.GenresFromEpisode)
                                     || clrProperty.Name == nameof(Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.TagCacheEntry.NextEpisodePremiere)))
                             {
                                 property.ShouldSerialize = static (_, _) => false;
@@ -677,7 +680,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             var firstEpisodes = accessibleItems.Where(item => item is MediaBrowser.Controller.Entities.TV.Series or MediaBrowser.Controller.Entities.TV.Season)
                 .DistinctBy(item => item.Id).ToDictionary(item => item.Id, item => TagEpisodeSelector.LikelyFirst(_libraryManager, item, user));
             var media = _tagCacheService.ReadMedia([.. accessibleItems.Where(item => !item.IsFolder), .. firstEpisodes.Values.OfType<BaseItem>()]);
-            IReadOnlyList<MediaSourceInfo> MediaOf(BaseItem item) => media.TryGetValue(item.Id, out var source) ? [source] : item.GetMediaSources(false);
+            IReadOnlyList<MediaSourceInfo> MediaOf(BaseItem item) => media.TryGetValue(item.Id, out var source) ? [source] : _libraryManager.FilesFor(item, user);
 
             // Process items sequentially (Jellyfin library manager is not fully thread-safe for GetMediaSources).
             foreach (var item in accessibleItems)
@@ -717,7 +720,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                     {
                         // Asked for by its id it comes without tags as long as it is unwatched. What stands on the poster of a
                         // show or season has the rule of that one: its facts come here, stripped as in the cache entry.
-                        var facts = _spoilerTagDataStripper.StripEntry(spoilerPolicy, user, item, _tagCacheService.BuildFirstEpisodeFacts(kind, ofSeries, epRef, media.GetValueOrDefault(epRef.Id)), out _);
+                        var facts = _spoilerTagDataStripper.StripEntry(spoilerPolicy, user, item, _tagCacheService.BuildFirstEpisodeFacts(kind, ofSeries, epRef, user, media.GetValueOrDefault(epRef.Id)), out _);
                         if (facts.StreamData is { } streamData)
                         {
                             firstEpisodeData = new
@@ -1083,8 +1086,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             }
 
             // What Hide tags stripped from these answers ("none": nothing). The web batch
-            // fallback stamps what it keeps with it (SpoilerTagDataStripper.TagStripRevision).
-            return Ok(new { Items = results, StripRevision = Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerTagDataStripper.TagStripRevision(spoilerPolicy) });
+            // fallback stamps what it keeps with it (SpoilerTagDataStripper.TagStripRevision),
+            // and keeps nothing of the items in Confirm, as GET tag-cache?ids= names them.
+            var confirm = spoilerPolicy == null ? [] : accessibleItems.Where(item => _spoilerTagDataStripper.CanChange(spoilerPolicy, item, spoilerMovieScope)).Select(item => item.Id).ToArray();
+            return Ok(new { Items = results, StripRevision = Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerTagDataStripper.TagStripRevision(spoilerPolicy), Confirm = confirm });
         }
 
         // The state every Spoiler Guard filter reads (the bootstrap's tag data too): an unreadable file keeps the

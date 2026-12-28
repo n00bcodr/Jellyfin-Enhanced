@@ -130,13 +130,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         // address, so nobody's made-up ones cost the others their pages.
         internal static readonly CallerBudget NewCombinations = new(300, TimeSpan.FromMinutes(1), together: 1200);
 
+        // Of those, how many are packed small and kept. A visit to every page of JE needs 12. People whose settings differ start with up to 42 at the
+        // pages one starts at most: behind one address and in one minute, some of those are among the others. These go out packed in a tenth of the
+        // time, a third (Brotli) to two fifths (gzip) larger: a page behind the address of somebody who asks for made-up ones has its scripts, too.
+        private static readonly CallerBudget SmallCombinations = new(30, TimeSpan.FromMinutes(1), together: 60);
+
+        // Scripts whose maps are put into one: that is what a map costs, for all 200 of them a second and 100 MB of memory. A page has each
+        // script once, so developer tools need no more than that for all the maps of a page.
+        private static readonly CallerBudget NewMaps = new(500, TimeSpan.FromMinutes(1), together: 1000);
+
         /// <summary>
         /// One component group: its id, the groups whose modules must have run
         /// before its own, and its module paths (relative to js/) in manifest order.
         /// </summary>
         internal sealed record ComponentGroup(string Id, IReadOnlyList<string> After, IReadOnlyList<string> Scripts);
 
-        /// <summary>More combinations of groups were asked for in a while than the pages at one address need.</summary>
+        /// <summary>More combinations of groups, or more maps, were asked for in a while than the pages at one address need.</summary>
         internal sealed class TooManyCombinationsException : Exception
         {
         }
@@ -364,7 +373,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         /// <summary>
         /// The groups' script and its map as served (see <see cref="ServedFile"/>).
         /// Each group's statement is built once per cache key; a combination is
-        /// assembled from those pieces and the most recent few are kept.
+        /// assembled from those pieces and the most recent few are kept, unless
+        /// the caller has asked for many new ones.
         /// <paramref name="rebuild"/> (dev mode) bypasses both caches.
         /// </summary>
         /// <exception cref="TooManyCombinationsException">The share of <paramref name="caller"/> is used up.</exception>
@@ -387,6 +397,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 }
 
                 if (!NewCombinations.TryUse(caller, out _)) throw new TooManyCombinationsException();
+                var keep = !rebuild && SmallCombinations.TryUse(caller, out _);
                 var groups = GetComponentGroups();
                 var pieces = new List<GroupPiece>(groupIds.Count);
                 foreach (var id in groupIds)
@@ -404,14 +415,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
 
                 var (script, sections) = AssembleGroups(cacheKey, combination, pieces);
                 var bundle = new ServedGroupBundle(
-                    new ServedFile(script, ServedFile.ScriptLevels, upgradeBrotli: !rebuild, logger),
-                    () => _groupMaps.GetOrAdd(combination + "@" + cacheKey, _ => new Lazy<ServedFile>(() => new ServedFile(BuildSourceMap(cacheKey, sections), ServedFile.MapLevels, upgradeBrotli: false, logger))).Value);
-                if (rebuild)
-                {
-                    return bundle;
-                }
-
-                _groupCombinations[combination] = bundle;
+                    new ServedFile(script, keep ? ServedFile.ScriptLevels : ServedFile.QuickLevels, upgradeBrotli: keep, logger),
+                    asking => _groupMaps.GetOrAdd(combination + "@" + cacheKey, _ =>
+                    {
+                        CountMap(asking, sections);
+                        return new Lazy<ServedFile>(() => new ServedFile(BuildSourceMap(cacheKey, sections), ServedFile.MapLevels, upgradeBrotli: false, logger));
+                    }).Value);
+                if (keep) _groupCombinations[combination] = bundle;
                 return bundle;
             }
         }
@@ -434,7 +444,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         /// brotli upgrade, because its result would never be reused. The map is
         /// built when <see cref="ServedBundle.SourceMap"/> is first read.
         /// </summary>
-        internal static ServedBundle GetServedBundle(string cacheKey, bool rebuild, Logger logger)
+        /// <exception cref="TooManyCombinationsException">Rebuilt more often than the share of <paramref name="caller"/> allows.</exception>
+        internal static ServedBundle GetServedBundle(string cacheKey, bool rebuild, Logger logger, string caller = "")
         {
             lock (_lock)
             {
@@ -443,10 +454,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                     return _cached.Value.Bundle;
                 }
 
+                if (rebuild && !SmallCombinations.TryUse(caller, out _)) throw new TooManyCombinationsException();
                 var (script, sections) = BuildScript(cacheKey, logger);
                 var bundle = new ServedBundle(
                     new ServedFile(script, ServedFile.ScriptLevels, upgradeBrotli: !rebuild, logger),
-                    new Lazy<ServedFile>(() => new ServedFile(BuildSourceMap(cacheKey, sections), ServedFile.MapLevels, upgradeBrotli: false, logger)));
+                    new Lazy<ServedFile>(() => new ServedFile(BuildSourceMap(cacheKey, sections), ServedFile.MapLevels, upgradeBrotli: false, logger)),
+                    rebuild ? asking => CountMap(asking, sections) : null);
                 _cached = (cacheKey, bundle);
                 return bundle;
             }
@@ -598,6 +611,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             return (Encoding.UTF8.GetBytes(text.ToString()), sections);
         }
 
+        /// <summary>Asked before a map is made that is not made once and for all.</summary>
+        /// <exception cref="TooManyCombinationsException">The share of <paramref name="caller"/> is used up.</exception>
+        private static void CountMap(string caller, IReadOnlyList<Section> sections)
+        {
+            if (!NewMaps.TryUse(caller, out _, sections.Count)) throw new TooManyCombinationsException();
+        }
+
         /// <summary>The index map for a script built by <see cref="BuildScript"/>, from the embedded per-module maps.</summary>
         private static byte[] BuildSourceMap(string cacheKey, IReadOnlyList<Section> sections)
         {
@@ -713,16 +733,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         }
     }
 
-    /// <summary>The served bundle script and its source map (built when first read; see <see cref="ClientScriptBundle"/>).</summary>
-    internal record ServedBundle(ServedFile Script, Lazy<ServedFile> Map)
+    /// <summary>
+    /// The served bundle script and its source map (built when first read; see <see cref="ClientScriptBundle"/>). <paramref name="Count"/>
+    /// is told in front of that who asked, and may refuse.
+    /// </summary>
+    internal record ServedBundle(ServedFile Script, Lazy<ServedFile> Map, Action<string>? Count = null)
     {
-        internal virtual ServedFile SourceMap => Map.Value;
+        internal ServedFile SourceMap => SourceMapFor(string.Empty);
+
+        internal virtual ServedFile SourceMapFor(string caller)
+        {
+            if (!Map.IsValueCreated) Count?.Invoke(caller);
+            return Map.Value;
+        }
     }
 
     /// <summary>The served script of some groups, whose source map is not kept with it.</summary>
-    internal sealed record ServedGroupBundle(ServedFile Script, Func<ServedFile> FindMap) : ServedBundle(Script, new Lazy<ServedFile>(FindMap))
+    internal sealed record ServedGroupBundle(ServedFile Script, Func<string, ServedFile> FindMap) : ServedBundle(Script, new Lazy<ServedFile>(() => FindMap(string.Empty)))
     {
-        internal override ServedFile SourceMap => FindMap();
+        internal override ServedFile SourceMapFor(string caller) => FindMap(caller);
     }
 
     /// <summary>One representation of a <see cref="ServedFile"/>: its bytes, Content-Encoding (null = identity) and strong ETag.</summary>
@@ -732,9 +761,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
     /// A static response body kept in identity, brotli and gzip form (canopy K1). Each
     /// encoding is computed on first use and kept; its ETag is a hash of the bytes sent,
     /// so every representation has its own strong validator. The script's brotli form is
-    /// computed at quality 9 (about 0.1 s for the bundle) and, unless disabled, replaced in
-    /// the background by quality 11 (several seconds of CPU, about 9% smaller; one file at a
-    /// time in the whole process), so the first page load never waits for the slow level.
+    /// computed at quality 5 (under 0.1 s for a page's scripts; quality 9 takes three times as
+    /// long and is 3% smaller) and, unless disabled, replaced in the background by quality 11
+    /// (several seconds of CPU, about 12% smaller; one file at a time in the whole process, and
+    /// so many in an hour), so the first page load never waits for the slow level.
     /// The bodies hold no secret and reflect no request input, so compressing them over
     /// HTTPS is safe (BREACH needs both).
     /// </summary>
@@ -743,13 +773,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         /// <summary>Brotli quality, final brotli quality (0 = no upgrade) and gzip level.</summary>
         internal readonly record struct Levels(int Brotli, int FinalBrotli, CompressionLevel Gzip);
 
-        internal static readonly Levels ScriptLevels = new(9, 11, CompressionLevel.SmallestSize);
+        internal static readonly Levels ScriptLevels = new(5, 11, CompressionLevel.SmallestSize);
+        // For a script that is packed for one answer.
+        internal static readonly Levels QuickLevels = new(1, 0, CompressionLevel.Fastest);
         // The map is fetched only with developer tools open: quick levels, no upgrade.
         internal static readonly Levels MapLevels = new(5, 0, CompressionLevel.Optimal);
 
         // Asking for the script needs no sign-in, and any combination of groups is a file of its own: with a gate only one
         // slow recompression runs in the process, however many files are asked for.
         private static readonly SemaphoreSlim ProcessUpgradeGate = new(1, 1);
+
+        // And with an end to them, or it would run for as long as somebody asks for new ones. After an update pages ask for about 20 files.
+        private static readonly CallerBudget Upgrades = new(30, TimeSpan.FromHours(1));
 
         private const int BrotliWindow = 22;
         private readonly object _lock = new();
@@ -798,12 +833,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             }
         }
 
-        /// <summary>Starts the upgrade unless another file's is running; then a later read of this file tries again.</summary>
+        /// <summary>Starts the upgrade unless another file's is running or there were many; then a later read of this file tries again.</summary>
         private void TryStartUpgrade()
         {
             lock (_lock)
             {
                 if (_upgradeStarted || !_upgradeGate.Wait(0)) return;
+                if (!Upgrades.TryUse(string.Empty, out _))
+                {
+                    _upgradeGate.Release();
+                    return;
+                }
+
                 Volatile.Write(ref _upgradeStarted, true);
                 BrotliUpgrade = Task.Run(() =>
                 {

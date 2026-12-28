@@ -931,7 +931,7 @@ test('a page of JE that is waited for and has been switched off meanwhile is not
     html: '<div id="fallbackPage" data-title="Page not found"><h1>Page not found</h1></div>'
   });
   const view = page.document.getElementById('fallbackPage');
-  const shown = () => [view.getAttribute('data-title'), ...[...view.querySelectorAll('h1')].filter(heading => !heading.closest('[hidden]')).map(heading => heading.textContent)];
+  const shown = () => [view.getAttribute('data-title'), ...[...view.querySelectorAll('h1')].filter(heading => page.window.getComputedStyle(heading).display !== 'none').map(heading => heading.textContent)];
   await page.navigate('#/calendar');
   assert.deepEqual(shown(), ['Calendar', 'Calendar']);
 
@@ -940,4 +940,47 @@ test('a page of JE that is waited for and has been switched off meanwhile is not
   await wait(2000);
   assert.equal(page.plugin.pluginConfig.CalendarPageEnabled, false);
   assert.deepEqual(shown(), ['Page not found', 'Page not found']);
+});
+
+test('a slow answer for the user before does not keep a change of the next user from the page', async t => {
+  const page = await open(t, { counted: 1, settings: { RandomButtonEnabled: true } });
+  let give;
+  page.server.hold = new Promise(resolve => { give = resolve; });
+  page.server.user = 2;
+  page.push();
+  await wait(100);
+  assert.deepEqual(page.server.asked, ['bootstrap'], "the first user's refresh is on its way");
+  const late = page.answer();
+  page.server.hold = null;
+  page.server.user = 5;
+  page.switchUser('user-b');
+  await wait(2000);
+  page.server.settings = { RandomButtonEnabled: false };
+  page.server.user = 6;
+  page.push();
+  await wait(2000);
+  give(late);
+  await wait(2000);
+  page.push();
+  page.socket.close(); page.socket.open();
+  await wait(120_000);
+  assert.equal(page.plugin.currentSettings.randomButtonEnabled, false);
+});
+
+test('settings the server could not read once are read again', async t => {
+  const page = await open(t, { settings: { RandomButtonEnabled: true } });
+  page.server.settings = { RandomButtonEnabled: false };
+  page.server.revision = 'r1';
+  page.server.user++;
+  const good = page.answer(), bad = structuredClone(good);
+  bad.UserSettings.Settings = null;
+  bad.UserSettings.SettingsRevision = null;
+  page.server.hold = Promise.resolve(bad);
+  page.push();
+  await wait(2000);
+  page.server.hold = null;
+  page.push();
+  page.socket.close(); page.socket.open();
+  await wait(10 * 60_000);
+  assert.equal(page.plugin.currentSettings.randomButtonEnabled, false);
 });
