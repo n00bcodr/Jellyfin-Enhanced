@@ -318,6 +318,7 @@
 
     .je-bookmark-modal-actions {
       display: flex;
+      flex-wrap: wrap;
       gap: 12px;
       justify-content: flex-end;
       margin-top: 24px;
@@ -717,6 +718,7 @@
     .je-modal-actions-padded {
       padding: 0 28px 28px 28px;
       display: flex;
+      flex-wrap: wrap;
       gap: 12px;
       justify-content: flex-end;
     }

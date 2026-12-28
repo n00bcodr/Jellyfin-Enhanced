@@ -1,5 +1,5 @@
 (() => {
-"use strict";(()=>{function t(o){let e=window.JellyfinEnhanced?.core?.sharedModules?.[o];if(!e)throw new Error(`${o} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);return e}function a(o,e){return o[e]}var l=t("features/bookmarks/host");var d=a(l,"bookmarksHost");var c=t("features/bookmarks/lifetime"),s=a(c,"createLifetime");var p=`
+"use strict";(()=>{function t(r){let e=window.JellyfinEnhanced?.core?.sharedModules?.[r];if(!e)throw new Error(`${r} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);return e}function a(r,e){return r[e]}var l=t("features/bookmarks/host");var d=a(l,"bookmarksHost");var c=t("features/bookmarks/lifetime"),s=a(c,"createLifetime");var p=`
     :root { --je-ink: var(--jf-palette-text-primaryChannel, 255 255 255); --je-ground: var(--jf-palette-common-backgroundChannel, 0 0 0); }
     .je-bookmark-item[hidden] { display: none !important; }
     .je-bookmarks-wrapper {
@@ -319,6 +319,7 @@
 
     .je-bookmark-modal-actions {
       display: flex;
+      flex-wrap: wrap;
       gap: 12px;
       justify-content: flex-end;
       margin-top: 24px;
@@ -718,6 +719,7 @@
     .je-modal-actions-padded {
       padding: 0 28px 28px 28px;
       display: flex;
+      flex-wrap: wrap;
       gap: 12px;
       justify-content: flex-end;
     }
@@ -767,6 +769,6 @@
     .je-bookmarks-wrapper .material-icons {
       font-size: 18px;
     }
-  `;var{ctx:n}=d();function x(o){let e=s(n,"library-styles");if(n.own.bookmarksLibrary=n.own.bookmarksLibrary||{},!o?.pluginConfig?.BookmarksEnabled){console.log("\u{1FABC} Jellyfin Enhanced: Bookmarks library feature is disabled");return}let r=document.createElement("style");r.id="je-bookmarks-library-styles",r.textContent=p,document.head.appendChild(r),e.keep(()=>r.remove());let i=document.createElement("style");i.textContent=[".backgroundContainer.withBackdrop:has(~ div #indexPage .tabContent.is-active .sections.bookmarks) {","  background: rgba(var(--jf-palette-common-backgroundChannel, 0 0 0) / 0.7) !important;","  opacity: 1 !important;","}"].join(`
+  `;var{ctx:n}=d();function x(r){let e=s(n,"library-styles");if(n.own.bookmarksLibrary=n.own.bookmarksLibrary||{},!r?.pluginConfig?.BookmarksEnabled){console.log("\u{1FABC} Jellyfin Enhanced: Bookmarks library feature is disabled");return}let o=document.createElement("style");o.id="je-bookmarks-library-styles",o.textContent=p,document.head.appendChild(o),e.keep(()=>o.remove());let i=document.createElement("style");i.textContent=[".backgroundContainer.withBackdrop:has(~ div #indexPage .tabContent.is-active .sections.bookmarks) {","  background: rgba(var(--jf-palette-common-backgroundChannel, 0 0 0) / 0.7) !important;","  opacity: 1 !important;","}"].join(`
 `),document.head.appendChild(i),e.keep(()=>i.remove())}x(n.core);})();
 })();

@@ -77,3 +77,25 @@ for(const [width,height] of [[667,375],[812,375]]) test(`the windows for the tim
   await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);
  }
 });
+// The words are the real ones, in a language in which neither row fits, and the icons are as wide as Jellyfin's font draws them.
+test('the buttons of the windows for the time offset and for a replacement stay inside them on the narrowest phone',{ tag: '@desktop-only' },async({page})=>{
+ const words=Object.assign({},...['en','es'].map(language=>require(`../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/${language}.json`)));
+ await setup(page);await page.setViewportSize({width:320,height:568});
+ await page.addStyleTag({content:'.material-icons{display:inline-block;width:1em;height:1em;overflow:hidden}'});
+ const open={
+  showOffsetAdjustmentModal:()=>window.JellyfinEnhanced.internals.bookmarksLibrary.showOffsetAdjustmentModal({details:{itemId:'movie',name:'Movie'},bookmarks:[{id:'x',itemId:'movie',timestamp:60,label:'Scene',name:'Movie',mediaType:'movie',syncedFrom:'old'}]}),
+  findAndOfferReplacement:()=>{const JE=window.JellyfinEnhanced;JE.core.api={fetch:async()=>({Items:[{Id:'new',Type:'Movie',Name:'Movie',ProviderIds:{Tmdb:'1'}}]})};
+   JE.internals.bookmarksLibrary.findAndOfferReplacement({type:'movie',details:{itemId:'movie',name:'Movie',tmdbId:'1',mediaType:'movie'},bookmarks:[{id:'a',itemId:'movie',timestamp:5}]});}
+ };
+ for(const letters of ['sans-serif','monospace']){
+  await page.addStyleTag({content:`.je-bm-library-modal-container button{font-family:${letters} !important}`});
+  await page.evaluate(w=>{window.JellyfinEnhanced.t=key=>w[key]??key;},words);
+  for(const [name,show] of Object.entries(open)){
+   await page.evaluate(show);const dialog=page.locator('.je-bm-library-modal-container');
+   await expect(dialog.locator('.je-bookmark-btn-cancel')).toBeVisible();
+   const outside=await dialog.evaluate(box=>{const {left,right}=box.getBoundingClientRect();return [...box.querySelectorAll('.je-bookmark-btn-cancel,.je-bookmark-btn-submit,.btnApplyOffset')].map(button=>button.getBoundingClientRect()).map(button=>Math.max(0,Math.ceil(left-button.left),Math.ceil(button.right-right)));});
+   expect(outside,`${name}, ${letters}: pixels of "Cancel" and of the other button outside the window`).toEqual([0,0]);
+   await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);
+  }
+ }
+});
