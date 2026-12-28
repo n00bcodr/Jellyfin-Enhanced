@@ -129,6 +129,15 @@ internal sealed record MediaNamingTags(string? Source = null, string? Edition = 
         };
     }
 
+    /// <summary>The same pick as <see cref="Detect"/> among versions whose labels an entry holds already.</summary>
+    internal static (string? Source, string? Edition) Best(IReadOnlyList<TagMediaSource>? sources, IReadOnlyList<TagMediaStream>? streams)
+    {
+        var best = sources?.OrderBy(source => streams?.Where(stream => stream?.Type == "Video" && stream.SourceId == source.Id)
+                .Select(stream => Rank(ResolutionOrder, QualityTagRules.DetectResolution(stream))).DefaultIfEmpty(int.MaxValue).Min() ?? int.MaxValue)
+            .ThenBy(source => Rank(SourceOrder, source.Source)).FirstOrDefault();
+        return ((sources?.FirstOrDefault(source => IsStub(source.Path)) ?? best)?.Source, best?.Edition);
+    }
+
     /// <summary>
     /// A version's naming facts: its own path, else the item's. A remote version (a URL, as a .strm points to) whose
     /// address names nothing takes the item's file name, so "Film.2020.WEB.strm" keeps WEB.

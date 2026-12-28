@@ -22,11 +22,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
         /// All items on the user's Seerr watchlist as "movie:603" style keys, or null when any
         /// page or any row of it could not be read, so an unreadable list is never mistaken for an empty one.
         /// </summary>
+        /// <param name="isShort">For who takes a title that is missing for one that was removed: with it the answer is also null when
+        /// fewer titles are listed than any page says there are, and it is told both numbers. (Seerr leaves out what Plex lists
+        /// without a TMDB id, but counts it, so such a list stays short.)</param>
         public static async Task<HashSet<string>?> ReadKeysAsync(
             HttpClient httpClient, string seerrUrl, string seerrUserId, string apiKey,
-            Action<string>? log = null, CancellationToken cancellationToken = default)
+            Action<string>? log = null, CancellationToken cancellationToken = default, Action<int, int>? isShort = null)
         {
             var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var titles = 0;
             try
             {
                 for (var page = 1; page <= MaxPages; page++)
@@ -62,14 +66,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                         keys.Add(key);
                     }
 
+                    // The most any page names: when Plex does not answer Seerr about a later one, Seerr says that there are none at all.
+                    if (json.TryGetProperty("totalResults", out var named) && named.ValueKind == JsonValueKind.Number && named.TryGetInt32(out var there)) titles = Math.Max(titles, there);
+
                     if (json.TryGetProperty("totalPages", out var total) && total.ValueKind == JsonValueKind.Number)
                     {
-                        if (page >= total.GetInt32()) return keys;
+                        if (page >= total.GetInt32()) return Checked();
                     }
                     else if (count < FallbackPageSize)
                     {
-                        return keys;
+                        return Checked();
                     }
+                }
+
+                HashSet<string>? Checked()
+                {
+                    if (isShort == null || keys.Count >= titles) return keys;
+                    isShort(keys.Count, titles);
+                    return null;
                 }
 
                 log?.Invoke("Seerr watchlist pagination safety cap hit");

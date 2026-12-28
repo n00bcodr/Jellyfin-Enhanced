@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, deferred, plain } from '../helpers/harness.mjs';
 import { manualClock, sessionFixture, strictEscape } from '../helpers/seerr-details.mjs';
+import { liveFixture } from '../helpers/live.mjs';
 
 const PAGE = '<div id="itemDetailPage"><div class="detailButtons"></div></div>';
 const refusal = Object.assign(new Error('no'), { status: 403 });
@@ -13,7 +14,7 @@ const issue = (id, extra = {}) => ({ id, issueType: 1, status: 1, canComment: tr
 const SHOW = { Id: 'series', Type: 'Series' };
 
 /** A Seerr whose writes are answered by hand (`answers`), and a Jellyfin with a series of `seasons` seasons. */
-function setup(t, { issues = [issue(7)], pages, seasons = 2, answered = true, mayView = true } = {}) {
+function setup(t, { issues = [issue(7)], pages, seasons = 2, answered = true, mayView = true, live } = {}) {
   const { session, switchUser } = sessionFixture();
   const toasts = [], sent = [], reads = [], asked = [], answers = [];
   const byId = id => issues.find(entry => entry.id === id);
@@ -21,9 +22,10 @@ function setup(t, { issues = [issue(7)], pages, seasons = 2, answered = true, ma
   const lists = deferred();
   if (answered) lists.resolve();
   const h = createHarness({ html: PAGE, url: 'http://jellyfin.test/web/index.html#!/details?id=m1', JE: {
-    pluginConfig: { JellyseerrEnabled: true, JellyseerrShowReportButton: true, JellyseerrShowIssueIndicator: true }, t: key => key, escapeHtml: strictEscape, session,
+    pluginConfig: { JellyseerrEnabled: true, JellyseerrShowReportButton: true, JellyseerrShowIssueIndicator: true }, t: key => key, escapeHtml: strictEscape, session, ...(live && { live }),
     toast: (message, ms, { failed } = {}) => { toasts.push([message, ms, ...(failed ? ['failed'] : [])]); }, icon: () => '', IconName: {}, jellyseerrUI: { addMainStyles() {} },
-    core: { ui: { isTvLayout: () => false }, navigation: { onNavigate() {}, onViewPage() {} } },
+    core: { ui: { isTvLayout: () => false }, navigation: { onNavigate() {}, onViewPage() {} },
+      lifecycle: { register: () => ({ addListener: (target, type, listener) => target.addEventListener(type, listener) }) } },
     helpers: { isAdmin: () => true, getItemCached: async () => ({ Id: 'm1', Type: 'Movie', Name: 'Film', ProviderIds: { Tmdb: '603' } }) },
     jellyseerrAPI: {
       checkUserStatus: async () => ({ active: true, userFound: true, canViewIssues: mayView }),
@@ -703,4 +705,45 @@ test('another person who signs in finds nothing that was written, and hears of n
   h.open();
   await settle();
   assert.deepEqual([h.comments(), h.box()], [[], '']);
+});
+
+const FIRST_SEASON = { Id: 's1', Type: 'Season', IndexNumber: 1, SeriesId: 'series' };
+/** A change of Spoiler Guard as the page hears of it: pressed here, or on another device or by the administrator. */
+const GUARDS = { here: h => { h.window.dispatchEvent(new h.window.CustomEvent('je:spoiler-state-changed')); }, elsewhere: (_h, change) => { change({ answers: true }); } };
+for (const [where, how] of [['here', 'is slow'], ['here', 'fails'], ['elsewhere', 'is slow'], ['elsewhere', 'fails']])
+test(`the report shows no episode name from before Spoiler Guard was switched on ${where}, when Jellyfin ${how}`, async t => {
+  const { live, change } = liveFixture(), h = setup(t, { live }), report = () => h.R.showReportModal('1', 'Show', 'tv', null, FIRST_SEASON);
+  const episodes = () => h.find('#issue-episode').textContent;
+  report();
+  await settle();
+  assert.match(episodes(), /E1/, 'before');
+  h.leave();
+  h.window.ApiClient.ajax = how === 'fails' ? async () => { throw new Error('offline'); } : () => new Promise(() => {});
+  GUARDS[where](h, change);
+  report();
+  await settle();
+  assert.doesNotMatch(episodes(), /E1/);
+});
+
+test('episode names that Jellyfin was asked for before Spoiler Guard was switched on are asked for again', async t => {
+  const { live, change } = liveFixture(), h = setup(t, { live }), answers = [];
+  h.window.ApiClient.ajax = () => new Promise(resolve => { answers.push(name => resolve({ Items: [{ IndexNumber: 1, Name: name }] })); });
+  h.R.showReportModal('1', 'Show', 'tv', null, FIRST_SEASON);
+  GUARDS.elsewhere(h, change);
+  answers.shift()('The Death of Bob');
+  await settle();
+  assert.doesNotMatch(h.find('#issue-episode').textContent, /Bob/);
+  answers.shift()('Season 1, Episode 1');
+  await settle();
+  assert.match(h.find('#issue-episode').textContent, /Season 1, Episode 1/);
+});
+
+test('the Report button of an episode does not name it any more once Spoiler Guard is switched on, before the page has a new one', async t => {
+  const h = setup(t, { answered: false }), page = h.find('.detailButtons');
+  const button = h.R.createReportButton(page, '1', 'The Death of Bob', 'tv', null, { Id: 'e', Type: 'Episode', Name: 'The Death of Bob', SeriesName: 'Show', IndexNumber: 4, ParentIndexNumber: 3, SeriesId: 'series' });
+  page.append(button);
+  const said = () => { button.click(); const dialog = h.find('.jellyseerr-season-modal'), text = dialog.textContent, values = h.values(); h.leave(); return [/Bob/.test(text), /Show/.test(text), values]; };
+  assert.deepEqual(said(), [true, false, ['3', '4']], 'before');
+  GUARDS.here(h);
+  assert.deepEqual(said(), [false, true, ['3', '4']]);
 });

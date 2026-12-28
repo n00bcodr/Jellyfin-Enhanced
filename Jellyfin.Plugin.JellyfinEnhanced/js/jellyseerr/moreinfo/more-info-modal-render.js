@@ -211,6 +211,17 @@
             align-items: baseline;
         }
 
+        /* A date stays whole: where the name leaves it no room (one long word in German), it stands below. On a TV every value does. */
+        html:not(.layout-tv) .je-more-info-stat-row-dates {
+            display: flex;
+            flex-wrap: wrap;
+            gap: .25rem 1rem;
+        }
+
+        html:not(.layout-tv) .je-more-info-stat-row-dates > .je-more-info-stat-value {
+            flex: 1 1 auto;
+        }
+
         /* Its box, one square however long the icon's name is: ui-styles.ts, .je-msym-rounded. */
         .je-more-info-modal .je-more-info-release-icon {
             font-family: 'JE Material Symbols Rounded';
@@ -281,9 +292,9 @@
     const key = status && STATUS_KEYS[status];
     return key ? label(key, status) : shown(status ?? "N/A");
   }
-  function statRow(title, value, lines = false) {
+  function statRow(title, value, lines = false, dates = false) {
     return `
-                <div class="je-more-info-stat-row${lines ? " je-more-info-stat-row-list" : ""}">
+                <div class="je-more-info-stat-row${lines ? " je-more-info-stat-row-list" : ""}${dates ? " je-more-info-stat-row-dates" : ""}">
                     <div class="je-more-info-stat-label">${title}</div>
                     <div class="je-more-info-stat-value">${value}</div>
                 </div>
@@ -293,7 +304,7 @@
   var factIcon = (icon, name = "") => `<span class="je-msym-rounded je-more-info-release-icon" ${name ? `role="img" aria-label="${escapeHtml(name)}"` : 'aria-hidden="true"'}>${escapeHtml(icon)}</span>`;
   function airDateRow(key, value) {
     const text = filled(value), date = text ? writtenDate(text) : void 0;
-    return date ? statRow(label(key), factIcon("tv") + escapeHtml(date)) : "";
+    return date ? statRow(label(key), factIcon("tv") + escapeHtml(date), false, true) : "";
   }
   function viewerRegion() {
     const config = JE.pluginConfig;
@@ -307,7 +318,7 @@
       const name = `${t(kind.titleKey)} (${country})`;
       return `<div title="${escapeHtml(name)}">${factIcon(kind.icon, name)}${date}</div>`;
     });
-    return lines.length ? statRow(label("jellyseerr_modal_release_date"), lines.join(""), true) : "";
+    return lines.length ? statRow(label("jellyseerr_modal_release_date"), lines.join(""), true, true) : "";
   }
   function languageName(details, code) {
     const media = JE.core?.mediaLanguage;

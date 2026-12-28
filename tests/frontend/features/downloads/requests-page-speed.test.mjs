@@ -254,6 +254,27 @@ test('issues are listed before Seerr has told their titles', async t => {
   assert.match(card.querySelector('.je-issue-title').textContent, /^Named film/);
 });
 
+test('the window about an issue opens with the picture of its title, and without one when Seerr or the Spoiler Guard gives none', async t => {
+  for (const [details, picture] of [[{ backdropPath: '/back.jpg' }, 'https://image.tmdb.org/t/p/w1280/back.jpg'], [{ backdrop_path: '/other.jpg' }, 'https://image.tmdb.org/t/p/w1280/other.jpg'],
+    [{}, null], [{ backdropPath: '/../elsewhere"onload=' }, null]]) {
+    const opened = [], h = start(t, { answers: { media: { title: 'Named film', ...details }, issues: { results: [{ id: 7, media: { mediaType: 'movie', tmdbId: 42 } }], pageInfo: { pages: 1 } } } });
+    h.JE.jellyseerrIssueReporter = { showReportModal: (...args) => { opened.push(args); } };
+    await h.P.loadAllData();
+    h.press('.je-issue-view-btn');
+    assert.deepEqual(opened, [['42', 'Named film', 'movie', picture, null]]);
+  }
+});
+
+test('a picture that Seerr\'s answer no longer has does not come back into the window from the list kept in the browser', async t => {
+  const browser = keptFixture(), issues = { results: [{ id: 7, media: { mediaType: 'movie', tmdbId: 42 } }], pageInfo: { pages: 1 } }, opened = [];
+  const first = start(t, { browser, answers: { issues, media: { title: 'Named film', backdropPath: '/back.jpg' } } }); await first.P.loadAllData(); first.close();
+  const h = start(t, { browser, answers: { issues, media: { title: 'Named film' } } });
+  h.JE.jellyseerrIssueReporter = { showReportModal: (...args) => { opened.push(args[3]); } };
+  await h.P.loadAllData();
+  h.press('.je-issue-view-btn');
+  assert.deepEqual(opened, [null]);
+});
+
 test('after a change of the Spoiler Guard an issue\'s title and poster are asked for again, also when they were on their way', async t => {
   const late = deferred(), media = [{ title: 'Named film', releaseDate: '2020-05-01' }, late.promise, { title: 'Named film' }, { title: 'Named film' }];
   const h = start(t, { answers: { media: () => media.shift(), issues: { results: [{ id: 7, media: { mediaType: 'movie', tmdbId: 42 }, createdBy: { displayName: 'Reporter' } }], pageInfo: { pages: 1 } } } });

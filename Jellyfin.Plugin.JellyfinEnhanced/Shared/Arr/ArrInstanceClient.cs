@@ -294,10 +294,34 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
             return new ArrFetchOutcome { Match = match, Error = error };
         }
 
+        /// <summary>
+        /// Whether a path of Sonarr or Radarr is one of Windows: it begins with a drive or a share (<c>D:\</c>, <c>\\nas\films</c>).
+        /// There both slashes separate and capitals make no difference. In any other a <c>\</c> can be part of a name, and
+        /// <c>/films/Kids</c> and <c>/films/kids</c> are two folders.
+        /// </summary>
+        public static bool IsWindowsPath(string path)
+            => path.StartsWith(@"\\", StringComparison.Ordinal)
+                || (path.Length > 2 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '\\' or '/');
+
+        /// <summary>
+        /// The folder a title's own folder lies in; the calendar shows a title that is not in the library yet by the others there.
+        /// Null when a Windows path has no such folder: a server's shares, or its drives, have nothing in common.
+        /// </summary>
         public static string? GetRootFolderFromPath(string? path)
         {
             if (string.IsNullOrWhiteSpace(path))
                 return null;
+
+            if (IsWindowsPath(path))
+            {
+                var share = path[0] == '\\';
+                var parts = path.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < (share ? 3 : 2))
+                    return null;
+
+                var folder = string.Join('\\', parts[..^1]);
+                return share ? @"\\" + folder : parts.Length == 2 ? folder + '\\' : folder;
+            }
 
             var trimmed = path.TrimEnd('/');
             var lastSlash = trimmed.LastIndexOf('/');

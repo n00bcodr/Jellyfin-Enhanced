@@ -22,8 +22,9 @@ export function createApplyToUsers(m: ApplyToUsersDeps) {
     /**
      * Ask, save what is on screen, then run one request for the account that asked. When someone else signs in
      * meanwhile it stops without a word.
+     * @param properties The settings it copies, when that is not all of them.
      */
-    async function afterSaving(question: string, title: string | undefined, failed: string, request: () => Promise<{ title: string; message: string }>): Promise<void> {
+    async function afterSaving(question: string, title: string | undefined, failed: string, request: () => Promise<{ title: string; message: string }>, properties?: readonly string[]): Promise<void> {
         const scope: WriteScope = m.mediaTagsTab.jeWriteOrigin();
         if (!await JEAdmin.confirm(question, title) || !scope.isCurrent()) return;
         Dashboard.showLoadingMsg();
@@ -32,7 +33,7 @@ export function createApplyToUsers(m: ApplyToUsersDeps) {
             scope.throwIfStale();
             const answer = await request();
             scope.throwIfStale();
-            JEAdmin.markApplied();
+            JEAdmin.markApplied(properties);
             Dashboard.alert(answer);
         } catch (error) {
             if (isAbortError(error)) return;
@@ -86,6 +87,7 @@ export function createApplyToUsers(m: ApplyToUsersDeps) {
                         + notUpdated(result.skippedUserIds),
                 };
             },
+            properties,
         );
     }
 

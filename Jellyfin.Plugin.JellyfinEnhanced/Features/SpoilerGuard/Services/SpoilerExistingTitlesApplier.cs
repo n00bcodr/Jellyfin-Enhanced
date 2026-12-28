@@ -225,7 +225,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             try
             {
                 var cfg = JellyfinEnhanced.Instance?.Configuration;
-                if (cfg?.SpoilerBlurEnabled != true)
+                if (cfg?.SpoilerBlurEnabled != true || cfg.IsStandIn)
                 {
                     summary.Error = "Spoiler Guard is disabled.";
                     if (!dryRun) _logger.Info("SpoilerApplyExisting: Spoiler Guard is disabled; nothing to do.");

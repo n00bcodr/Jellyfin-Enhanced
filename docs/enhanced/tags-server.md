@@ -42,7 +42,7 @@ The tags of the posters seen last (at most 120) also stay in the browser for a w
 
     Builds load item data in small pages to reduce peak memory.
 
-    Audio languages that JE reads from Matroska track headers (for regional tags such as `pt-BR`) are kept in `matroska-languages.json` next to the tag cache, keyed by file path, size and modification time. Later rebuilds, reconciles and tag-data requests do not open an unchanged file again, which matters on network and cloud mounts where each open can download a large read-ahead. When a changed file cannot be opened for a moment, the languages read from it before stay, and it is tried again after 10 seconds, 1 minute and 5 minutes, then by the next reconcile. Items whose media information Jellyfin could not read keep their tags and are tried again the same way.
+    Audio languages that JE reads from Matroska track headers (for regional tags such as `pt-BR`) are kept in `matroska-languages.json` next to the tag cache, keyed by file path, size and modification time. Later rebuilds, reconciles and tag-data requests do not open an unchanged file again, which matters on network and cloud mounts where each open can download a large read-ahead. When a changed file cannot be opened for a moment, the languages read from it before stay, and it is tried again after 10 seconds, 1 minute and 5 minutes, then by the next reconcile. Items whose media information Jellyfin could not read keep their tags and are tried again the same way. A file that is not there while the cache is built (its drive is away) leaves the title with the language Jellyfin knows. JE looks for the file three more times in the next minutes and then at each reconcile, and reads it as soon as it is back; nothing is built again for a file that stays away.
 
     Turning server mode off releases the in-memory cache and stops loading, building, monitoring, and scheduled refresh work. The saved snapshot remains on disk. Open pages pick up the switch at once.
 
@@ -65,7 +65,7 @@ Turn off **Server-side tag cache** to reveal **Keep a tag cache in each browser*
 
     Saving with the server cache off forces **Persist Tag Fallback Cache in Browser Storage** on. The client enables localStorage fallback whenever server mode is off.
 
-    Batch fallback fetches the items needed for the current page and keeps frequently used entries in memory. Every group validates its fallback data against the server-issued `StripRevision` through the shared renderer base. Only authoritative `none` entries persist in localStorage using **Tags Cache Duration (days)**; guarded entries are page-only, and unknown or mismatched revisions require fresh data. Browser storage failures leave tags able to fetch data again. Average-review lookups in fallback mode are batched separately.
+    Batch fallback fetches the items needed for the current page and keeps frequently used entries in memory. Every group validates its fallback data against the server-issued `StripRevision` through the shared renderer base. Only authoritative `none` entries persist in localStorage using **Tags Cache Duration (days)**; guarded entries are page-only, titles Spoiler Guard can hide by what the user has watched are not kept at all, and unknown or mismatched revisions require fresh data. Browser storage failures leave tags able to fetch data again. Average-review lookups in fallback mode are batched separately.
 
     For [rules and locked items](tags-layouts.md#rules-and-locked-items), the batch lookup's type, series, library, genres and age rating of each item are remembered beside those entries (`JE_tagLookFacts`, at most 3,000 items, newest kept). Like the per-tag entries, they belong to the signed-in user and are dropped when another account signs in or by **Clear All Client Caches**.
 
@@ -175,7 +175,7 @@ If a custom web wrapper shows tags twice, add its name as shown under **Dashboar
 
     The preview attempts composition even with the master/personal native switch off. It strips tag data for Spoiler Guard but uses original, unblurred artwork. It therefore does not preview image protection.
 
-Server-wide item look edits preserve unrelated changes made by another administrator while saving. Removing a look and immediately choosing **Undo** cancels that edit. After an uncertain save failure, **Undo** stays pending until the server acknowledges the restored look. Server import and its **Undo** replace the complete item-look list, including when both lists contain 500 different entries. Edits made while a replacement is still saving or awaiting **Retry** become part of that replacement; **Keep mine** and **Take theirs** resolve the complete list.
+Server-wide item look edits preserve unrelated changes made by another administrator while saving. Removing a look and immediately choosing **Undo** cancels that edit. After an uncertain save failure, **Undo** stays pending until the server acknowledges the restored look. Server import replaces the complete item-look list, including when both lists contain 500 different entries. Its **Undo** puts back what the import changed and leaves what was changed on the page after it; when the list has no room for all of them, the looks from before the import come first. Edits made while a replacement is still saving or awaiting **Retry** become part of that replacement; **Keep mine** and **Take theirs** resolve the complete list.
 
 ## Tag Styles and CSS
 
@@ -265,7 +265,7 @@ The slots are grouped by category (Resolution, Dynamic range, Video codec, Audio
 
 Any tag in the editor's tag list can also be hidden: choose it and turn on its **Hide** switch (named after the tag, for example **Hide Drama**). Its chips then never show, on web posters and native posters, for every user. Hidden tiles are dimmed, outlined and marked; the group's tab shows how many it hides; and a **Hidden** line under the list names them, each a shortcut to its switch (with more than four, **Show only the hidden tags** narrows the list to them). **Undo** in the confirmation brings a tag back, as does turning the switch off again. Hidden tags work whether **Use tag colours** is on or off; with colours off the editor stays open for hiding and its colour controls are dimmed.
 
-Each group on the **Groups** tab says how many of its tags are hidden and links to them (**Hidden Genre tags (Colours and text)**). Turning a group off there only changes what new users start with; hiding a tag applies to everyone.
+Each group on the **Groups** tab says how many of its tags are hidden and links to them (**Hidden Genre tags (Colours and text)**). Turning a group off there only changes what new users start with (Awards: it is off for everyone then); hiding a tag applies to everyone.
 
 A tag hides exactly the chips its colours apply to:
 

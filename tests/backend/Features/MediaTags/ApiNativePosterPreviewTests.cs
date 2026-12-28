@@ -1,14 +1,25 @@
+using System.Reflection;
 using System.Security.Claims;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Rendering;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 using MediaBrowser.Controller.Drawing;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Globalization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Newtonsoft.Json;
+using SkiaSharp;
 
 namespace JE.Tests.Features.MediaTags;
 
@@ -65,5 +76,60 @@ public sealed class ApiNativePosterPreviewTests
         var message = JsonConvert.SerializeObject(answer.Value);
         if (status == 404) Assert.Contains($"Item has no {imageType ?? "Primary"} image.", message);
         if (status == 400) Assert.Contains("imageType must be Primary or Thumb.", message);
+    }
+
+    /// <summary>The badge "New Episode" goes from the poster of whoever has watched all of the series, so the preview for that person has none either.</summary>
+    [Theory]
+    [InlineData(false, null, "rendered")]
+    [InlineData(true, null, "passthrough")]
+    [InlineData(true, false, "passthrough")]
+    public async Task ThePreviewForAViewerWhoWatchedAllOfASeriesHasNoNewEpisode(bool watchedAll, bool? offset, string status)
+    {
+        using var f = new ApiPluginFixture();
+        f.Plugin.Configuration.NativePosterTagsEnabled = f.Plugin.Configuration.StatusTagsEnabled = f.Plugin.Configuration.TagCacheServerMode = true;
+        f.Plugin.Configuration.StatusTagsTrending = false;
+        var admin = new User("admin", "default", "default") { Id = Admin };
+        var viewer = new User("viewer", "default", "default") { Id = Guid.NewGuid() };
+        var users = new Mock<IUserManager>();
+        users.Setup(u => u.GetUserById(Admin)).Returns(admin);
+        users.Setup(u => u.GetUserById(viewer.Id)).Returns(viewer);
+        var series = new Series { Id = ItemId, ImageInfos = [new() { Type = ImageType.Primary, Path = "/media/series/primary.jpg" }] };
+        var library = new Mock<ILibraryManager>();
+        library.Setup(l => l.GetItemById<BaseItem>(ItemId, viewer)).Returns(series);
+        library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns([]);
+        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns([]);
+        var userData = new Mock<IUserDataManager>();
+        userData.Setup(u => u.GetUserDataDto(series, viewer)).Returns(new UserItemDataDto { Key = "k", Played = watchedAll, UnplayedItemCount = watchedAll ? 0 : 1 });
+        f.Core.Manager.SaveUserConfiguration(viewer.Id.ToString("N"), "settings.json", new JellyfinEnhancedUserSettings { StatusTagsEnabled = true, TagLayoutSettingsVersion = 1, TagLayout = "corners" });
+        // In the library for a year, with an episode added an hour ago.
+        var entry = new TagCacheEntry { Type = "Series", DateCreated = DateTimeOffset.UtcNow.AddYears(-1).ToUnixTimeMilliseconds(), LatestEpisodeAdded = DateTimeOffset.UtcNow.AddHours(-1).ToUnixTimeMilliseconds() };
+        var userCache = new PosterTagUserCache(users.Object);
+        using var settings = new PosterTagSettingsProvider(f.Core.Manager, userCache);
+        using var cache = new TagCacheService(library.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger));
+        cache.BuildFullCache(null, default); // An empty library; the series' entry follows.
+        ((IDictionary<string, TagCacheEntry>)typeof(TagCacheService).GetField("_cache", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(cache)!)[ItemId.ToString("N")] = entry;
+        using var data = new PosterTagDataProvider(cache, library.Object, null!, null!, new PosterTagReviewRatings(f.Core.Manager, userCache, f.Core.Logger), f.Core.Logger);
+        using var renderer = new PosterTagRenderer();
+        using var services = new ServiceCollection().AddSingleton(renderer).AddSingleton(new PosterTagStatusProvider(null!, data, library.Object)).BuildServiceProvider();
+        var composer = new PosterTagComposer(data, CompositeImageCache.Create(null, 1 << 24, 0, 1, Until.Hang, _ => { }), services);
+        using var bitmap = new SKBitmap(360, 540);
+        bitmap.Erase(SKColors.DarkSlateBlue);
+        using var encoded = bitmap.Encode(SKEncodedImageFormat.Jpeg, 90);
+        var file = Path.Combine(f.Core.Root, "poster.jpg");
+        await File.WriteAllBytesAsync(file, encoded.ToArray());
+        var processor = new Mock<IImageProcessor>();
+        processor.Setup(p => p.ProcessImage(It.IsAny<ImageProcessingOptions>())).ReturnsAsync((file, "image/jpeg", DateTime.UtcNow));
+        var controller = (JeMediaTagsController)ApiAssetTests.Controller(typeof(JeMediaTagsController), f.Core, users.Object, library.Object, userData.Object, cache);
+        controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim("Jellyfin-UserId", Admin.ToString()),
+            new Claim(ClaimTypes.Role, "Administrator"),
+        ], "Test"));
+
+        var result = await controller.PreviewNativePosterTags(ItemId, viewer.Id, null, null, offset, composer, settings, processor.Object);
+
+        var image = Assert.IsType<FileContentResult>(result);
+        Assert.Equal(status, controller.Response.Headers["X-JE-Poster-Tags-Status"].ToString());
+        Assert.Equal(watchedAll, image.FileContents.SequenceEqual(encoded.ToArray()));
     }
 }

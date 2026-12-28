@@ -2,26 +2,36 @@
 // keyboard in the page's dialogs and its phone menu.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bootConfigPage, serverLists } from '../../helpers/config-page.mjs';
+import { bootConfigPage, serverLists, shareConfigPage } from '../../helpers/config-page.mjs';
 import { filled } from '../../helpers/config-page-filled.mjs';
 import { click, flip, saved, typeInto, until } from '../../helpers/config-page-autosave.mjs';
 import { openCopy } from '../../helpers/config-page-copies.mjs';
 
+const openShared = shareConfigPage();
 const MESSAGE = 'maintenanceModeMessage';
 const live = ({ document }) => document.getElementById('JellyfinEnhancedPage');
 const box = ({ document }, id) => document.getElementById(id);
 const isHeld = (page) => !box(page, 'jeHeld').hidden;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** The page with its questions and Jellyfin's messages noted; `answer` is what the administrator says. */
-async function open(t, stored = filled, options = {}) {
-    const page = await bootConfigPage(t, stored, options);
+/** Wire questions and Jellyfin's messages on a booted or shared page. */
+function observe(page) {
     const asked = [];
     const said = [];
     page.window.Dashboard.alert = (message) => { said.push(message); };
     page.answer = false;
     page.window.JEAdmin.confirm = async (message, title, danger, labels) => { asked.push({ message, title, labels }); return page.answer; };
     return Object.assign(page, { asked, said });
+}
+
+/** A new page with its questions and Jellyfin's messages noted (for tests that drop the page or open another copy). */
+async function open(t, stored = filled, options = {}) {
+    return observe(await bootConfigPage(t, stored, options));
+}
+
+/** The shared page with its questions and Jellyfin's messages noted. */
+async function openKept(t, stored = filled, options = {}) {
+    return observe(await openShared(t, stored, options));
 }
 
 /** The page is opened again: it reads the settings, shows what was kept, and only the save after that says what is wrong with it. */
@@ -56,7 +66,7 @@ function goHome(page) {
 }
 
 test('a link to another page asks before it drops what waits for Apply', async (t) => {
-    const page = await open(t);
+    const page = await openKept(t);
     const { link, followed } = addLink(page, '#/dashboard');
     link.click();
     assert.equal(followed.length, 1, 'nothing waits, so the link just works');
@@ -93,7 +103,7 @@ test('a link to another page asks before it drops what waits for Apply', async (
 });
 
 test('what is typed in a box that was not left is asked about too', async (t) => {
-    const page = await open(t);
+    const page = await openKept(t);
     const { link, followed } = addLink(page, '#/dashboard');
     box(page, 'JellyseerrApiKey').focus();
     box(page, 'JellyseerrApiKey').value = 'half-typed';
@@ -116,7 +126,7 @@ test('a link followed right after a switch was flipped waits for nothing, and th
 });
 
 test('changes waiting for Apply are back on return, and can be applied or discarded', async (t) => {
-    const page = await open(t);
+    const page = await openKept(t);
     typeInto(page, MESSAGE, 'Back at noon');
     await saved(page);
     leave(page);
@@ -290,7 +300,7 @@ const press = ({ window, document }, key, shiftKey = false) => {
 };
 
 test('Tab stays inside an open dialog', async (t) => {
-    const page = await bootConfigPage(t, filled, { confirms: 'shown' });
+    const page = await openShared(t, filled, { confirms: 'shown' });
     const { document } = page;
     const before = box(page, 'showFileSizes');
     before.focus();
@@ -311,7 +321,7 @@ test('Tab stays inside an open dialog', async (t) => {
 });
 
 test('the phone menu takes the focus, keeps Tab inside, and gives the focus back', async (t) => {
-    const page = await bootConfigPage(t, filled, { confirms: 'shown' });
+    const page = await openShared(t, filled, { confirms: 'shown' });
     const { document } = page;
     const toggle = document.querySelector('.jea-nav-toggle');
     const menu = document.querySelector('.je-tab-bar');
@@ -365,8 +375,8 @@ test('what still waits when the page is left during Apply is all kept, as it was
 
 /** Jellyfin keeps the page and shows it again, or drops it and opens a new one. */
 const RETURNS = [
-    ['Jellyfin kept the page', leave, comeBack],
-    ['Jellyfin dropped the page', goHome, async (page) => { await openCopy(page.window); await saved(page); }],
+    ['Jellyfin kept the page', leave, comeBack, true],
+    ['Jellyfin dropped the page', goHome, async (page) => { await openCopy(page.window); await saved(page); }, false],
 ];
 /** The services whose address the page itself checks, each with the key that belongs to it. */
 const SERVICES = [['jellyseerrUrls', 'JellyseerrApiKey'], ['shokoUrl', 'shokoApiKey'], ['reviewTranslationUrl', 'reviewTranslationApiKey']];
@@ -375,9 +385,9 @@ const MOVED = SERVICES.map(() => ['moved.test:5055', 'new-key']);
 const shownServices = (page) => SERVICES.map((ids) => ids.map((id) => box(page, id).value));
 const mistype = (page) => { for (const [address, key] of SERVICES) { typeInto(page, address, 'moved.test:5055'); typeInto(page, key, 'new-key'); } };
 
-for (const [how, away, back] of RETURNS) {
+for (const [how, away, back, kept] of RETURNS) {
     test(`a mistyped address and the key typed for it are both there on coming back: ${how}`, async (t) => {
-        const page = await open(t, STORED);
+        const page = await (kept ? openKept : open)(t, STORED);
         page.answer = true;
         const before = shownServices(page);
         mistype(page);
@@ -399,7 +409,7 @@ for (const [how, away, back] of RETURNS) {
     });
 
     test(`a mistyped address and the key typed for it are both gone after "Leave": ${how}`, async (t) => {
-        const page = await open(t, STORED);
+        const page = await (kept ? openKept : open)(t, STORED);
         page.answer = true;
         const before = shownServices(page);
         mistype(page);
@@ -417,7 +427,7 @@ for (const [how, away, back] of RETURNS) {
 }
 
 test('a mistyped address alone waits like any other change', async (t) => {
-    const page = await open(t, STORED);
+    const page = await openKept(t, STORED);
     typeInto(page, 'jellyseerrUrls', 'moved.test:5055');
     // Left at once, before a save has looked at it: what is kept is not called lost.
     leave(page);
@@ -450,9 +460,9 @@ function lockedOut(page) {
     return told;
 }
 
-for (const [how, away, back] of RETURNS) {
+for (const [how, away, back, kept] of RETURNS) {
     test(`maintenance for selected users with nobody ticked yet is not maintenance for everybody on coming back: ${how}`, async (t) => {
-        const page = await open(t, EVERYBODY);
+        const page = await (kept ? openKept : open)(t, EVERYBODY);
         page.answer = true;
         const locked = lockedOut(page);
         selectUsers(page);

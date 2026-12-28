@@ -41,6 +41,7 @@ public class TagCacheCollectionLanguagesTests
     {
         public List<BaseItem> RealChildren { get; set; } = [];
         public override IEnumerable<BaseItem> Children => RealChildren;
+        public override bool IsVisible(Jellyfin.Database.Implementations.Entities.User user, bool skipAllowedTagsCheck = false) => true;
     }
 
     private sealed class Episode : MediaBrowser.Controller.Entities.TV.Episode
@@ -199,6 +200,7 @@ public class TagCacheCollectionLanguagesTests
             .Returns((InternalItemsQuery q) => all.Except(hidden.Select(item => item.Id)).Where(id => q.ItemIds.Length == 0 || q.ItemIds.Contains(id)).ToArray());
         library.Mock.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.User == child)))
             .Returns((InternalItemsQuery q) => plain.Except(hidden).Skip(q.StartIndex ?? 0).Take(q.Limit ?? int.MaxValue).ToArray());
+        PlacedLibrary.OneForAll(library.Mock);
 
         WithCache(library, cache =>
         {
@@ -387,6 +389,7 @@ public class TagCacheCollectionLanguagesTests
             entry.Remove("AudioLanguages");
             entry["QualityEpisodeIds"] = new JsonArray();
             File.WriteAllText(path, saved.ToJsonString());
+            cache.OldestServable = 53;
             cache.LoadFromDisk();
             Assert.Empty(Audio(cache, box));
 
@@ -1202,5 +1205,127 @@ public class TagCacheCollectionLanguagesTests
             BaseItem.LibraryManager = previous;
             BaseItem.Logger = previousLogger;
         }
+    }
+
+    /// <summary>
+    /// A library is left out of the index. What its titles add to a collection's languages is only known as one sum, and a
+    /// viewer from whom an episode or a further file of them is hidden still got the whole sum. They are told of the ones
+    /// they may open where the poster itself is asked for, and nothing where a list of posters waits.
+    /// </summary>
+    [Theory]
+    [InlineData("an episode")]
+    [InlineData("a further file")]
+    public void ACollectionDoesNotNameTheLanguageOfWhatIsHiddenInATitleOutsideTheIndex(string what)
+    {
+        var library = new Library();
+        var excluded = new Folder { Id = Guid.NewGuid(), Name = "Excluded" };
+        var (seen, late) = (Guid.NewGuid(), Guid.NewGuid());
+        BaseItem title;
+        if (what == "an episode")
+        {
+            title = new Series { Id = Guid.NewGuid(), Name = "Show" };
+            Episode Make(Guid id, int number, string audio) => new() { Id = id, SeriesId = title.Id, ParentId = title.Id, ParentIndexNumber = 1, IndexNumber = number, Sources = Tracks(audio) };
+            library.Items.AddRange(new BaseItem[] { Make(seen, 1, "jpn"), Make(late, 2, "kor") });
+        }
+        else
+        {
+            MediaSourceInfo File(Guid id, string audio) => new() { Id = id.ToString("N"), MediaStreams = Tracks(audio)[0].MediaStreams };
+            title = new Movie { Id = seen, Name = "Film", Sources = [File(seen, "jpn"), File(late, "kor")] };
+            library.Items.Add(new Movie { Id = late, Name = "Film, further file", Sources = Tracks("kor") });
+        }
+
+        var box = new BoxSet { Id = Guid.NewGuid(), Name = "Box", LinkedChildren = [new() { ItemId = title.Id }] };
+        library.Items.AddRange(new BaseItem[] { title, box });
+        library.Mock.Setup(l => l.GetCollectionFolders(It.IsAny<BaseItem>())).Returns((BaseItem item) => item.Id == box.Id ? new List<Folder>() : new List<Folder> { excluded });
+        library.Mock.Setup(l => l.GetVirtualFolders()).Returns(new List<VirtualFolderInfo> { new() { ItemId = excluded.Id.ToString("N"), Name = "Excluded" }, new() { ItemId = Guid.NewGuid().ToString("N"), Name = "Collections" } });
+        Jellyfin.Database.Implementations.Entities.User Limited(string name) => new(name, "default", "default") { Id = Guid.NewGuid(), MaxParentalRatingScore = 10 };
+        var (adult, child) = (Limited("adult"), Limited("child")); // nothing here is above the limit of the first
+        IEnumerable<BaseItem> Open() => library.Items.Where(item => item.Id != late);
+        library.Mock.Setup(l => l.GetItemIds(It.Is<InternalItemsQuery>(q => q.User == child))).Returns((InternalItemsQuery q) => Open().Select(item => item.Id).Where(id => q.ItemIds.Length == 0 || q.ItemIds.Contains(id)).ToArray());
+        library.Mock.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.User == child))).Returns((InternalItemsQuery q) => Open().OfType<Episode>().Skip(q.StartIndex ?? 0).Take(q.Limit ?? int.MaxValue).ToArray());
+        library.Mock.Setup(l => l.GetItemById<BaseItem>(It.IsAny<Guid>(), adult)).Returns((Guid id, Jellyfin.Database.Implementations.Entities.User _) => library.Items.SingleOrDefault(item => item.Id == id));
+        library.Mock.Setup(l => l.GetItemById<BaseItem>(It.IsAny<Guid>(), child)).Returns((Guid id, Jellyfin.Database.Implementations.Entities.User _) => library.Items.SingleOrDefault(item => item.Id == id && id != late));
+
+        WithCache(library, cache =>
+        {
+            foreach (var item in library.Items.Where(item => item != box).ToList()) Exclude(cache, excluded, item);
+            Assert.Equal(new[] { "jpn", "kor" }, Audio(cache, box));
+            var id = box.Id.ToString("N");
+            string Said(Jellyfin.Database.Implementations.Entities.User user)
+            {
+                string Of(string way, IEnumerable<string>? languages) => way + " " + string.Join("+", (languages ?? []).Order(StringComparer.Ordinal));
+                return string.Join(", ",
+                    Of("page:", cache.GetEntriesForUser(user, [id], out _)[id].AudioLanguages),
+                    Of("whole list:", cache.GetCacheForUser(user, out _, out _)[id].AudioLanguages),
+                    Of("title by title:", cache.GetContainerTagsForUser(box, user)!.AudioLanguages),
+                    Of("poster:", cache.TryGetEntry(box.Id, out var held) ? cache.FilterForUser(held, box.Id, user, box).AudioLanguages : null));
+            }
+
+            Assert.Equal("page: jpn+kor, whole list: jpn+kor, title by title: jpn+kor, poster: jpn+kor", Said(adult));
+            Assert.Equal("page: , whole list: , title by title: jpn, poster: jpn", Said(child));
+
+            // The episode arrives again as another file, in the same language: it is not taken for a hidden one.
+            if (library.Items.FirstOrDefault(item => item.Id == seen) is not Episode old) return;
+            library.Items.Remove(old);
+            library.Items.Add(new Episode { Id = Guid.NewGuid(), SeriesId = title.Id, ParentId = title.Id, ParentIndexNumber = 1, IndexNumber = 1, Sources = Tracks("jpn") });
+            cache.EnqueueUpdate(title.Id);
+            FlushTwice(cache);
+            cache.InvalidateUserAccess();
+            Assert.Equal("page: jpn+kor, whole list: jpn+kor, title by title: jpn+kor, poster: jpn+kor", Said(adult));
+        });
+    }
+
+    /// <summary>
+    /// Viewers who may see the same titles are sent one finished whole list. Two of them may see the same of the index and
+    /// not the same of a library left out of it: then the list of the one names languages the other is not told of.
+    /// </summary>
+    [Theory]
+    [InlineData("a film")]
+    [InlineData("the title of a further file")]
+    public void AFinishedWholeListIsNotHandedToSomebodyWhoSeesLessOfWhatIsOutsideTheIndex(string what)
+    {
+        var (library, shown, outside, box, excluded) = WithExcludedMember();
+        if (what != "a film")
+        {
+            shown.PrimaryVersionId = outside.Id; // whoever sees its title finds this file behind it, and not in the list
+            box.LinkedChildren = [box.LinkedChildren[0]];
+        }
+
+        Jellyfin.Database.Implementations.Entities.User Viewer(string name) => new(name, "default", "default") { Id = Guid.NewGuid(), MaxParentalRatingScore = 10 };
+        var (adult, child) = (Viewer("adult"), Viewer("child"));
+        library.Mock.Setup(l => l.GetItemIds(It.Is<InternalItemsQuery>(q => q.User == child)))
+            .Returns((InternalItemsQuery q) => library.Items.Select(item => item.Id).Where(id => id != outside.Id && (q.ItemIds.Length == 0 || q.ItemIds.Contains(id))).ToArray());
+
+        WithCache(library, cache =>
+        {
+            Exclude(cache, excluded, outside);
+            var users = new Mock<IUserManager>();
+            foreach (var user in new[] { adult, child }) users.Setup(u => u.GetUserById(user.Id)).Returns(user);
+            var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+            Microsoft.Extensions.DependencyInjection.LoggingServiceCollectionExtensions.AddLogging(services);
+            // Jellyfin's settings: the plugin keeps those of its first answer for as long as the process runs.
+            var json = Microsoft.Extensions.DependencyInjection.MvcServiceCollectionExtensions.AddControllers(services);
+            Microsoft.Extensions.DependencyInjection.MvcCoreMvcBuilderExtensions.AddJsonOptions(json, options =>
+                (options.JsonSerializerOptions.PropertyNamingPolicy, options.JsonSerializerOptions.DefaultIgnoreCondition) = (null, System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull));
+            using var provider = Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(services);
+            string Read(Jellyfin.Database.Implementations.Entities.User user, int? limit = null)
+            {
+                var controller = ApiAssetTests.Controller(new CoreFixture(), users.Object, library.Mock.Object, cache);
+                controller.HttpContext.User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(user.Id, false);
+                using var stream = new MemoryStream();
+                controller.HttpContext.RequestServices = provider;
+                controller.HttpContext.Response.Body = stream;
+                var result = ApiAssetTests.SiblingOf<Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.JeMediaTagsController>(controller).GetTagCache(user.Id, limit: limit).GetAwaiter().GetResult();
+                result.ExecuteResultAsync(new Microsoft.AspNetCore.Mvc.ActionContext(controller.HttpContext, new Microsoft.AspNetCore.Routing.RouteData(), new Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor())).GetAwaiter().GetResult();
+                var items = JsonNode.Parse(System.Text.Encoding.UTF8.GetString(stream.ToArray()))!["items"]!.AsObject();
+                var languages = items[box.Id.ToString("N")]!["AudioLanguages"]!;
+                return items.Count + " titles, " + string.Join("+", languages.AsArray().Select(language => (string)language!).Order(StringComparer.Ordinal));
+            }
+
+            var (first, alone) = (Read(adult), Read(child, 100)); // a page of the list is made for whoever asks
+            Assert.NotEqual(first, alone);
+            Assert.Equal(alone, Read(child));
+            Assert.Equal(first, Read(adult));
+        });
     }
 }

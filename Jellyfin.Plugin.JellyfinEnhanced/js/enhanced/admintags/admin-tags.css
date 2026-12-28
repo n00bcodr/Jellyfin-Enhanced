@@ -616,7 +616,12 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
     .je-ta-card { padding: 0 16px 16px; }
     .je-ta-card-title, .je-ta-card-head { margin-left: -16px; margin-right: -16px; padding: 14px 16px; }
     .je-ta-card-head > .je-ta-card-title { margin: 0; padding: 0; }
-    .je-ta-grow-head { padding: 10px 12px; }
+    /* A group's name keeps its room beside the switch: its summary goes below, across the row, and the two marks after it. */
+    .je-ta-grow-head { flex-wrap: wrap; gap: 6px 14px; padding: 10px 12px; }
+    .je-ta-grow-text { display: contents; }
+    .je-ta-grow-name { flex: 1 1 0; min-width: 0; }
+    .je-ta-grow-text > :not(.je-ta-grow-name) { order: 1; flex: 1 1 calc(100% - 64px); } /* leaves the marks' 60px, less than a switch needs: never beside the name */
+    .je-tag-admin .je-ta-grow-head > :is(.jea-analytics, .je-ta-peruser) { order: 2; }
     .je-ta-grow-body { padding: 10px 14px 16px; }
     .je-ta-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .je-ta-lrow { grid-template-areas: "move name open" "move sum open" "detail detail detail"; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 8px; padding: 8px 0; }

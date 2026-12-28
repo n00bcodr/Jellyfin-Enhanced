@@ -6,6 +6,7 @@ import { advance } from '../helpers/runtime/clock.mjs';
 import settingsMatrix from '../helpers/settings-matrix.cjs';
 import { sharedWindow } from '../helpers/shared-window.mjs';
 import { rivalWindow } from '../helpers/rival-window.mjs';
+import { checkPhoneBack } from '../helpers/window-keys.mjs';
 
 const KIDS = '22222222222222222222222222222222';
 const MOVIE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -284,6 +285,75 @@ test('a library\'s poster, whose ⋮ is a drawing in the button, gets the row wh
     await h.frame(); await h.settle();
     assert.equal(h.row()?.dataset.jeItemId, MOVIE, `pressed on the button${pressed && ', on its' + pressed}`);
     h.$('#sheets').replaceChildren();
+  }
+});
+
+for (const [what, secondIsRead, menus] of [
+  ['both titles are read: either menu can come first', true, [null, null, SERIES]],
+  ['the second title is still being read: the first menu is the first title\'s', false, [null, SERIES, SERIES]],
+]) test(`two ⋮ pressed before a menu came: Media Tags never stands in the menu of the other title (${what})`, async t => {
+  const h = setup(t, { html: card(MOVIE, 'Movie') + card(SERIES, 'Series') }), client = h.window.ApiClient, { getItem } = client;
+  let answer = () => {};
+  const late = new Promise(resolve => { answer = resolve; });
+  client.getItem = (user, id) => (secondIsRead || id === MOVIE ? Promise.resolve(ITEMS[id]) : late);
+  t.after(() => { h.switchUser(); client.getItem = getItem; });
+  // Jellyfin's own part of a card's ⋮: it reads the title in the press, and its menu comes once that is answered.
+  for (const button of h.document.querySelectorAll('.card [data-action="menu"]')) button.addEventListener('click', () => { client.getItem('me', button.closest('.card').dataset.id); });
+  const press = async id => { h.click(h.$(`[data-id="${id}"] [data-action="menu"]`)); await h.settle(); };
+  await press(MOVIE);
+  await press(SERIES);
+  for (const [i, title] of menus.entries()) {
+    h.$('#sheets').replaceChildren();
+    if (i === 2) await press(SERIES);
+    h.openSheet(['multiSelect', 'share']);
+    await h.frame(); await h.settle();
+    assert.equal(h.row()?.dataset.jeItemId ?? null, title, `menu ${i + 1}`);
+    answer(ITEMS[SERIES]);
+    await h.settle();
+  }
+});
+
+for (const [what, stamp] of [
+  ['another version is picked on it', ''],
+  ['the address is ahead of it', `<button class="btnPlaystate" data-id="${EPISODE}" data-type="Movie"></button>`],
+]) test(`a title's own page whose ⋮ brought no menu, as its title could not be read, keeps the row from no title on it (${what})`, async t => {
+  const h = setup(t, { html: detailPage.replace('⋮</button>', `⋮</button>${stamp}`) + card(SERIES, 'Series'), url: `http://jellyfin.test/web/index.html#/details?id=${MOVIE}&serverId=s` }), client = h.window.ApiClient, { getItem } = client;
+  client.getItem = (user, id) => (id === EPISODE ? Promise.reject(new Error('HTTP 500')) : Promise.resolve(ITEMS[id]));
+  t.after(() => { h.switchUser(); client.getItem = getItem; });
+  h.$('.btnMoreCommands').addEventListener('click', () => { client.getItem('me', EPISODE).catch(() => {}); });
+  h.click(h.$('.btnMoreCommands'));
+  await h.settle();
+  h.click(h.$(`[data-id="${SERIES}"] [data-action="menu"]`));
+  h.openSheet(['multiSelect', 'share']);
+  await h.frame(); await h.settle();
+  assert.equal(h.row()?.dataset.jeItemId ?? null, SERIES);
+});
+
+// A right-click becomes a remote's menu command on the card, but on a computer with a touch screen it begins Jellyfin's selection.
+for (const [what, command, title] of [
+  ['one that brings no menu keeps the row from no other title', null, SERIES],
+  ['one that brings a menu, which can still be on its way, does', 'menu', null],
+  ['a command that is not for the menu does not', 'info', SERIES],
+]) test(`a right-click before another title's ⋮: ${what}`, async t => {
+  const h = setup(t, { html: card(MOVIE, 'Movie') + card(SERIES, 'Series') }), poster = h.$(`[data-id="${MOVIE}"]`);
+  t.after(() => { h.switchUser(); });
+  if (command) poster.addEventListener('contextmenu', () => { poster.dispatchEvent(new h.window.CustomEvent('command', { bubbles: true, detail: { command } })); });
+  poster.dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  await h.settle();
+  h.click(h.$(`[data-id="${SERIES}"] [data-action="menu"]`));
+  h.openSheet(['multiSelect', 'share']);
+  await h.frame(); await h.settle();
+  assert.equal(h.row()?.dataset.jeItemId ?? null, title);
+});
+
+test('while the address is ahead of the page, the ⋮ of the title that is leaving the screen gets no Media Tags row', async t => {
+  const stamped = id => detailPage.replace('⋮</button>', `⋮</button><button class="btnPlaystate" data-id="${id}" data-type="Movie"></button>`);
+  for (const [shown, title] of [[EPISODE, null], [MOVIE, MOVIE]]) {
+    const h = setup(t, { html: stamped(shown), url: `http://jellyfin.test/web/index.html#/details?id=${MOVIE}&serverId=s` });
+    h.click(h.$('.btnMoreCommands'));
+    h.openSheet(['play', 'share']);
+    await h.frame(); await h.settle();
+    assert.equal(h.row()?.dataset.jeItemId ?? null, title);
   }
 });
 
@@ -703,6 +773,12 @@ test('items without poster tags do not open; Escape closes and gives focus back;
   assert.equal(h.editor(), null, 'closed for the incoming user');
 });
 
+test('on a phone Back closes the item editor and the page stays', async t => {
+  const h = setup(t);
+  await checkPhoneBack(h, { open: () => h.open(MOVIE), find: h.editor });
+  assert.deepEqual(h.writes, []);
+});
+
 test('OK held too long on Close of the item editor does not press what opened it; letting go or clicking works at once', async t => {
   const h = setup(t, { html: '<button id="opener">x</button>' });
   const opener = h.$('#opener');
@@ -1023,19 +1099,19 @@ test('a long press that begins choosing several posters puts no row for the firs
 
 test('a poster that was held puts no row into the menu of the song that is playing', async t => {
   const h = setup(t, { html: `${card(MOVIE, 'Movie')}<button class="btnToggleContextMenu"><span></span></button>` }), poster = h.$(`[data-id="${MOVIE}"]`);
-  const hold = () => { h.$('#sheets').replaceChildren(); poster.dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true })); };
-  hold(); // Jellyfin begins its selection, no menu comes
+  const hold = pointerType => { h.$('#sheets').replaceChildren(); poster.dispatchEvent(Object.assign(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }), { pointerType })); };
+  hold('touch'); // Jellyfin begins its selection, no menu comes
   h.click(h.$('.btnToggleContextMenu span'));
   h.openSheet(['stopPlayback', 'shuffle', 'instantmix', 'addtoplaylist', 'share']);
   await h.frame(); await h.settle();
   assert.equal(h.row(), null);
   // With a mouse the poster has a menu of its own. A click on the poster (held with Ctrl on a Mac) or in that menu is about it.
-  hold();
+  hold('mouse');
   h.click(poster);
   h.openSheet(['multiSelect', 'share']);
   await h.frame(); await h.settle();
   assert.ok(h.row());
-  hold();
+  hold('mouse');
   h.openSheet(['multiSelect', 'share']);
   h.click(h.$('#sheets [data-id="share"]'));
   await h.frame(); await h.settle();
@@ -1163,6 +1239,241 @@ test('the editor asks where the look is kept before the edits, and Save says whe
   assert.ok(Array.from(h.$('.je-tie-group[data-group="quality"]').querySelectorAll('.je-tie-where input')).every(el => !el.disabled), 'on again: usable');
 });
 
+test('somebody who is no administrator edits a title that has a look for everyone: Save keeps it as their own lock', async t => {
+  const h = setup(t, { plugin: { TagLookItemOverrides: [{ ItemId: MOVIE, Layout: 'caption', Density: 'full', LockedAt: 4 }] } });
+  await h.open(MOVIE);
+  h.change(h.$('.je-tie input[value="bands"]'), true);
+  await h.settle();
+  const says = h.$('[data-tie-save]').textContent;
+  h.click(h.$('[data-tie-save]'));
+  await h.settle(6);
+  assert.deepEqual([says, h.writes.at(-1)?.tagLayoutLocks[MOVIE].layout, h.patches.length], ['tag_item_editor_lock_save', 'bands', 0], `said: ${h.toasts}`);
+});
+
+test('a look for everyone that is for one poster alone stays with it when something else of it is changed', async t => {
+  const look = { Layout: 'caption', Density: 'full', LockedAt: 4 };
+  const poster = { ItemId: SERIES, ...look, Scope: 'item' };
+  const h = setup(t, { admin: true, plugin: { TagLookItemOverrides: [poster] } });
+  h.io.config.TagLookItemOverrides = [poster];
+  await h.open(SERIES);
+  const opened = h.checked('Scope');
+  h.change(h.$('.je-tie input[value="compact"]'), true);
+  h.click(h.$('[data-tie-save]'));
+  await h.settle(6);
+  const saved = h.patches.at(-1)?.Changes.TagLookItemOverrides.Set[0];
+  assert.deepEqual([opened, saved?.Density, saved?.Scope], ['item', 'compact', 'item'], 'the poster of a series, from its menu');
+
+  // On the admin page a lock of the administrator's own says nothing about the look everyone gets.
+  h.JE.currentSettings.tagLayoutLocks = { [SERIES]: { layout: 'bands', density: 'full', lockedAt: 1 } };
+  const targets = [];
+  await h.open(EPISODE, { mode: 'server', look, onSave: (_, target) => targets.push(target) });
+  assert.equal(h.checked('Scope'), 'item');
+  h.change(h.$('.je-tie input[value="compact"]'), true);
+  h.click(h.$('[data-tie-save]'));
+  assert.deepEqual(targets, [EPISODE], 'an episode, from the admin page');
+});
+
+for (const from of ['the item\'s menu', 'the admin page', 'a lock of one\'s own']) test(`what a stored look says itself stays in it when something else is changed, also where the editor's own settings say the same (${from})`, async t => {
+  const said = { TagScale: 'largest', TagGap: 'roomy', EdgeSpacing: 'flush', Caps: { Quality: 3 } };
+  const look = { Layout: 'caption', Density: 'full', ...said, LockedAt: 4 };
+  const own = from === 'a lock of one\'s own', page = from === 'the admin page';
+  for (const settings of [{}, { tagScale: 'largest', tagGap: 'roomy', tagEdgeSpacing: 'flush', tagGroupCaps: { quality: 3 } }]) {
+    const h = setup(t, { admin: !own, settings: { ...settings, ...(own ? { tagLayoutLocks: { [MOVIE]: look } } : {}) }, plugin: own ? {} : { TagLookItemOverrides: [{ ItemId: MOVIE, ...look }] } });
+    h.io.config.TagLookItemOverrides = [{ ItemId: MOVIE, ...look }];
+    let saved;
+    await h.open(MOVIE, page ? { mode: 'server', look, onSave: (value) => { saved = value; } } : undefined);
+    h.change(h.$('.je-tie input[value="compact"]'), true);
+    h.click(h.$('[data-tie-save]'));
+    await h.settle(6);
+    saved ??= own ? h.writes.at(-1).tagLayoutLocks[MOVIE] : h.patches.at(-1).Changes.TagLookItemOverrides.Set[0];
+    const kept = h.JE.core.tagLook.normalizeLock({ ...saved, edgeSpacing: saved.edge ?? saved.edgeSpacing ?? saved.EdgeSpacing });
+    assert.deepEqual(plain([kept.density, kept.tagScale, kept.tagGap, kept.edge, kept.caps]), ['compact', 'largest', 'roomy', 'flush', { quality: 3 }]);
+  }
+});
+
+// ── For whom, and for what ─────────────────────────────────────────────
+
+const GROUPS = ['status', 'quality', 'rating', 'ageRating', 'language', 'genre', 'awards', 'logos', 'custom'];
+/** A stored look that says everything itself, and says what the settings of whoever edits it say too. */
+const lookOf = (layout, slot, scope, lockedAt) => ({ layout, density: 'full', slots: GROUPS.map((group) => ({ group, slot })), caps: { quality: 3 }, tagScale: 'largest', tagGap: 'roomy', edgeSpacing: 'flush', scope, lockedAt });
+const asTheirs = { tagScale: 'largest', tagGap: 'roomy', tagEdgeSpacing: 'flush', tagGroupCaps: { quality: 3 } };
+/** Who edits, what is stored for them and for everyone, and whose look a change goes into. */
+const WHO = {
+  'an administrator, for everyone': { admin: true, everyone: true, into: ['everyone'] },
+  'an administrator, for themselves': { admin: true, mine: true, into: ['mine'] },
+  'an administrator, for themselves, where everyone has another look': { admin: true, mine: true, everyone: true, into: ['mine'] },
+  'an administrator, one look for both': { admin: true, mine: true, everyone: 'the same', into: ['mine', 'everyone'] },
+  'a user, for themselves': { mine: true, into: ['mine'] },
+  'a user, for themselves, where everyone has another look': { mine: true, everyone: true, into: ['mine'] },
+  'a user, where everyone has a look': { everyone: true, into: ['mine'] },
+};
+/** What it is for: the title whose menu is opened, the title that holds the look, and its scope. */
+const FOR = {
+  'a film': [MOVIE, MOVIE, null], 'the poster of a series alone': [SERIES, SERIES, 'item'], 'a series with its seasons and episodes': [SERIES, SERIES, null],
+  'one episode': [EPISODE, EPISODE, null], 'a series, from one of its episodes': [EPISODE, SERIES, null],
+};
+for (const [who, { admin = false, mine = false, everyone = false, into: whose }] of Object.entries(WHO)) for (const [what, [id, holder, scope]] of Object.entries(FOR)) {
+  // An episode that only follows the look everyone has for its series gets a lock of its own: a series is never changed for others from there unasked.
+  const [target, into] = id === holder || mine ? [holder, whose] : [id, ['mine']];
+  test(`${who}, for ${what}: Save stores one change there and nothing else, and nothing without a change`, async t => {
+    const look = lookOf('caption', 'caption', scope, 5);
+    // Another look is also for something else, where there is a choice.
+    const other = lookOf('bands', 'top', holder === SERIES && !scope ? 'item' : null, 4);
+    const forEveryone = everyone && { ItemId: holder, ...(mine && everyone !== 'the same' ? other : { ...look, lockedAt: 4 }) };
+    const h = setup(t, { admin, settings: { ...asTheirs, tagLayoutLocks: mine ? { [holder]: look } : null }, plugin: { TagLookItemOverrides: forEveryone ? [forEveryone] : null } });
+    h.io.config.TagLookItemOverrides = forEveryone ? [forEveryone] : null;
+    const { normalizeLocks, normalizeItemOverrides } = h.JE.core.tagLook;
+    const plainly = (looks) => Object.fromEntries([...looks].map(([key, { lockedAt, slots, ...rest }]) => [key, { ...rest, slots: { ...slots } }]));
+    const stored = () => plain({ mine: plainly(normalizeLocks(h.JE.currentSettings.tagLayoutLocks)), everyone: plainly(normalizeItemOverrides(h.io.config.TagLookItemOverrides)) });
+    const before = stored();
+    const save = async () => { const says = h.$('[data-tie-save]').textContent; h.click(h.$('[data-tie-save]')); await h.settle(6); return says; };
+
+    await h.open(id);
+    const unchanged = await save();
+    assert.deepEqual([h.writes.length, h.patches.length, h.toasts, unchanged], [0, 0, [], 'tag_item_editor_done'], 'nothing changed: nothing is sent');
+
+    await h.open(id);
+    h.change(h.$('.je-tie input[value="compact"]'), true);
+    await h.settle();
+    const says = await save();
+    const expected = { mine: { ...before.mine }, everyone: { ...before.everyone } };
+    for (const list of into) expected[list][target] = { ...before[mine ? 'mine' : 'everyone'][holder], density: 'compact' };
+    assert.deepEqual(stored(), expected);
+    assert.equal(says, into.length > 1 ? 'tag_item_editor_save_both' : into[0] === 'everyone' ? 'tag_item_editor_save_everyone' : mine ? 'tag_item_editor_save_mine' : 'tag_item_editor_lock_save');
+    assert.deepEqual([h.writes.length, h.patches.length], [into.includes('mine') ? 1 : 0, into.includes('everyone') ? 1 : 0]);
+  });
+}
+
+test('the look everyone has stays as it is when an administrator unlocks, or moves to the series, a different look of their own', async t => {
+  const own = lookOf('caption', 'caption', null, 5), theirs = { ItemId: SERIES, ...lookOf('bands', 'top', null, 4) };
+  for (const [id, act] of [[SERIES, (h) => h.change(h.$('[data-tie-keep]'), false)], [EPISODE, (h) => h.change(h.$('.je-tie input[name$="Scope"][value="series"]'), true)]]) {
+    const h = setup(t, { admin: true, settings: { tagLayoutLocks: { [id]: own } }, plugin: { TagLookItemOverrides: [theirs] } });
+    h.io.config.TagLookItemOverrides = [theirs];
+    await h.open(id);
+    assert.equal(h.$('[data-tie-everyone]').checked, false, 'this look is not for everyone');
+    act(h);
+    h.click(h.$('[data-tie-save]'));
+    await h.settle(6);
+    assert.deepEqual([h.patches.length, Object.keys(h.writes.at(-1).tagLayoutLocks ?? {})], [0, id === SERIES ? [] : [SERIES]]);
+  }
+  // Switched on, it is given to everyone in place of the other one.
+  const h = setup(t, { admin: true, settings: { tagLayoutLocks: { [SERIES]: own } }, plugin: { TagLookItemOverrides: [theirs] } });
+  h.io.config.TagLookItemOverrides = [theirs];
+  await h.open(SERIES);
+  h.change(h.$('[data-tie-everyone]'), true);
+  h.click(h.$('[data-tie-save]'));
+  await h.settle(6);
+  assert.deepEqual([h.writes.length, h.io.config.TagLookItemOverrides.map((o) => o.Layout)], [0, ['caption']]);
+});
+
+/** An administrator's editor: `mine` and `everyone` are stored, and `stored` says which layouts and densities are after the press on Save. */
+function administrator(t, { mine = null, everyone = [] }) {
+  const h = setup(t, { admin: true, settings: { ...asTheirs, tagLayoutLocks: mine }, plugin: { TagLookItemOverrides: everyone } });
+  h.io.config.TagLookItemOverrides = everyone;
+  const looks = (list) => Object.fromEntries([...list].map(([id, look]) => [id, `${look.layout} ${look.density}`]));
+  return { ...h,
+    choose: async (selector, value = true) => { h.change(h.$(selector), value); await h.settle(); },
+    switches: () => [h.$('[data-tie-keep]').checked, h.$('[data-tie-everyone]').checked],
+    says: () => h.$('[data-tie-save]').textContent,
+    async save() { h.click(h.$('[data-tie-save]')); await h.settle(6); },
+    stored: () => ({ mine: looks(h.JE.core.tagLook.normalizeLocks(h.JE.currentSettings.tagLayoutLocks)), everyone: looks(h.JE.core.tagLook.normalizeItemOverrides(h.io.config.TagLookItemOverrides)) }),
+  };
+}
+const COMPACT = '.je-tie input[value="compact"]', MINE = '[data-tie-keep]', EVERYONE = '[data-tie-everyone]';
+const toSeries = '.je-tie input[name$="Scope"][value="series"]', toItem = '.je-tie input[name$="Scope"][value="item"]';
+
+for (const [what, { mine = false, press = [] }, says, kept] of [
+  ['a change, with the lock on', { press: [MINE, COMPACT] }, 'tag_item_editor_save_mine_only', 'caption compact'],
+  ['a change, without the lock', { press: [COMPACT] }, 'tag_item_editor_save_mine_only', 'caption compact'],
+  ['the lock on and no change', { press: [MINE] }, 'tag_item_editor_save_mine_only', 'caption full'],
+  ['nothing else', {}, 'tag_item_editor_remove_everyone', undefined],
+  ['nothing else, and the same look locked for themselves', { mine: true }, 'tag_item_editor_remove_everyone', 'caption full'],
+  ['a change, and their own lock of the same look off as well', { mine: true, press: [COMPACT, MINE] }, 'tag_item_editor_save_mine_only', 'caption compact'],
+  ['their own lock of the same look off as well', { mine: true, press: [MINE] }, 'tag_item_editor_remove_everyone', undefined],
+]) test(`an administrator switches For everyone off with ${what}: the button says that everyone's look goes, and no change is lost`, async t => {
+  const look = lookOf('caption', 'caption', null, 4);
+  const h = administrator(t, { mine: mine ? { [MOVIE]: look } : null, everyone: [{ ItemId: MOVIE, ...look }] });
+  await h.open(MOVIE);
+  await h.choose(EVERYONE, false);
+  for (const selector of press) await h.choose(selector, selector !== MINE || !mine);
+  assert.equal(h.says(), says);
+  await h.save();
+  assert.deepEqual(h.stored(), { mine: kept ? { [MOVIE]: kept } : {}, everyone: {} });
+});
+
+for (const [what, { id, mine = null, everyone = [] }, there, back] of [
+  ['an episode whose series has a look for everyone', { id: EPISODE, everyone: [{ ItemId: SERIES, ...lookOf('caption', 'caption', null, 4) }] }, toSeries, toItem],
+  ['an episode whose series has a look of its own for its poster', { id: EPISODE, mine: { [SERIES]: lookOf('caption', 'caption', 'item', 4) } }, toSeries, toItem],
+  ['an episode with a look for everyone', { id: EPISODE, everyone: [{ ItemId: EPISODE, ...lookOf('caption', 'caption', null, 4) }] }, toSeries, toItem],
+  ['a series with a look for everyone', { id: SERIES, everyone: [{ ItemId: SERIES, ...lookOf('caption', 'caption', null, 4) }] }, toItem, toSeries],
+]) test(`looking at the other choice of Apply to and going back changes nothing (${what})`, async t => {
+  const h = administrator(t, { mine, everyone });
+  const before = h.stored();
+  await h.open(id);
+  const opened = h.switches();
+  await h.choose(there);
+  await h.choose(back);
+  assert.deepEqual([h.switches(), h.says()], [opened, 'tag_item_editor_done']);
+  await h.save();
+  assert.deepEqual([h.stored(), h.writes.length, h.patches.length], [before, 0, 0]);
+
+  // A switch somebody pressed there themselves stays as they pressed it.
+  await h.open(id);
+  await h.choose(there);
+  await h.choose(MINE, !opened[0]);
+  await h.choose(back);
+  assert.deepEqual(h.switches(), [!opened[0], opened[1]]);
+});
+
+test('Apply to never switches For everyone on, nor takes a look from everyone that was not switched off here', async t => {
+  const forSeries = { ItemId: SERIES, ...lookOf('caption', 'caption', null, 4) };
+  // From an episode to its series, with a change: the administrator's own, unless they say that it is for everyone.
+  for (const forAll of [false, true]) {
+    const h = administrator(t, { everyone: [forSeries] });
+    await h.open(EPISODE);
+    await h.choose(toSeries);
+    assert.deepEqual(h.switches(), [false, false]);
+    if (forAll) await h.choose(EVERYONE);
+    await h.choose(COMPACT);
+    assert.equal(h.says(), forAll ? 'tag_item_editor_save_everyone' : 'tag_item_editor_lock_save');
+    await h.save();
+    assert.deepEqual(h.stored(), forAll ? { mine: {}, everyone: { [SERIES]: 'caption compact' } } : { mine: { [SERIES]: 'caption compact' }, everyone: { [SERIES]: 'caption full' } });
+  }
+  // The same look for an episode and for its series: switched off for the episode, the one of the series stays.
+  const both = administrator(t, { everyone: [forSeries, { ...forSeries, ItemId: EPISODE }] });
+  await both.open(EPISODE);
+  await both.choose(EVERYONE, false);
+  await both.choose(toSeries);
+  assert.equal(both.says(), 'tag_item_editor_lock_save');
+  await both.save();
+  assert.deepEqual(both.stored(), { mine: { [SERIES]: 'caption full' }, everyone: { [SERIES]: 'caption full', [EPISODE]: 'caption full' } });
+  // Switched off, it is still off for the poster alone.
+  const h = administrator(t, { everyone: [forSeries] });
+  await h.open(SERIES);
+  await h.choose(EVERYONE, false);
+  await h.choose(toItem);
+  assert.deepEqual([h.switches(), h.says()], [[false, false], 'tag_item_editor_save_mine_only']);
+});
+
+test('a look that everyone has, stored with a place for some groups only, and the administrator\'s copy of it are one look for both', async t => {
+  const h = administrator(t, { everyone: [{ ItemId: MOVIE, ...lookOf('caption', 'caption', null, 4), slots: [{ group: 'quality', slot: 'caption' }] }] });
+  await h.open(MOVIE);
+  await h.choose(MINE);
+  await h.save();
+  assert.deepEqual(h.stored(), { mine: { [MOVIE]: 'caption full' }, everyone: { [MOVIE]: 'caption full' } });
+  await h.open(MOVIE);
+  assert.deepEqual(h.switches(), [true, true]);
+  await h.choose(COMPACT);
+  assert.equal(h.says(), 'tag_item_editor_save_both');
+});
+
+test('the admin page hands nothing back when nothing was changed', async t => {
+  const h = setup(t), saved = [];
+  await h.open(SERIES, { mode: 'server', look: { Layout: 'bands', Density: 'compact', Scope: 'item', LockedAt: 2 }, onSave: (look) => saved.push(look) });
+  h.click(h.$('[data-tie-save]'));
+  assert.deepEqual([saved, h.editor()], [[], null]);
+});
+
 test('Tab order includes the "Hidden by your settings" disclosure and skips what a closed disclosure holds', async t => {
   const h = setup(t, { settings: { qualityTagsEnabled: false, genreTagsEnabled: true, ratingTagsEnabled: true } });
   await h.open(MOVIE);
@@ -1204,6 +1515,50 @@ for (const failing of ['personal', 'everyone']) test(`a save for you and for eve
     assert.equal(h.writes.length, writesBefore, 'the lock is not written again');
     assert.deepEqual(h.patches.at(-1).Changes.TagLookItemOverrides.Set.map((o) => [o.ItemId, o.Layout]), [[MOVIE, 'summary']]);
   }
+});
+
+for (const [what, { mine = null, press: PRESS }, kept, half] of [
+  ['a change kept for themselves', { press: COMPACT }, { [MOVIE]: 'caption compact' }, 'tag_item_editor_error_everyone_only'],
+  ['their own lock given up as well', { mine: { [MOVIE]: lookOf('caption', 'caption', null, 4) }, press: MINE }, {}, 'tag_item_editor_error'],
+]) test(`everyone's look goes only once the administrator's own part is stored (${what})`, async t => {
+  const h = administrator(t, { mine, everyone: [{ ItemId: MOVIE, ...lookOf('caption', 'caption', null, 4) }] });
+  const before = h.stored(), everyone = before.everyone;
+  const says = () => [h.$('.je-tie-toast span')?.textContent.split(':')[0], h.$('.je-tie-toast button')?.textContent];
+  const press = async () => { h.click(h.$('.je-tie-toast button')); await h.settle(8); };
+  await h.open(MOVIE);
+  await h.choose(EVERYONE, false);
+  await h.choose(PRESS, PRESS !== MINE);
+  // Their own part is refused: nothing has changed, and the sentence says so.
+  h.io.saveStatus = 500;
+  await h.save();
+  assert.deepEqual([h.stored(), h.patches.length, says()], [before, 0, ['tag_item_editor_error', 'panel_media_tags_retry']]);
+  // Then the other part is.
+  h.io.saveStatus = 200;
+  h.io.patch = () => { throw Object.assign(new Error('Internal Server Error'), { status: 500 }); };
+  await press();
+  assert.deepEqual([h.stored(), says()], [{ mine: kept, everyone }, [half, 'panel_media_tags_retry']]);
+  delete h.io.patch;
+  await press();
+  assert.deepEqual([h.stored(), says()], [{ mine: kept, everyone: {} }, ['tag_item_editor_everyone_removed', 'hidden_content_undo']]);
+  await press();
+  assert.deepEqual(h.stored(), { mine: kept, everyone }, 'Undo gives everyone their look back');
+});
+
+test('everyone\'s look stays when somebody else signs in before the administrator\'s own part is stored', async t => {
+  const h = administrator(t, { everyone: [{ ItemId: MOVIE, ...lookOf('caption', 'caption', null, 4) }] });
+  const answer = deferred();
+  let asked = 0;
+  h.io.save = () => { asked++; return answer.promise; };
+  await h.open(MOVIE);
+  await h.choose(EVERYONE, false);
+  await h.choose(COMPACT);
+  await h.save();
+  assert.deepEqual([asked, h.patches.length], [1, 0]);
+  h.io.epoch++;
+  h.switchUser();
+  answer.resolve({});
+  await h.settle(8);
+  assert.equal(h.patches.length, 0);
 });
 
 // Browsers without CSS :has() (Chrome before 105, Firefox before 121) cannot style a label by its checked radio: the

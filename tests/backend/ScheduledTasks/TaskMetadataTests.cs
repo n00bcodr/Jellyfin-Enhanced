@@ -222,7 +222,7 @@ public sealed class TaskMetadataTests : IDisposable
     {
         using var f = new ApiPluginFixture();
         f.Plugin.Configuration.AudioLanguageTagSyncEnabled = true;
-        var movie = new AudioItems.Movie { Id = Guid.NewGuid(), Tags = ["Keep", "Audio: Stale"] };
+        var movie = new AudioItems.Movie { Id = Guid.NewGuid(), Tags = ["Keep", "Audio: FRE"] };
         f.Plugin.Configuration.AudioLanguageTagPrefix = "Audio: ";
         var library = new Mock<ILibraryManager>();
         library.Holds(new BaseItem[] { movie });

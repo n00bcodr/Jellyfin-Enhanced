@@ -90,14 +90,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             var averages = AggregateVisibleReviewRatings(reviews, context, _ => true).ToList();
             if (!context.ViewerIsAdmin)
             {
-                if (behind || _tagCacheService.VisibleReviewedTitles(user, averages.Select(review => TitleOf(review.Key))) is not { } titles) return null;
-                averages.RemoveAll(review => !titles.Contains(TitleOf(review.Key)));
+                if (behind || _tagCacheService.VisibleReviewedTitles(user, averages.Select(review => review.Key)) is not { } titles) return null;
+                // (Counted again, not put behind the others: the order would tell which ones are closed.)
+                if (titles.Closed.Count > 0) averages = AggregateVisibleReviewRatings(reviews, context, _ => true, titles.Closed.Contains).ToList();
+                averages.RemoveAll(review => !titles.Visible.Contains(review.Key) && !titles.Closed.Contains(review.Key));
             }
 
             return averages.ToDictionary(review => review.Key, review => (object)new { average = review.Sum / review.Count, count = review.Count }, StringComparer.Ordinal);
         }
-
-        // The film or series of a review key: a season's or episode's key names the series first ("tv:1399:s1:e2").
-        private static string TitleOf(string reviewKey) => string.Join(':', reviewKey.Split(':').Take(2));
     }
 }

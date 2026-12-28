@@ -51,6 +51,11 @@ internal static class NodeScenarios
             RedirectStandardError = true,
             UseShellExecute = false,
         };
+        if (Environment.GetEnvironmentVariable("JE_NODE_COMPILE_CACHE") != "0" && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NODE_COMPILE_CACHE")))
+        {
+            var nodeModules = Path.Combine(Architecture.Arch.RepoRoot, "node_modules");
+            if (Directory.Exists(nodeModules)) start.Environment["NODE_COMPILE_CACHE"] = Path.Combine(nodeModules, ".cache", "node-compile-cache");
+        }
         start.ArgumentList.Add("tests/frontend/helpers/scenario-host.mjs");
         var process = Process.Start(start)!;
         lock (Errors) Errors.Clear();

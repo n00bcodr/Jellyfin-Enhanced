@@ -1,7 +1,8 @@
 import { isHomeAddress } from '../shared/tab-container';
 import type {Item, Options, Direction, Gesture, Mode, Swipe} from './types';
 import { catchupHost } from './host';
-import { createSeasons, type Season } from './catchup-seasons';
+import type { WindowStep } from '../../core/ui/window-step';
+import { createSeasons, unwatchedIn, type Seasons } from './catchup-seasons';
 import { errorMessage } from '../shared/wire';
 import { pageTitle } from '../shared/page-chrome';
 import { answerFirst } from '../../core/answer-first';
@@ -53,7 +54,7 @@ import { isTvBackKey } from '../../core/ui/tv-back';
   let observer: MutationObserver | undefined;
   let removeKeys: (() => void) | undefined;
   /** Takes the deck off the page. What was left of the pile is there again when it is opened within a few minutes. */
-  function dispose() {S.activity?.dispose();observer?.disconnect();observer=undefined;removeKeys?.(); removeKeys=undefined; putAside(); clearTimeout(resting); seasonsOf.forget(); S.reset(); ui?.root.replaceChildren(); ui=null;}
+  function dispose() {S.activity?.dispose();leaveStep?.(true);observer?.disconnect();observer=undefined;removeKeys?.(); removeKeys=undefined; putAside(); clearTimeout(resting); seasonsOf.forget(); S.reset(); ui?.root.replaceChildren(); ui=null;}
   /** Where the deck is shown: a Home tab keeps its page while Jellyfin writes the tab into the address (watchTabPage says when it is left). */
   const address = () => isHomeAddress(window.location.hash) ? 'home' : window.location.hash;
   /** Whether this deck is still the one on the page. Its address is read last: a page that is closed has none any more. */
@@ -174,7 +175,7 @@ import { isTvBackKey } from '../../core/ui/tv-back';
     if(dir==='down'){S.logSwipe(el.item,dir,null,true);S.navigateToItem(el.item.Id);resetCard(el);return;}
     const item=el.item, stack=state.undoStack, swipe: Swipe={item,dir,opts,cancelled:false};
     const show=()=>{newest.set(item.Id,swipe);stack.push(swipe);seasonsOf.forget(item);flyAway(el,dir);render();};
-    if(dir==='left'){state.dismissed.add(item.SeriesId||item.Id);S.saveDismissed();S.logSwipe(item,dir,opts,true);show();return;}
+    if(dir==='left'){S.dismiss(item);S.logSwipe(item,dir,opts,true);show();return;}
     answerFirst(JE).press({
       key:keyOf(item),
       show(){
@@ -210,7 +211,7 @@ import { isTvBackKey } from '../../core/ui/tv-back';
     if(!ui?.root.isConnected || state.pickerOpen)return;
     const stack=state.undoStack, last=stack.pop(); if(!last)return;
     const {item,dir}=last, log=(ok: boolean)=>S.logEvent({type:'swipe',action:'undo',undoOf:ACT_NAME[dir],itemId:item.Id,ok});
-    if(dir==='left'){state.dismissed.delete(item.SeriesId||item.Id);S.saveDismissed();putBack(item,true);log(true);return;}
+    if(dir==='left'){S.dismiss(item,true);putBack(item,true);log(true);return;}
     let ended=()=>{}; const running=new Promise<void>(resolve=>{ended=resolve;});
     const over=()=>{if(rewinding.get(item.Id)===running)rewinding.delete(item.Id);seasonsOf.forget(item);ended();};
     answerFirst(JE).press({
@@ -226,7 +227,10 @@ import { isTvBackKey } from '../../core/ui/tv-back';
         };
       },
       send:()=>S.rewind(last),
-      done(){over();if(last.prior)log(true);},
+      done(stays){
+        over();if(last.prior)log(true);
+        if(stays)tellFailed(escapeHtml(say('catchup_rewind_stays','{title}: what may have been watched since the swipe stays marked as watched.',item)),TOLD_MS);
+      },
       failed(){over();log(false);return say('catchup_rewind_failed','Rewind did not finish for {title}. Press it again to go on.',item);}
     });
   }
@@ -237,9 +241,10 @@ import { isTvBackKey } from '../../core/ui/tv-back';
   /** The show it asks about, and what had the focus before: a remote starts from there again. */
   let askedFor = '', cameFrom: HTMLElement | null = null;
   /** What waits until the question is answered or closed. */
-  let whenClosed: (() => void) | undefined;
+  let whenClosed: (() => void) | undefined, leaveStep: ReturnType<WindowStep> | undefined;
   function closePicker(): void {
     asking++; state.pickerOpen = false;
+    leaveStep?.();
     const waited = whenClosed; whenClosed = undefined;
     if (waited) void Promise.resolve().then(waited);
     if (!ui) return;
@@ -256,6 +261,7 @@ import { isTvBackKey } from '../../core/ui/tv-back';
     state.pickerOpen = true; askedFor = item.Id; resetCard(el);
     const at = document.activeElement;
     cameFrom = at instanceof HTMLElement && ui.root.contains(at) ? at : null;
+    leaveStep = JE.core.ui?.windowStep?.(p.root, closePicker);
     // The counts of a show that is being rewound are right when that has ended.
     const rewound = rewinding.get(item.Id), known = rewound ? { answer: rewound.then(() => seasonsOf.of(item).answer) } : seasonsOf.of(item);
     if ('now' in known && known.now) return offer(item, known.now);
@@ -270,7 +276,7 @@ import { isTvBackKey } from '../../core/ui/tv-back';
     });
   }
   /** Selecting a season selects every earlier one; selecting a selected season again unticks only that one. */
-  function offer(item: Item, seasons: readonly Season[]): void {
+  function offer(item: Item, { numbered: seasons, specials }: Seasons): void {
     if (!ui) return;
     if (seasons.length < 2) { closePicker(); return fire('right', ALL); } // single season: no question needed
     const p = ui.picker;
@@ -282,10 +288,11 @@ import { isTvBackKey } from '../../core/ui/tv-back';
       const n = sel.size;
       p.ok.disabled = !n;
       p.ok.textContent = !n ? tt('catchup_picker_select', 'Select seasons')
-        : tt('catchup_picker_mark', 'Mark {n} season(s) watched', { n });
+        : specials && n === seasons.length ? tt('catchup_picker_mark_specials', 'Mark {n} season(s) and the specials watched', { n })
+          : tt('catchup_picker_mark', 'Mark {n} season(s) watched', { n });
     };
     seasons.forEach((s, k) => {
-      const total = s.ChildCount || 0, left = s.UserData?.UnplayedItemCount ?? total, seen = Math.max(0, total - left);
+      const total = s.ChildCount || 0, seen = Math.max(0, total - unwatchedIn(s));
       const b = h('button', seen && seen >= total ? 'done' : '', String(s.IndexNumber));
       if (total) b.append(h('small', '', `${seen}/${total}`));
       b.onclick = () => { if (sel.has(k)) sel.delete(k); else for (let j = 0; j <= k; j++) sel.add(j); paint(); };
@@ -298,7 +305,7 @@ import { isTvBackKey } from '../../core/ui/tv-back';
     };
     p.cancel.onclick = closePicker;
     paint();
-    p.root.style.display = 'flex';
+    p.root.style.display = 'flex'; p.box.scrollTop = 0;
     if (onTv()) btns[0]?.focus();
   }
 
@@ -348,7 +355,7 @@ import { isTvBackKey } from '../../core/ui/tv-back';
     const ok = h('button', 'primary'), cancel = h('button', 'ghost', tt('catchup_picker_cancel', 'Cancel'));
     box.append(title, h('p', '', tt('catchup_picker_help', 'Select the seasons you have watched. Selecting a later season selects all the earlier ones too; select a selected season again to untick just that one.')), grid, ok, cancel);
     root.append(box);
-    return { root, title, grid, ok, cancel };
+    return { root, box, title, grid, ok, cancel };
   }
 
   // Mount
@@ -463,6 +470,9 @@ import { isTvBackKey } from '../../core/ui/tv-back';
     }
   }
 
+  /** What an earlier version has dismissed stays away by its number, too. No card waits for that. */
+  const learn = (current: () => boolean) => void S.learnNumbers().then(learned => {if(learned && current())render();}, () => { /* asked again the next time */ });
+
   /** (Re)loads the deck for the current mode. */
   async function start() {
     if (!ui) return;
@@ -481,9 +491,9 @@ import { isTvBackKey } from '../../core/ui/tv-back';
     ui.empty.textContent=''; // nothing is known to be missing until the list was looked at
     let there=S.take();
     if(there instanceof Promise){await there; if(!current())return; there=S.take();}
-    if(there){render(); if(there==='old')void lookAgain(current); return;}
+    if(there){render(); if(there==='old')void lookAgain(current); learn(current); return;}
     try { await S.refill(); } catch(e) {if(current() && ui){ui.empty.textContent=tt('catchup_failed','Failed: {error}',{error:errorMessage(e)});ui.empty.style.display='flex';} return;}
-    if(current() && ui){ui.empty.textContent=tt('catchup_empty','Nothing more to show here.');render();}
+    if(current() && ui){ui.empty.textContent=tt('catchup_empty','Nothing more to show here.');render();learn(current);}
   }
 
   S.deck = { mount, start, dispose, lastMode };

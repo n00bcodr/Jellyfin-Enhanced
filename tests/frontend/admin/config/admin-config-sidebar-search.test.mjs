@@ -1,3 +1,4 @@
+// je-test: with admin-bare-2
 // Upstream 1952fa31 on the generated configuration page: the sidebar hides the link to a group its card hides (main
 // toggle off, or a showIf condition false), and the settings search waits for 3 characters. How long it waits after a
 // letter is ours: as long as the page needed for the last search, at most the 300 ms it is upstream.

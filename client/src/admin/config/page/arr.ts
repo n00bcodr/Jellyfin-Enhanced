@@ -1,6 +1,6 @@
 import type { PageModules } from './modules';
 import { parseHttpUrl } from '../../../core/http-url';
-import { asObject, text } from '../domain/config';
+import { asObject, isObject, text } from '../domain/config';
 import { requestFailureWithBody } from '../domain/http';
 import { createPathMappingsField, pathMappingWarnings, pathMappingsIn, pathMappingsToSave } from './arr-path-mappings';
 import { asControl, asHtml, asInput, createEl, needControl, needHtml, showText } from './dom';
@@ -8,6 +8,8 @@ import type { AdminConfig, JsonObject } from '../domain/config';
 import type { ArrType, ArrInstance } from './types';
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
+/** An entry a card can be drawn of. */
+const isInstance = (entry: unknown): boolean => isObject(entry) && ['Name', 'Url'].every(name => typeof (entry[name] ?? '') === 'string');
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
 export type ArrDeps = Pick<PageModules, 'context' | 'arrTests' | 'autosave' | 'connections' | 'gatedHelp' | 'serviceStatus'>;
@@ -185,7 +187,7 @@ export function createArr(m: ArrDeps) {
             if (!raw) { _arrParseOK[type] = true; return []; }
             try {
                 var parsed = JSON.parse(raw);
-                if (!Array.isArray(parsed)) throw new Error(type + 'Instances JSON is not an array');
+                if (!Array.isArray(parsed) || !parsed.every(isInstance)) throw new Error(type + 'Instances JSON is not an array of instances');
                 _arrParseOK[type] = true;
                 return parsed;
             } catch {

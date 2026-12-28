@@ -17,7 +17,6 @@ public class OutsideServicesTests
         ["Shared/Seerr/SeerrHttpHelper.cs"] = "Seerr",
         ["Features/ArrSearch/Services/ArrHttp.cs"] = "Sonarr and Radarr writes; counts the answer itself",
         ["Features/MediaTags/Services/MaintainerrHttp.cs"] = "Maintainerr and Reclaimerr; counts the answer itself",
-        ["Features/MediaTags/Services/MaintainerrActions.cs"] = "a server Maintainerr names, read with MaintainerrHttp.ReadAsync",
         ["Features/MediaTags/Services/TagLogoService.cs"] = "logo files: its own redirect rules, counts the answer itself",
         ["Features/Platform/Services/CdnAssetService.cs"] = "files of the CDN: its own list of hosts, counts the answer itself",
     };
@@ -63,7 +62,8 @@ public class OutsideServicesTests
     public void ARequestToAnotherServerGoesThroughACarefulClient()
     {
         List<string> found = [];
-        foreach (var (file, text) in Sources())
+        var sources = SourceFolders.BlankedSources;
+        foreach (var (file, text) in sources)
         {
             foreach (Match match in FromFactory.Matches(text))
             {
@@ -83,9 +83,7 @@ public class OutsideServicesTests
         }
 
         Assert.True(found.Count == 0, "Use PublicServiceHttp, ConfiguredAddressHttp or SeerrHttpHelper for these:\n" + string.Join("\n", found));
-        Assert.All(Careful.Keys, file => Assert.True(Sources().Any(source => source.File == file && FromFactory.IsMatch(source.Text)), $"{file} takes no client any more; remove it from the list"));
+        var byPath = SourceFolders.BlankedByPath;
+        Assert.All(Careful.Keys, file => Assert.True(byPath.TryGetValue(file, out var code) && FromFactory.IsMatch(code), $"{file} takes no client any more; remove it from the list"));
     }
-
-    private static IEnumerable<(string File, string Text)> Sources()
-        => FileSizeTests.SourceFiles().Select(file => (file.Item1, SourceFolders.Code(File.ReadAllText(Path.Combine(Arch.PluginSource, file.Item1)))));
 }

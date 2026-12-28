@@ -128,7 +128,7 @@
       name: "activity-tab",
       answers: true,
       words: true,
-      config: ["ActivityFeedEnabled", "ActivityFeedUseCustomTabs", "ActivityFeedUseNativeTab", "ActivityFeedShowActiveStreams", "ActivityFeedShowWatched", "ActivityFeedShowFavorited", "ActivityFeedShowReviewed", "ActiveStreamsEnabled"],
+      config: ["ActivityFeedEnabled", "ActivityFeedUseCustomTabs", "ActivityFeedUseNativeTab", "ActivityFeedShowActiveStreams", "ActivityFeedShowWatched", "ActivityFeedShowFavorited", "ActivityFeedShowReviewed", "ShowUserReviews", "ActiveStreamsEnabled"],
       enabled: () => !!JE.pluginConfig?.ActivityFeedEnabled && !!(JE.pluginConfig.ActivityFeedUseCustomTabs || JE.pluginConfig.ActivityFeedUseNativeTab),
       start(undo) {
         if (JE.pluginConfig?.ActivityFeedUseNativeTab) {
@@ -149,19 +149,29 @@
         undo(() => {
           style.remove();
         });
+        let onScreen = false;
         const page = watchTabPage(JE, {
           id: "activity-custom-tab",
           selector: ".jellyfinenhanced.activity",
           childId: "je-activity-container-tab",
           show: (child, again) => {
+            onScreen = true;
             ctx.own.activityPage?.injectStyles();
             ctx.own.activityPage?.renderForCustomTab(child, again);
           },
           hide: () => {
+            onScreen = false;
             ctx.own.activityPage?.pause();
           }
         });
         undo(page);
+        const marked = () => {
+          page.update(!onScreen);
+        };
+        window.addEventListener("je:spoiler-watched-changed", marked);
+        undo(() => {
+          window.removeEventListener("je:spoiler-watched-changed", marked);
+        });
         return (change) => {
           page.update(change.config.size > 0 || change.words);
         };

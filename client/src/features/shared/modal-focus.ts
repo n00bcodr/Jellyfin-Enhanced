@@ -1,7 +1,8 @@
 import { pressOnce } from '../../core/ui/held-key';
 import { isTvBackKey } from '../../core/ui/tv-back';
+import type { WindowStep } from '../../core/ui/window-step';
 
-export interface FocusUi { isTvLayout?(): boolean; swallowTvBack?(): void }
+export interface FocusUi { isTvLayout?(): boolean; swallowTvBack?(): void; windowStep?: WindowStep }
 interface FocusHost { core?: { ui?: FocusUi | undefined } | undefined }
 
 const CONTROLS = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex="0"]';
@@ -27,12 +28,12 @@ export function focusWindow(JE: FocusHost, dialog: HTMLElement): void {
 
 /**
  * Makes a window drawn over the page a dialog for people without a mouse. Its heading names it, the focus goes into it
- * and stays there, and Escape or a remote's Back closes it and nothing behind it. Going back in the browser closes it
- * with the page it stands on. Call this once the window is in the page; call what it returns when the window closes:
- * the focus goes back to where it was.
+ * and stays there, and Escape or a remote's Back closes it and nothing behind it, as a phone's Back does (window-step.ts).
+ * Going back in the browser of a desktop closes it with the page it stands on. Call this once the window is in the page; call
+ * what it returns when the window closes: the focus goes back to where it was. (With `true` when what closes it may open a page.)
  * @param opener What to give the focus back to when the control that had it was drawn anew meanwhile.
  */
-export function holdFocus(JE: FocusHost, dialog: HTMLElement, close: () => void, opener?: () => HTMLElement | null): () => void {
+export function holdFocus(JE: FocusHost, dialog: HTMLElement, close: () => void, opener?: () => HTMLElement | null): (goesOn?: unknown) => void {
     const before = document.activeElement, ui = JE.core?.ui, address = window.location.href;
     const heading = dialog.querySelector('h1, h2, h3');
     dialog.setAttribute('role', 'dialog');
@@ -71,11 +72,13 @@ export function holdFocus(JE: FocusHost, dialog: HTMLElement, close: () => void,
     const onLeave = () => { if (window.location.href !== address) close(); };
     document.addEventListener('keydown', onKey, true);
     window.addEventListener('popstate', onLeave);
+    const leaveStep = ui?.windowStep?.(dialog, close);
     focusWindow(JE, dialog);
 
-    return () => {
+    return goesOn => {
         document.removeEventListener('keydown', onKey, true);
         window.removeEventListener('popstate', onLeave);
+        leaveStep?.(goesOn);
         dialog.removeAttribute('data-je-window');
         const active = document.activeElement;
         if (active && active !== document.body && !dialog.contains(active)) return;

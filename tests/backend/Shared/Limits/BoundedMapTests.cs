@@ -54,6 +54,33 @@ public class BoundedMapTests
     }
 
     [Fact]
+    public void ItsVersionIsAnotherOneAfterEachChangeAndOnlyThen()
+    {
+        var map = new BoundedMap<string, int>(2, TimeSpan.FromMinutes(1), clock: clock);
+        var seen = new HashSet<long> { map.Version };
+        foreach (var change in new Action[]
+        {
+            () => map["a"] = 1, () => map.TryAdd("b", 1), () => map.Update("a", value => value + 1), () => map.UpdateExisting("a", value => value + 1),
+            () => map.GetOrAdd("c", _ => 1), () => map.Remove("a"), () => map.RemoveWhere((key, _) => key == "c"), () => map["d"] = 1, map.Clear, () => map["e"] = 1,
+        })
+        {
+            change();
+            Assert.True(seen.Add(map.Version));
+        }
+
+        var version = map.Version;
+        map.TryGetValue("e", out _);
+        map.TryGetValue("x", out _);
+        map.UpdateExisting("x", value => value + 1);
+        map.Remove("x");
+        map.ToList();
+        Assert.Equal(version, map.Version);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.False(map.TryGetValue("e", out _));
+        Assert.NotEqual(version, map.Version);
+    }
+
+    [Fact]
     public async Task ManyAtOnceLeaveItWhole()
     {
         var map = new BoundedMap<int, int>(50);

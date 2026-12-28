@@ -31,6 +31,7 @@
   // client/src/features/shared/details-drawn.ts
   var details_drawn_exports = {};
   __export(details_drawn_exports, {
+    asRoom: () => asRoom,
     holdPlace: () => holdPlace,
     isDrawn: () => isDrawn,
     onDetailsDrawn: () => onDetailsDrawn,
@@ -110,6 +111,15 @@
       listening = null;
     };
   }
+  function asRoom(part) {
+    part.style.visibility = "hidden";
+    for (const stop of [part, ...part.querySelectorAll("a, button, input, select, .focusable")]) {
+      stop.removeAttribute("href");
+      stop.classList.remove("focusable");
+      stop.tabIndex = -1;
+    }
+    return part;
+  }
   function holdPlace(page, selector, build, insert, opening = true) {
     const nothing = (part) => {
       if (part.style.visibility !== "hidden" || part.dataset.unpainted) part.remove();
@@ -120,8 +130,7 @@
     };
     if (!opening) return () => {
     };
-    const place = build();
-    place.style.visibility = "hidden";
+    const place = asRoom(build());
     place.dataset.unpainted = "true";
     insert(place);
     requestAnimationFrame(() => {
@@ -277,12 +286,13 @@
         event.stopPropagation();
         if (!buttonLease.current()) return;
         const clickLease = export02(JE.session, itemId, visiblePage);
-        const nameEl = visiblePage.querySelector('.itemName, h1, h2, [class*="itemName"]');
-        const itemName = nameEl?.textContent?.trim() ?? "";
+        const nameEl = visiblePage.querySelector(".itemName") ?? visiblePage.querySelector('h1, h2, [class*="itemName"]');
+        let itemName = nameEl?.textContent?.trim() ?? "";
         let tmdbId = "", seriesId = "", seriesName = "";
         let seasonNumber = null, episodeNumber = null;
         try {
           const item = await export2(JE.helpers, itemId, true);
+          itemName = item?.Name || itemName;
           tmdbId = item?.ProviderIds.Tmdb || "";
           seriesId = item?.SeriesId || "";
           seriesName = item?.SeriesName || "";
@@ -338,9 +348,7 @@
     syncHideButton = () => {
       if (button.isConnected && buttonLease.current() && nowHiddenAs() !== hiddenAs) showState();
     };
-    const moreButton = buttonContainer.querySelector(".btnMoreCommands");
-    if (moreButton) buttonContainer.insertBefore(button, moreButton);
-    else buttonContainer.appendChild(button);
+    buttonContainer.insertBefore(button, buttonContainer.querySelector(".je-report-room, .jellyseerr-report-issue-icon, .jellyseerr-report-unavailable-icon, .btnMoreCommands"));
   }
   function putChipsInOrder(row) {
     const chips = [...row.querySelectorAll(ANY_CHIP)];

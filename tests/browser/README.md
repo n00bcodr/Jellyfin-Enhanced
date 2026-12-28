@@ -24,6 +24,12 @@ around each test:
   cookies, clock, emulation, held keys and buttons, pointer, history, extra pages. The HTTP cache is emptied after
   requests to another host only: `server.cjs` says of everything it sends whether it may be kept. A failed test's context
   is thrown away. Different context options (`test.use`) get a new context.
+- Chromium is not told when the machine's network changes (`runner/still.cjs`; Linux with `python3`, elsewhere it starts as
+  usual). It would drop every request that still waits for a connection, those to 127.0.0.1 too, whenever a docker network
+  comes or goes on the machine, and the page under test would miss a script. `runner-network.spec.cjs` checks it.
+- Firefox does not count what a page writes to its history (`runner/firefox-profile.cjs`): its 200 writes in 10 seconds are
+  meant for one page, and here the tests of a slot share one. Playwright has the same off in Chromium.
+  `runner-history.spec.cjs` checks it.
 - Chromium's window is tiny, so it does not paint pages nobody looks at. The emulated viewport is unchanged. Firefox's
   own window neither lays out its toolbar nor shows the page; screenshots are drawn from the page itself.
 - An assertion on a locator, `expect.poll()` or `toPass()` that is not true yet is looked at again after 10, 20, 40, 80,

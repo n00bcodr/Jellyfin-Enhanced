@@ -213,6 +213,10 @@
   async function loadScripts(sources) {
     for (const script of await Promise.allSettled(sources.map(loadScript))) if (script.status === "rejected") throw script.reason;
   }
+  function storedOf(answer) {
+    const config = configOf(answer);
+    return config?.ClearTranslationCacheTimestamp === -1 ? null : config;
+  }
   function createLifecycle(deps) {
     const { mount: mount2, saves: saves2 } = deps;
     let modulesLoaded = null;
@@ -249,7 +253,7 @@
         let fresh = null;
         try {
           const answer = await deps.getConfiguration(deps.pluginId);
-          fresh = configOf(answer);
+          fresh = storedOf(answer);
           if (!fresh && saves2.sameSession(mark2)) console.warn("🪼 Jellyfin Enhanced: the configuration the server returned is not a settings document");
         } catch (err) {
           if (saves2.sameSession(mark2)) console.warn("🪼 Jellyfin Enhanced: could not reload the configuration", err);
@@ -276,7 +280,7 @@
       let failure = null;
       try {
         const answer = await deps.getConfiguration(deps.pluginId);
-        config = configOf(answer);
+        config = storedOf(answer);
         if (!config) failure = new TypeError("The configuration the server returned is not a settings document");
       } catch (err) {
         failure = err ?? new Error("The configuration could not be read");
@@ -485,6 +489,18 @@
     return f.write ? f.write(value, config) : value;
   }
   var optionLabel = (kit2, label) => label.startsWith("=") ? kit2.esc(label.slice(1)) : kit2.tx(label);
+  var isNumber = (value) => value !== "" && Number.isFinite(Number(value));
+  function optionsHtml(kit2, f, value) {
+    const usual = f.options || [];
+    const unusual = isNumber(value) && usual.every(([v]) => isNumber(String(v))) && !usual.some(([v]) => String(v) === value);
+    const choices = unusual ? [...usual, [value, `=${value}`]].sort(([a], [b]) => Number(a) - Number(b)) : usual;
+    return choices.map(([v, k]) => `<option value="${kit2.esc(v)}" ${String(v) === value ? "selected" : ""}>${optionLabel(kit2, k)}</option>`).join("");
+  }
+  function showValue(kit2, f, el, value) {
+    const text = String(value ?? "");
+    if (el instanceof HTMLSelectElement && isNumber(text)) el.innerHTML = optionsHtml(kit2, f, text);
+    if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) el.value = text;
+  }
   function fieldHtml(kit2, f, config) {
     const { esc: esc2, tx: tx2 } = kit2;
     const value = fieldValue(f, config);
@@ -500,7 +516,7 @@
       case "switch":
         return `<label class="je-ta-switch${f.master ? " je-ta-switch--master" : ""}" data-field-row="${esc2(f.id)}"><input type="checkbox" id="${esc2(f.id)}" ${data} ${value ? "checked" : ""}${described}>${mark2}${text}</label>`;
       case "select":
-        return `<div class="je-ta-field" data-field-row="${esc2(f.id)}">${labelled}<span class="je-ta-field-control"><select id="${esc2(f.id)}" ${data}${described}>${(f.options || []).map(([v, k]) => `<option value="${esc2(v)}" ${String(v) === String(value) ? "selected" : ""}>${optionLabel(kit2, k)}</option>`).join("")}</select></span></div>`;
+        return `<div class="je-ta-field" data-field-row="${esc2(f.id)}">${labelled}<span class="je-ta-field-control"><select id="${esc2(f.id)}" ${data}${described}>${optionsHtml(kit2, f, String(value))}</select></span></div>`;
       case "number":
       case "text":
         return `<div class="je-ta-field" data-field-row="${esc2(f.id)}">${labelled}<span class="je-ta-field-control${f.wide ? " je-ta-field-control--wide" : ""}"><input type="${f.secret ? "password" : f.type}" id="${esc2(f.id)}" ${data} value="${esc2(value)}"${f.secret ? ' autocomplete="new-password" spellcheck="false"' : ""}${f.mask ? ' class="je-ta-masked" autocomplete="off" spellcheck="false"' : ""}${f.type === "number" ? ` min="${f.min}" max="${f.max}" inputmode="numeric"` : ""}${f.pattern ? ` pattern="${esc2(f.pattern)}"` : ""}${f.placeholder ? ` placeholder="${tx2(f.placeholder)}"` : ""}${described}>${f.unit ? `<span class="je-ta-unit">${tx2(f.unit)}</span>` : ""}</span></div>`;
@@ -512,13 +528,38 @@
         return "";
     }
   }
+  function rankedFields(fields, config) {
+    return fields.map((f, i) => {
+      const stored = f.orderKey === void 0 ? void 0 : config[f.orderKey] ?? void 0;
+      return { f, i, n: Number.isFinite(Number(stored)) ? Number(stored) : Number(f.defaultOrder) };
+    }).sort((a, b) => a.n - b.n || Number(a.f.defaultOrder) - Number(b.f.defaultOrder) || a.i - b.i).map(({ f }) => f);
+  }
+  function numberRows(list2) {
+    Array.from(list2.children).forEach((row, i) => {
+      const rank = row.querySelector(".je-ta-rank");
+      if (rank) rank.textContent = String(i + 1);
+      row.querySelector('[data-move="-1"]')?.toggleAttribute("disabled", i === 0);
+      row.querySelector('[data-move="1"]')?.toggleAttribute("disabled", i === list2.children.length - 1);
+    });
+  }
+  function syncOrder(root, fieldOf, config) {
+    for (const list2 of all(root, "[data-ordered-list]")) {
+      const rows = new Map(all(list2, "li[data-ordered]").flatMap((li) => {
+        const f = fieldOf(li.dataset.ordered || "");
+        return f ? [[f, li]] : [];
+      }));
+      const ranked = rankedFields(Array.from(rows.keys()), config).flatMap((f) => rows.get(f) || []);
+      if (ranked.every((li, i) => li === list2.children[i])) continue;
+      const focused = activeElement();
+      list2.append(...ranked);
+      numberRows(list2);
+      if (focused && list2.contains(focused)) focused.focus({ preventScroll: true });
+    }
+  }
   function orderedHtml(kit2, fields, config) {
     const { esc: esc2, tx: tx2 } = kit2;
-    const ranked = fields.map((f, i) => {
-      const stored = f.orderKey === void 0 ? void 0 : config[f.orderKey];
-      return { f, i, n: Number.isFinite(Number(stored)) ? Number(stored) : Number(f.defaultOrder) };
-    }).sort((a, b) => a.n - b.n || Number(a.f.defaultOrder) - Number(b.f.defaultOrder) || a.i - b.i);
-    return `<button type="button" class="je-ta-button je-ta-reorder" data-order-reorder aria-pressed="false"><span class="material-icons" aria-hidden="true">swap_vert</span><span>${tx2("Reorder categories")}</span></button><ol class="je-ta-order" data-ordered-list>${ranked.map(({ f }, i) => {
+    const ranked = rankedFields(fields, config);
+    return `<button type="button" class="je-ta-button je-ta-reorder" data-order-reorder aria-pressed="false"><span class="material-icons" aria-hidden="true">swap_vert</span><span>${tx2("Reorder categories")}</span></button><ol class="je-ta-order" data-ordered-list>${ranked.map((f, i) => {
       const name = fmt(f.label);
       return `<li data-ordered="${esc2(f.id)}"><span class="je-ta-rank" aria-hidden="true">${i + 1}</span><label><input type="checkbox" id="${esc2(f.id)}" data-je-field="${esc2(f.key)}" data-je-setting-id="${esc2(f.id)}" ${config[f.key] === true ? "checked" : ""}><span class="je-ta-order-name" data-je-label>${esc2(name)}</span></label><button type="button" class="je-ta-icon-btn" data-move="-1" aria-label="${tx2("Move {name} up", { name })}" ${i === 0 ? "disabled" : ""}><span class="material-icons" aria-hidden="true">arrow_upward</span></button><button type="button" class="je-ta-icon-btn" data-move="1" aria-label="${tx2("Move {name} down", { name })}" ${i === ranked.length - 1 ? "disabled" : ""}><span class="material-icons" aria-hidden="true">arrow_downward</span></button></li>`;
     }).join("")}</ol>`;
@@ -771,7 +812,7 @@
       const name = fmt(s.title);
       const ownControls = hasOwnControls(s, groupId);
       const placement = (JE2().core?.tagLayout?.GROUPS?.some((g) => g === groupId) ? `<a class="je-ta-link je-ta-crosslink" href="#" data-je-goto="layout:placement-${esc2(groupId)}"><span class="je-ta-link-text">${tx2("{group} position and limit (Layout defaults)", { group: name })}</span><span class="material-icons" aria-hidden="true">arrow_forward</span></a>` : "") + hiddenLinkHtml(JE2().core?.tagHidden?.GROUPS, groupId, name, kit2);
-      const mark2 = enable ? perUserMark2() : "";
+      const mark2 = enable ? perUserMark2(s.group?.mark) : "";
       if (!ownControls) {
         return `<div class="je-ta-grow" data-group="${esc2(groupId)}" data-section="${esc2(s.id)}" data-enabled="${on}" data-open="false" data-je-static><div class="je-ta-grow-head"><div class="je-ta-grow-text"><span class="je-ta-grow-name" id="jeTaSec-${esc2(s.id)}">${esc2(name)}</span><span class="je-ta-grow-sum"></span>${scopesHtml(groupId)}${placement}</div><span class="je-ta-grow-sample" aria-hidden="true"></span>` + (enable ? `${mark2}<label class="je-ta-grow-check"><input type="checkbox" id="${esc2(enable.id)}" data-je-field="${esc2(enable.key)}" data-je-setting-id="${esc2(enable.id)}" ${on ? "checked" : ""} aria-label="${tx2(enable.label)}"></label>` : "") + "</div></div>";
       }
@@ -922,8 +963,9 @@
         } else if (f.type === "pills") allAs(el, "input", HTMLInputElement).forEach((r) => {
           r.checked = r.value === String(value);
         });
-        else if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) el.value = String(value ?? "");
+        else showValue(deps.kit, f, el, value);
       }
+      syncOrder(root, (id) => fieldById.get(id)?.f, config);
     }
     function syncAvailability() {
       for (const { f } of allFields) {
@@ -1001,11 +1043,8 @@
       Array.from(list2.children).forEach((row, i) => {
         const f = row instanceof HTMLElement ? fieldById.get(row.dataset.ordered || "")?.f : void 0;
         if (f?.orderKey) values[f.orderKey] = i + 1;
-        const rank = row.querySelector(".je-ta-rank");
-        if (rank) rank.textContent = String(i + 1);
-        row.querySelector('[data-move="-1"]')?.toggleAttribute("disabled", i === 0);
-        row.querySelector('[data-move="1"]')?.toggleAttribute("disabled", i === list2.children.length - 1);
       });
+      numberRows(list2);
       setMany(values, { redraw: false });
       const again = find(li, `[data-move="${dir}"]`);
       focus(again && !isDisabled(again) ? again : li.querySelector("[data-move]:not([disabled])") || li.querySelector("input"));
@@ -1786,7 +1825,7 @@
   var TABS = [
     { id: "overview", icon: "dashboard", nameKey: "Overview", descKey: "What new users get today and the state of the tag cache. Users can still change their own look in their Media Tags settings.", lead: "card" },
     { id: "layout", icon: "view_quilt", nameKey: "Layout defaults", shortKey: "Layout", descKey: "The layout, label density, group order, positions and limits new users start with.", lead: "card" },
-    { id: "groups", icon: "label", nameKey: "Groups", descKey: "Turn each tag group on or off for new users, and open a group for its server settings.", lead: "card" },
+    { id: "groups", icon: "label", nameKey: "Groups", descKey: "Turn each tag group on or off for new users (Awards: for everyone), and open a group for its server settings.", lead: "card" },
     { id: "rules", icon: "rule", nameKey: "Rules", descKey: "Give some cards a different look by library, type, genre or age rating.", lead: "card" },
     { id: "colours", icon: "palette", nameKey: "Colours and text", descKey: "The colours and words of the tags, on the web and in native posters, and which tags to hide.", lead: "card" },
     { id: "badges", icon: "new_releases", nameKey: "Status badges", shortKey: "Badges", descKey: "Which status badges new users start with, and how long a title counts as new.", lead: "card" },
@@ -1877,7 +1916,7 @@
   var sections = [];
   var esc = (value) => JE.escapeHtml(String(value ?? ""));
   var tx = (value, params) => esc(fmt(value, params));
-  var perUserMark = () => `<i class="material-icons je-ta-peruser" role="img" aria-label="${tx("Per-user setting")}" title="${tx("Each user has a personal copy. Existing users keep theirs until you overwrite it.")}">group</i>`;
+  var perUserMark = (says = "Each user has a personal copy. Existing users keep theirs until you overwrite it.") => `<i class="material-icons je-ta-peruser" role="img" aria-label="${tx("Per-user setting")}" title="${tx(says)}">group</i>`;
   var kit = { esc, tx, perUserMark };
   function registerSection(def) {
     if (!def || !def.id || !TABS.some((t) => t.id === def.tab)) throw new Error(`JE admin tags: bad section ${def && def.id}`);

@@ -13,7 +13,11 @@ internal sealed class VirtualClock(DateTimeOffset start) : TimeProvider
 
     public override DateTimeOffset GetUtcNow() { lock (_lock) return _now; }
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-    public override long GetTimestamp() => GetUtcNow().UtcTicks;
+
+    // Like a real one, which counts from the start of the computer: GetElapsedTime calculates with a double, and that is too coarse for
+    // the ticks since the year 1 (128 of them, so that 4999 ms were 5000 now and then). Two clocks still agree on what was first.
+    public override long GetTimestamp() => (GetUtcNow() - Begin).Ticks;
+    private static readonly DateTimeOffset Begin = DateTimeOffset.UnixEpoch.AddYears(-1);
 
     /// <summary>When the armed timers are due, soonest first.</summary>
     public DateTimeOffset[] Due { get { lock (_lock) return _timers.Select(t => t.Due).Order().ToArray(); } }

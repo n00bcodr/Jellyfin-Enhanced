@@ -71,7 +71,7 @@
       if (!page.intercepts?.(url.hash, url.pathname) || !opensAtAddress(page)) return;
       event.stopImmediatePropagation();
       event.preventDefault();
-      if (event instanceof PopStateEvent) window.dispatchEvent(new PopStateEvent("je:popstate", { state: event.state }));
+      window.dispatchEvent(event instanceof PopStateEvent ? new PopStateEvent("je:popstate", { state: event.state }) : new Event("je:hashchange"));
       open();
     }
     const ownLink = () => document.querySelector(`.${page.link.className}`);
@@ -105,9 +105,9 @@
           ownLink()?.remove();
         });
         if (page.intercepts) for (const type of ["hashchange", "popstate"]) {
-          window.addEventListener(type, interceptNavigation, true);
+          window.addEventListener(type, interceptNavigation);
           undo(() => {
-            window.removeEventListener(type, interceptNavigation, true);
+            window.removeEventListener(type, interceptNavigation);
           });
         }
         let arrival;
@@ -162,7 +162,9 @@
   function runtime(JE) {
     const internals = JE.internals ?? (JE.internals = {});
     if (internals.hiddenContentRuntime) return internals.hiddenContentRuntime;
-    const state = { modules: /* @__PURE__ */ new Set(), view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
+    const state = { modules: /* @__PURE__ */ new Set(), arrived() {
+      counted = location.href;
+    }, view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
     internals.hiddenContentRuntime = state;
     let counted = location.href;
     const invalidate = () => {

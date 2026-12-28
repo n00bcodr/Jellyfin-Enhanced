@@ -101,6 +101,15 @@ public class ActivitySpoilerGuardTests
             Plugin.Core.Manager.SaveUserConfiguration(Viewer.Id.ToString("N"), "spoilerblur.json", state);
         }
 
+        /// <summary>Turns Spoiler Guard on for the film.</summary>
+        public void GuardFilm(bool watched)
+        {
+            Data.Setup(d => d.GetUserData(Viewer, Film)).Returns(new UserItemData { Key = "film", Played = watched });
+            var state = new UserSpoilerBlur();
+            state.Movies[Film.Id.ToString("N")] = new();
+            Plugin.Core.Manager.SaveUserConfiguration(Viewer.Id.ToString("N"), "spoilerblur.json", state);
+        }
+
         /// <summary>GET /JellyfinEnhanced/activity as the viewer: each row as "type|item name|review text".</summary>
         public List<string> Feed()
         {
@@ -112,7 +121,7 @@ public class ActivitySpoilerGuardTests
         public IActionResult Get()
         {
             var controller = (JeActivityController)ApiAssetTests.Controller(typeof(JeActivityController), Plugin.Core,
-                Library.Object, Users.Object, Plugin.Core.Manager, Repository.Object, redactor, new UserTable(Viewer, Author).Titles([.. Titles]));
+                Library.Object, Users.Object, Plugin.Core.Manager, Repository.Object, redactor, new UserTable(Viewer, Author).Titles([.. Titles]).Episodes(Watched, Unwatched));
             controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([
                 new Claim("Jellyfin-UserId", Viewer.Id.ToString()), new Claim(ClaimTypes.Role, "User")], "test"));
             return controller.GetActivityFeed();
@@ -133,6 +142,24 @@ public class ActivitySpoilerGuardTests
             "Watched|Season 1, Episode 2|",
             "Watched|Pilot|",
         ], lab.Feed());
+    }
+
+    // As on their pages: a review of an episode opens once the viewer has watched it, that of a season once they have begun it,
+    // and those of the series stay out.
+    [Fact]
+    public void ReviewsOfWatchedEpisodesOfAGuardedSeriesAreInTheFeed()
+    {
+        using var lab = new Lab();
+        foreach (var (key, text) in new[] { (":s1:e1", "What a pilot"), (":s1:e2", "The hero dies"), (":s1:e9", "In no library") })
+            lab.Plugin.Core.Manager.UpsertReview(lab.Author.Id.ToString("N"), "tv", "1433" + key, text, 4, "2026-11-01T14:00:00Z");
+        lab.GuardShow();
+
+        Assert.Equal(["Reviewed|Film|Great film", "Reviewed|Show|What a pilot"], lab.Feed().Where(row => row.StartsWith("Reviewed", StringComparison.Ordinal)).Order());
+        // A film is guarded until it was watched.
+        lab.GuardFilm(watched: false);
+        Assert.DoesNotContain(lab.Feed(), row => row.StartsWith("Reviewed", StringComparison.Ordinal) && row.Contains("Film", StringComparison.Ordinal));
+        lab.GuardFilm(watched: true);
+        Assert.Contains("Reviewed|Film|Great film", lab.Feed());
     }
 
     [Fact]

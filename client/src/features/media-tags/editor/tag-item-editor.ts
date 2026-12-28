@@ -2,12 +2,12 @@ import { apiClient, settingsUi, settingsUiLoaded, type TagRuntimeBridge } from '
 import type { RenderExtras } from '../pipeline/contract';
 import { isRecord, own as tableEntry, record, text, type JsonRecord } from '../pipeline/dto';
 import { isMediaType } from '../pipeline/state';
-import { normalizeLayout, type Layout } from '../layout/layout-rules';
+import { normalizeLayout, withShape, type Layout } from '../layout/layout-rules';
 import type { LayoutLock } from '../layout/tag-look';
 import { stepCap } from '../settings/tag-caps';
 import { openEditorDialog, type EditorDialog } from './item-editor-dialog';
 import { editorGroups, type Draft } from './item-editor-groups';
-import { createLookSaver } from './item-editor-save';
+import { createLookSaver, type LookChange } from './item-editor-save';
 import STYLES from './tag-item-editor.css';
 
 export interface ItemEditorOptions {
@@ -342,6 +342,9 @@ export function createItemEditor(JE: TagRuntimeBridge) {
             L.setPreviewLook(sample, null);
         }
         const startLayout = effective.layout;
+        /** What the stored look says itself: that stays said, also where the editor's own settings say the same today. */
+        const said = startLock && withShape(startLock, shape === 'landscape' || shape === 'list' ? startLock.shapes?.[shape] : null);
+        const setHere = (key: 'tagScale' | 'tagGap' | 'edge'): string | null => said?.[key] || (effective[key] === base[key] ? null : effective[key]);
         /** A group whose limit is fixed to one. */
         const singleChip = (name: string): boolean => {
             const group = L.normalizeGroup(name);
@@ -353,26 +356,34 @@ export function createItemEditor(JE: TagRuntimeBridge) {
             slots: {},
             caps: {
                 ...Object.fromEntries(Object.entries(effective.caps).filter(([group, cap]) => cap !== baseCap(group))),
-                // Presentation caps do not rewrite a saved single-chip cap when another field is edited.
-                ...Object.fromEntries(Object.entries({ ...(startLock?.caps || {}), ...((shape === 'landscape' || shape === 'list' ? startLock?.shapes?.[shape]?.caps : null) || {}) })
-                    .filter(([group]) => singleChip(group))),
+                // (A saved single-chip cap too, which is drawn as one.)
+                ...said?.caps,
             },
-            tagScale: effective.tagScale === base.tagScale ? null : effective.tagScale,
-            tagGap: effective.tagGap === base.tagGap ? null : effective.tagGap,
-            edge: effective.edge === base.edge ? null : effective.edge,
+            tagScale: setHere('tagScale'), tagGap: setHere('tagGap'), edge: setHere('edge'),
         };
         for (const layout of LAYOUTS) draft.slots[layout] = { ...base.profiles[layout] };
         draft.slots[startLayout] = { ...effective.slots };
-        let scope: 'item'|'series' = !hasSeries ? 'item'
-            : own ? (type === 'Series' && own.scope !== 'item' ? 'series' : 'item')
-            : (usable(seriesLock) ? 'series' : (type === 'Series' ? 'series' : 'item'));
-        if (serverMode && type === 'Series' && startLock) scope = startLock.scope === 'item' ? 'item' : 'series';
+        // What the look it starts from is for: a series says so itself, a season or an episode follows its series' lock or has its own.
+        let scope: 'item'|'series' = (type === 'Series' ? startLock?.scope !== 'item' : !!startLock && startLock === seriesLock) ? 'series' : 'item';
         const keptAt = (target: string | null) => (target ? read.locks.get(target) || null : null);
-        const overrideAt = (target: string | null) => (target ? read.overrides.get(target) || null : null);
+        // (A stored look need not name every group: the editor shows the others where the settings have them, and stores that.)
+        const whole = (look: LayoutLock) => JSON.stringify({ ...look, slots: { ...base.profiles[look.layout], ...look.slots }, lockedAt: 0 });
+        const sameLook = (a: LayoutLock, b: LayoutLock) => whole(a) === whole(b);
+        /**
+         * The look everyone has there, for an administrator (nobody else can change it), when it is the one this window shows.
+         * A different one beside a lock of their own is left alone until they switch For everyone on.
+         */
+        const overrideAt = (target: string | null) => {
+            const look = admin && target ? read.overrides.get(target) : null;
+            return look && startLock && sameLook(look, startLock) ? look : null;
+        };
         const targetOf = (): string => (scope === 'series' && seriesTarget ? seriesTarget : id);
         const scopeField = (): 'item' | null => (type === 'Series' && scope === 'item' ? 'item' : null);
-        let keep = !!keptAt(targetOf());
-        let everyone = !!overrideAt(targetOf());
+        const startScope = scope, startTarget = targetOf(), wasKept = !!keptAt(startTarget), wasEveryone = !!overrideAt(startTarget);
+        /** The switches as somebody pressed them; until then they say what is stored, and Apply to never gives a look to everyone. */
+        const pressed: { keep?: boolean; everyone?: boolean } = {};
+        const keep = () => pressed.keep ?? (wasKept || !!keptAt(targetOf()));
+        const everyone = () => pressed.everyone ?? wasEveryone;
 
         // ── Markup ──
         const { backdrop, dialog } = shell;
@@ -470,36 +481,45 @@ export function createItemEditor(JE: TagRuntimeBridge) {
             showTags(rest);
         });
         let presentTimer: ReturnType<typeof setTimeout> | null = null;
-        let dirty = false;
+        let edited = false;
+        const dirty = () => edited || scope !== startScope;
         /** Show the draft on the sample and say what will happen on Save. */
         const present = () => {
-            L.setPreviewLook(target, { ...lookOf(draft, scopeField()), locked: keep });
+            L.setPreviewLook(target, { ...lookOf(draft, scopeField()), locked: keep() });
             // A lock or item look the item does not hold itself is its series'.
             const inherited = (before.source === 'lock' && !own) || (before.source === 'override' && !ownOverride);
             // Without the item's data a rule or series look could not be matched: say so rather than guess.
             const unknown = !facts && (read.rules.length > 0 || !!seriesId);
             if (serverMode) sourceEl.replaceChildren(document.createTextNode(`${JE.t('tag_item_editor_editing')} `), Object.assign(document.createElement('strong'), { textContent: JE.t('tag_item_editor_editing_server') }));
             else sourceEl.replaceChildren(document.createTextNode(`${JE.t('tag_item_editor_now')} `), Object.assign(document.createElement('strong'), { textContent: unknown ? JE.t('tag_item_editor_source_unknown') : sourceText(before, !!inherited) }));
-            if (dirty) sourceEl.append(document.createElement('br'), document.createTextNode(JE.t('tag_item_editor_draft')));
+            if (dirty()) sourceEl.append(document.createElement('br'), document.createTextNode(JE.t('tag_item_editor_draft')));
             showStatus();
         };
         /** The footer line: what Save will do with an edit nothing keeps yet. */
         const showStatus = () => {
             const key = saveLabelKey();
-            statusEl.textContent = key === 'tag_item_editor_lock_save' ? JE.t('tag_item_editor_lock_save_hint') : '';
+            statusEl.textContent = !serverMode && !keep() && plan().mine === 'keep' ? JE.t('tag_item_editor_lock_save_hint') : '';
             saveButton.textContent = JE.t(key);
         };
-        /** @returns Save's label: where the look goes, a removal, or that nothing is kept. */
-        const saveLabelKey = (): string => {
-            if (serverMode) return 'tag_item_editor_save_server';
-            if (keep && everyone) return 'tag_item_editor_save_both';
-            if (keep) return 'tag_item_editor_save_mine';
-            if (everyone) return 'tag_item_editor_save_everyone';
-            const target = targetOf();
-            const removes = !!keptAt(target) || (target !== id && !!own) || (!!everyoneBox && !!overrideAt(target));
-            if (removes) return 'elsewhere_settings_save';
+        /** What Save does, for whom: nothing where nothing was changed. */
+        const plan = (): Pick<LookChange, 'mine' | 'everyone'> => {
+            const target = targetOf(), change = dirty();
+            // Switched off, only the look goes that the switch stood for when the window opened.
+            const forAll = everyone() ? (change || !wasEveryone ? 'keep' : null) : wasEveryone && target === startTarget ? 'remove' : null;
+            if (keep()) return { mine: change || !wasKept ? 'keep' : null, everyone: forAll };
+            // A change outlives both switches: it stays as this user's own look.
+            if (keptAt(target) || (target !== id && own)) return { mine: change && forAll === 'remove' ? 'keep' : 'remove', everyone: forAll };
             // An edit with nowhere to go yet: Save locks it for this user (the button says so).
-            return dirty ? 'tag_item_editor_lock_save' : 'tag_item_editor_done';
+            return { mine: change && !everyone() ? 'keep' : null, everyone: forAll };
+        };
+        /** @returns Save's label: where the look goes, a removal, or that nothing changes. */
+        const saveLabelKey = (): string => {
+            if (serverMode) return dirty() ? 'tag_item_editor_save_server' : 'tag_item_editor_done';
+            const { mine, everyone: forAll } = plan();
+            if (forAll === 'remove') return mine === 'keep' ? 'tag_item_editor_save_mine_only' : 'tag_item_editor_remove_everyone';
+            if (mine === 'keep') return !keep() ? 'tag_item_editor_lock_save' : forAll === 'keep' ? 'tag_item_editor_save_both' : 'tag_item_editor_save_mine';
+            if (forAll === 'keep') return 'tag_item_editor_save_everyone';
+            return mine ? 'elsewhere_settings_save' : 'tag_item_editor_done';
         };
         /** Coalesce bursts of changes (a stepper held down) into one re-present. */
         const schedule = () => {
@@ -515,7 +535,7 @@ export function createItemEditor(JE: TagRuntimeBridge) {
         };
         /** After every change of the draft the sample follows. */
         const draftChanged = (look = true) => {
-            dirty = dirty || look;
+            edited = edited || look;
             markChecked();
             schedule();
         };
@@ -534,8 +554,8 @@ export function createItemEditor(JE: TagRuntimeBridge) {
             dialog.querySelectorAll<HTMLInputElement>(`input[name="${uid}Layout"]`).forEach((r) => { r.checked = r.value === draft.layout; });
             dialog.querySelectorAll<HTMLInputElement>(`input[name="${uid}Density"]`).forEach((r) => { r.checked = r.value === draft.density; });
             dialog.querySelectorAll<HTMLInputElement>(`input[name="${uid}Scope"]`).forEach((r) => { r.checked = r.value === scope; });
-            if (keepBox) keepBox.checked = keep;
-            if (everyoneBox) everyoneBox.checked = everyone;
+            if (keepBox) keepBox.checked = keep();
+            if (everyoneBox) everyoneBox.checked = everyone();
             drawGroups();
             markChecked();
         };
@@ -570,18 +590,16 @@ export function createItemEditor(JE: TagRuntimeBridge) {
                 draft.density = input.value;
             } else if (input.name === `${uid}Scope`) {
                 scope = input.value === 'series' ? 'series' : 'item';
-                keep = keep || !!keptAt(targetOf());
-                if (everyoneBox) everyone = everyone || !!overrideAt(targetOf());
                 sync();
             } else if (input.matches('[data-tie-keep]')) {
-                keep = input.checked;
+                pressed.keep = input.checked;
             } else if (input.matches('[data-tie-everyone]')) {
-                everyone = input.checked;
+                pressed.everyone = input.checked;
             } else {
                 return;
             }
-            // Where the look is kept is not a change of the look.
-            draftChanged(!input.matches('[data-tie-keep], [data-tie-everyone]'));
+            // Where the look is kept, and for what, is not a change of the look.
+            draftChanged(!input.matches('[data-tie-keep], [data-tie-everyone], [name$="Scope"]'));
         });
 
         // ── Closing, saving ──
@@ -597,17 +615,10 @@ export function createItemEditor(JE: TagRuntimeBridge) {
             const targetId = targetOf();
             const chosen = lookOf(draft, scopeField());
             // The caller draws its list first: the focus goes back into it.
-            if (serverMode) options.onSave?.(chosen, targetId);
+            if (serverMode && dirty()) options.onSave?.(chosen, targetId);
             shell.close();
-            if (serverMode) return;
-            // "Lock & save for me": the edit is kept as this user's lock.
-            const mine = keep || saveLabelKey() === 'tag_item_editor_lock_save' ? 'keep' : (keptAt(targetId) || (targetId !== id && own) ? 'remove' : null);
-            const had = everyoneBox ? overrideAt(targetId) : null;
-            const forAll = everyoneBox && everyone ? 'keep' : (had ? 'remove' : null);
-            if (!mine && !forAll) {
-                if (dirty) JE.toast?.(esc(JE.t('tag_item_editor_nothing_kept')));
-                return;
-            }
+            const { mine, everyone: forAll } = plan(), had = overrideAt(targetId);
+            if (serverMode || (!mine && !forAll)) return;
             void save({
                 name: name || typeName, target: targetId, look: chosen, mine, everyone: forAll,
                 ownLock: targetId !== id && own ? id : null, ownOverride: targetId !== id && ownOverride ? id : null,

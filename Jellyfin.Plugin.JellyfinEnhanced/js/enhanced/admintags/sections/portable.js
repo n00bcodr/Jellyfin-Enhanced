@@ -30,12 +30,62 @@
   }
 
   // client/src/features/media-tags/settings/portable-model.ts
+  var record = (value) => value !== null && typeof value === "object" ? value : {};
+  var get = (value, key) => Reflect.get(record(value), key);
   var USER_BYTES = 64 * 1024;
   var SERVER_BYTES = 8 * 1024 * 1024;
   function withinLimit(document2, bytes = USER_BYTES) {
     const text = JSON.stringify(document2);
     if (new Blob([text]).size > bytes) throw Object.assign(new Error("The document is too large"), { error: "too-large" });
     return text;
+  }
+  var camel = (key) => key.charAt(0).toLowerCase() + key.slice(1);
+  function plain(value) {
+    if (Array.isArray(value)) return value.length ? value.map(plain) : void 0;
+    if (value === null || typeof value !== "object") return value ?? void 0;
+    const parts = Object.entries(value).map(([key, part]) => [camel(key), plain(part)]).filter(([, part]) => part !== void 0);
+    return parts.length ? Object.fromEntries(parts.sort(([a], [b]) => a < b ? -1 : 1)) : void 0;
+  }
+  var same = (a, b) => JSON.stringify(plain(a)) === JSON.stringify(plain(b));
+  function partsOf(value) {
+    if (value === null || value === void 0) return /* @__PURE__ */ new Map();
+    if (typeof value !== "object") return null;
+    if (!Array.isArray(value)) return new Map(Object.entries(value).map(([key, part]) => [camel(key), part]));
+    const names = value.map((entry) => get(entry, "group") ?? get(entry, "Group") ?? get(entry, "kind") ?? get(entry, "Kind") ?? get(entry, "ItemId"));
+    return names.every((name) => typeof name === "string") ? new Map(value.map((entry, i) => [String(names[i]), entry])) : null;
+  }
+  function undone(now, made, was, shapes) {
+    if (same(now, made)) return was ?? null;
+    const parts = [now, made ?? shapes?.inherited, was ?? shapes?.inherited].map(partsOf);
+    const [current, imported, before] = parts;
+    if (!current || !imported || !before) return now ?? null;
+    const list = [now, made, was].some(Array.isArray);
+    const left = [...new Set(parts.flatMap((part) => [...part?.keys() ?? []]))].map((key) => {
+      const [a, b, c] = [current.get(key), imported.get(key), before.get(key)];
+      return [key, list || shapes ? same(a, b) ? c : a : undone(a, b, c)];
+    }).filter(([, part]) => part !== null && part !== void 0);
+    if (!left.length && !shapes) return null;
+    const spelled = new Map([shapes?.inherited, was, made, now].flatMap((value) => Object.keys(record(value)).map((key) => [camel(key), key])));
+    return list ? left.map(([, part]) => part) : Object.fromEntries(left.map(([key, part]) => [spelled.get(key) ?? key, part]));
+  }
+  var VERSION = "TagLayoutSettingsVersion";
+  var LAYOUT = ["TagLayout", "TagLabelDensity", "TagScale", "TagGap", "TagEdgeSpacing", "TagLayouts", "TagGroupOrder", "TagGroupCaps", "TagKindLooks", "TagShapeOverrides"];
+  var LAYOUT_FIELDS = [VERSION, "TagLookRules", ...LAYOUT];
+  function takenBack(changes, before, now) {
+    const made = new Map([...Object.entries(before), ...changes.map(({ field, to }) => [String(field), to])]);
+    const was = new Map(changes.map(({ field, from }) => [String(field), from]));
+    const legacy = !(Number(before[VERSION]) >= 1);
+    if (legacy && Number(now.chosen(VERSION)) >= 1 && LAYOUT.some((field) => !same(now.chosen(field), made.get(field)))) {
+      const old = Object.fromEntries(LAYOUT_FIELDS.map((field) => [camel(field), before[field]]));
+      now.promote?.(old);
+      for (const field of LAYOUT_FIELDS) was.set(field, old[camel(field)]);
+      was.delete(VERSION);
+    }
+    return [...was].map(([field, from]) => {
+      const [value, to] = [now.chosen(field), made.get(field)];
+      const reset = !!now.inherited && (field === "TagLayouts" || field === "TagGroupCaps") && !same(value, to) && same(value, now.inherited(field));
+      return { field, from: to, to: reset ? value : undone(value, to, from, field === "TagShapeOverrides" ? { inherited: now.inherited?.(field) } : void 0) };
+    });
   }
 
   // client/src/features/media-tags/admin/dom.ts
@@ -91,6 +141,7 @@
           { id: 'tagOfferedPresets', key: 'TagOfferedPresets', type: 'custom', label: 'Presets for users' },
   */
   var MAX_OFFERED = 20;
+  var MAX_ITEM_LOOKS = 500;
   var MAX_NAME = 60;
   var MAX_DESCRIPTION = 240;
   function offered(config) {
@@ -129,6 +180,12 @@
       out.push({ field, from: copy(Reflect.get(c, "from") ?? null), to: copy(Reflect.get(c, "to") ?? null) });
     }
     return out;
+  }
+  function withRoom(looks, before) {
+    if (!Array.isArray(looks) || looks.length <= MAX_ITEM_LOOKS) return looks;
+    const idOf = (look) => isObject(look) ? look.ItemId : null;
+    const old = new Set((Array.isArray(before) ? before : []).map(idOf));
+    return [...looks.filter((look) => old.has(idOf(look))), ...looks.filter((look) => !old.has(idOf(look)))].slice(0, MAX_ITEM_LOOKS);
   }
   var member = (value, key) => value && typeof value === "object" ? Reflect.get(value, key) : void 0;
   function failed(P, d, message, retry = false) {
@@ -253,10 +310,12 @@
             d.status(A.fmt("Another administrator changed some of these settings meanwhile: choose Keep mine or Take theirs at the top of the page. The other settings were saved."), "error");
             return;
           }
+          const made = changes.map(({ field }) => ({ field, from: before[field], to: copy(ctx.config[field]) }));
           d.close();
           await reloadPage(ctx);
           ctx.snack(A.fmt("{count} server {count|setting|settings} changed.", { count: changes.length }), () => {
-            ctx.setMany(before);
+            const back = takenBack(made, {}, { chosen: (field) => ctx.config[field] });
+            ctx.setMany(Object.fromEntries(back.map(({ field, to }) => [String(field), field === "TagLookItemOverrides" ? withRoom(copy(to), before[field]) : copy(to)])));
             void ctx.flush().then((ok) => ok ? reloadPage(ctx) : null);
           }, () => body.querySelector("#jeTaImport"));
         };

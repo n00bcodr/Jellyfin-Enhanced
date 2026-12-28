@@ -1,3 +1,4 @@
+// je-test: with admin-cfg-2
 // Sonarr and Radarr instance cards: a card with something missing, and what a changed key says about the last test.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -38,11 +38,11 @@ async function setup(page, answers = {}) {
   }));
   return { errors, posts };
 }
-async function card(page) {
-  await page.evaluate(() => {
-    const card = window.JellyfinEnhanced.jellyseerrUI.createJellyseerrCard({ id: 603, mediaType: 'movie', title: 'The Matrix', overview: 'Neo' }, true, true);
+async function card(page, more = {}) {
+  await page.evaluate(more => {
+    const card = window.JellyfinEnhanced.jellyseerrUI.createJellyseerrCard({ id: 603, mediaType: 'movie', title: 'The Matrix', overview: 'Neo', ...more }, true, true);
     document.querySelector('#row .itemsContainer').append(card);
-  });
+  }, more);
   await page.locator('.jellyseerr-card .cardScalable').hover();
   await expect(page.locator('.jellyseerr-overview .jellyseerr-request-button')).toBeVisible();
   return page.locator('.jellyseerr-overview .jellyseerr-request-button');
@@ -61,6 +61,22 @@ test('a card request is sent once through the real client and shown as requested
   await expect.poll(() => posts).toEqual([{ path: '/request', body: { mediaType: 'movie', mediaId: 603 } }]);
   await expect.poll(() => page.evaluate(() => window.seen)).toEqual([{ tmdbId: '603', mediaType: 'movie', is4k: false }]);
   expect(errors).toEqual([]);
+});
+
+// What a script adds to a page stands at its end, and the search page is longer than the screen.
+test('how far a download has come stands above the button under the pointer, however long the page is', async ({ page }) => {
+  await setup(page, { '/overrideRule': [] });
+  await page.evaluate(() => { document.body.append(Object.assign(document.createElement('div'), { style: 'height: 3000px' })); });
+  const button = await card(page, { mediaInfo: { status: 3, downloadStatus: [{ title: 'The Matrix 1080p', status: 'downloading', size: 8, sizeLeft: 2 }] } });
+  await button.hover();
+  const progress = page.locator('.jellyseerr-hover-popover.show');
+  await expect(progress).toContainText('75%');
+  // It slides to its place in 0.12 seconds: measured where it comes to rest.
+  await progress.evaluate(element => Promise.all(element.getAnimations().map(slide => slide.finished)));
+  const [small, pressed, screen] = [await progress.boundingBox(), await button.boundingBox(), page.viewportSize()];
+  expect(small.y + small.height, 'above the pointer').toBeLessThan(pressed.y + pressed.height / 2);
+  expect(small.y, 'not above the screen').toBeGreaterThan(0);
+  expect(small.x + small.width, 'not beside it').toBeLessThan(screen.width);
 });
 
 // The dialog's phone size is flows "modal fits viewport". Firefox: its only run of the season dialog.

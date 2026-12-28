@@ -112,7 +112,7 @@ public class StartupServiceTests
             var tagMonitor = Own(new TagCacheMonitor(Library.Object, Cache, Fixture.Core.Logger));
             var seasonMonitor = Own(new AutoSeasonRequestMonitor(Mock.Of<ISessionManager>(), null!, Fixture.Core.Logger));
             var movieMonitor = Own(new AutoMovieRequestMonitor(Mock.Of<ISessionManager>(), null!, Fixture.Core.Logger));
-            var watchlistMonitor = Own(new WatchlistMonitor(Library.Object, null!, null!, null!, Fixture.Core.Manager, Fixture.Core.Logger));
+            var watchlistMonitor = Own(new WatchlistMonitor(Library.Object, null!, Mock.Of<IUserDataManager>(), null!, null!, Fixture.Core.Manager, Fixture.Core.Logger));
             var seerrTrigger = Own(new SeerrScanTriggerService(Library.Object, Mock.Of<IHttpClientFactory>(), Fixture.Core.Logger));
             var activityMonitor = Own(new ActivityFavoriteMonitor(Mock.Of<IUserDataManager>(), null!, Fixture.Core.Logger));
             var whatsNew = new WhatsNewService(Fixture.Core.Paths.Object, Fixture.Core.Logger);
@@ -229,7 +229,9 @@ public class StartupServiceTests
     public async Task ManualRunKeepsUnsavedChangesOnOlderSchemaCacheAndStillQueuesUpgradeBuild()
     {
         using var server = new Server();
-        var olderSchema = TagCacheService.SnapshotSchemaVersion - TagCacheService.CurrentCacheSchemaVersion + TagCacheService.OldestServableSchemaVersion;
+        // As after an update that only adds to the entries, whether or not the last one was.
+        server.Cache.OldestServable = TagCacheService.CurrentCacheSchemaVersion - 1;
+        var olderSchema = TagCacheService.SnapshotSchemaVersion - 1;
         Assert.NotEqual(TagCacheService.SnapshotSchemaVersion, olderSchema);
         var json = JsonNode.Parse(File.ReadAllText(server.SnapshotPath))!.AsObject();
         json["SchemaVersion"] = olderSchema;

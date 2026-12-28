@@ -7,7 +7,7 @@ import type { JsonValue } from '../../../contracts/generated';
 import { apiClient, cdnUrl, settingsUi, type AdminTagsBridge } from './host';
 import type { TagPreview } from '../settings/ui-panel-tag-preview';
 import { activeElement, all, allAs, closest, find, focus, isDisabled, must, targetOf } from './dom';
-import { controlValue, fieldValue, fieldsHtml, type TextKit } from './fields';
+import { controlValue, fieldValue, fieldsHtml, numberRows, showValue, syncOrder, type TextKit } from './fields';
 import { fmt, word, WORDS } from './format';
 import { hiddenLinkHtml, syncHiddenRow, watchAgeHiddenRow } from './hidden-rows';
 import { mountPreview, previewPlugin } from './preview-mount';
@@ -185,7 +185,7 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
         const ownControls = hasOwnControls(s, groupId);
         const placement = (JE().core?.tagLayout?.GROUPS?.some((g) => g === groupId)
             ? `<a class="je-ta-link je-ta-crosslink" href="#" data-je-goto="layout:placement-${esc(groupId)}"><span class="je-ta-link-text">${tx('{group} position and limit (Layout defaults)', { group: name })}</span><span class="material-icons" aria-hidden="true">arrow_forward</span></a>` : '') + hiddenLinkHtml(JE().core?.tagHidden?.GROUPS, groupId, name, kit);
-        const mark = enable ? perUserMark() : ''; // beside its switch
+        const mark = enable ? perUserMark(s.group?.mark) : ''; // beside its switch
         if (!ownControls) {
             // As every row: name first, the sample, then the switch on the right.
             return `<div class="je-ta-grow" data-group="${esc(groupId)}" data-section="${esc(s.id)}" data-enabled="${on}" data-open="false" data-je-static>`
@@ -198,7 +198,7 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
         }
         return `<div class="je-ta-grow" data-group="${esc(groupId)}" data-section="${esc(s.id)}" data-enabled="${on}" data-open="false">`
             + '<div class="je-ta-grow-head">'
-            // Turning a group on or off sets new users' default; say so beside it.
+            // Turning a group on or off sets new users' default (Awards: everyone's); say so beside it.
             + `<div class="je-ta-grow-text"><span class="je-ta-grow-name" id="jeTaSec-${esc(s.id)}">${esc(name)}</span><span class="je-ta-grow-sum" id="jeTaSum-${esc(s.id)}"></span></div>`
             + '<span class="je-ta-grow-sample" aria-hidden="true"></span>'
             // Name first, controls on the right (the page's setting rows): the switch, with its own 44px target, only turns the group on or off.
@@ -412,8 +412,9 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
             const value = fieldValue(f, config);
             if (f.type === 'switch' || f.type === 'enable' || f.type === 'ordered') { if (el instanceof HTMLInputElement) el.checked = !!value; }
             else if (f.type === 'pills') allAs(el, 'input', HTMLInputElement).forEach((r) => { r.checked = r.value === String(value); });
-            else if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) el.value = String(value ?? '');
+            else showValue(deps.kit, f, el, value);
         }
+        syncOrder(root, (id) => fieldById.get(id)?.f, config);
     }
 
     /** Disable fields whose `when` does not hold; hide those whose `visible` does not. */
@@ -493,11 +494,8 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
         Array.from(list.children).forEach((row, i) => {
             const f = row instanceof HTMLElement ? fieldById.get(row.dataset.ordered || '')?.f : undefined;
             if (f?.orderKey) values[f.orderKey] = i + 1;
-            const rank = row.querySelector('.je-ta-rank');
-            if (rank) rank.textContent = String(i + 1);
-            row.querySelector('[data-move="-1"]')?.toggleAttribute('disabled', i === 0);
-            row.querySelector('[data-move="1"]')?.toggleAttribute('disabled', i === list.children.length - 1);
         });
+        numberRows(list);
         setMany(values, { redraw: false });
         const again = find(li, `[data-move="${dir}"]`);
         focus(again && !isDisabled(again) ? again : li.querySelector('[data-move]:not([disabled])') || li.querySelector('input'));

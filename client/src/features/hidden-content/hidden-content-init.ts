@@ -120,7 +120,7 @@ import { isNamedByGuard } from './model';
                 refreshNativeCardVisibility();
             });
             // The list is asked for again when the names in it may be others now.
-            const guardChanged = () => { if (getAllHiddenItems().some(isNamedByGuard)) void refresh(); };
+            const guardChanged = () => { internal.guardChangedAt = Date.now(); if (getAllHiddenItems().some(isNamedByGuard)) void refresh(); };
             window.addEventListener('je:spoiler-state-changed', guardChanged);
             undo(() => { window.removeEventListener('je:spoiler-state-changed', guardChanged); });
             if (JE.initialized) { refreshNativeCardVisibility(); internal.addLibraryHideButtons(); }

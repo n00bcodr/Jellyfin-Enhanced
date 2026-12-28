@@ -24,7 +24,7 @@ Open a movie or series in Sonarr, Radarr, or Bazarr from its Jellyfin detail pag
 ### Usage
 
 1. Sign in as an administrator and open a movie or series detail page.
-2. Look beside the TMDB external link.
+2. Look beside Jellyfin's external links, such as TMDB or TheTVDB.
 3. Click a service icon, text link, or dropdown entry to open a new browser tab.
 
 With **Show links as text** and **Show status badge for single-instance** on, a Sonarr link shows downloaded/total episode counts and a colored status border.
@@ -32,7 +32,7 @@ With **Show links as text** and **Show status badge for single-instance** on, a 
 ![Single-instance Sonarr text link with an amber border, an 8/16 episode badge, and a status tooltip](../images/arr/status-link.webp)
 
 !!! note "Detail-page requirements"
-    The detail page must show a TMDB link. These service links do not appear on individual season or episode pages. Bazarr opens the series or movies overview rather than the specific title.
+    The detail page must show at least one of Jellyfin's external links, such as TMDB, TheTVDB or IMDb. These service links do not appear on individual season or episode pages. Bazarr opens the series or movies overview rather than the specific title.
 
 ### Link settings
 
@@ -42,7 +42,7 @@ These are admin (server) settings; every option and default is in [*arr settings
     **Enable Metadata Icons (Druidblack)** under [**Extras**](../open-in-jellyfin.md?tab=extras&card=metadata-icons-sidebar-links) forces service links into icon mode. It overrides **Show links as text**.
 
 ??? info "Title matching and request-card links"
-    Sonarr also requires a TVDB provider ID; Radarr uses the movie's TMDB ID. Bazarr opens `/series/` or `/movies/`.
+    Sonarr requires a TVDB provider ID; Radarr uses the movie's TMDB ID. Bazarr opens `/series/` or `/movies/`.
 
     Administrators can also get **Open in Sonarr** and **Open in Radarr** icons on Seerr request cards when **Enable \*arr Links on Detail Pages** is on. Movie cards require TMDB; TV cards require both TMDB and TVDB. These use the first matching instance, with no dropdown or Bazarr link. See [Seerr features](../seerr/seerr-features.md) for request-card actions and **View on Seerr**.
 
@@ -446,7 +446,7 @@ Every option and default is in [*arr settings → Shoko](arr-settings.md#shoko).
 
     Jellyfin matches use the `Shoko Series` and `Shoko Episode` provider IDs, normally supplied by Shokofin. Matched events can use Jellyfin poster artwork. Unmatched events may lack artwork and cannot open a matched Jellyfin detail page, but administrators can use **Open in Shoko** on the source icon when a Shoko series ID and URL are available. This opens `/webui/collection/series/<id>` using **Shoko URL** and **Shoko URL Mappings**. These connection details and links are available only to administrators.
 
-    A Shoko event is **Available** when Shoko reports an episode file. Shoko air dates are converted to your browser's local time, so depending on your timezone an event can show a time or appear on the previous day.
+    A Shoko event is **Available** when Shoko reports an episode file. A Shoko air time is shown in your browser's local time. When Shoko knows only the day, the event stays on that day in every timezone and shows no time.
 
 ## Downloads Page
 

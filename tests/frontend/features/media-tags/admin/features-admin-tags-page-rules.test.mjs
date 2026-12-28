@@ -186,7 +186,7 @@ for (const move of [false, true]) test(`Rules Edit through the real item editor 
   await h.settle(); await h.settle();
   const dialog = h.document.querySelector('.je-tie');
   assert.ok(dialog, 'real editor opened');
-  if (move) h.change(dialog.querySelector('input[name$="Scope"][value="series"]'), true);
+  h.change(dialog.querySelector(move ? 'input[name$="Scope"][value="series"]' : 'input[name$="Density"][value="compact"]'), true);
   dialog.querySelector('[data-tie-save]').click();
   await h.save(); await h.settle();
   assert.equal(h.document.querySelector('.je-tie'), null);

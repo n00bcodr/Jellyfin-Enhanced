@@ -8,6 +8,7 @@ using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Playlists;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Library
 {
@@ -16,7 +17,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Library
     /// user's libraries out of a query that names its items, and asked for the libraries it works out the user's views, for
     /// which it reads every collection there is: longer than everything else a screen of posters waits for. An item is in a
     /// view when the folder at its top is one of that view's, so the question is asked in parts, the cheap ones first, and
-    /// Jellyfin's own list of views is needed only for what no part has settled.
+    /// Jellyfin's own list of views is needed only for what no part has settled. A collection or a playlist in a view is seen
+    /// only when it says so itself (<see cref="Hides"/>).
     /// </summary>
     internal static class VisibleItems
     {
@@ -35,12 +37,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Library
             => user.GetPreferenceValues<Guid>(PreferenceKind.BlockedMediaFolders).Length == 0 && user.HasPermission(PermissionKind.EnableAllFolders);
 
         /// <summary>
-        /// Whether nothing hides a title from the user: they see every library, no rule about titles limits them, they see
-        /// every channel, whose films and series are items like those of a library, and no library is switched off.
+        /// Whether every title opens for the user: they see every library, no rule about titles limits them, and they see every
+        /// channel, whose films and series are items like those of a library.
         /// </summary>
-        public static bool SeesEverything(ILibraryManager libraryManager, User user)
+        public static bool OpensEverything(User user)
             => SeesEveryLibrary(user) && !LimitedByTitle(user)
-                && user.GetPreferenceValues<Guid>(PreferenceKind.BlockedChannels).Length == 0 && user.HasPermission(PermissionKind.EnableAllChannels)
+                && user.GetPreferenceValues<Guid>(PreferenceKind.BlockedChannels).Length == 0 && user.HasPermission(PermissionKind.EnableAllChannels);
+
+        /// <summary>Whether nothing hides a title from the user: every one opens for them, and no library is switched off, which is in nobody's lists.</summary>
+        public static bool SeesEverything(ILibraryManager libraryManager, User user)
+            => OpensEverything(user)
                 && (libraryManager.GetUserRootFolder() is not { } root
                     || root.GetChildren(user, true).OfType<CollectionFolder>().Count() == root.Children.OfType<CollectionFolder>().Count());
 
@@ -57,6 +63,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Library
             // Another version of a title opens too, and grouped it would answer as its first.
             return Among(libraryManager, user, asked, () => new InternalItemsQuery(user) { Recursive = true, GroupByPresentationUniqueKey = false, IncludeOwnedItems = true }, switchedOffToo: true);
         }
+
+        /// <summary>
+        /// Whether <paramref name="item"/> is a collection or a playlist the user does not see: a collection of which they may
+        /// open nothing, a playlist its owner has not shared. What is in it decides, or whose it is; queries do not know that
+        /// and list them all, so Jellyfin asks each one, as this does. That reads what is in it: do not ask for somebody who
+        /// <see cref="SeesEverything"/>, for whom every collection shows.
+        /// </summary>
+        public static bool Hides(BaseItem? item, User user) => item is BoxSet or Playlist && !item.IsVisible(user);
 
         /// <summary>Those of <paramref name="ids"/> that the query <paramref name="rules"/> makes would list for the user.</summary>
         /// <param name="libraryManager">The library.</param>
@@ -84,13 +98,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Library
             // What a rating or a tag hides is hidden wherever it is.
             if (left.Count > 0) left = In(null);
 
-            // Whether the user has a view of the collections depends on whether they see one: one of these will do.
+            // Each collection says itself whether it shows. The user has a view of the collections when one does: any of these will do.
             var ofCollections = FoldersOf(own[true]);
             ofCollections.ExceptWith(open);
             if (left.Count > 0 && ofCollections.Count > 0 && rules().IncludeItemTypes is var kinds && (kinds.Length == 0 || kinds.Contains(BaseItemKind.BoxSet)))
             {
                 var collections = In(ofCollections);
-                if (collections.Any(id => libraryManager.GetItemById(id) is BoxSet collection && collection.IsVisible(user))) Settle(collections, seen: true);
+                if (collections.Count > 0 && !SeesEverything(libraryManager, user))
+                {
+                    // Asking reads everything in it. A film or series of an open library that the user was just found to see is answer enough.
+                    var hidden = collections.Where(id => !HoldsSeenTitle(id) && IsHidden(id)).ToHashSet();
+                    Settle(hidden, seen: false);
+                    collections.ExceptWith(hidden);
+                }
+
+                if (collections.Any(id => libraryManager.GetItemById(id) is BoxSet)) Settle(collections, seen: true);
             }
 
             if (left.Count > 0)
@@ -105,14 +127,28 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Library
             {
                 var views = rules();
                 libraryManager.ConfigureUserAccess(views, user);
-                Settle(In(views.TopParentIds), seen: true);
+                // Titles all at once. What the same query lists then is a collection or a playlist, each of which has to say it shows.
+                Settle(In(views.TopParentIds, titles: true), seen: true);
+                if (left.Count > 0) Settle([.. In(views.TopParentIds).Where(id => !IsHidden(id))], seen: true);
             }
 
             return visible;
 
-            HashSet<Guid> In(IReadOnlyCollection<Guid>? folders)
+            bool IsHidden(Guid id) => Hides(libraryManager.GetItemById(id), user);
+
+            bool HoldsSeenTitle(Guid id) => !switchedOffToo && libraryManager.GetItemById(id) is BoxSet collection
+                && Array.Exists(collection.LinkedChildren, link => link.ItemId is { } title && visible.Contains(title));
+
+            HashSet<Guid> In(IReadOnlyCollection<Guid>? folders, bool titles = false)
             {
                 var query = rules();
+                if (titles && query.IncludeItemTypes.Length == 0) query.ExcludeItemTypes = [BaseItemKind.BoxSet, BaseItemKind.Playlist];
+                else if (titles)
+                {
+                    query.IncludeItemTypes = [.. query.IncludeItemTypes.Where(kind => kind is not (BaseItemKind.BoxSet or BaseItemKind.Playlist))];
+                    if (query.IncludeItemTypes.Length == 0) return [];
+                }
+
                 if (folders != null) query.TopParentIds = [.. folders];
                 // Without a place Jellyfin adds the user's libraries itself, but only to a query that names no items.
                 if (folders is not { Count: 0 }) query.ItemIds = [.. left];

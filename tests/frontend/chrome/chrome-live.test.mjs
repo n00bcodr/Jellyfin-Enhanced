@@ -256,7 +256,7 @@ const customLinks = h => h.$$('[data-jellyfin-enhanced-plugin-id] .MuiListItemTe
 /** The dashboard with the plugin list; `server.links` is what the administrator has saved. */
 function dashboard(t, enabled) {
   const server = { links: 'Alpha|star', asked: 0, hold: null };
-  const h = chrome(t, { html: PLUGINS, config: { PluginIconsEnabled: enabled }, api: { getPluginConfiguration: async () => { server.asked++; await server.hold; return { CustomPluginLinks: server.links }; } } });
+  const h = chrome(t, { html: PLUGINS, config: { PluginIconsEnabled: enabled }, api: { getPluginConfiguration: async () => { server.asked++; const { links } = server; await server.hold; return { CustomPluginLinks: links }; } } });
   h.document.body.classList.add('dashboardDocument');
   h.load(chromeJs('extras/plugin-icons.js'));
   h.JE.initializePluginIcons();
@@ -304,6 +304,20 @@ test('plugin icons: the administrator\'s own links are read again when they chan
   h.live.change({ answers: true });
   await h.clock.advance(500);
   assert.deepEqual(customLinks(h), []);
+});
+test('plugin icons: links saved while the ones before them are still being read are shown too', async t => {
+  const h = dashboard(t, true);
+  await h.clock.advance(500);
+  let arrive;
+  Object.assign(h.server, { links: 'Alpha|star\nBeta|bolt', hold: new Promise(resolve => { arrive = resolve; }) });
+  h.live.change({ answers: true });
+  await h.clock.advance(500);
+  Object.assign(h.server, { links: 'Beta|bolt\nGamma|home', hold: null });
+  h.live.change({ answers: true });
+  await h.clock.advance(500);
+  arrive();
+  await h.clock.advance(500);
+  assert.deepEqual([customLinks(h), h.server.asked], [['Beta', 'Gamma'], 3]);
 });
 
 /** A page with the header tray and the streams counter; `rights` is what this user may see, `server.asked` the reads of the running streams. */

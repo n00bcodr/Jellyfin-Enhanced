@@ -526,7 +526,7 @@ test('the stylesheet lays a flow card out as grid items with the same insets, an
   assert.match(rule(`${SLOT} > [data-je-group]`), /position: static;/);
   // The corner inset (6px, or the edge spacing's) as a margin, and the indicator offset on top of it.
   assert.match(rule(`${SLOT}:is([data-je-slot="tl"], [data-je-slot="tr"], [data-je-slot="bl"], [data-je-slot="br"])`), /margin: var\(--je-edge, 6px\);/);
-  assert.ok(css.includes(`.cardIndicators ~ ${FLOW}[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"] {\n                margin-top: calc(var(--je-edge, 6px) + calc(clamp(20px, 3vw, 30px) * var(--je-tag-scale, 1)));`));
+  assert.ok(css.includes(`.cardIndicators ~ ${FLOW}[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"] {\n                margin-top: max(var(--je-edge, 6px) + clamp(20px, 3vw, 30px) * var(--je-tag-scale, 1), 2em + 2px);`));
   // Bottom corners: a grid filled from the last row up, in document (paint) order, with the gap as a top margin.
   assert.match(rule(RISING), /display: grid; grid-template-rows: repeat\(12, auto\); grid-template-columns: minmax\(0, 1fr\); align-content: end; row-gap: 0;/);
   assert.match(rule(`${SLOT}[data-je-slot="bl"]`), /justify-items: start;/);

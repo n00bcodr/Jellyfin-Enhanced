@@ -148,7 +148,7 @@ public class AutoRequestRemovalTaskTests
         users.Setup(System.Linq.Expressions.Expression.Lambda<Func<IUserManager, IEnumerable<User>>>(body, parameter)).Returns(list);
     }
 
-    /// <param name="watchedBy">Which user watched the movie (and every episode), just now.</param>
+    /// <param name="watchedBy">Which user watched the movie (and every episode that is not in <paramref name="unwatched"/>), just now.</param>
     private static async Task<Run> Execute(
         Req[] requests,
         User requester,
@@ -160,7 +160,9 @@ public class AutoRequestRemovalTaskTests
         Episode[]? episodes = null,
         int detailStatus = 200,
         string? deleteAnswer = null,
-        bool watchedUnknown = false)
+        bool watchedUnknown = false,
+        Episode[]? unwatched = null,
+        string? list = null)
     {
         using var f = new ApiPluginFixture();
         var config = f.Plugin.Configuration;
@@ -182,7 +184,7 @@ public class AutoRequestRemovalTaskTests
 
         var dataManager = new Mock<IUserDataManager>();
         dataManager.Setup(m => m.GetUserData(It.IsAny<User>(), It.IsAny<BaseItem>()))
-            .Returns((User u, BaseItem _) => watchedUnknown ? throw new IOException("database is locked") : u.Id == watchedBy.Id
+            .Returns((User u, BaseItem item) => watchedUnknown ? throw new IOException("database is locked") : u.Id == watchedBy.Id && unwatched?.Contains(item) != true
                 ? new UserItemData { Key = "k", Played = true, LastPlayedDate = DateTime.UtcNow }
                 : new UserItemData { Key = "k" });
         dataManager.AnswersBatches();
@@ -215,6 +217,7 @@ public class AutoRequestRemovalTaskTests
             var skip = int.Parse(query["skip"]!);
             var take = int.Parse(query["take"]!);
             if (failSecondPage && skip > 0) return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.InternalServerError));
+            if (list != null) return Task.FromResult(IntegrationTransport.Response(list));
             var page = requests.Skip(skip).Take(take).Select(Row).ToList();
             return Task.FromResult(IntegrationTransport.Response(JsonSerializer.Serialize(new { results = page })));
         });
@@ -379,5 +382,42 @@ public class AutoRequestRemovalTaskTests
             episodes: [Ep(1, 1)], detailStatus: 500);
         Assert.Equal(["/api/v1/request/11"], run.Deleted);
         Assert.Contains("1 watched request(s) could not be read", run.Failed);
+    }
+    // The seasons asked for, and what the library has: "s0e1" was watched by the requester, "s0e1-" was not.
+    [Theory]
+    [InlineData(new[] { 0 }, "s0e1 s0e2", true)]
+    [InlineData(new[] { 0, 1 }, "s0e1 s1e1", true)]
+    [InlineData(new[] { 0 }, "s0e1 s0e2-", false)]
+    [InlineData(new[] { 0, 1 }, "s0e1- s1e1", false)]
+    [InlineData(new[] { 0, 1 }, "s0e1 s1e1-", false)]
+    [InlineData(new[] { 0, 1 }, "s1e1", false)] // the specials are not in the library
+    [InlineData(new[] { 1 }, "s0e1- s1e1", true)] // the specials were not asked for
+    public async Task TheSpecialsCountLikeAnyOtherSeasonThatWasAskedFor(int[] seasons, string library, bool removed)
+    {
+        var alice = NewUser("alice");
+        var episodes = library.Split(' ').Select(name => (Watched: name[^1] != '-', Episode: Ep(name[1] - '0', name[3] - '0'))).ToArray();
+        var run = await Execute([new Req(21, "tv", 1399, alice.Id, Seasons: seasons)], alice, alice,
+            episodes: [.. episodes.Select(e => e.Episode)], unwatched: [.. episodes.Where(e => !e.Watched).Select(e => e.Episode)]);
+        Assert.Equal(removed ? ["/api/v1/request/21"] : [], run.Deleted);
+    }
+
+    // It may be the one season that was not watched.
+    [Fact]
+    public async Task ARequestWithASeasonThatHasNoNumberIsKept()
+    {
+        var alice = NewUser("alice");
+        var run = await Execute([], alice, alice, episodes: [Ep(1, 1)], list: $$$"""
+            {"results":[{"id":21,"status":2,"type":"tv","seasons":[{"seasonNumber":1},{}],"requestedBy":{"id":1,"jellyfinUserId":"{{{alice.Id}}}"},
+             "media":{"tmdbId":1399,"status":5,"seasons":[{"seasonNumber":1,"status":5},{"seasonNumber":2,"status":5}]}}]}
+            """);
+        Assert.Empty(run.Deleted);
+    }
+
+    [Fact]
+    public async Task SpecialsThatOnlySomebodyElseWatchedKeepTheRequest()
+    {
+        var alice = NewUser("alice");
+        var run = await Execute([new Req(21, "tv", 1399, alice.Id, Seasons: [0])], alice, NewUser("bob"), episodes: [Ep(0, 1)]);
+        Assert.Empty(run.Deleted);
     }
 }

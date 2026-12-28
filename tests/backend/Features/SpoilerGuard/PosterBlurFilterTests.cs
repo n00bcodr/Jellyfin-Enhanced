@@ -157,7 +157,7 @@ public class PosterBlurFilterTests
         public Task<(ActionExecutedContext Executed,DefaultHttpContext Http)> RunTrickplay(IActionResult original,Guid item,IPAddress? ip=null,Action<HttpContext>? arrange=null,IDictionary<string,object?>? args=null,Guid? viewer=null)
             => Run(original,controller:"Trickplay",action:"GetTrickplayTileImage",item:item,ip:ip,arrange:arrange,args:args,viewer:viewer);
         /// <summary>Runs one image request through the filter; <paramref name="args"/> adds or replaces bound action arguments (route-bound ones included).</summary>
-        public async Task<(ActionExecutedContext Executed,DefaultHttpContext Http)> Run(IActionResult original,string type="Primary",string method="GET",string controller="Image",string action="GetItemImage",Guid? viewer=null,string query="",Guid? item=null,IPAddress? ip=null,Action<HttpContext>? arrange=null,IDictionary<string,object?>? args=null)
+        public async Task<(ActionExecutedContext Executed,DefaultHttpContext Http)> Run(IActionResult original,string type="Primary",string method="GET",string controller="Image",string action="GetItemImage",Guid? viewer=null,string query="",Guid? item=null,IPAddress? ip=null,Action<HttpContext>? arrange=null,IDictionary<string,object?>? args=null,Func<HttpContext,IActionResult?>? notModified=null)
         {
             var http=new DefaultHttpContext(); var response=new ResponseFeature(); http.Features.Set<IHttpResponseFeature>(response); arrange?.Invoke(http);
             http.Request.Method=method; http.Request.QueryString=new QueryString(query);
@@ -172,7 +172,7 @@ public class PosterBlurFilterTests
             if(args!=null) foreach(var (name,value) in args) arguments[name]=value;
             var executing=new ActionExecutingContext(ac,[],arguments,new object());
             var executed=new ActionExecutedContext(ac,[],new object()){Result=original};
-            await Filter.OnActionExecutionAsync(executing,()=>{http.Response.Headers.CacheControl="public, max-age=31536000";http.Response.Headers.ETag="original";http.Response.Headers.LastModified="yesterday";return Task.FromResult(executed);});
+            await Filter.OnActionExecutionAsync(executing,()=>{http.Response.Headers.CacheControl="public, max-age=31536000";http.Response.Headers.ETag="original";http.Response.Headers.LastModified="yesterday";executed.Result=notModified?.Invoke(http)??original;return Task.FromResult(executed);});
             await response.Start(); return(executed,http);
         }
         public void Dispose(){next.Dispose();SpoilerUserResolver.InvalidateUser(UserId.ToString("N"));foreach(var id in extraUsers) SpoilerUserResolver.InvalidateUser(id.ToString("N"));BaseItem.LibraryManager=previousLibrary!;Plugin.Dispose();}
@@ -330,6 +330,17 @@ public class PosterBlurFilterTests
     {
         using var f=new Fixture();f.Plugin.Plugin.Configuration.SpoilerBlurMode=mode;var original=new FileContentResult(PosterBlurTests.Source(),"image/png");var(executed,http)=await f.Run(original,method:"HEAD");Assert.Same(original,executed.Result);Private(http);
     }
+    // The address with a version (tag) changes when a guard comes; the one without stays, and so would the clear copy of a proxy that keeps pictures.
+    [Theory]
+    [InlineData(null,"private, no-cache")][InlineData("","private, no-cache")][InlineData("abc123","public, max-age=31536000")]
+    public async Task An_open_image_whose_address_has_no_version_is_not_for_a_proxy_to_keep(string? tag,string cache)
+    {
+        using var f=new Fixture(guarded:false);var original=new FileContentResult(PosterBlurTests.Source(),"image/png");
+        var(executed,http)=await f.Run(original,args:new Dictionary<string,object?>{{"tag",tag}});
+        Assert.Same(original,executed.Result);Assert.Equal(cache,http.Response.Headers.CacheControl.ToString());
+        // What an unchanged picture is confirmed by, without sending it again.
+        Assert.Equal("yesterday",http.Response.Headers.LastModified.ToString());Assert.False(http.Items.ContainsKey(SpoilerBlurImageFilter.NoStoreHttpContextItem));
+    }
     [Theory]
     [InlineData("Logo","Image","GetItemImage")][InlineData("Primary","Items","GetItems")][InlineData("Primary","Image","OtherAction")]
     public async Task Unrelated_routes_or_image_types_are_untouched(string type,string controller,string action)
@@ -412,6 +423,43 @@ public class PosterBlurFilterTests
     {
         using var f=new Fixture();f.Plugin.Plugin.Configuration.SpoilerBlurMode=mode;
         foreach(var answer in new IActionResult[]{new NotFoundResult(),new StatusCodeResult(StatusCodes.Status304NotModified)}) Assert.Same(answer,(await f.Run(answer)).Executed.Result);
+    }
+    // Jellyfin's own "not modified" (ImageController.GetImageResult): the date a browser sends back is read as the server's
+    // local time and held against the file's in UTC, so east of UTC every copy counts as new enough for hours.
+    private static readonly DateTime Written=new(2026,12,27,1,2,3,456,DateTimeKind.Utc);
+    private static IActionResult? NotModified(HttpContext http,string? tag,int hoursEast)
+    {
+        var known=!string.IsNullOrEmpty(tag)&&http.Request.Headers.IfNoneMatch==$"\"{tag}\"";
+        var sent=DateTimeOffset.TryParse(http.Request.Headers.IfModifiedSince,System.Globalization.CultureInfo.InvariantCulture,out var date);
+        if(!known&&!(sent&&Written<=date.ToOffset(TimeSpan.FromHours(hoursEast)).DateTime)) return null;
+        http.Response.StatusCode=StatusCodes.Status304NotModified;return new ContentResult();
+    }
+    private static Action<HttpContext> Copy(bool byTag,bool byDate)=>http=>
+    {
+        if(byTag) http.Request.Headers.IfNoneMatch="\"abc123\"";
+        if(byDate) http.Request.Headers.IfModifiedSince=Written.ToString("R",System.Globalization.CultureInfo.InvariantCulture);
+    };
+    [Theory]
+    [InlineData("Primary","blur",false,true)][InlineData("Primary","hide",false,true)][InlineData("Primary","blur",true,false)]
+    [InlineData("Primary","hide",true,true)][InlineData("Chapter","blur",false,true)][InlineData("Backdrop","hide",true,true)]
+    public async Task A_browser_that_asks_about_its_clear_copy_of_a_guarded_picture_gets_the_covered_one(string type,string mode,bool byTag,bool byDate)
+    {
+        using var f=new Fixture();f.Plugin.Plugin.Configuration.SpoilerBlurMode=mode;f.Plugin.Plugin.Configuration.SpoilerBlurArtwork=true;var bytes=PosterBlurTests.Source();
+        var tag=byTag?"abc123":null;
+        var(executed,http)=await f.Run(new FileContentResult(bytes,"image/png"),type,arrange:Copy(byTag,byDate),args:new Dictionary<string,object?>{{"tag",tag}},notModified:h=>NotModified(h,tag,8));
+        var result=Assert.IsType<FileContentResult>(executed.Result);Blurred(bytes,result.FileContents);Assert.Equal(StatusCodes.Status200OK,http.Response.StatusCode);Private(http,type=="Chapter");
+    }
+    // What is shown as it is keeps its cheap answer: nobody guards it, it is watched, or a setting leaves it open.
+    [Theory]
+    [InlineData("nobody",true,false)][InlineData("nobody",false,true)][InlineData("watched",true,false)][InlineData("watched",false,true)]
+    [InlineData("setting",true,false)][InlineData("setting",false,true)][InlineData("artwork",false,true)][InlineData("off",false,true)]
+    public async Task A_browser_that_asks_about_its_copy_of_an_open_picture_is_told_it_still_holds(string open,bool byTag,bool byDate)
+    {
+        using var f=new Fixture(guarded:open!="nobody");var config=f.Plugin.Plugin.Configuration;config.SpoilerKeepMoviePosters=open=="setting";config.SpoilerBlurArtwork=false;config.SpoilerBlurEnabled=open!="off";
+        f.UserData.Setup(u=>u.GetUserData(f.User,f.Movie)).Returns(new UserItemData{Key="movie",Played=open=="watched"});
+        var tag=byTag?"abc123":null;
+        var(executed,http)=await f.Run(new FileContentResult(PosterBlurTests.Source(),"image/png"),open=="artwork"?"Backdrop":"Primary",arrange:Copy(byTag,byDate),args:new Dictionary<string,object?>{{"tag",tag}},notModified:h=>NotModified(h,tag,8));
+        Assert.IsType<ContentResult>(executed.Result);Assert.Equal(StatusCodes.Status304NotModified,http.Response.StatusCode);
     }
     // Another plugin may answer a picture with the address it is at. The client would load it from there as it is.
     [Theory]

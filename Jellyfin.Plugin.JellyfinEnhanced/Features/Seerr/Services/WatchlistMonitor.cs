@@ -4,8 +4,11 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
+using Jellyfin.Database.Implementations;
+using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
@@ -14,6 +17,7 @@ using MediaBrowser.Controller;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
@@ -25,6 +29,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
         private readonly ILibraryManager _libraryManager;
         private readonly IUserManager _userManager;
         private readonly IUserDataManager _userDataManager;
+        private readonly IDbContextFactory<JellyfinDbContext> _databases;
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly UserConfigurationManager _userConfigurationManager;
         private readonly Logger _logger;
@@ -43,10 +48,26 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
         // accounts that asked for it long ago and may not see it yet: they get it as soon as they may, though Seerr has it by then.
         private readonly BoundedMap<Guid, ConcurrentDictionary<string, bool>> _arrived = new(20_000, TimeSpan.FromDays(1));
 
+        // Who waits for which title, with the newest wait.
+        private readonly BoundedMap<(Guid Title, Guid User), Look> _waits = new(20_000);
+
+        // Which titles a person liked or not by hand of late, whether they had liked it before that, and whether all they did was to click
+        // on the heart of one they had never played.
+        private readonly BoundedMap<(Guid Title, Guid User), (DateTime At, bool Likes, bool Liked, bool Heart, bool OnlyHeart)> _byHand = new(20_000, ReturningTitles.WaitsFor);
+
+        // Whether this thread saves a mark here: Jellyfin tells of a save on the thread that makes it.
+        [ThreadStatic]
+        private static bool _savesItself;
+        private readonly CancellationTokenSource _stopping = new();
+
+        /// <summary>The clock the waits run on (tests have their own).</summary>
+        internal TimeProvider Clock { get; init; } = TimeProvider.System;
+
         public WatchlistMonitor(
             ILibraryManager libraryManager,
             IUserManager userManager,
             IUserDataManager userDataManager,
+            IDbContextFactory<JellyfinDbContext> databases,
             IHttpClientFactory httpClientFactory,
             UserConfigurationManager userConfigurationManager,
             Logger logger)
@@ -54,6 +75,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             _libraryManager = libraryManager;
             _userManager = userManager;
             _userDataManager = userDataManager;
+            _databases = databases;
             _httpClientFactory = httpClientFactory;
             _userConfigurationManager = userConfigurationManager;
             _logger = logger;
@@ -79,9 +101,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 if (_subscribed) return;
                 _libraryManager.ItemAdded += OnItemAdded;
                 _libraryManager.ItemUpdated += OnItemUpdated;
+                _userDataManager.UserDataSaved += OnUserDataSaved;
                 _subscribed = true;
             }
             _logger.Info("[Watchlist] Successfully subscribed to library ItemAdded and ItemUpdated events");
+            // What a person does from now on is heard, also when what waits is taken up much later.
+            var start = Clock.GetUtcNow().UtcDateTime;
+            _ = Task.Run(() => WaitOn(start));
         }
 
         // Handle library item added events to check if they match pending watchlist items.
@@ -99,12 +125,37 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             var kind = e.Item?.GetBaseItemKind();
             if (kind != BaseItemKind.Movie && kind != BaseItemKind.Series) return;
             if (JellyfinEnhanced.Instance?.Configuration is not { AddRequestedMediaToWatchlist: true, JellyseerrEnabled: true }) return;
-            _ = Task.Run(() => ProcessItemForWatchlist(e, eventType));
+            _ = ProcessItemForWatchlist(e, eventType);
+        }
+
+        // Jellyfin's thread that saved it. A heart and a mark for the watchlist are saved for the same reason.
+        private void OnUserDataSaved(object? sender, UserDataSaveEventArgs e)
+        {
+            if (_savesItself || e.SaveReason is not (UserDataSaveReason.UpdateUserRating or UserDataSaveReason.UpdateUserData) || e.UserData == null
+                || e.Item?.GetBaseItemKind() is not (BaseItemKind.Movie or BaseItemKind.Series)) return;
+            var key = (e.Item.Id, e.UserId);
+            var isFirst = !_byHand.TryGetValue(key, out var last);
+            var isHeart = e.UserData is { Rating: null, LastPlayedDate: null } && e.UserData.IsFavorite != last.Heart;
+            _byHand[key] = (Clock.GetUtcNow().UtcDateTime, e.UserData.Likes == true, last.Likes || last.Liked, e.UserData.IsFavorite, isHeart && (isFirst || last.OnlyHeart));
+        }
+
+        // Whether the person took a title that they do not like now off their watchlist since JE began to look at it. When nobody knows
+        // whether it was on it, what they saved counts as that: JE puts a title there by itself, and their word comes first. Only the
+        // heart of a title they never played does not: it is most often a new one, which was on nobody's watchlist.
+        private bool TookOff(User user, BaseItem title, Look look)
+        {
+            var key = (title.Id, user.Id);
+            if (!_byHand.TryGetValue(key, out var last) || last.Likes || last.At < look.Since) return false;
+            // Another event of the title can have found that out since JE began with this one.
+            return last.Liked || (look.WasLiked ?? (_waits.TryGetValue(key, out var newest) ? newest.WasLiked : null) ?? !last.OnlyHeart);
         }
 
         // Process an item from library events to check if it matches any Jellyseerr requests.
         private async Task ProcessItemForWatchlist(ItemChangeEventArgs e, string eventType)
         {
+            // Of the event, on its own thread, and nothing else there: whatever follows can come much later.
+            var raised = Clock.GetUtcNow().UtcDateTime;
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
             try
             {
                 // Only process movies and TV series - check this first to avoid spam
@@ -204,7 +255,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 if (requesterIds.Count == 0) return;
 
                 // Add to watchlist for each user who requested it (only log if actually added)
-                var addedCount = 0;
                 var addedUsers = new List<string>();
 
                 foreach (var jellyfinUserId in requesterIds)
@@ -216,80 +266,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                         continue;
                     }
 
-                    // A copy this user cannot open, say in a 4K library, is not theirs to watch: another copy, or the scheduled sync
-                    // once it is shared with them, puts the title on their watchlist. So does the next save of this one, for an
-                    // account that may not see a title before its age rating or its tags are known.
-                    if (_libraryManager.GetItemById<BaseItem>(e.Item.Id, user) == null)
-                    {
-                        notYet?.TryAdd(jellyfinUserId, true);
-                        continue;
-                    }
-
-                    notYet?.TryRemove(jellyfinUserId, out _);
-
-                    // Check if prevention is enabled and item was already processed
-                    if (config.PreventWatchlistReAddition)
-                    {
-                        ProcessedWatchlistItems processedItems;
-                        try
-                        {
-                            processedItems = _userConfigurationManager.GetProcessedWatchlistItems(user.Id);
-                        }
-                        catch (Exception ex)
-                        {
-                            _logger.Warning($"[Watchlist] Not adding '{e.Item.Name}' for {user.Username}: what was added before could not be read: {ex.Message}");
-                            continue;
-                        }
-
-                        if (processedItems.Items.Any(p => p.TmdbId == tmdbId && p.MediaType == mediaType))
-                        {
-                            continue; // Skip this user, item was already processed
-                        }
-                    }
-
-                    try
-                    {
-                        // A film that was deleted and is back has its state from before again, which its new object may not know.
-                        var userData = _userDataManager.StatesToSave(_libraryManager, user, e.Item.Id).GetValueOrDefault(e.Item.Id);
-                        // Who asked for it long ago does not get it when they have seen it already.
-                        if (userData is { Played: true } && !recent.Contains(jellyfinUserId)) continue;
-                        if (userData != null && userData.Likes != true)
-                        {
-                            var outcome = _userDataManager.SaveLikes(_libraryManager, user, e.Item, userData, true, _logger);
-                            if (outcome == MarkOutcome.LeftOut)
-                            {
-                                notYet?.TryAdd(jellyfinUserId, true); // they get it with the next save of the title
-                                continue;
-                            }
-
-                            if (outcome == MarkOutcome.Saved)
-                            {
-                                addedCount++;
-                                addedUsers.Add(user.Username);
-                            }
-
-                            // Mark as processed if prevention is enabled
-                            if (config.PreventWatchlistReAddition)
-                            {
-                                _userConfigurationManager.MarkWatchlistItemProcessed(user.Id, tmdbId, mediaType, "monitor");
-                            }
-                        }
-                        else if (userData != null && userData.Likes == true && config.PreventWatchlistReAddition)
-                        {
-                            // Item is already in watchlist, mark as processed if not already marked
-                            _userConfigurationManager.MarkWatchlistItemProcessed(user.Id, tmdbId, mediaType, "existing");
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        // The others who asked for it get it all the same, and this one with the next save of the title.
-                        notYet?.TryAdd(jellyfinUserId, true);
-                        _logger.Error($"[Watchlist] '{e.Item.Name}' could not be added to the watchlist of {user.Username}. It is tried again when Jellyfin saves the title again: {ex.Message}");
-                    }
+                    var request = new WaitingWatchlistItem { ItemId = e.Item.Id, TmdbId = tmdbId, MediaType = mediaType, Recent = recent.Contains(jellyfinUserId) };
+                    var look = _waits.TryGetValue((e.Item.Id, user.Id), out var earlier) ? earlier : new Look(raised, null);
+                    var answer = Offer(user, e.Item, request, hasItsOwn: false, ref look);
+                    if (answer == Answer.Added) addedUsers.Add(user.Username);
+                    if (answer == Answer.Waits) Wait(user, e.Item.Name, request, look);
+                    else if (answer != Answer.NotYet && _waits.Remove((e.Item.Id, user.Id))) _userConfigurationManager.EndWaitingWatchlistItem(user.Id, e.Item.Id);
                 }
 
                 // Only log if we actually added the item to at least one watchlist
-                if (addedCount > 0)
+                if (addedUsers.Count > 0)
                 {
                     _logger.Info($"[Watchlist] ✓ Added '{e.Item.Name}' to watchlist for {string.Join(", ", addedUsers)}");
                 }
@@ -297,6 +283,179 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             catch (Exception ex)
             {
                 _logger.Error($"[Watchlist] Error in ProcessItemForWatchlist: {ex.Message}\nStack trace: {ex.StackTrace}");
+            }
+        }
+
+        private enum Answer
+        {
+            /// <summary>There is nothing to do (any more).</summary>
+            Settled,
+            Added,
+
+            /// <summary>They cannot see it yet, or it could not be saved.</summary>
+            NotYet,
+
+            /// <summary>It was deleted and is back, and Jellyfin has not given back yet what they had of it (<see cref="ReturningTitles"/>).</summary>
+            Waits,
+        }
+
+        /// <summary>
+        /// Since when it is looked whether a title goes on a person's watchlist, and whether it was on it when it was deleted, so
+        /// that it is there again when Jellyfin has given back (null: not known).
+        /// </summary>
+        private sealed record Look(DateTime Since, bool? WasLiked);
+
+        // Puts a title on the watchlist of one who asked for it.
+        private Answer Offer(User user, BaseItem title, WaitingWatchlistItem request, bool hasItsOwn, ref Look look)
+        {
+            var answer = TryOffer(user, title, request, hasItsOwn, ref look);
+            if (!_arrived.TryGetValue(title.Id, out var notYet)) return answer;
+            // They get it with the next save of the title, though Seerr may have it by then.
+            if (answer is Answer.NotYet or Answer.Waits) notYet.TryAdd(user.Id.ToString("N"), true);
+            else notYet.TryRemove(user.Id.ToString("N"), out _);
+            return answer;
+        }
+
+        private Answer TryOffer(User user, BaseItem title, WaitingWatchlistItem request, bool hasItsOwn, ref Look look)
+        {
+            // A copy this user cannot open, say in a 4K library, is not theirs to watch: another copy, or the scheduled sync
+            // once it is shared with them, puts the title on their watchlist. So does the next save of this one, for an
+            // account that may not see a title before its age rating or its tags are known.
+            if (_libraryManager.GetItemById<BaseItem>(title.Id, user) == null) return Answer.NotYet;
+
+            // Check if prevention is enabled and item was already processed
+            var prevents = JellyfinEnhanced.Instance?.Configuration?.PreventWatchlistReAddition == true;
+            if (prevents)
+            {
+                ProcessedWatchlistItems processedItems;
+                try
+                {
+                    processedItems = _userConfigurationManager.GetProcessedWatchlistItems(user.Id);
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warning($"[Watchlist] Not adding '{title.Name}' for {user.Username}: what was added before could not be read: {ex.Message}");
+                    return Answer.Settled;
+                }
+
+                if (processedItems.Items.Any(p => p.TmdbId == request.TmdbId && p.MediaType == request.MediaType))
+                {
+                    return Answer.Settled; // Skip this user, item was already processed
+                }
+            }
+
+            try
+            {
+                var wasLiked = false;
+                var waits = !hasItsOwn && !_databases.HasItsOwn(user.Id, title, Clock.GetUtcNow().UtcDateTime, null, out wasLiked);
+
+                // A film that was deleted and is back has its state from before again, which its new object may not know.
+                if (_userDataManager.StatesToSave(_libraryManager, user, title.Id).GetValueOrDefault(title.Id) is not { } userData) return Answer.Settled;
+                var isThere = userData.Likes == true;
+                var tookOff = !isThere && TookOff(user, title, look);
+                // One that is on it already has nothing to wait for. It would be put back when they take it off meanwhile.
+                if (waits && !isThere && !tookOff)
+                {
+                    look = look with { WasLiked = wasLiked };
+                    return Answer.Waits;
+                }
+
+                // Who asked for it long ago does not get it when they have seen it already.
+                if (userData.Played && !request.Recent) return Answer.Settled;
+                var outcome = isThere ? MarkOutcome.Saved
+                    : tookOff ? MarkOutcome.ChosenOtherwise
+                    : userData.Rating == SavedMarks.NotLiked && _userConfigurationManager.HasGivenHalfAStar(user.Id, request.MediaType, request.TmdbId) ? MarkOutcome.ChosenOtherwise
+                    : PutOn(user, title, userData, look);
+                if (outcome == MarkOutcome.LeftOut) return Answer.NotYet;
+
+                // Mark as processed if prevention is enabled and not already marked
+                if (prevents) _userConfigurationManager.MarkWatchlistItemProcessed(user.Id, request.TmdbId, request.MediaType, isThere ? "existing" : "monitor");
+                return outcome == MarkOutcome.Saved && !isThere ? Answer.Added : Answer.Settled;
+            }
+            catch (Exception ex)
+            {
+                // The others who asked for it get it all the same.
+                _logger.Error($"[Watchlist] '{title.Name}' could not be added to the watchlist of {user.Username}. It is tried again when Jellyfin saves the title again: {ex.Message}");
+                return Answer.NotYet;
+            }
+        }
+
+        private MarkOutcome PutOn(User user, BaseItem title, UserItemData seen, Look look)
+        {
+            _savesItself = true;
+            try
+            {
+                var outcome = _userDataManager.SaveLikes(_libraryManager, user, title, seen, true, _logger);
+                if (outcome != MarkOutcome.Saved || !TookOff(user, title, look)) return outcome;
+                // They took it off after it was asked whether they had, and before SaveLikes began to listen.
+                _userDataManager.SaveLikes(_libraryManager, user, title, new UserItemData { Key = seen.Key, Likes = true }, null, _logger);
+                return MarkOutcome.ChosenOtherwise;
+            }
+            finally
+            {
+                _savesItself = false;
+            }
+        }
+
+        // Puts the title on their watchlist once Jellyfin has given back what they had of it. Nothing tells that, and Seerr is not
+        // asked again. The next event of the title begins the wait anew, so that it is looked right after the read-in.
+        private void Wait(User user, string? name, WaitingWatchlistItem request, Look look)
+        {
+            var key = (request.ItemId, user.Id);
+            var isNew = false;
+            var wait = _waits.Update(key, earlier =>
+            {
+                isNew = earlier == null;
+                // What waited before JE started is taken up in the background, and an event of the title can come before that or meanwhile.
+                // Neither takes away what the other one knows.
+                return earlier == null ? look with { } : new Look(earlier.Since < look.Since ? earlier.Since : look.Since, look.WasLiked ?? earlier.WasLiked);
+            });
+            look = wait;
+            if (isNew) _logger.Info($"[Watchlist] '{name}' goes on the watchlist of {user.Username} once Jellyfin has read it in and given back what they had of it before.");
+            _userConfigurationManager.NoteWaitingWatchlistItem(user.Id, request);
+            bool IsThis() => _waits.TryGetValue(key, out var newest) && ReferenceEquals(newest, wait);
+
+            _ = WaitAsync();
+
+            async Task WaitAsync()
+            {
+                await _databases.WhenItHasItsOwnAsync(
+                    _libraryManager,
+                    user.Id,
+                    request.ItemId,
+                    title =>
+                    {
+                        if (!IsThis()) return true;
+                        if (JellyfinEnhanced.Instance?.Configuration is { IsStandIn: true }) return false; // Not known yet.
+                        if (JellyfinEnhanced.Instance?.Configuration is not { AddRequestedMediaToWatchlist: true, JellyseerrEnabled: true }) return true;
+                        // Asked again: the account can be deleted by now, or be allowed other titles.
+                        if (_userManager.GetUserById(user.Id) is not { } person) return true;
+                        var answer = Offer(person, title, request, hasItsOwn: true, ref look);
+                        if (answer == Answer.Added) _logger.Info($"[Watchlist] ✓ Added '{title.Name}' to watchlist for {user.Username}");
+                        return answer != Answer.NotYet;
+                    },
+                    Clock,
+                    _stopping.Token).ConfigureAwait(false);
+                if (!IsThis()) return;
+                _waits.Remove(key);
+                if (JellyfinEnhanced.Instance?.Configuration is not { IsStandIn: true }) _userConfigurationManager.EndWaitingWatchlistItem(user.Id, request.ItemId);
+            }
+        }
+
+        // What still waited when the server was stopped.
+        private void WaitOn(DateTime start)
+        {
+            foreach (var id in _userConfigurationManager.GetExistingUserIds(_userManager))
+            {
+                try
+                {
+                    if (!Guid.TryParse(id, out var userId) || _userConfigurationManager.GetProcessedWatchlistItems(userId).Waiting is not { Count: > 0 } waiting || _userManager.GetUserById(userId) is not { } user) continue;
+                    foreach (var request in waiting) Wait(user, _libraryManager.FindItem(request.ItemId)?.Name, request, new Look(start, null));
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warning($"[Watchlist] Could not read which titles wait for the watchlist of user {id}: {ex.Message}");
+                }
             }
         }
 
@@ -443,8 +602,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             {
                 _libraryManager.ItemAdded -= OnItemAdded;
                 _libraryManager.ItemUpdated -= OnItemUpdated;
+                if (_subscribed) _userDataManager.UserDataSaved -= OnUserDataSaved;
                 _subscribed = false;
             }
+            _stopping.Cancel();
             GC.SuppressFinalize(this);
         }
 

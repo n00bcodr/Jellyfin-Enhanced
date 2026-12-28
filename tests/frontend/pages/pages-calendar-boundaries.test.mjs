@@ -124,6 +124,28 @@ test('civil dates and DST boundaries hold in UTC, New York and Perth',t=>{
   if(previousTimezone===undefined)delete process.env.TZ;else process.env.TZ=previousTimezone;
  }
 });
+// What Shoko gives no air time for and Radarr's releases are days, an air time is a moment. In Santiago the clocks go forward at midnight on 6 September 2026: that day begins at 1:00.
+for(const zone of ['America/New_York','Europe/London','Australia/Perth','Pacific/Auckland','America/Santiago'])test(`a release without an air time stands on its day, under Today and without a clock, in ${zone}`,async t=>{
+ const before=process.env.TZ;t.after(()=>{if(before===undefined)delete process.env.TZ;else process.env.TZ=before;});process.env.TZ=zone;
+ const shoko=(id,date)=>({...event(id,date),source:'Shoko',releaseType:'Anime'}),film={...event('film','2026-09-06T00:00:00.0000000Z'),type:'Movie',source:'Radarr',releaseType:'DigitalRelease'};
+ const h=setup(t,async()=>({events:[shoko('anime','2026-09-06'),film,shoko('aired','2026-09-06T15:30:00.0000000Z'),shoko('monday','2026-08-31'),shoko('first','2026-09-01')]}));
+ const Real=h.window.Date,noon=new Real(2026,8,6,12).getTime();h.window.Date=class extends Real{constructor(...args){if(args.length)super(...args);else super(noon);}};
+ h.P.state.currentDate=new Real(noon);await h.P.loadAllData();h.P.state.settings.firstDayOfWeek='Monday';
+ const row=id=>h.document.querySelector(`[data-event-id=${id}]`),clock=/\d:\d\d/;
+ for(const view of ['day','week','month','agenda']){
+  h.P.setViewMode(view);await settle();
+  for(const id of ['anime','film']){
+   assert.ok(row(id),`${id} is in the ${view}`);assert.doesNotMatch(row(id).textContent,clock,`${id} in the ${view}`);
+   if(view==='day')assert.equal(row(id).closest('.je-calendar-hour-row').querySelector('.je-calendar-hour-label').textContent,'calendar_all_day');
+   else if(view==='agenda')assert.match(row(id).closest('.je-calendar-agenda-row').textContent,/Sun, Sep 6/);
+   else assert.equal(row(id).closest('.je-calendar-today')?.querySelector('.je-calendar-day-number').textContent,'6',`${id} is under Today in the ${view}`);
+  }
+  // The first day shown has its releases too when the view was opened on the day the clocks change.
+  const start={week:['monday','31'],month:['first','1']}[view];
+  if(start)assert.equal(row(start[0])?.closest('.je-calendar-day').querySelector('.je-calendar-day-number').textContent,start[1],`the first day of the ${view}`);
+ }
+ assert.match(row('aired').textContent,clock,'an air time is shown');
+});
 test('episode collapsing follows local day and expands via the generated click handler',t=>{
  const h=setup(t);h.P.loadSettings();const events=[event('one','2026-03-08T23:30:00-04:00'),{...event('two','2026-03-08T23:45:00-04:00'),title:'one',episodeNumber:2}];h.P.state.events=events;
  const grouped=h.P.collapseEpisodes(events);assert.equal(grouped.length,1);assert.equal(grouped[0].groupMembers.length,2);
@@ -264,6 +286,13 @@ test('the default "Show Requested Only" is not saved as a choice while "Force On
  h.JE.pluginConfig.CalendarShowOnlyRequested=h.JE.pluginConfig.CalendarForceOnlyRequested=false;
  await h.P.loadAllData();assert.deepEqual([...h.P.state.activeFilters],['Episode']);
  h.P.state.activeFilters.clear();h.P.state.filtersRestored=false;h.P.loadSettings();assert.deepEqual([...h.P.state.activeFilters],['Episode'],'nor after a page reload');
+});
+test('"Show Requested Only (Default)" hides nothing while Seerr is off, and is nobody\'s choice then',async t=>{
+ const h=setup(t,async()=>({events:[event('one')]})),config=h.JE.pluginConfig;Object.assign(config,{CalendarShowOnlyRequested:true,JellyseerrEnabled:false});h.P.state.currentDate=new Date(2026,2,8,12);
+ await h.P.loadAllData();assert.ok(h.document.querySelector('[data-event-id=one]'));
+ h.P.toggleFilter('Available');h.P.toggleFilter('Available');
+ Object.assign(config,{CalendarShowOnlyRequested:false,JellyseerrEnabled:true});h.P.state.activeFilters.clear();h.P.state.filtersRestored=false;await h.P.loadAllData();
+ assert.deepEqual([...h.P.state.activeFilters],[],'nobody pressed Requests');
 });
 test('every filter of the calendar is a button that says whether it is on, and keeps the focus when the page is drawn anew',async t=>{
  const h=setup(t,async()=>({events:[event('one')]}));h.JE.pluginConfig.ShokoConfigured=true;h.JE.pluginConfig.JellyseerrEnabled=true;h.JE.calendarPage=h.P;h.P.state.currentDate=new Date(2026,2,8,12);h.P.state.settings.highlightFavorites=h.P.state.settings.highlightWatchedSeries=true;

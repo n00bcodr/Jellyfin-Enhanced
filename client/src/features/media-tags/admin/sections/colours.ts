@@ -185,10 +185,11 @@ installSection((A, JE) => {
             const own = create(ctx.root, customLabels, () => ctx.isCurrent(), hiddenStore, textStore);
             editor = own;
             ctx.root.addEventListener('je-custom-labels', () => { if (ctx.isCurrent()) own.refreshLabels(); }, { signal: ctx.signal });
-            // Groups tab pointers ("Hidden Genre tags (Colours and text)") open that group's tag list here.
-            ctx.root.addEventListener('click', (e) => {
+            // Groups tab pointers ("Hidden Genre tags (Colours and text)") open that group's tag list here. On the document: the first
+            // such click is what draws this section, from a listener of the page's own element, which hears no other for that click.
+            document.addEventListener('click', (e) => {
                 const link = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-je-colours-group]') : null;
-                if (link && ctx.isCurrent()) setTimeout(() => editor?.openGroup(link.dataset.jeColoursGroup || ''));
+                if (link && ctx.root.contains(link) && ctx.isCurrent()) setTimeout(() => editor?.openGroup(link.dataset.jeColoursGroup || ''));
             }, { signal: ctx.signal });
             let resting: ReturnType<typeof setTimeout> | undefined;
             /** Save the editor's document when an edit changed it. `live`: a colour is being dragged. */

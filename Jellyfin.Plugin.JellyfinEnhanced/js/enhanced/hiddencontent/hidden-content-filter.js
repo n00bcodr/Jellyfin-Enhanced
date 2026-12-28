@@ -38,7 +38,9 @@
   function runtime(JE) {
     const internals = JE.internals ?? (JE.internals = {});
     if (internals.hiddenContentRuntime) return internals.hiddenContentRuntime;
-    const state = { modules: /* @__PURE__ */ new Set(), view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
+    const state = { modules: /* @__PURE__ */ new Set(), arrived() {
+      counted = location.href;
+    }, view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
     internals.hiddenContentRuntime = state;
     let counted = location.href;
     const invalidate = () => {
@@ -88,12 +90,12 @@
   // client/generated-shared/stub/client/src/features/hidden-content/model.ts
   var shared = /* @__PURE__ */ sharedModule("features/hidden-content/model");
   var export3 = /* @__PURE__ */ sharedExport(shared, "decodeLibraryItem");
-  var export14 = /* @__PURE__ */ sharedExport(shared, "normalizeId");
-  var export16 = /* @__PURE__ */ sharedExport(shared, "record");
+  var export15 = /* @__PURE__ */ sharedExport(shared, "normalizeId");
+  var export17 = /* @__PURE__ */ sharedExport(shared, "record");
 
   // client/src/features/hidden-content/home-model.ts
-  var removalKey = (surface, itemId) => `home-row:${surface}:${export14(itemId)}`;
-  var hidingKey = (surface, itemId) => `home-hide:${surface}:${export14(itemId)}`;
+  var removalKey = (surface, itemId) => `home-row:${surface}:${export15(itemId)}`;
+  var hidingKey = (surface, itemId) => `home-hide:${surface}:${export15(itemId)}`;
   var REMOVED_FROM = "data-je-removed-from";
 
   // client/src/features/shared/scroller.ts
@@ -407,7 +409,7 @@
           });
           if (!canApply()) return;
           const itemsById = /* @__PURE__ */ new Map();
-          const responseItems = export16(result).Items;
+          const responseItems = export17(result).Items;
           if (!Array.isArray(responseItems)) throw new Error("Invalid item list");
           for (let i = 0; i < responseItems.length; i++) {
             const item = export3(responseItems[i]);

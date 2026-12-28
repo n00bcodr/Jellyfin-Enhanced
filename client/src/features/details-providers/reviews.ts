@@ -10,22 +10,22 @@ import { detailsLease, hashItemId, lookupDetailsItem, sessionLease, visibleDetai
 import { lookupSeriesIds, type SeriesIds } from './series-ids';
 import { onDetailsDrawn } from '../shared/details-drawn';
 import { pathSegment } from './links';
-import { bool, decodeDetailsItem, errorShape, field, list, str, type DetailsItem } from './wire';
+import { decodeDetailsItem, errorShape, field, list, str, type DetailsItem } from './wire';
 import {
-    averageUserRating, decodeAnilistReviews, decodeTmdbReviews, decodeUserReviews, extractLinks, interpolate,
-    memoUntilFailure, outsideReviews, parseMarkdown, relink, renderUserStarRating, reviewDate, sameUser, toPlainText, translationTargets, withReview
+    averageUserRating, decodeAnilistReviews, decodeTmdbReviews, decodeUserReviews, extractLinks, hasWatched, interpolate,
+    memoUntilFailure, outsideReviews, parseMarkdown, relink, renderUserStarRating, reviewDate, reviewOf, sameUser, toPlainText, translationTargets, withReview
 } from './review-domain';
 import type { ExternalReview, UserReview } from './review-domain';
 import { browserCanTranslate, translateInBrowser } from './review-browser-translator';
 import { jeAlert, jeConfirm } from './review-dialogs';
 import { createReviewForm, type ReviewDraft } from './review-form';
-import { focusReviews, holdPlace, placeReviews } from './review-place';
+import { focusReviews, holdPlace, placeReviews, readOn, writeText } from './review-place';
+import { afterFailure, originOf, removeReview, ReviewConflict, reviewsPath, saveReview, type Origin, type ReviewPress, type ReviewTarget } from './review-saving';
+import { pressOnce } from '../../core/ui/held-key';
 import { REVIEWS_CSS } from './review-styles';
+import { fetchViewer, type Viewer } from './review-viewer';
 
 const JE = bridge<ReviewsBridge>('Reviews'), ctx = detailsContext(JE);
-type ApiMediaType = 'movie' | 'tv';
-interface ReviewTarget { tmdbKey: string; apiMediaType: ApiMediaType }
-interface Viewer { id: string; name: string | undefined; isAdmin: boolean }
 /** The reviews of one title on one page. */
 interface ReviewsSection {
     readonly title: string;
@@ -45,11 +45,13 @@ const withAnilist = () => !!JE.pluginConfig.ShowAnilistReviews;
 function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
     const logPrefix = '🪼 Jellyfin Enhanced: Reviews:';
     let renderedOwners = new WeakMap<Element, { current(): boolean; item: DetailsItem }>();
-    let pageLoads = new WeakMap<Element, object>();
+    let pageLoads = new WeakMap<Element, { again: 'users' | 'whole' | false }>();
     const sections = new WeakMap<Element, ReviewsSection>();
     /** Reviews written, changed and deleted here, and what was written and not saved, by title. */
     const changes = pressedChanges<{ title: string; userId: string; review: UserReview | null }>();
-    const unsaved = new Map<string, ReviewDraft>(), /** The last change to each review. */ latest = new Map<string, object>();
+    const unsaved = new Map<string, { draft: ReviewDraft; from: () => Origin; newer?: UserReview | null }>(); // `newer`: another device's, which the next save would replace
+    const latest = new Map<string, ReviewPress>(); // the last change to each review
+    const leftOut = new WeakSet<Element>(); // pages whose newer reviews were left out, as somebody was writing: read again when the form is closed
     const removeAll = () => {
         changes.clear();
         unsaved.clear();
@@ -65,15 +67,14 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
 
     /**
      * Suppress the panel when the item has Spoiler Guard on and the admin
-     * strips reviews. Season/Episode pages follow their series. Fails closed:
-     * an unknown guard state or a failed check suppresses.
+     * strips reviews, until it was watched. Season/Episode pages follow their
+     * series. Fails closed: an unknown guard state or a failed check suppresses.
      */
     async function shouldSuppressForSpoilerMode(item: DetailsItem | null, mediaType: string | undefined): Promise<boolean> {
         try {
             if (mediaType !== 'Series' && mediaType !== 'Movie' && mediaType !== 'Season' && mediaType !== 'Episode') return false;
-            if (!JE.pluginConfig.SpoilerBlurEnabled) return false;
-            // Default-on when the field is missing (older plugin XML).
-            if (JE.pluginConfig.SpoilerStripReviews === false) return false;
+            // (On when the field is missing: older plugin XML.)
+            if (!JE.pluginConfig.SpoilerBlurEnabled || JE.pluginConfig.SpoilerStripReviews === false || hasWatched(item)) return false;
             // The guard's group can still be arriving. It is on, so without it nothing says the title is unguarded.
             if (!ctx.peer('spoilerBlur')) await JE.loader?.ensure?.(['spoiler-guard']);
             const guard = ctx.peer('spoilerBlur');
@@ -92,9 +93,9 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
                 if (prefs.HideReviews === false) return false;
             }
             if (mediaType === 'Movie') {
-                const inScope = guard.isMovieInScope;
-                if (typeof inScope !== 'function') throw new TypeError('Spoiler Guard movie scope unavailable');
-                return await inScope.call(guard, item?.Id || '');
+                if (typeof guard.isMovieInScope !== 'function') throw new TypeError('Spoiler Guard movie scope unavailable');
+                // Another version may be the one that was watched: the server knows.
+                return await guard.isMovieInScope(item?.Id || '') && !((item?.MediaSources?.length ?? 0) > 1 && await guard.isMovieWatched?.(item?.Id || ''));
             }
             const seriesKey = mediaType === 'Series' ? (item?.Id || '') : (item?.SeriesId || '');
             return !!(guard.isEnabledFor && guard.isEnabledFor(seriesKey));
@@ -143,47 +144,20 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
         if (mediaType !== 'Movie' && mediaType !== 'Series') return [];
         const anilistId = withAnilist() ? anilistIdOf(item) : 0;
         return [
-            ...(withTmdb() ? [fetchReviews(tmdbKey.split(':')[0] ?? '', mediaType)] : []),
+            ...(withTmdb() && tmdbKey ? [fetchReviews(tmdbKey.split(':')[0] ?? '', mediaType)] : []),
             ...(anilistId ? [fetchAnilistReviews(anilistId)] : [])
         ];
     }
 
-    /** The composite review key, encoded part by part for a request path. */
-    const keyPath = (tmdbKey: string) => tmdbKey.split(':').map(pathSegment).join(':');
     /** All users' reviews for the title; null when they failed to load (a save upserts, so that is not "no review"). */
-    function fetchUserReviews(tmdbKey: string, mediaType: ApiMediaType): Promise<UserReview[] | null> {
+    function fetchUserReviews(target: ReviewTarget): Promise<UserReview[] | null> {
         // With a change of this title: not the answer to a question that was asked before it (core/api joins equal ones).
-        return JE.core.api.plugin(`/reviews/${mediaType}/${keyPath(tmdbKey)}`, changes.list().some(change => change.title === titleOf({ apiMediaType: mediaType, tmdbKey })) ? { skipCache: true } : undefined)
+        return JE.core.api.plugin(reviewsPath(target), changes.list().some(change => change.title === titleOf(target)) ? { skipCache: true } : undefined)
             .then(decodeUserReviews)
             .catch((err: unknown) => {
                 console.error(`${logPrefix} Failed to fetch user reviews.`, err);
                 return null;
             });
-    }
-    /** Creates or updates the current user's review. Not idempotent: never retried. */
-    async function saveUserReview(tmdbKey: string, mediaType: ApiMediaType, content: string, rating: number | null): Promise<unknown> {
-        try {
-            return await JE.core.api.plugin(`/reviews/${mediaType}/${keyPath(tmdbKey)}`, { method: 'POST', body: { content, rating: rating || null }, skipRetry: true });
-        } catch (e) {
-            const shape = errorShape(e);
-            throw new Error(shape.responseMessage || shape.message);
-        }
-    }
-    async function deleteUserReview(tmdbKey: string, mediaType: ApiMediaType): Promise<void> {
-        await JE.core.api.plugin(`/reviews/${mediaType}/${keyPath(tmdbKey)}`, { method: 'DELETE', skipRetry: true });
-    }
-    /**
-     * Admin moderation of another user's review (server-gated on
-     * IsAdministrator). A 404 means there was no matching review to delete.
-     */
-    async function adminDeleteUserReview(targetUserId: string, tmdbKey: string, mediaType: ApiMediaType): Promise<void> {
-        const userIdN = (targetUserId || '').replace(/-/g, '');
-        try {
-            await JE.core.api.plugin(`/reviews/admin/${pathSegment(userIdN)}/${mediaType}/${keyPath(tmdbKey)}`, { method: 'DELETE', skipRetry: true });
-        } catch (e) {
-            if (errorShape(e).status === 404) throw new Error('No matching review to delete (it may have already been removed).');
-            throw e;
-        }
     }
 
     // Keys already warned about, so a broken i18n system shows once per key and language.
@@ -207,10 +181,10 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
         return result;
     }
 
-    const toggleHtml = (key: string) => `<span class="tmdb-review-toggle">${JE.t(key)}</span>`;
+    const toggleHtml = (key: string) => `<button type="button" class="tmdb-review-toggle">${JE.t(key)}</button>`;
     function previewHtml(content: string, expanded: boolean): string {
         const long = content.length > REVIEW_PREVIEW_LENGTH;
-        return markdown(long && !expanded ? content.substring(0, REVIEW_PREVIEW_LENGTH) : content)
+        return `<span class="je-review-body">${markdown(long && !expanded ? content.substring(0, REVIEW_PREVIEW_LENGTH) : content)}</span>`
             + (long ? toggleHtml(expanded ? 'reviews_read_less' : 'reviews_read_more') : '');
     }
 
@@ -302,8 +276,7 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
             const textElement = card.querySelector<HTMLElement>('.tmdb-review-text');
             const parent = textElement?.parentElement;
             if (!textElement || !parent) return;
-            const button = document.createElement('span');
-            button.className = 'je-review-translate';
+            const button = Object.assign(document.createElement('button'), { type: 'button', className: 'je-review-translate' });
             const icon = Object.assign(document.createElement('span'), { className: 'je-msym-rounded', textContent: 'translate' });
             icon.setAttribute('aria-hidden', 'true');
             const label = Object.assign(document.createElement('span'), { className: 'je-review-translate-label' });
@@ -334,11 +307,12 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
                 return links.length ? relink(body, links, labels.split('\n')) : body;
             };
             const show = (full: string) => {
-                textElement.innerHTML = previewHtml(full, textElement.classList.contains('expanded'));
+                writeText(textElement, previewHtml(full, textElement.classList.contains('expanded')));
             };
 
             let busy = false;
             button.addEventListener('click', async () => {
+                pressOnce();
                 if (busy) return;
                 if (card.dataset.showTranslated === '1') {
                     card.dataset.showTranslated = '0';
@@ -429,6 +403,16 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
         return reviewCard;
     }
 
+    /** The review another device saved, whole: it is read before Save puts what is in the form in its place. */
+    function createNewerElement(review: UserReview): HTMLElement {
+        const card = createUserReviewElement(review, { id: '', name: undefined, isAdmin: false }, () => {}, () => {}), text = card.querySelector<HTMLElement>('.tmdb-review-text');
+        if (text) text.innerHTML = `<span class="je-review-body">${markdown(review.content || '')}</span>`;
+        const read = text ?? card;
+        read.tabIndex = 0;
+        read.classList.add('je-review-newer', 'focusable', 'expanded');
+        return card;
+    }
+
     function insertAverageChip(contextPage: Element, userReviews: UserReview[]): void {
         const average = averageUserRating(userReviews);
         contextPage.querySelector('.je-avg-user-rating-chip')?.remove();
@@ -449,28 +433,42 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
         removeReviewsSection(contextPage);
         placeReviews(contextPage, Object.assign(document.createElement('details'), { className: 'detailSection tmdb-reviews-section', innerHTML: `<summary class="sectionTitle focusable">${reviewsTitle('…')}</summary>` }), logPrefix);
     }
-    const titleOf = ({ apiMediaType, tmdbKey }: ReviewTarget) => `${apiMediaType}:${tmdbKey}`;
+    const titleOf = ({ apiMediaType, tmdbKey }: ReviewTarget) => `${apiMediaType}:${tmdbKey}`, keyOf = (title: string, userId: string) => `review:${title}:${userId}`;
     const sectionsOf = (title: string) => [...document.querySelectorAll('.tmdb-reviews-section')].map(element => sections.get(element)).filter(section => section?.title === title);
-    /** Puts `review` in place of the one of that user (null: takes theirs away) wherever the title is shown, and sends it. `isLast`: it was not changed again since. */
-    function changeReview(target: ReviewTarget, userId: string, review: UserReview | null, send: () => Promise<unknown>, failed: (error: unknown, isLast: boolean) => string | null): void {
-        const title = titleOf(target), key = `review:${title}:${userId}`, press = {};
+    /**
+     * Puts `review` in place of the one of that user (null: takes theirs away) wherever the title is shown, and sends it, which gives
+     * what is stored then. `from`: what it was made from, once the changes before it were answered. `isLast`: it was not changed again since.
+     */
+    function changeReview(target: ReviewTarget, userId: string, review: UserReview | null, from: () => Origin, send: (from: Origin) => Promise<UserReview | null>,
+        failed: (error: unknown, isLast: boolean, from: Origin) => string | null): void {
+        const title = titleOf(target), key = keyOf(title, userId), press: ReviewPress = {}, change = { title, userId, review };
         latest.set(key, press);
         const draw = () => { for (const section of sectionsOf(title)) section?.draw(); };
         let made: PressedChange | null = null;
         answerFirst(JE).press({
             key,
             show() {
-                made = changes.add({ title, userId, review });
+                made = changes.add(change);
                 draw();
                 return () => { made?.drop(); draw(); };
             },
-            send,
-            done() {
+            send: () => send(from()).catch((error: unknown) => {
+                // What another device saved is in its place, under what was changed here since.
+                if (error instanceof ReviewConflict) { change.review = error.newer; made?.agreed(); made = null; }
+                throw error;
+            }),
+            done(saved) {
+                press.leaves = { seen: review, stored: change.review = saved, tried: [] };
                 made?.agreed();
-                for (const section of sectionsOf(title)) if (section) section.users = withReview(section.users, userId, review);
+                for (const section of sectionsOf(title)) if (section) section.users = withReview(section.users, userId, saved);
+                // Put on what another tab or device had saved.
+                if (saved?.content !== review?.content || saved?.rating !== review?.rating) draw();
                 dropTagRating(target);
             },
-            failed: error => failed(error, latest.get(key) === press)
+            failed(error) {
+                press.leaves = afterFailure(error, from(), review);
+                return failed(error, latest.get(key) === press, press.leaves);
+            }
         });
     }
     /** The rating on the title's posters is read again. */
@@ -481,10 +479,12 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
     /** `outside` takes the outside services' reviews as they come; `arrivals`: when it has. */
     function addReviewsToPage(outside: ReturnType<typeof outsideReviews>, arrivals: readonly Promise<void>[], fetched: UserReview[] | null, contextPage: Element, target: ReviewTarget, viewer: Viewer): void {
         const userReviewsFailed = fetched === null; // failed: never offer to write
-        const { tmdbKey, apiMediaType } = target, title = titleOf(target);
+        const title = titleOf(target);
         const shownUsers = () => changes.list().reduce((users, change) => change.title === title ? withReview(users, change.userId, change.review) : users, section.users);
-        const ownReview = () => shownUsers().find(review => sameUser(review.userId, viewer.id));
+        const ownReview = () => reviewOf(shownUsers(), viewer.id);
+        const begin = (userId: string) => originOf(reviewOf(shownUsers(), userId), latest.get(keyOf(title, userId))); // for a change of that user's review that begins now
         const sameSession = sessionLease(JE.session);
+        let writing = originOf(null); // what the form began with
         let drawn: DrawnRows | undefined;
         // Always built, even with zero reviews, so users can add their own.
         const reviewsSection = document.createElement('details');
@@ -515,29 +515,42 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
         const swipeContainer = document.createElement('div');
         swipeContainer.className = 'tmdb-review-swipe-container';
 
+        const closeForm = () => {
+            formPlaceholder.replaceChildren();
+            if (leftOut.delete(contextPage)) void refreshReviews(contextPage, 'whole');
+        };
         const openForm = (failed = false) => {
             if (!current()) return;
-            const own = ownReview();
-            const form = createReviewForm(JE, { start: unsaved.get(title) ?? own ?? null, adding: !own, unsaved: failed }, draft => {
+            const own = ownReview(), left = unsaved.get(title);
+            writing = left?.from ?? begin(viewer.id);
+            const form = createReviewForm(JE, { start: left?.draft ?? own, adding: !own, unsaved: failed, above: left?.newer ? createNewerElement(left.newer) : null }, draft => {
                 if (current()) save(draft);
-            }, () => { const focusAgain = holdPlace(reviewsSection); unsaved.delete(title); formPlaceholder.replaceChildren(); focusAgain(); });
+            }, () => { const focusAgain = holdPlace(reviewsSection); unsaved.delete(title); closeForm(); focusAgain(); });
             formPlaceholder.replaceChildren(form);
             // Open the details section so the form is visible
             reviewsSection.setAttribute('open', '');
-            // (After a refusal only from the buttons the press left it on: this form has taken their place. The page may have been scrolled on.)
-            if (!failed || reviewsSection.contains(document.activeElement?.closest('.je-review-edit-btn, .je-review-write-btn') ?? null)) form.querySelector<HTMLElement>(failed ? '.je-review-submit-btn' : '.je-review-textarea')?.focus({ preventScroll: failed });
+            // (After a refusal only from the buttons the press left it on: this form has taken their place. The page may have been scrolled on, and goes back only to what would be lost.)
+            const newer = failed ? form.querySelector<HTMLElement>('.je-review-newer') : null;
+            if (!failed || reviewsSection.contains(document.activeElement?.closest('.je-review-edit-btn, .je-review-write-btn') ?? null)) (newer ?? form.querySelector<HTMLElement>(failed ? '.je-review-submit-btn' : '.je-review-textarea'))?.focus({ preventScroll: failed && !newer });
+        };
+        /** The review of that user as the server has it now. */
+        const readAgain = (userId: string) => async () => {
+            const stored = sameSession() ? await fetchUserReviews(target) : null;
+            if (!stored) throw new Error('The newer review could not be read');
+            return reviewOf(stored, userId);
         };
         const save = (draft: ReviewDraft) => {
             const own = ownReview(), now = new Date().toISOString(), focusAgain = holdPlace(reviewsSection);
+            const review = { userId: viewer.id, userName: own?.userName ?? viewer.name, ...draft, createdAt: own?.createdAt ?? now, updatedAt: now };
             unsaved.delete(title);
-            formPlaceholder.replaceChildren();
-            changeReview(target, viewer.id, { userId: viewer.id, userName: own?.userName ?? viewer.name, ...draft, createdAt: own?.createdAt ?? now, updatedAt: now },
-                () => saveUserReview(tmdbKey, apiMediaType, draft.content, draft.rating),
-                (error, isLast) => {
+            closeForm();
+            changeReview(target, viewer.id, review, writing,
+                async from => ({ ...review, ...await saveReview(JE.core.api, target, draft, from, readAgain(viewer.id)) }),
+                (error, isLast, from) => {
                     console.warn(`${logPrefix} Review not saved:`, error);
                     // Written anew by now: that one is sent next.
                     if (!isLast) return null;
-                    unsaved.set(title, draft);
+                    unsaved.set(title, error instanceof ReviewConflict ? { draft: error.draft ?? draft, from: originOf(error.newer), newer: error.newer } : { draft, from: () => from });
                     for (const shown of sectionsOf(title)) shown?.writeAgain();
                     return JE.t('reviews_form_error_save');
                 });
@@ -545,17 +558,15 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
         };
         const deleteReview = async (review: UserReview) => {
             if (!current()) return;
-            const isOwn = sameUser(review.userId, viewer.id);
+            const isOwn = sameUser(review.userId, viewer.id), from = begin(review.userId);
             const userName = review.userName || JE.t('reviews_user');
-            const heading = isOwn
-                ? tWithFallback('reviews_delete_title', 'Delete review')
-                : tWithFallback('reviews_admin_delete_title', 'Delete review (admin)');
+            const heading = isOwn ? tWithFallback('reviews_delete_title', 'Delete review') : tWithFallback('reviews_admin_delete_title', 'Delete review (admin)');
             const body = isOwn
                 ? tWithFallback('reviews_delete_confirm', 'Delete your review for this item?')
                 : tWithFallback('reviews_admin_delete_confirm', 'Delete this review by {user}? This cannot be undone.', { user: userName });
             if (!(await jeConfirm(logPrefix, body, heading)) || !current()) return;
-            changeReview(target, review.userId, null,
-                () => isOwn ? deleteUserReview(tmdbKey, apiMediaType) : adminDeleteUserReview(review.userId, tmdbKey, apiMediaType),
+            changeReview(target, review.userId, null, from,
+                origin => removeReview(JE.core.api, target, origin, isOwn ? null : review.userId, readAgain(review.userId)),
                 error => {
                     // A 403/404/500 must not leave the admin believing the content was moderated.
                     console.error(`${logPrefix} Delete failed`, error);
@@ -566,7 +577,12 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
                     if (current()) void refreshReviews(contextPage);
                     return null;
                 });
-            if (current() && isOwn) writeBtn.focus({ preventScroll: true });
+            if (!isOwn) return;
+            // What somebody has begun to write is a first review now.
+            const left = unsaved.get(title); writing = begin(viewer.id);
+            if (left) Object.assign(left, { from: writing, newer: null });
+            formPlaceholder.querySelector('.tmdb-review-card')?.remove();
+            if (current()) writeBtn.focus({ preventScroll: true });
         };
 
         const section: ReviewsSection = {
@@ -575,7 +591,7 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
             draw() {
                 const users = shownUsers(), focusAgain = holdPlace(reviewsSection);
                 // (Put in again where it is, the button would lose the focus.)
-                const canWrite = withUsers() && !userReviewsFailed && !ownReview(), others = outside.count();
+                const canWrite = withUsers() && !!target.tmdbKey && !userReviewsFailed && !ownReview(), others = outside.count();
                 if (!canWrite) writeBtn.remove(); else if (!writeBtn.parentNode) actionBar.append(writeBtn);
                 const count = reviewsTitle(others === null ? '…' : users.length + Number(others));
                 if (summary.dataset.count !== count) summary.innerHTML = summary.dataset.count = count;
@@ -598,7 +614,7 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
         reviewsSection.appendChild(swipeContainer);
 
         writeBtn.addEventListener('click', () => {
-            if (formPlaceholder.querySelector('.je-review-form')) formPlaceholder.replaceChildren();
+            if (formPlaceholder.querySelector('.je-review-form')) closeForm();
             else openForm();
         });
 
@@ -610,11 +626,9 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
             const card = textElement?.closest<HTMLElement>('.tmdb-review-card');
             if (!textElement || !card) return;
             const full = (card.dataset.showTranslated === '1' ? card.dataset.translatedContent : card.dataset.fullContent) || '';
-            const expanded = textElement.classList.toggle('expanded');
-            textElement.innerHTML = expanded
-                ? markdown(full) + toggleHtml('reviews_read_less')
-                : markdown(full.substring(0, REVIEW_PREVIEW_LENGTH)) + toggleHtml('reviews_read_more');
+            writeText(textElement, previewHtml(full, textElement.classList.toggle('expanded')));
         });
+        reviewsSection.addEventListener('keydown', readOn);
 
         // Persist the expand/collapse choice for future pages
         reviewsSection.addEventListener('toggle', () => {
@@ -634,12 +648,11 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
         insertAverageChip(contextPage, shownUsers());
     }
 
-    /** The review key for the item: title for Movie/Series, series + season/episode otherwise. */
+    /** The review key for the item: title for Movie/Series, series + season/episode otherwise. Empty for a title without a TMDB number, which can have AniList's reviews alone. */
     async function resolveTarget(item: DetailsItem | null, mediaType: string | undefined, seriesLookup: (seriesId: string) => Promise<SeriesIds | null>): Promise<ReviewTarget | null> {
         if (!item) return null;
         if (mediaType === 'Movie' || mediaType === 'Series') {
-            const tmdbId = item.ProviderIds.Tmdb;
-            return tmdbId ? { tmdbKey: tmdbId, apiMediaType: mediaType === 'Movie' ? 'movie' : 'tv' } : null;
+            return { tmdbKey: item.ProviderIds.Tmdb || '', apiMediaType: mediaType === 'Movie' ? 'movie' : 'tv' };
         }
         if (mediaType !== 'Season' && mediaType !== 'Episode') return null;
         // The show's TMDB id lives on the parent Series.
@@ -654,21 +667,6 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
     }
 
     /**
-     * The viewer resolved fresh on every render, so an in-session login switch
-     * cannot show admin controls to a non-admin (the server blocks it anyway).
-     */
-    async function fetchViewer(): Promise<Viewer> {
-        const client = api();
-        let user: unknown = null;
-        try { user = client.getCurrentUser ? await client.getCurrentUser() : null; } catch { user = null; }
-        return {
-            id: str(field(user, 'Id')) || client.getCurrentUserId() || '',
-            name: str(field(user, 'Name')),
-            isAdmin: bool(field(field(user, 'Policy'), 'IsAdministrator')) === true
-        };
-    }
-
-    /**
      * Loads and renders the item's reviews into `page`. Applied only while the
      * same item's page is still the visible one for the same session. `again`: what is there stays until this is known,
      * the outside services' reviews included when it is 'whole'.
@@ -678,7 +676,9 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
         const userId = currentUserId();
         if (!itemId || !userId) return;
         const lease = detailsLease(JE.session, itemId, page);
-        const request = {};
+        // (Shown again before that was done, as with a message box over the page: what was to be read again still is.)
+        again ||= pageLoads.get(page)?.again ?? false;
+        const request = { again };
         pageLoads.set(page, request);
         const current = () => lease.current() && pageLoads.get(page) === request;
         const item = await lookupDetailsItem(JE.helpers, itemId, true, userId);
@@ -686,11 +686,7 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
         if (!current()) return;
         const mediaType = item?.Type;
         // Missing metadata cannot establish the policy for retained private text.
-        if (!item || !mediaType) {
-            removeReviewsSection(page);
-            renderedOwners.delete(page);
-            return;
-        }
+        if (!item || !mediaType) { removeReviewsSection(page); renderedOwners.delete(page); return; }
         if (await shouldSuppressForSpoilerMode(item, mediaType)) {
             if (current()) { removeReviewsSection(page); renderedOwners.delete(page); }
             return;
@@ -701,21 +697,24 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
         if (!target || !mediaType || !current()) return;
         // TMDB and AniList reviews are movie/series only, and can take their time: they join the section, whose place they do not change.
         const services = fetchExternalReviews(item, target.tmdbKey, mediaType), outside = outsideReviews(services.length);
+        if (!target.tmdbKey && !services.length) { removeReviewsSection(page); renderedOwners.delete(page); return; }
         const arrivals = services.map(service => service.then(reviews => { outside.take(reviews); }));
         if (!again) showTitle(page);
         const known = changes.asking();
         const [userReviews, viewer] = await Promise.all([
-            withUsers() ? fetchUserReviews(target.tmdbKey, target.apiMediaType) : Promise.resolve([]),
+            withUsers() && target.tmdbKey ? fetchUserReviews(target) : Promise.resolve([]),
             fetchViewer(),
             ...(again === 'whole' ? arrivals : [])
         ]);
+        if (!current()) return;
+        request.again = false;
         // Whoever began to write meanwhile goes on.
-        if (!current() || (again && page.querySelector('.je-review-form'))) return;
+        if (again && page.querySelector('.je-review-form')) { leftOut.add(page); return; }
         if (userReviews) known(change => change.title !== titleOf(target));
         addReviewsToPage(outside, arrivals, userReviews, page, target, viewer);
         // Reviews that could not be read are asked for again when the page is shown again.
         if (userReviews) renderedOwners.set(page, { current: lease.current, item }); else renderedOwners.delete(page);
-        dropTagRating(target);
+        if (target.tmdbKey) dropTagRating(target);
     }
 
     /** Re-fetches and re-renders after a mutation (series looked up directly, as before). */
@@ -730,7 +729,7 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
         if (!visiblePage) return;
         if (!renderedOwners.get(visiblePage)?.current()) {
             removeReviewsSection(visiblePage);
-            renderedOwners.delete(visiblePage);
+            for (const known of [renderedOwners, pageLoads]) known.delete(visiblePage);
         }
         try {
             await loadInto(visiblePage, (userId, seriesId, itemId) => lookupSeriesIds(JE.helpers, itemId, seriesId, userId));
@@ -745,8 +744,8 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
         return page;
     }
     /**
-     * A guard or a reveal choice changed. Reviews on their way were asked for under the old one, and what is on the page
-     * goes at once when it is guarded now. Else the page is read again, which leaves reviews already there as they are.
+     * A guard, a reveal choice or a watched mark changed. Reviews on their way were asked for under the old one, and what is on
+     * the page goes at once when it is guarded now. Else the page is read again, which leaves reviews already there as they are.
      */
     async function applyGuardChange(): Promise<void> {
         const page = clearHiddenPages();
@@ -759,8 +758,10 @@ function initializeReviewsScript(undo: Undo): (change: LiveChange) => void {
     }
     const guardChanges = new AbortController();
     undo(() => { guardChanges.abort(); });
-    window.addEventListener('je:spoiler-state-changed', () => {
+    for (const change of ['je:spoiler-state-changed', 'je:spoiler-watched-changed']) window.addEventListener(change, () => {
         pageLoads = new WeakMap();
+        // What the server left empty before is no answer after.
+        for (const kept of ['/reviews', 'anilist:']) JE.core.api.manager.clearCacheMatching(kept);
         // The event comes with the server's answer; a task later the guard has recorded the change.
         setTimeout(() => { if (!guardChanges.signal.aborted) void applyGuardChange(); }, 0);
     }, { signal: guardChanges.signal });

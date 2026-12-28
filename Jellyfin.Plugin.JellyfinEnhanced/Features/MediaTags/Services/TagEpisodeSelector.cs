@@ -5,6 +5,7 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Dto;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Querying;
 
@@ -48,7 +49,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// The optional user keeps batch lookups subject to Jellyfin's access filters.
         /// </summary>
         public static BaseItem? GetFirstEpisode(ILibraryManager libraryManager, BaseItem container, User? user = null)
-            => GetFirstEpisode(libraryManager, container, user, LikelyFirst(libraryManager, container, user), HasAudioOrVideoStreams);
+            => GetFirstEpisode(libraryManager, container, user, LikelyFirst(libraryManager, container, user), episode => HasAudioOrVideoStreams(libraryManager.FilesFor(episode, user)));
 
         /// <summary>The same for a <see cref="LikelyFirst"/> asked for before, so the caller can read the media of many at once.</summary>
         /// <param name="libraryManager">The library.</param>

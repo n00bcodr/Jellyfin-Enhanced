@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { createHarness, plain, jsRoot } from '../../../helpers/harness.mjs';
 import { bootGenerated, HARNESS_CACHE_KEY, settle } from '../../../helpers/admin-config-page.mjs';
+import { advance } from '../../../helpers/runtime/clock.mjs';
 import { sharedAdminPage, OLD_FORM, POSITION_GROUPS, ALSO_WRITES, PAGE_FIELDS } from '../../../helpers/admin-tags-page.mjs';
 
 const require = createRequire(import.meta.url);
@@ -525,4 +526,21 @@ test('Layout defaults: Size and opacity lists only the tags that differ from All
   h.ctx.set('TagKindLooks', [{ Kind: 'status', Opacity: 50 }]);
   await h.settle();
   assert.deepEqual(listed(), ['status'], 'a change made elsewhere (an undo, an import) shows');
+});
+
+for (const rebuildFailed of [true, false]) test(`Overview: a cache rebuild that ${rebuildFailed ? 'broke off is not said to have worked' : 'ended well says how many items it holds'}`, async t => {
+  let rebuilding = false;
+  // The build stops running; the count is what the cache holds, which after a failure is the one from before.
+  const h = setup(t, { sections: ['overview'], routes: { '/tag-cache/summary': () => ({ enabled: true, entries: 1234, lastModified: 5, rebuilding, rebuildFailed: !rebuilding && rebuildFailed }) } });
+  await h.settle();
+  rebuilding = true;
+  h.$('[data-ov="rebuild"]').click();
+  const state = () => h.$('[data-ov="cache-state"]').textContent;
+  for (let i = 0; i < 20 && state() !== 'Rebuilding'; i++) await h.settle();
+  assert.equal(state(), 'Rebuilding');
+  rebuilding = false;
+  await advance(3000);
+  for (let i = 0; i < 20 && state() === 'Rebuilding'; i++) await h.settle();
+  assert.equal(state(), 'On');
+  assert.match(h.root.querySelector('.je-ta-snack').textContent, rebuildFailed ? /did not finish/ : /^Tag cache rebuilt: 1234 items cached\.$/);
 });

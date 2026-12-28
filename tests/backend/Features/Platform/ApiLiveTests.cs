@@ -69,4 +69,34 @@ public class ApiLiveTests
 
         Assert.Equal(signedIn ? LiveState.Current.For(user.ToString("N")) : string.Empty, http.Response.Headers[LiveState.Header].ToString());
     }
+
+    /// <summary>Somebody whose name is asked for at the moment at which an administrator saves.</summary>
+    private sealed class AskedWhile(System.Security.Claims.ClaimsPrincipal who, Action once) : System.Security.Claims.ClaimsPrincipal(who)
+    {
+        private Action? _once = once;
+        public override IEnumerable<System.Security.Claims.Claim> Claims
+        {
+            get { Interlocked.Exchange(ref _once, null)?.Invoke(); return base.Claims; }
+        }
+    }
+
+    [Fact]
+    public void AChangeSavedAsTheBootstrapBeginsIsInItOrStillToCome()
+    {
+        using var fixture = new ApiPluginFixture();
+        var user = Guid.NewGuid();
+        var controller = Controller(fixture, user);
+        LiveState.Current.Start("test", fixture.Plugin.Configuration);
+        var shown = fixture.Plugin.Configuration.ShowAwards;
+        controller.HttpContext.User = new AskedWhile(SpoilerGuard.PrivacyPolicyTests.Principal(user), () =>
+        {
+            fixture.Plugin.UpdateConfiguration(new Jellyfin.Plugin.JellyfinEnhanced.Configuration.PluginConfiguration { ShowAwards = !shown });
+            LiveState.Current.ConfigurationSaved(fixture.Plugin.Configuration); // as LivePushService does on a server
+        });
+
+        var body = Assert.IsType<BootstrapResponse>(Assert.IsType<JsonResult>(controller.GetBootstrap()).Value);
+        Assert.Equal(!shown, fixture.Plugin.Configuration.ShowAwards);
+        var given = System.Text.Json.JsonSerializer.SerializeToElement(body.PublicConfig).GetProperty("ShowAwards").GetBoolean();
+        Assert.True(given == !shown || body.Live.Stamp != LiveState.Current.For(user.ToString("N")), "the old switch came with the newest stamp");
+    }
 }

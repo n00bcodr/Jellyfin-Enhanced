@@ -65,7 +65,7 @@ public class WatchlistLinkedUserPagesTests
         IScheduledTask task = which switch
         {
             "to Seerr" => new JellyfinToSeerrWatchlistSyncTask(library.Object, users.Object, data.Object, likes, transport, f.Core.Manager, f.Core.Logger),
-            "from Seerr" => new JellyseerrWatchlistSyncTask(library.Object, users.Object, data.Object, transport, f.Core.Manager, f.Core.Logger),
+            "from Seerr" => new JellyseerrWatchlistSyncTask(library.Object, users.Object, data.Object, new UserTable(), transport, f.Core.Manager, f.Core.Logger),
             _ => new WatchlistRemovalSyncTask(library.Object, users.Object, data.Object, likes, transport, f.Core.Manager, f.Core.Logger),
         };
 

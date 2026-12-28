@@ -11,7 +11,7 @@ using Xunit.Abstractions;
 
 namespace JE.Tests.Architecture;
 
-// Gate A (artifacts/restructure-plan/backend.md §3): every plugin route as ASP.NET routing sees it, with its verb,
+// Gate A: every plugin route as ASP.NET routing sees it, with its verb,
 // template, effective auth, action method name, [ApiController] behaviour and parameter binding sources. The
 // controller type is left out on purpose, so moving an action between controllers leaves the snapshot unchanged;
 // the action (method) name stays in, so method names must be kept.

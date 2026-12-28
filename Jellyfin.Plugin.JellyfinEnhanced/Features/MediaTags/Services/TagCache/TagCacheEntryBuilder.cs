@@ -75,9 +75,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
                 if (isContainer)
                 {
-                    var (firstEp, languages, partialLanguages, latestEpisodeAdded, latestEpisodeId, statusFacts, qualitySummary, qualityIds, subtitleLanguages, sdhLanguages) = ScanContainerEpisodes(item, episodeScans);
+                    var (firstEp, languages, partialLanguages, latestEpisodeAdded, latestEpisodeId, statusFacts, qualitySummary, qualityIds, subtitleLanguages, sdhLanguages, otherFiles) = ScanContainerEpisodes(item, episodeScans);
                     entry.QualitySummary = qualitySummary;
                     entry.QualityEpisodeIds = qualityIds;
+                    entry.OtherFileIds = otherFiles;
                     entry.LatestEpisodeAdded = latestEpisodeAdded;
                     entry.LatestEpisodeId = latestEpisodeAdded == null ? null : latestEpisodeId;
                     statusFacts.ApplyTo(entry);
@@ -90,6 +91,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                         if (entry.Genres == null || entry.Genres.Length == 0)
                         {
                             entry.Genres = firstEp.Genres;
+                            entry.GenresFromEpisode = true;
                         }
 
                         // Keep representative streams for the default quality policy;
@@ -143,6 +145,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                     entry.Source = namingTags.Source;
                     entry.Edition = namingTags.Edition;
                     entry.StreamData = BuildStreamData(item, streams, sources);
+                    entry.OtherFileIds = OtherFiles(item.Id, sources);
+                    entry.VersionOf = item is Video { PrimaryVersionId: { } title } && title != Guid.Empty ? title.ToString("N") : null;
                     entry.AudioLanguages = languages;
                     entry.SubtitleLanguages = subtitles;
                     entry.SdhSubtitleLanguages = SubtitleAccessibility.Languages(streams);

@@ -29,10 +29,10 @@ function titleStatus(status: string | null): string {
     return key ? label(key, status) : shown(status ?? 'N/A');
 }
 
-/** `lines`: the value can have several, and the title stands beside the first. */
-function statRow(title: string, value: string, lines = false): string {
+/** `lines`: the value can have several, and the title stands beside the first. `dates`: they are dates, which stay whole. */
+function statRow(title: string, value: string, lines = false, dates = false): string {
     return `
-                <div class="je-more-info-stat-row${lines ? ' je-more-info-stat-row-list' : ''}">
+                <div class="je-more-info-stat-row${lines ? ' je-more-info-stat-row-list' : ''}${dates ? ' je-more-info-stat-row-dates' : ''}">
                     <div class="je-more-info-stat-label">${title}</div>
                     <div class="je-more-info-stat-value">${value}</div>
                 </div>
@@ -49,7 +49,7 @@ const factIcon = (icon: string, name = ''): string =>
 /** A day a series was on. */
 function airDateRow(key: string, value: unknown): string {
     const text = filled(value), date = text ? writtenDate(text) : undefined;
-    return date ? statRow(label(key), factIcon('tv') + escapeHtml(date)) : '';
+    return date ? statRow(label(key), factIcon('tv') + escapeHtml(date), false, true) : '';
 }
 
 /** The country whose dates and streaming services are shown: the user's Seerr streaming region when the admin option is on, else their Elsewhere country, else the admin default. */
@@ -67,7 +67,7 @@ function releaseRow(details: JsonRecord): string {
         const name = `${t(kind.titleKey)} (${country})`;
         return `<div title="${escapeHtml(name)}">${factIcon(kind.icon, name)}${date}</div>`;
     });
-    return lines.length ? statRow(label('jellyseerr_modal_release_date'), lines.join(''), true) : '';
+    return lines.length ? statRow(label('jellyseerr_modal_release_date'), lines.join(''), true, true) : '';
 }
 
 /** A language of TMDB by its name in the UI language: "English" for `en`. */

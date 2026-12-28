@@ -152,7 +152,7 @@ test('real Calendar feature: phantom standalone page stays hidden and a repeat m
 });
 
 test('real Catch Up and Activity features mount into the view that ran the script', async t => {
-    const JE = { pluginConfig: { CatchUpEnabled: true, ActivityFeedEnabled: true, ActivityFeedShowWatched: true, ActivityFeedShowReviewed: true }, internals: {}, t: () => '', toast() {}, session: session().api,
+    const JE = { pluginConfig: { CatchUpEnabled: true, ActivityFeedEnabled: true, ActivityFeedShowWatched: true, ActivityFeedShowReviewed: true, ShowUserReviews: true }, internals: {}, t: () => '', toast() {}, session: session().api,
         core: { api: { jf: async path => path === '/Users/Me' ? { Policy: { IsAdministrator: false } } : { Items: [movie('a'), movie('b')] }, plugin: async () => ({ items: [] }) }, ui: { skeletonGridHtml: () => '' } } };
     const h = createPluginHost(t, { JE, client: { getImageUrl: () => '' } });
     for (const file of ['core', 'styles', 'deck', 'activity', 'page']) h.load(`enhanced/catchup/catchup-${file}.js`);

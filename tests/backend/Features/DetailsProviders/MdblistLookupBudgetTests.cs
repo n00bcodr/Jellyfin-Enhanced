@@ -45,6 +45,8 @@ public class MdblistLookupBudgetTests
             return JsonSerializer.Deserialize<JsonElement>(JsonSerializer.Serialize(ok.Value));
         }
 
+        public string CacheControl => controller.Response.Headers.CacheControl.ToString();
+
         public void Dispose() { service.Dispose(); transport.Dispose(); Plugin.Dispose(); }
     }
 
@@ -77,5 +79,16 @@ public class MdblistLookupBudgetTests
         // Another key has a quota of its own, of which nobody has used anything.
         lab.Plugin.Plugin.Configuration.MdblistApiKey = "new-key";
         Assert.True((await lab.Ask(script, 100_003)).GetProperty("Found").GetBoolean());
+    }
+    /// <summary>
+    /// The address says nothing about Spoiler Guard, so a copy from before a guard would be shown in place of the server's
+    /// "hidden". A visit costs no more for it: item-page brings the ratings on record.
+    /// </summary>
+    [Fact]
+    public async Task ABrowserKeepsNoRatingsThatAGuardSetLaterHides()
+    {
+        using var lab = new Lab();
+        Assert.True((await lab.Ask(Guid.NewGuid(), 7)).GetProperty("Confirmed").GetBoolean());
+        Assert.Equal("private, no-store", lab.CacheControl);
     }
 }

@@ -308,10 +308,13 @@ export function createFilterPanel(JE: SeerrDiscoveryHost, label: Say, api: () =>
             // The user's saved filters first, where the page can apply them.
             if (profilesHost && profiles.reachable()) groups.push(profiles.group({ label, host: profilesHost, scope, offered: offered(), locale: localeOf() }));
             // The kinds the page shows (its tabs' choice, else the kinds its feeds have): a content rating of another kind can't narrow it.
-            const mode = filterModeOf(moduleName);
-            const pageKinds = (header.closest('[data-je-kinds]')?.getAttribute('data-je-kinds') ?? '').split(',')
-                .filter((kind): kind is FeedKind => kind === 'movie' || kind === 'tv');
-            const kinds: FeedKind[] | null = mode === 'movies' ? ['movie'] : mode === 'tv' ? ['tv'] : pageKinds.length > 0 ? pageKinds : null;
+            // (Asked for by each list as it opens: the type can be chosen in this very menu.)
+            const kinds = (): FeedKind[] | null => {
+                const mode = filterModeOf(moduleName);
+                const pageKinds = (header.closest('[data-je-kinds]')?.getAttribute('data-je-kinds') ?? '').split(',')
+                    .filter((kind): kind is FeedKind => kind === 'movie' || kind === 'tv');
+                return mode === 'movies' ? ['movie'] : mode === 'tv' ? ['tv'] : pageKinds.length > 0 ? pageKinds : null;
+            };
             groups.push(...filterMenuGroups(JE, {
                 offered: offered(), data: dataOf(), locale: localeOf(), label, kinds, fixedAll,
                 selection: () => selectionOf(moduleName), change, ...(ownGenre ? { ownGenre } : {}),

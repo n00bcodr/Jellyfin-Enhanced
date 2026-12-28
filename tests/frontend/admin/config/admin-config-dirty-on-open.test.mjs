@@ -1,3 +1,4 @@
+// je-test: with admin-bare-1
 // Upstream d398a5aa: selects, lists and status cards that finish filling in after the page has loaded make the form
 // differ from what is stored, before the admin has touched anything. Changes save by themselves (upstream 7d80e3b2), so
 // such a difference must never be taken for an edit: until the admin touches the form it becomes the new starting point.

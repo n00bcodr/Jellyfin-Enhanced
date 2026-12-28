@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { advance, settle } from './runtime/clock.mjs';
 
 /** A window over the page, for someone with a keyboard or a screen reader: opened from `opener` and closed with Escape. */
 export async function checkWindow(h, { opener, open, find }) {
@@ -42,4 +43,41 @@ export function pressEnter(h, held = false) {
   const at = h.document.activeElement, event = new h.window.KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', repeat: held, bubbles: true, cancelable: true });
   at.dispatchEvent(event);
   if (!event.defaultPrevented && at.matches('button')) at.click();
+}
+
+/**
+ * A window over the page on a phone, whose Back is a step back in the browser's history: Back closes the window and the page
+ * stays, and once the window was closed in another way (`shut`, else Escape) one Back leaves the page again. Leaves the page.
+ * @param opens A press that closes it and may open a page, which a step back at the same moment would take away again.
+ */
+export async function checkPhoneBack(h, { open, find, shut, opens }) {
+  const { window, document } = h, { history, location } = window, ui = h.JE.core?.ui;
+  // A fixture's own `core.ui` has what it needs of the real one; what is missing comes from that.
+  if (ui && !ui.windowStep) { delete h.JE.core.ui; h.load('core/ui-kit.js'); h.JE.core.ui = Object.assign(ui, { ...h.JE.core.ui, ...ui }); } else if (!ui) h.load('core/ui-kit.js');
+  document.documentElement.classList.add('layout-mobile');
+  const page = location.href, isOpen = () => { const root = find(); return !!root && root.style.display !== 'none'; };
+  history.pushState({}, '', '#/before');
+  history.pushState({}, '', page);
+  const back = async () => { history.back(); await advance(600); return location.href; };
+  if (opens) {
+    await open();
+    assert.ok(isOpen(), 'the window opened');
+    history.go = history.back = () => assert.fail('no way back begins while a page may open');
+    await opens(); await advance(600);
+    assert.equal(isOpen(), false, 'closed by what opens a page');
+    delete history.go; delete history.back;
+    if (location.href === page) history.pushState({}, '', '#/opened');
+    assert.equal(await back(), page, 'Back from there');
+  }
+  await open();
+  assert.ok(isOpen(), 'the window opened');
+  assert.equal(await back(), page, 'Back leaves the page where it is');
+  assert.equal(isOpen(), false, 'and closes the window');
+  await open();
+  assert.ok(isOpen(), 'the window opened again');
+  if (shut) await shut();
+  else document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  assert.equal(isOpen(), false, 'closed in another way');
+  await settle();
+  assert.match(await back(), /#\/before$/, 'it takes no Back of its own any more');
 }

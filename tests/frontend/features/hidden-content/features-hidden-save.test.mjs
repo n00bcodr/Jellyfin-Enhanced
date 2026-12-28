@@ -211,6 +211,53 @@ for (const loaded of [false, true]) test(`a settings panel switch ${loaded ? 'sa
   }
 });
 
+test('the Hidden Content switches of an open panel follow what another tab stores, but not under a press that is not stored yet', async t => {
+  const ids = ['hiddenContentEnabledToggle', 'hiddenShowButtonLibrary', 'hiddenFilterSearch', 'hiddenShowConfirmation', 'hiddenExperimentalCollections'];
+  const h = setup(t, { loadedList: list('a'), stored: list('a'), html: ids.map(id => `<input type="checkbox" id="${id}">`).join('') + '<button id="manageHiddenContentBtn"></button>' });
+  const closers = [], boxes = ids.map(id => h.document.getElementById(id)), shown = () => boxes.map(box => box.checked);
+  h.JE.hiddenContent = { ...h.hc, addLibraryHideButtons() {}, removeLibraryHideButtons() {} };
+  h.load('enhanced/settingspanel/ui-panel-hidden-content.js');
+  const other = settings => h.hc.takeStored({ ...list('a', 'b'), settings });
+  // As the panel draws them.
+  const { enabled, showButtonLibrary, filterSearch, showHideConfirmation, experimentalHideCollections } = h.hc.getSettings();
+  [enabled, showButtonLibrary, filterSearch, showHideConfirmation, experimentalHideCollections].forEach((on, i) => { boxes[i].checked = on; });
+  h.JE.internals.enhancedUi.wireHiddenContentListeners({ resetAutoCloseTimer() {}, closePanel() {}, onClose: fn => closers.push(fn) });
+  other({ enabled: true, showButtonLibrary: true, filterSearch: false, showHideConfirmation: false, experimentalHideCollections: true });
+  assert.deepEqual(shown(), [true, true, false, false, true]);
+  assert.match(h.document.getElementById('manageHiddenContentBtn').textContent, /\(2\)/, 'and says how many titles are hidden by now');
+  boxes[2].click();
+  other({ enabled: false, showButtonLibrary: false, filterSearch: false, showHideConfirmation: true, experimentalHideCollections: false });
+  assert.deepEqual(shown(), [false, false, true, true, false], 'the press is not stored yet');
+  await h.timers.advance(1000);
+  assert.equal(h.api.stored.settings.filterSearch, true);
+  other({ enabled: true, showButtonLibrary: false, filterSearch: false, showHideConfirmation: true, experimentalHideCollections: false });
+  assert.deepEqual(shown(), [true, false, false, true, false]);
+  for (const close of closers) close();
+  other({ enabled: false });
+  assert.equal(boxes[0].checked, true, 'nothing listens for a panel that was taken down');
+});
+
+test('the Hidden Content switches of an open panel show what is stored once a list that was missing arrives', async t => {
+  const names = { hiddenContentEnabledToggle: 'enabled', hiddenShowButtonLibrary: 'showButtonLibrary', hiddenFilterSearch: 'filterSearch' };
+  const stored = { ...list('a'), settings: { enabled: true, showButtonLibrary: true, filterSearch: false } };
+  const h = setup(t, { loadedList: null, stored, html: Object.keys(names).map(id => `<input type="checkbox" id="${id}">`).join('') });
+  h.JE.hiddenContent = { ...h.hc, addLibraryHideButtons() {}, removeLibraryHideButtons() {} };
+  h.load('enhanced/settingspanel/ui-panel-hidden-content.js');
+  const box = id => h.document.getElementById(id), shown = () => Object.fromEntries(Object.entries(names).map(([id, name]) => [name, box(id).checked]));
+  // As the panel draws them: nothing is known yet.
+  for (const [id, name] of Object.entries(names)) box(id).checked = h.hc.getSettings()[name] === true;
+  assert.notDeepEqual(shown(), stored.settings);
+  h.JE.internals.enhancedUi.wireHiddenContentListeners({ resetAutoCloseTimer() {}, closePanel() {} });
+  // Refused, and it asks for the list.
+  box('hiddenFilterSearch').click();
+  await h.timers.advance(1000);
+  assert.equal(h.hc.isLoadOk(), true);
+  assert.deepEqual(shown(), stored.settings);
+  box('hiddenFilterSearch').click();
+  await h.timers.advance(1000);
+  assert.equal(h.api.stored.settings.filterSearch, true, 'the next press turns it on');
+});
+
 test('a list that loads later becomes writable', async t => {
   const h = setup(t, { loadedList: null, stored: list('a') });
   assert.equal(await h.hc.refresh(), true);

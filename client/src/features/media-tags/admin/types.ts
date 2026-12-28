@@ -88,6 +88,8 @@ export interface SectionDef {
     writes?: readonly string[] | undefined;
     group?: {
         id: string;
+        /** What the marker beside its name says, where its switch is not only what new users start with. */
+        mark?: string | undefined;
         summary?: ((ctx: PageContext) => string) | undefined;
         sample?: ((ctx: PageContext) => SampleChip[]) | undefined;
     } | undefined;
@@ -124,7 +126,7 @@ export interface OpenTabOptions {
 
 /** The page context every section draws with. */
 export interface PageContext {
-    perUserMark(): string;
+    perUserMark(says?: string): string;
     root: HTMLElement;
     /** The working copy of the configuration. */
     config: Config;

@@ -4,16 +4,17 @@
 //   npm run test:all                               everything, on this machine
 //   npm run test:all -- --with <ssh host>[:<dir>]  also on another machine (repeatable; or JE_TEST_HOSTS=a,b)
 //   npm run test:all -- --only test:backend,client:check   some of it (--list names them all), or --without <suites>
-//   npm run test:all -- --cores 6 --memory 8000    less than this machine has: by default all cores, and the memory that is
-//                                                  free now but for 4 GB (runner/all/memory.mjs)
+//   npm run test:all -- --cores 6 --memory 8000    less than this machine has: by default all cores that other runs leave it
+//                                                  (runner/all/machine.py), and the memory that is free now but for 4 GB
 //
 // Prints a line when a suite ends, the complete output of what failed, and a table. The logs, and `PASS|FAIL|SKIP <test>`
 // lines per suite, stay in artifacts/all/. A suite also fails when it did not run exactly the tests that this run finds
 // in the sources. Exit code: 0 all passed, 1 something failed, 2 usage, 130 stopped.
-// How the work is shared out: runner/all/budget.mjs; other machines: runner/all/remote.mjs; both in tests/README.md.
+// How the work is shared out: runner/all/budget.mjs, among all runs here runner/all/machine.py; other machines:
+// runner/all/remote.mjs; all in tests/README.md.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { availableParallelism } from 'node:os';
 import { join, relative } from 'node:path';
@@ -21,7 +22,9 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { Budget } from './runner/all/budget.mjs';
 import frame from './runner/all/frames.cjs';
+import clocks from './runner/all/clock.cjs';
 import link from './runner/all/link.cjs';
+import machineShare from './runner/all/machine.cjs';
 import { LEFT, available, temporaryFolder, watchMemory } from './runner/all/memory.mjs';
 import { guard, leave, stopProcesses, stopSuite } from './runner/all/processes.mjs';
 import { SUITES } from './runner/all/suites.mjs';
@@ -40,11 +43,11 @@ const suites = SUITES.filter(suite => (!names.length || names.includes(suite.nam
 if (options.list) { for (const suite of suites) console.log(`${suite.name.padEnd(24)} ${suite.about}`); process.exit(0); }
 const number = (text, name) => { const value = Number(text); if (!(value > 0)) usage(`--${name} must be a positive number`); return value; };
 const cores = options.cores ? number(options.cores, 'cores') : availableParallelism();
-const memory = options.memory ? number(options.memory, 'memory') : available() - LEFT;
 const targets = options.with ?? (process.env.JE_TEST_HOSTS ?? '').split(',').filter(Boolean);
 
 // ------------------------------------------------------------------------------------------------- the folders
-const run = randomUUID(), started = performance.now();
+const run = randomUUID();
+let started = performance.now();
 const seconds = () => (performance.now() - started) / 1000;
 const logs = join(root, 'artifacts/all');
 mkdirSync(logs, { recursive: true });
@@ -57,7 +60,29 @@ if (existsSync(holder)) {
   await stopProcesses(id);
 }
 writeFileSync(holder, `${process.pid} ${run}`);
-for (const name of readdirSync(logs)) if (name !== 'running') rmSync(join(logs, name), { recursive: true, force: true });
+for (const name of readdirSync(logs)) if (!/^(running|asked-\w+)$/.test(name)) rmSync(join(logs, name), { recursive: true, force: true });
+
+// Whole runs stand in a line (machine.py): until this one is let in it starts nothing, and nothing counts its time.
+// One that is stopped while it waits (a command that may take ten minutes, say) and comes again within five has its old turn.
+const line = suites.some(suite => suite.shares) || suites.reduce((sum, suite) => sum + suite.cpu, 0) > 4 ? 'much' : 'little';
+const asked = join(logs, `asked-${line}`), now = Date.now() / 1000;
+let since = now;
+try {
+  const { since: first } = JSON.parse(readFileSync(asked, 'utf8'));
+  if (Number.isFinite(first) && first <= now && Math.abs(now - statSync(asked).mtimeMs / 1000) < 300) since = first;
+} catch { /* there is none, or not a whole one */ }
+writeFileSync(asked, JSON.stringify({ since }));
+const stillWaits = setInterval(() => { try { utimesSync(asked, new Date(), new Date()); } catch { /* somebody tidied up */ } }, 10_000);
+let resized = () => {}, may = 1;
+// Many a piece uses less than the cores it asks for: while processors are idle, this run may have more than there are.
+const here = machineShare.joinMachine({ group: root, name: 'test:all', most: options.cores ? cores : 2 * cores, mb: options.memory && number(options.memory, 'memory'),
+  line, since, change(cores) { may = cores; resized(); }, tell: text => console.log(text) });
+await here.turn;
+clearInterval(stillWaits);
+rmSync(asked, { force: true });
+if (seconds() > 1) console.log(`Let in after ${seconds().toFixed(0)} s.`);
+started = performance.now();
+const memory = options.memory ? number(options.memory, 'memory') : available() - LEFT;
 process.env.TMPDIR = temporaryFolder();
 const scratch = mkdtempSync(join(process.env.TMPDIR.length < 60 ? process.env.TMPDIR : '/var/tmp', 'je-all-'));   // the path of a socket may have 107 characters
 const address = join(scratch, 'budget');
@@ -66,11 +91,20 @@ delete environment.JE_TEST_HOSTS;
 const over = guard(run, scratch);
 
 // ------------------------------------------------------------------------------------------------- the machines
-const budget = new Budget(Object.fromEntries(suites.filter(suite => suite.shares).map(suite => [suite.name, suite.shares])), ({ host }) => { short.set(host, (short.get(host) ?? 0) + 1); });
+const budget = new Budget(Object.fromEntries(suites.filter(suite => suite.shares).map(suite => [suite.name, suite.shares])), ({ host }) => { short.set(host, (short.get(host) ?? 0) + 1); },
+  () => { const { want, use } = budget.use('local'); here.say(want, use); });
 const short = new Map();                                                    // machine -> processes that had to wait for memory
 const free = () => available() - LEFT;
-budget.addHost('local', { cores, mb: memory, spare: options.memory ? undefined : free });
-setInterval(() => { budget.look(); for (const state of states.values()) state.second?.(); }, 1000).unref();
+budget.addHost('local', { cores: may, mb: memory, spare: options.memory ? undefined : free });
+resized = () => budget.resize('local', may);
+const time = clocks.clock();
+let looked = 0;
+setInterval(() => {
+  budget.look();
+  const now = time(), passed = now - looked;
+  looked = now;
+  for (const state of states.values()) state.look?.(passed);
+}, 1000).unref();
 const machines = new Map();                                                 // the other ones, by name
 const suiteSockets = new Set();
 const describe = host => ({ host: { name: host.name, cores: host.cores, local: host.name === 'local' } });
@@ -117,7 +151,8 @@ function suiteSocket(socket, name) {
   }
   link.lines(socket, message => {
     if ('ask' in message) {
-      const { ask: id, ...want } = message, ask = budget.ask({ ...want, suite: name });
+      const { ask: id, after, ...want } = message, ask = budget.ask({ ...want, suite: name, after: asks.get(after) });
+      asks.delete(after);
       asks.set(id, ask);
       ask.granted.then(granted => say(socket, { ask: id, granted }));
     } else if ('free' in message) { asks.get(message.free)?.free(); asks.delete(message.free); }
@@ -165,20 +200,20 @@ function launch(state, on = 'local') {
   const argv = [...(suite.command ?? scripts[suite.name].split(' ')), ...(suite.reports?.(report, name => states.has(name)) ?? [])];
   const extra = { JE_TEST_SUITE: suite.name, ...suite.env, ...suite.environment?.(ports, kind => file(suite.name, kind)) };
   return new Promise(resolve => {
-    // A suite that never ends would keep everybody waiting who needs this machine. What counts are the seconds in which this
-    // process itself could run: a machine that slept or a run that was held for a while has not used them up.
+    // A suite that never ends would keep everybody waiting who needs this machine. What counts is not the clock on the wall
+    // (clock.cjs): on a busy machine, one that slept or a run that was held for a while, a suite needs longer.
     const limit = suite.limit ?? LIMIT;
     let left = limit;
     state.again = () => { left = limit; };                                   // it gets on, however slowly
-    state.second = async () => {
-      if (state.waits?.() || --left >= 0) return;
-      state.second = null;
+    state.look = async passed => {
+      if (state.waits?.() || (left -= passed) >= 0) return;
+      state.look = null;
       state.hung = `did not end after ${limit} s`;
       append(`\n${state.hung}\n`);
       await (state.stopping = stopEverywhere(state));
       resolve('SIGKILL');
     };
-    const done = result => { if (state.hung) return; state.second = null; resolve(result); };   // while it is being stopped, its end is not an answer
+    const done = result => { if (state.hung) return; state.look = null; resolve(result); };   // while it is being stopped, its end is not an answer
     if (on !== 'local') {
       machines.get(on).open({ command: argv, env: extra, reports }, (type, data) => {
         if (type === TYPE.stdout || type === TYPE.stderr) append(data);
@@ -270,6 +305,7 @@ async function end(code) {
   const late = setTimeout(() => leave(code), 10_000);                       // whatever does not answer: this one ends
   await Promise.all([...machines.values()].map(machine => machine.close()));
   await stopProcesses(run);
+  here.close();
   server.close();
   rmSync(scratch, { recursive: true, force: true });
   rmSync(holder, { force: true });

@@ -3,7 +3,7 @@ import { asHtml, asInput } from './dom';
 import { settingDescriptions } from '../setting-descriptions';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
-export type GatedHelpDeps = Pick<PageModules, 'context' | 'actions' | 'branding' | 'dependencies' | 'displayCards' | 'overviewCards' | 'serviceStatus'>;
+export type GatedHelpDeps = Pick<PageModules, 'context' | 'actions' | 'branding' | 'dependencies' | 'displayCards' | 'overviewCards' | 'probes' | 'serviceStatus'>;
 
 export function createGatedHelp(m: GatedHelpDeps) {
         // ==============================================================
@@ -98,6 +98,7 @@ export function createGatedHelp(m: GatedHelpDeps) {
             m.displayCards.holdMdblistSources();
             m.context.JEAdmin.followHeld();
             m.actions.updateClearTagCachesQuickBtnVisibility();
+            m.probes.clearOldMarks();
             renderDashboards();
             allEvaluated = true;
         }
@@ -114,6 +115,7 @@ export function createGatedHelp(m: GatedHelpDeps) {
         }
 
         /**
+         * Draws what the Overview says of the settings again, which is wanted after each that is stored: most have no rule here.
          * Each step is isolated so a throw in the status dashboard (which reads a lot
          * of field values) can't cascade and break dependency updates.
          */
@@ -200,11 +202,22 @@ export function createGatedHelp(m: GatedHelpDeps) {
                 if (box) box.addEventListener('change', function() { enforceTabExclusivity(id); });
             });
         });
+
+        // The Random button draws from one of the two at least, as in the users' own settings.
+        const kinds = ['randomIncludeMovies', 'randomIncludeShows'].map(id => asInput(document.getElementById(id)));
+        for (const kind of kinds) {
+            kind?.addEventListener('change', () => {
+                if (kinds.some(box => box?.checked)) return;
+                kind.checked = true;
+                m.context.Dashboard.alert({ title: 'Random Button', message: 'At least one item type must be selected' });
+            });
+        }
     }
 
     return {
         wire,
         enforceTabExclusivity,
+        renderDashboards,
         updateAllDependencies,
         updatePluginDependencies,
     };

@@ -1,3 +1,4 @@
+// je-test: with admin-cfg-4
 // The entries of the Custom Tabs plugin that Jellyfin Enhanced adds and removes. That plugin's list is read and written as a whole.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -79,13 +80,19 @@ test('an entry that was written is not called failed because the second look at 
     assert.deepEqual(titles(), ['My own tab']);
 });
 
-test("a tab the administrator made with the same content as ours stays when ours goes", async (t) => {
-    const ours = { Title: 'Bookmarks', ContentHtml: '<div class="sections bookmarks"></div>' };
-    const { page, plugin, titles } = await besideAnother(t, wanted('Bookmarks', 'Bookmarks', true), [MINE, ours, { ...ours, Title: 'Scenes' }]);
+const OURS = { Title: 'Bookmarks', ContentHtml: '<div class="sections bookmarks"></div>' };
+const SCENES = { ...OURS, Title: 'Scenes' }, MARKS = { ...OURS, Title: 'Marks' };
+for (const [what, list, left] of [
+    ['a tab the administrator made with the same content stays, standing after ours', [MINE, OURS, SCENES], ['My own tab', 'Scenes']],
+    ['a tab the administrator made with the same content stays, standing before ours', [MINE, SCENES, OURS], ['My own tab', 'Scenes']],
+    ['ours goes under the title the administrator gave it', [MINE, MARKS], ['My own tab']],
+    ['of two with the same content and neither with our title both stay', [MINE, SCENES, MARKS], ['Marks', 'My own tab', 'Scenes']],
+]) test(`automatic creation switched off: ${what}`, async (t) => {
+    const { page, plugin, titles } = await besideAnother(t, wanted('Bookmarks', 'Bookmarks', true), list);
     flip(page, 'bookmarksAutoCreateCustomTab');
     await saved(page);
-    assert.deepEqual(titles(), ['My own tab', 'Scenes']);
-    assert.equal(plugin.writes, 1);
+    assert.deepEqual(titles(), left);
+    assert.equal(plugin.writes, left.length < list.length ? 1 : 0);
     assert.equal(page.server.config.BookmarksCustomTabJeOwned, false);
 });
 

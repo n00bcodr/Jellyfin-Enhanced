@@ -41,6 +41,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             None,
             Watched,
             Started,
+            KnownBefore,
         }
 
         /// <summary>An in-scope Series or Movie, resolved once per batch.</summary>
@@ -277,6 +278,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                     var reason = skip?.Invoke(c) ?? SkipReason.None;
                     if (reason == SkipReason.Watched) { watched++; continue; }
                     if (reason == SkipReason.Started) { started++; continue; }
+                    if (reason == SkipReason.KnownBefore) continue;
 
                     // A preview counts: the entries of a whole library, for every user, would only be thrown away. The ones of
                     // a film with versions are made, for another of its versions may still come.

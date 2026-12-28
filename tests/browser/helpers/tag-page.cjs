@@ -58,6 +58,9 @@ async function ready(page) {
  * first screen's corner than its own size.
  */
 const SCREENS = [{ scale: 1, left: 0, size: 8 }, { scale: 1.25, left: 8, size: 6 }, { scale: 1.5, left: 14, size: 4 }, { scale: 2, left: 18, size: 2 }];
+// One scaled Chromium process per worker process, shared across concurrent slots of run.cjs (each call still gets a fresh context).
+let scaledUsers = 0;
+const scaledBrowsers = new Map();
 
 const fixtures = {
   page: async ({ browser, viewport, deviceScaleFactor, isMobile, hasTouch }, use, testInfo) => {
@@ -80,22 +83,37 @@ const fixtures = {
     }
   },
   context: async ({ page }, use) => { await use(page.context()); },
-  /** A page on a screen of this real device scale: the runner's own ratio is an emulated one. All scales are screens of one browser per worker. */
+  /** A page on a screen of this real device scale: the runner's own ratio is an emulated one. All scales are screens of one browser per worker process. */
   scaledPage: [async ({ playwright }, use, workerInfo) => {
-    let browser = null;
-    await use(async (scale, width, height) => {
-      const screens = SCREENS.map(({ size, scale: ratio }) => `{${size}x${size} devicePixelRatio=${ratio}}`).join('');
-      browser ??= await playwright.chromium.launch({ ...workerInfo.project.use.launchOptions, args: [`--screen-info=${screens}`] });
-      // (No viewport and no ratio of the runner's: either would be an emulated one.)
-      const page = await (await browser.newContext({ viewport: null, deviceScaleFactor: undefined })).newPage();
-      const session = await page.context().newCDPSession(page);
-      const { windowId } = await session.send('Browser.getWindowForTarget');
-      await session.send('Browser.setWindowBounds', { windowId, bounds: { left: SCREENS.find((screen) => screen.scale === scale).left, top: 0, width, height } });
-      await page.waitForFunction(want => devicePixelRatio === want[0] && innerWidth === want[1] && innerHeight === want[2], [scale, width, height]);
-      await ready(page);
-      return page;
-    });
-    await browser?.close();
+    scaledUsers++;
+    const launchOptions = workerInfo.project.use.launchOptions || {};
+    const key = JSON.stringify(launchOptions);
+    try {
+      await use(async (scale, width, height) => {
+        let pending = scaledBrowsers.get(key);
+        if (!pending) {
+          const screens = SCREENS.map(({ size, scale: ratio }) => `{${size}x${size} devicePixelRatio=${ratio}}`).join('');
+          pending = playwright.chromium.launch({ ...launchOptions, args: [...(launchOptions.args || []), `--screen-info=${screens}`] });
+          pending.catch(() => { if (scaledBrowsers.get(key) === pending) scaledBrowsers.delete(key); });
+          scaledBrowsers.set(key, pending);
+        }
+        const browser = await pending;
+        // (No viewport and no ratio of the runner's: either would be an emulated one.)
+        const page = await (await browser.newContext({ viewport: null, deviceScaleFactor: undefined })).newPage();
+        const session = await page.context().newCDPSession(page);
+        const { windowId } = await session.send('Browser.getWindowForTarget');
+        await session.send('Browser.setWindowBounds', { windowId, bounds: { left: SCREENS.find((screen) => screen.scale === scale).left, top: 0, width, height } });
+        await page.waitForFunction(want => devicePixelRatio === want[0] && innerWidth === want[1] && innerHeight === want[2], [scale, width, height]);
+        await ready(page);
+        return page;
+      });
+    } finally {
+      if (--scaledUsers === 0 && scaledBrowsers.size) {
+        const closing = [...scaledBrowsers.values()];
+        scaledBrowsers.clear();
+        await Promise.all(closing.map(p => p.then(b => b.close(), () => {})));
+      }
+    }
   }, { scope: 'worker' }],
 };
 if (warm) {
@@ -218,11 +236,16 @@ const TOOLS = () => {
       style.textContent = `@font-face { font-family:'JE Material Symbols Outlined'; src:url('${window.jeSources.icons}') }`;
       document.head.append(style);
     },
-    async settle({ snap = false } = {}) {
+    async flush({ snap = false } = {}) {
+      // flushFit() can clone <img> chips (logos, flags); if Chromium's shared memory cache was evicted
+      // by another slot's reset, wait for any newly cloned images to finish loading before snapping.
+      for (layout().flushFit(); loading().length; layout().flushFit()) await images();
+      if (snap) layout().flushSnap();
+    },
+    async settle(options) {
       await null;
       await images();
-      layout().flushFit();
-      if (snap) layout().flushSnap();
+      return this.flush(options);
     },
     resized() {
       for (const observer of observers) {

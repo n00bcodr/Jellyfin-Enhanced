@@ -1,20 +1,61 @@
 // The links of a Markdown page inside the repository, and which of them lead nowhere: no such file, or no such heading in it.
-import { existsSync, globSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SITE = /^(?:https:\/\/n00bcodr\.github\.io)?\/Jellyfin-Enhanced\/(?:latest\/)?/;
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 
+function walkFiles(root, folder, match, skip, out) {
+  const full = join(root, folder);
+  if (!existsSync(full)) return;
+  for (const entry of readdirSync(full, { withFileTypes: true })) {
+    if (skip(entry.name)) continue;
+    const rel = folder ? `${folder}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) walkFiles(root, rel, match, skip, out);
+    else if (entry.isFile() && match(entry.name)) out.push(rel);
+  }
+}
+
+let cachedMarkdownFiles, cachedSourceFiles;
+
 /** The repository's own Markdown pages. `.github/` belongs to the public repository, `artifacts/` holds records of finished work. */
 export function markdownFiles(root = repoRoot) {
-  return ['*.md', '{client,docs,scripts,tests,Jellyfin.Plugin.JellyfinEnhanced}/**/*.md']
-    .flatMap(pattern => globSync(pattern, { cwd: root, exclude: path => /(^|\/)(node_modules|bin|obj|\.[^/]+)$/.test(path) })).sort();
+  if (root === repoRoot && cachedMarkdownFiles) return [...cachedMarkdownFiles];
+  const out = [];
+  const skip = name => name === 'node_modules' || name === 'bin' || name === 'obj' || name.startsWith('.');
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (entry.isFile() && !entry.name.startsWith('.') && entry.name.endsWith('.md')) out.push(entry.name);
+  }
+  for (const dir of ['client', 'docs', 'scripts', 'tests', 'Jellyfin.Plugin.JellyfinEnhanced']) {
+    walkFiles(root, dir, name => name.endsWith('.md'), skip, out);
+  }
+  out.sort();
+  if (root === repoRoot) cachedMarkdownFiles = out;
+  return [...out];
 }
 
 /** The sources of what a user sees, whose addresses lead into the documentation. */
-export const sourceFiles = (root = repoRoot) => ['client/{src,html-entries}/**/*.{ts,tsx,html}', 'Jellyfin.Plugin.JellyfinEnhanced/js/locales/*.json', 'Jellyfin.Plugin.JellyfinEnhanced/**/*.cs']
-  .flatMap(pattern => globSync(pattern, { cwd: root, exclude: path => /(^|\/)(bin|obj)$/.test(path) })).sort();
+export function sourceFiles(root = repoRoot) {
+  if (root === repoRoot && cachedSourceFiles) return [...cachedSourceFiles];
+  const out = [];
+  const skip = name => name === 'bin' || name === 'obj' || name.startsWith('.');
+  for (const dir of ['client/src', 'client/html-entries']) {
+    walkFiles(root, dir, name => /\.(?:ts|tsx|html)$/.test(name), skip, out);
+  }
+  const locales = join(root, 'Jellyfin.Plugin.JellyfinEnhanced/js/locales');
+  if (existsSync(locales)) {
+    for (const entry of readdirSync(locales, { withFileTypes: true })) {
+      if (entry.isFile() && !entry.name.startsWith('.') && entry.name.endsWith('.json')) {
+        out.push(`Jellyfin.Plugin.JellyfinEnhanced/js/locales/${entry.name}`);
+      }
+    }
+  }
+  walkFiles(root, 'Jellyfin.Plugin.JellyfinEnhanced', name => name.endsWith('.cs'), skip, out);
+  out.sort();
+  if (root === repoRoot) cachedSourceFiles = out;
+  return [...out];
+}
 
 /** The links of one page of the repository, each with its file. */
 export const linksIn = file => linksOf(readFileSync(join(repoRoot, file), 'utf8')).map(link => ({ file, ...link }));
@@ -72,6 +113,13 @@ function places(file, path, html) {
   return [from(posix.dirname(file), path), ...(html && file.startsWith('docs/') ? [from(file.replace(/(\/index)?\.md$/, ''), path)] : [])];
 }
 
+const repoExists = new Map(), repoAnchors = new Map(), repoLinks = new Map();
+const hasRepoPath = place => {
+  let found = repoExists.get(place);
+  if (found === undefined) repoExists.set(place, found = existsSync(join(repoRoot, place)));
+  return found;
+};
+
 /**
  * @param {string} root the repository
  * @param {string} file repo-relative path of the page, or of a source file: then only addresses of the documentation count
@@ -79,21 +127,40 @@ function places(file, path, html) {
  * @param {string[]} unseen gets the links into a folder that this copy was made without: nobody can say here whether they lead somewhere
  * @returns {string[]} `file:line target: what is wrong`
  */
-export function brokenLinks(root, file, text = readFileSync(join(root, file), 'utf8'), sentOn = moved, unseen = []) {
-  const pages = new Map(), out = [];
-  const anchors = path => { if (!pages.has(path)) pages.set(path, anchorsOf(path === file ? text : readFileSync(join(root, path), 'utf8'))); return pages.get(path); };
-  for (const { target, line, html } of (file.endsWith('.md') ? linksOf : siteLinksOf)(text)) {
+export function brokenLinks(root, file, text, sentOn = moved, unseen = []) {
+  const inRepo = root === repoRoot, customText = text !== undefined;
+  const pages = inRepo ? repoAnchors : new Map(), out = [];
+  const exists = place => (inRepo ? hasRepoPath(place) : existsSync(join(root, place)));
+  const anchors = path => {
+    if (customText && path === file) return anchorsOf(text);
+    let known = pages.get(path);
+    if (known === undefined) pages.set(path, known = anchorsOf(readFileSync(join(root, path), 'utf8')));
+    return known;
+  };
+  let foundLinks;
+  if (inRepo && !customText) {
+    foundLinks = repoLinks.get(file);
+    if (foundLinks === undefined) {
+      const source = readFileSync(join(root, file), 'utf8');
+      foundLinks = (file.endsWith('.md') ? linksOf : siteLinksOf)(source);
+      repoLinks.set(file, foundLinks);
+    }
+  } else {
+    const source = customText ? text : readFileSync(join(root, file), 'utf8');
+    foundLinks = (file.endsWith('.md') ? linksOf : siteLinksOf)(source);
+  }
+  for (const { target, line, html } of foundLinks) {
     const [, path, hash] = /^([^#?]*)(?:\?[^#]*)?(?:#(.*))?$/.exec(target);
     const wrong = why => out.push(`${file}:${line} ${target}: ${why}`);
     if (GITHUB.test(path)) continue;
-    const all = places(file, decodeURIComponent(path), html), to = all.find(place => !place.startsWith('..') && (place === file || existsSync(join(root, place))));
+    const all = places(file, decodeURIComponent(path), html), to = all.find(place => !place.startsWith('..') && (place === file || exists(place)));
     if (!to && all.some(place => leftOut(root, place))) { unseen.push(`${file}:${line} ${target}`); continue; }
     if (!to) { wrong('no such file'); continue; }
     if (!hash || !/\.md$/.test(to) || anchors(to).has(decodeURIComponent(hash))) continue;
     // Sent on, it has to arrive.
     const [page, heading] = (to === 'docs/enhanced/tags.md' && Object.hasOwn(sentOn, hash) && sentOn[hash]) || [];
     if (!page) wrong('no such heading there');
-    else if (!existsSync(join(root, `docs/enhanced/${page}.md`)) || !anchors(`docs/enhanced/${page}.md`).has(heading)) wrong(`no such heading where docs/javascripts/extra.js sends it (${page}/#${heading})`);
+    else if (!exists(`docs/enhanced/${page}.md`) || !anchors(`docs/enhanced/${page}.md`).has(heading)) wrong(`no such heading where docs/javascripts/extra.js sends it (${page}/#${heading})`);
   }
   return out;
 }

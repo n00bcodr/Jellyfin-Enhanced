@@ -47,7 +47,7 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
   }
 
   // client/src/features/shared/dom.ts
@@ -140,6 +140,54 @@
     return text;
   }
   var statusOf = (err) => get(err, "status");
+  var camel = (key) => key.charAt(0).toLowerCase() + key.slice(1);
+  function plain(value) {
+    if (Array.isArray(value)) return value.length ? value.map(plain) : void 0;
+    if (value === null || typeof value !== "object") return value ?? void 0;
+    const parts = Object.entries(value).map(([key, part]) => [camel(key), plain(part)]).filter(([, part]) => part !== void 0);
+    return parts.length ? Object.fromEntries(parts.sort(([a], [b]) => a < b ? -1 : 1)) : void 0;
+  }
+  var same = (a, b) => JSON.stringify(plain(a)) === JSON.stringify(plain(b));
+  function partsOf(value) {
+    if (value === null || value === void 0) return /* @__PURE__ */ new Map();
+    if (typeof value !== "object") return null;
+    if (!Array.isArray(value)) return new Map(Object.entries(value).map(([key, part]) => [camel(key), part]));
+    const names = value.map((entry) => get(entry, "group") ?? get(entry, "Group") ?? get(entry, "kind") ?? get(entry, "Kind") ?? get(entry, "ItemId"));
+    return names.every((name) => typeof name === "string") ? new Map(value.map((entry, i) => [String(names[i]), entry])) : null;
+  }
+  function undone(now, made, was, shapes) {
+    if (same(now, made)) return was ?? null;
+    const parts = [now, made ?? shapes?.inherited, was ?? shapes?.inherited].map(partsOf);
+    const [current, imported, before] = parts;
+    if (!current || !imported || !before) return now ?? null;
+    const list2 = [now, made, was].some(Array.isArray);
+    const left = [...new Set(parts.flatMap((part) => [...part?.keys() ?? []]))].map((key) => {
+      const [a, b, c] = [current.get(key), imported.get(key), before.get(key)];
+      return [key, list2 || shapes ? same(a, b) ? c : a : undone(a, b, c)];
+    }).filter(([, part]) => part !== null && part !== void 0);
+    if (!left.length && !shapes) return null;
+    const spelled = new Map([shapes?.inherited, was, made, now].flatMap((value) => Object.keys(record(value)).map((key) => [camel(key), key])));
+    return list2 ? left.map(([, part]) => part) : Object.fromEntries(left.map(([key, part]) => [spelled.get(key) ?? key, part]));
+  }
+  var VERSION = "TagLayoutSettingsVersion";
+  var LAYOUT = ["TagLayout", "TagLabelDensity", "TagScale", "TagGap", "TagEdgeSpacing", "TagLayouts", "TagGroupOrder", "TagGroupCaps", "TagKindLooks", "TagShapeOverrides"];
+  var LAYOUT_FIELDS = [VERSION, "TagLookRules", ...LAYOUT];
+  function takenBack(changes, before, now) {
+    const made = new Map([...Object.entries(before), ...changes.map(({ field, to }) => [String(field), to])]);
+    const was = new Map(changes.map(({ field, from }) => [String(field), from]));
+    const legacy = !(Number(before[VERSION]) >= 1);
+    if (legacy && Number(now.chosen(VERSION)) >= 1 && LAYOUT.some((field) => !same(now.chosen(field), made.get(field)))) {
+      const old = Object.fromEntries(LAYOUT_FIELDS.map((field) => [camel(field), before[field]]));
+      now.promote?.(old);
+      for (const field of LAYOUT_FIELDS) was.set(field, old[camel(field)]);
+      was.delete(VERSION);
+    }
+    return [...was].map(([field, from]) => {
+      const [value, to] = [now.chosen(field), made.get(field)];
+      const reset = !!now.inherited && (field === "TagLayouts" || field === "TagGroupCaps") && !same(value, to) && same(value, now.inherited(field));
+      return { field, from: to, to: reset ? value : undone(value, to, from, field === "TagShapeOverrides" ? { inherited: now.inherited?.(field) } : void 0) };
+    });
+  }
 
   // client/src/features/media-tags/settings/portable-files.ts
   function download(content, name) {
@@ -689,15 +737,12 @@
         if (!saved) return { unsaved: true };
         return { document: await ajax({ type: "GET", url: userUrl("export"), dataType: "json" }) };
       };
-      const clientSnapshot = (fields) => JSON.stringify(fields.map((field) => {
-        const key = clientKey(field);
-        const settings = JE.currentSettings || {};
-        return [
-          settings[key] ?? null,
-          JE.isSettingInherited?.(settings, key) === true,
-          key === "useNativePosterTags" ? JE.userConfig?.settings?.useNativePosterTags ?? null : null
-        ];
-      }));
+      const chosen = (field) => {
+        const key = clientKey(field), settings = JE.currentSettings || {};
+        if (key === "useNativePosterTags") return JE.userConfig?.settings?.useNativePosterTags ?? null;
+        return JE.isSettingInherited?.(settings, key) === true ? null : settings[key] ?? null;
+      };
+      const clientSnapshot = (fields) => JSON.stringify(fields.map(chosen));
       const showLoading = (d, on) => {
         const line = queryElement(d.body, "[data-pt-loading]");
         if (line) line.hidden = !on;
@@ -863,12 +908,12 @@
             if (!next || action !== "next") return;
             const paste = d.body.querySelector("[data-pt-paste]");
             if (!(paste instanceof HTMLTextAreaElement)) throw new TypeError("The paste box is missing");
-            const { document: chosen, error } = parseDocument(paste.value);
-            if (error || !chosen) {
+            const { document: chosen2, error } = parseDocument(paste.value);
+            if (error || !chosen2) {
               d.status(errorText(error ?? "not-object"), "error");
               return;
             }
-            void whileDisabled(next, () => onDocument(d, chosen, () => {
+            void whileDisabled(next, () => onDocument(d, chosen2, () => {
               d.status("");
               step();
               d.focusFirst();
@@ -889,7 +934,7 @@
       };
       const apply = (changes, undoes = null) => {
         if (!live()) return;
-        const made = { changes: changes.slice(), until: Date.now() + UNDO_MS, isCurrent: sessionCheck(), undoes, undone: false, refused: false };
+        const made = { changes: changes.slice(), before: Object.fromEntries(LAYOUT_FIELDS.map((field) => [field, chosen(field)])), until: Date.now() + UNDO_MS, isCurrent: sessionCheck(), undoes, undone: false, refused: false };
         refused = null;
         lastImport = undoes ? null : made;
         const saved = writeChanges(changes, made.isCurrent, () => !!undoes?.refused);
@@ -926,14 +971,18 @@
           if (!disposed) drawUndo();
         }, left);
       };
-      const undo = () => {
-        const last = lastImport;
-        if (!last || !last.isCurrent() || !live()) return;
+      const undo = (last) => {
+        const L = JE.core?.tagLayout;
+        if (!last?.isCurrent() || !live()) return;
         last.undone = true;
-        apply(last.changes.map((c) => ({ field: c.field, from: c.to, to: c.from })), last);
+        const inherited = (field) => field === "TagShapeOverrides" ? L?.shapesToWire(L.normalizeSettings({ tagLayoutSettingsVersion: 1 }).shapes) : JE.pluginConfig?.[field];
+        apply(takenBack(last.changes, last.before, { chosen, inherited, promote: (settings) => {
+          L?.promoteLegacySettings(settings);
+        } }), last);
       };
       const again = () => {
-        if (refused?.isCurrent()) apply(refused.changes, refused.undoes);
+        if (refused?.undoes) undo(refused.undoes);
+        else if (refused?.isCurrent()) apply(refused.changes);
       };
       const presetOf2 = (button) => {
         const item = button.closest("[data-tp-index]");
@@ -1076,7 +1125,7 @@
         pressOnce();
         if (action === "export") openExport();
         else if (action === "import") openSource({ titleKey: "tag_portable_import_title", hintKey: "tag_portable_import_desc", onDocument: (d, doc, back) => showPreview(d, doc, back) });
-        else if (action === "undo") undo();
+        else if (action === "undo") undo(lastImport);
         else if (action === "again") again();
         else if (action === "save-preset") openSavePreset();
         else if (action === "import-preset") openImportPreset();

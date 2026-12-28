@@ -145,13 +145,18 @@
     if (!api || !save || storing.has(api)) return;
     storing.add(api);
     api.updateDisplayPreferences = function(id, settings, userId, client, ...rest) {
+      let kept;
       try {
-        const kept = queryClient()?.getQueryCache().find?.({ queryKey: ["User", userId, "DisplayPreferences", id, client] });
+        kept = queryClient()?.getQueryCache().find?.({ queryKey: ["User", userId, "DisplayPreferences", id, client] });
         if (kept?.state.data && kept.state.status === "success" && kept.state.fetchStatus === "idle") kept.setState?.({ data: settings });
       } catch (error) {
         console.warn("🪼 Jellyfin Enhanced: a reload may bring back what this Jellyfin setting was before:", error);
       }
-      return save.call(this, id, settings, userId, client, ...rest);
+      const saved = save.call(this, id, settings, userId, client, ...rest);
+      Promise.resolve(saved).catch(() => {
+        kept?.setState?.({ isInvalidated: true });
+      });
+      return saved;
     };
   }
 

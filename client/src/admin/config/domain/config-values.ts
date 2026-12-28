@@ -11,7 +11,21 @@ export function maintenanceAction(accounts: boolean, remote: boolean): 'both' | 
  */
 export const NOBODY_TICKED = 'nobody-ticked';
 
-/** The user ids of a stored Maintenance Mode selection; "all", empty or unreadable is none (every user to the server). */
+/**
+ * A stored Maintenance Mode selection as the page shows it: "all", a list of user ids, or nobody ticked yet for one that
+ * cannot be read. The server starts nothing with such a one, and it is no permission to lock out everybody.
+ */
+export function shownMaintenanceUsers(stored: string): string {
+    if (/^\s*(all)?\s*$/i.test(stored)) return 'all';
+    try {
+        const ids: unknown = JSON.parse(stored);
+        return Array.isArray(ids) && ids.every(id => typeof id === 'string') ? stored : NOBODY_TICKED;
+    } catch {
+        return NOBODY_TICKED;
+    }
+}
+
+/** The user ids of a stored Maintenance Mode selection that can be read; "all" or empty is none (every user to the server). */
 export function maintenanceUserIds(stored: string): string[] {
     if (!stored || stored === 'all') return [];
     try {

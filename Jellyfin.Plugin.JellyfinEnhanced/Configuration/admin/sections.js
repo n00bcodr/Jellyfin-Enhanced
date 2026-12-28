@@ -210,7 +210,7 @@
             label: "Tag Prefix",
             placeholder: "JE Language: ",
             default: "JE Language: ",
-            desc: 'Prefix added before each language, e.g. "JE Language: English".'
+            desc: `Prefix added before each language, e.g. "JE Language: English". A tag made of this prefix and a language name counts as Jellyfin Enhanced's own and is removed when the title no longer has that language. Any other tag that begins with the prefix stays, and so do tags with an earlier prefix.`
           },
           {
             id: "audioLanguageTagShowAsLinks",
@@ -481,7 +481,7 @@
               desc: "Optional icon shown next to the custom message, at 24 × 24. Each viewer's browser loads it, so use a web address such as <code>https://example.com/logo.png</code> or a path Jellyfin serves such as <code>/web/favicons/touchicon.png</code>, not a file path on the server. Any image type browsers show works (PNG, SVG, WebP). To use an image from your computer, upload it below instead; an uploaded icon is used in place of this URL. Leave both blank for no icon."
             },
             { type: "custom", html: '<div class="jea-note jea-note-warn" id="je-elsewhere-icon-warning" style="display:none;"></div>' },
-            { type: "custom", html: '<div class="je-branding-grid"><div class="je-branding-card"><label class="je-branding-label-bold">Upload Icon</label><label class="je-branding-label">Stored on the server and used instead of the URL above. Open pages show it at once.</label><div class="je-branding-size-hint">Shown at 24×24px &nbsp;·&nbsp; PNG, JPG, GIF, WebP or SVG</div><div class="je-branding-dropzone" id="elsewhereIconDropZone"><input type="file" id="elsewhereIconInput" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" class="je-branding-file-input" /><div id="elsewhereIconPlaceholder" class="je-branding-placeholder"><i class="material-icons je-branding-placeholder-icon" aria-hidden="true">image</i></div><img id="elsewhereIconPreview" class="je-branding-preview" style="display:none;" /><div id="elsewhereIconDimensions" class="je-branding-dimensions" style="display:none;"></div><div id="elsewhereIconStatus" class="je-branding-status"></div><button type="button" class="je-branding-delete" id="elsewhereIconDelete" aria-label="Remove the Elsewhere icon image" style="display:none;"><i class="material-icons" aria-hidden="true">delete</i></button></div></div></div>' }
+            { type: "custom", html: '<div class="je-branding-grid"><div class="je-branding-card"><label class="je-branding-label-bold" for="elsewhereIconInput">Upload Icon</label><label class="je-branding-label">Stored on the server and used instead of the URL above. Open pages show it at once.</label><div class="je-branding-size-hint">Shown at 24×24px &nbsp;·&nbsp; PNG, JPG, GIF, WebP or SVG</div><div class="je-branding-dropzone" id="elsewhereIconDropZone"><input type="file" id="elsewhereIconInput" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" class="je-branding-file-input" /><div id="elsewhereIconPlaceholder" class="je-branding-placeholder"><i class="material-icons je-branding-placeholder-icon" aria-hidden="true">image</i></div><img id="elsewhereIconPreview" class="je-branding-preview" style="display:none;" /><div id="elsewhereIconDimensions" class="je-branding-dimensions" style="display:none;"></div><div id="elsewhereIconStatus" class="je-branding-status"></div><button type="button" class="je-branding-delete" id="elsewhereIconDelete" aria-label="Remove the Elsewhere icon image" style="display:none;"><i class="material-icons" aria-hidden="true">delete</i></button></div></div></div>' }
           ] }
         ]
       },
@@ -844,11 +844,11 @@
             id: "ToastDuration",
             prop: "ToastDuration",
             type: "number",
-            default: 3e3,
+            default: 1500,
             min: 0,
             step: 1,
             label: "Toast Notification Duration (ms)",
-            desc: "How long pop-up toast messages (e.g. &ldquo;Shuffle enabled&rdquo;, &ldquo;Bookmark saved&rdquo;) stay on-screen before fading out. Default: 3000 ms (3 seconds). Set to <strong>0</strong> to turn toasts off. Use 1000 or more so they can be read; the preview uses the value you typed, before saving."
+            desc: "How long pop-up toast messages (e.g. &ldquo;Shuffle enabled&rdquo;, &ldquo;Bookmark saved&rdquo;) stay on-screen before fading out. Default: 1500 ms (1.5 seconds). Set to <strong>0</strong> to turn toasts off. Use 1000 or more so they can be read; the preview uses the value you typed, before saving."
           },
           { type: "button", id: "jeTestToast", label: "Preview toast" }
         ]
@@ -1524,7 +1524,7 @@
             ["bannerDark", "Banner Dark", "Splash Screen Banner for Light Mode", "1302×378px &nbsp;·&nbsp; PNG, JPG, or WebP"],
             ["bannerLight", "Banner Light", "Splash Screen Banner for Dark Mode", "1302×378px &nbsp;·&nbsp; PNG, JPG, or WebP"],
             ["touchicon", "Apple Touch Icon", "Icon shown when adding to iOS Home Screen", "180×180px &nbsp;·&nbsp; PNG"]
-          ].map(([k, name, what, size]) => '<div class="je-branding-card"><label class="je-branding-label-bold">' + name + '</label><label class="je-branding-label">' + what + '</label><div class="je-branding-size-hint">' + size + '</div><div class="je-branding-dropzone" id="' + k + 'DropZone"><input type="file" id="' + k + 'Input" accept="image/*" class="je-branding-file-input" /><div id="' + k + 'Placeholder" class="je-branding-placeholder"><i class="material-icons je-branding-placeholder-icon" aria-hidden="true">image</i></div><img id="' + k + 'Preview" class="je-branding-preview" style="display:none;" /><div id="' + k + 'Dimensions" class="je-branding-dimensions" style="display:none;"></div><div id="' + k + 'Status" class="je-branding-status"></div><button type="button" class="je-branding-delete" id="' + k + 'Delete" aria-label="Remove the ' + name + ' image" style="display:none;"><i class="material-icons" aria-hidden="true">delete</i></button></div></div>').join("") + "</div>" }
+          ].map(([k, name, what, size]) => '<div class="je-branding-card"><label class="je-branding-label-bold" for="' + k + 'Input">' + name + '</label><label class="je-branding-label">' + what + '</label><div class="je-branding-size-hint">' + size + '</div><div class="je-branding-dropzone" id="' + k + 'DropZone"><input type="file" id="' + k + 'Input" accept="image/*" class="je-branding-file-input" /><div id="' + k + 'Placeholder" class="je-branding-placeholder"><i class="material-icons je-branding-placeholder-icon" aria-hidden="true">image</i></div><img id="' + k + 'Preview" class="je-branding-preview" style="display:none;" /><div id="' + k + 'Dimensions" class="je-branding-dimensions" style="display:none;"></div><div id="' + k + 'Status" class="je-branding-status"></div><button type="button" class="je-branding-delete" id="' + k + 'Delete" aria-label="Remove the ' + name + ' image" style="display:none;"><i class="material-icons" aria-hidden="true">delete</i></button></div></div>').join("") + "</div>" }
         ]
       },
       "keyboard": {

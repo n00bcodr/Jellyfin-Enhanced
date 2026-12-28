@@ -28,6 +28,8 @@ function nameOf(control: Element): string {
 const controlsOf = (root: ParentNode): Element[] =>
     Array.from(root.querySelectorAll('input, select, button')).filter(control => !control.closest(OWN));
 
+const valuesOf = (list: HTMLSelectElement): string => Array.from(list.options, option => option.value).join();
+
 /** Put the rows into the order they have now; one that is in its place is not touched, and keeps its focus. */
 function order(hub: HTMLElement, now: DocumentFragment): void {
     const rows = new Map(queryElements(hub, ROWS).map(row => [rowOf(row), row]));
@@ -57,8 +59,11 @@ export function takeOver(hub: HTMLElement, html: string, audioLanguage: string):
             if (next.type === 'radio' || next.type === 'checkbox') control.checked = next.checked;
         } else if (control instanceof HTMLSelectElement && next instanceof HTMLSelectElement) {
             const chosen = next.querySelector('option[selected]');
-            if (chosen instanceof HTMLOptionElement) control.value = chosen.value;
-            else if (control.id === 'qualityTagsAudioLanguageSelect') {
+            if (chosen instanceof HTMLOptionElement) {
+                // A lowest score that is none of the usual ones is in its list for as long as it is the chosen one.
+                if (valuesOf(control) !== valuesOf(next)) control.replaceChildren(...next.childNodes);
+                control.value = chosen.value;
+            } else if (control.id === 'qualityTagsAudioLanguageSelect') {
                 // A code that Jellyfin's list does not have is shown all the same, for as long as it is the chosen one.
                 control.querySelector('[data-je-unlisted]')?.remove();
                 if (!Array.from(control.options).some(option => option.value === audioLanguage)) {

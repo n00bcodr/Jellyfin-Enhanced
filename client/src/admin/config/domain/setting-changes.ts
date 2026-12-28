@@ -43,6 +43,8 @@ export interface SettingChanges {
     /** The edits carried over that are not saved yet. */
     readonly carrying: readonly string[];
     readonly stored: Readonly<AdminConfig>;
+    /** The settings that have another value here than this page last read or wrote. */
+    movedIn(config: AdminConfig): string[];
     /** The controls are about to be filled anew. What is changed until then is carried over. */
     suspend(): void;
     /**
@@ -110,6 +112,7 @@ export function createSettingChanges(): SettingChanges {
         get filled() { return shown !== null; },
         get carrying() { return [...carried.keys()]; },
         get stored() { return stored; },
+        movedIn: config => [...new Set([...Object.keys(stored), ...Object.keys(config)])].filter(name => !sameSetting(stored[name], config[name])),
         suspend() {
             ready = false;
         },

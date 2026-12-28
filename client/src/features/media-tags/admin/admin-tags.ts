@@ -98,7 +98,7 @@ const SECTION_ICONS: Readonly<Record<string, string>> = {
 const TABS: readonly TabDef[] = [
     { id: 'overview', icon: 'dashboard', nameKey: 'Overview', descKey: 'What new users get today and the state of the tag cache. Users can still change their own look in their Media Tags settings.', lead: 'card' },
     { id: 'layout', icon: 'view_quilt', nameKey: 'Layout defaults', shortKey: 'Layout', descKey: 'The layout, label density, group order, positions and limits new users start with.', lead: 'card' },
-    { id: 'groups', icon: 'label', nameKey: 'Groups', descKey: 'Turn each tag group on or off for new users, and open a group for its server settings.', lead: 'card' },
+    { id: 'groups', icon: 'label', nameKey: 'Groups', descKey: 'Turn each tag group on or off for new users (Awards: for everyone), and open a group for its server settings.', lead: 'card' },
     { id: 'rules', icon: 'rule', nameKey: 'Rules', descKey: 'Give some cards a different look by library, type, genre or age rating.', lead: 'card' },
     { id: 'colours', icon: 'palette', nameKey: 'Colours and text', descKey: 'The colours and words of the tags, on the web and in native posters, and which tags to hide.', lead: 'card' },
     { id: 'badges', icon: 'new_releases', nameKey: 'Status badges', shortKey: 'Badges', descKey: 'Which status badges new users start with, and how long a title counts as new.', lead: 'card' },
@@ -136,7 +136,7 @@ const sections: SectionDef[] = [];
 const esc = (value: unknown): string => JE.escapeHtml(String(value ?? ''));
 const tx = (value: unknown, params?: FmtParams): string => esc(fmt(value, params));
 /** The configuration page's marker for a setting each user holds a personal copy of (its icon, its tooltip). */
-const perUserMark = (): string => `<i class="material-icons je-ta-peruser" role="img" aria-label="${tx('Per-user setting')}" title="${tx('Each user has a personal copy. Existing users keep theirs until you overwrite it.')}">group</i>`;
+const perUserMark = (says = 'Each user has a personal copy. Existing users keep theirs until you overwrite it.'): string => `<i class="material-icons je-ta-peruser" role="img" aria-label="${tx('Per-user setting')}" title="${tx(says)}">group</i>`;
 const kit: TextKit = { esc, tx, perUserMark };
 
 /**

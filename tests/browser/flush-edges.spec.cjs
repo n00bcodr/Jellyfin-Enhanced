@@ -112,6 +112,109 @@ test('only a Flush row led by a status tag rides over the count badge', async ({
   }
 });
 
+/** The count of Jellyfin 12: sized by the page's text, whatever size JE's tags have. */
+const COUNT_CSS = `.cardIndicators { position:absolute; top:.225em; right:.225em }
+  .cardScalable .cardIndicators > .countIndicator { position:static; box-sizing:border-box; font-size:88%; width:2em; height:2em }`;
+
+test('a tag at the top right stands below the unwatched count: phone, desktop and TV, every size and spacing, resting or not', async ({ page }) => {
+  await setup(page);
+  await page.addStyleTag({ content: COUNT_CSS });
+  for (const [screen, width, text] of [['phone', 390, 14.4], ['desktop', 1400, 14.88], ['TV', 1920, 20]]) {
+    await page.setViewportSize({ width, height: 900 });
+    const rows = await page.evaluate(text => {
+      document.body.style.fontSize = `${text}px`;
+      const JE = JellyfinEnhanced, L = JE.core.tagLayout, host = document.querySelector('.je-tag-host'), surface = host.parentElement, out = [];
+      surface.querySelectorAll('.cardIndicators').forEach(e => e.remove());
+      surface.prepend(Object.assign(document.createElement('div'), { className: 'cardIndicators', innerHTML: '<div class="countIndicator indicator">12</div>' }));
+      const base = JE.currentSettings;
+      const looks = [{ name: 'settings from before layouts', ...base, tagLayoutSettingsVersion: undefined, tagLayout: undefined, tagEdgeSpacing: undefined, tagLayouts: undefined, qualityTagsPosition: 'top-right' }];
+      for (const tagEdgeSpacing of ['default', 'tight', 'flush']) for (const tagScale of ['smaller', 'default', 'larger', 'largest'])
+        looks.push({ name: `${tagEdgeSpacing}, ${tagScale}`, ...base, tagEdgeSpacing, tagScale, tagLayouts: { corners: { groups: [{ group: 'quality', slot: 'tr' }] } } });
+      for (const { name, ...settings } of looks) {
+        JE.currentSettings = settings;
+        L.invalidateSettings();
+        const group = document.createElement('div');
+        group.className = 'quality-overlay-container';
+        group.innerHTML = '<span class="quality-overlay-label resolution" data-quality="4K">4K</span>';
+        L.commitGroup(host, 'quality', group);
+        L.flushFit();
+        const chip = host.querySelector('.quality-overlay-label'), count = surface.querySelector('.countIndicator');
+        for (const flow of [false, true]) {
+          host.toggleAttribute('data-je-flow', flow);
+          out.push({ name, flow, legacy: host.dataset.jeLegacy ?? '', slot: chip.closest('.je-tag-slot').dataset.jeSlot, room: chip.getBoundingClientRect().top - count.getBoundingClientRect().bottom });
+        }
+        host.removeAttribute('data-je-flow');
+      }
+      JE.currentSettings = base;
+      return out;
+    }, text);
+    expect(rows.map(row => row.slot)).toEqual(Array(26).fill('tr'));
+    expect(rows[0].legacy).toBe('1');
+    expect(rows.filter(row => row.room < 1).map(row => `${row.name}${row.flow ? ', resting' : ''}: ${row.room.toFixed(1)}`), screen).toEqual([]);
+    // It stays near the count too.
+    expect(Math.max(...rows.map(row => row.room)), screen).toBeLessThan(20);
+  }
+});
+
+test('the bar of the bands layout ends beside the unwatched count', async ({ page }) => {
+  await setup(page);
+  await page.addStyleTag({ content: COUNT_CSS });
+  for (const [screen, width, text] of [['phone', 390, 14.4], ['desktop', 1400, 14.88], ['TV', 1920, 20]]) {
+    await page.setViewportSize({ width, height: 900 });
+    const rooms = await page.evaluate(text => {
+      document.body.style.fontSize = `${text}px`;
+      const JE = JellyfinEnhanced, L = JE.core.tagLayout, host = document.querySelector('.je-tag-host'), surface = host.parentElement;
+      surface.querySelectorAll('.cardIndicators').forEach(e => e.remove());
+      surface.prepend(Object.assign(document.createElement('div'), { className: 'cardIndicators', innerHTML: '<div class="countIndicator indicator">12</div>' }));
+      return ['smaller', 'default', 'larger', 'largest'].map(tagScale => {
+        Object.assign(JE.currentSettings, { tagLayout: 'bands', tagScale, tagLayouts: { bands: { groups: [{ group: 'quality', slot: 'top' }] } } });
+        L.invalidateSettings();
+        const group = document.createElement('div');
+        group.className = 'quality-overlay-container';
+        group.innerHTML = '<span class="quality-overlay-label resolution" data-quality="4K">4K</span>';
+        L.commitGroup(host, 'quality', group);
+        L.flushFit();
+        const bar = host.querySelector('.je-tag-slot[data-je-slot="top"]');
+        return surface.querySelector('.countIndicator').getBoundingClientRect().left - (bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight));
+      });
+    }, text);
+    expect(rooms.filter(room => room < 1), `${screen}: ${rooms}`).toEqual([]);
+  }
+});
+
+test('the tag at the middle of a side moves out of the way of a corner stack that reaches it, and stays there otherwise', async ({ page }) => {
+  await setup(page);
+  // [corner stack, its height, the other corner's height, where the middle tag of 20px belongs on a card of 270px, gap 4px]
+  const cases = [['t', 100, 0, 'middle'], ['t', 140, 0, 144], ['b', 140, 0, 106], ['t', 140, 90, 144], ['t', 140, 115, 'as before']];
+  // It never goes up under the unwatched count (its lower edge is at 30px): there it stays where it was.
+  const counted = [['b', 215, 0, 31], ['b', 220, 0, 'as before']];
+  for (const [side, count, list] of [['l', false, cases], ['r', false, cases], ['r', true, counted]]) for (const [corner, height, other, where] of list) {
+    const at = await page.evaluate(({ side, count, corner, height, other }) => {
+      const JE = JellyfinEnhanced, L = JE.core.tagLayout, host = document.querySelector('.je-tag-host');
+      for (const group of ['quality', 'status', 'genre']) L.removeGroup(host, group);
+      host.parentElement.querySelectorAll('.cardIndicators').forEach(e => e.remove());
+      if (count) host.parentElement.prepend(Object.assign(document.createElement('div'), { className: 'cardIndicators', innerHTML: '<div class="countIndicator">2</div>' }));
+      const opposite = corner === 't' ? 'b' : 't';
+      JE.currentSettings.tagLayouts = { corners: { groups: [{ group: 'quality', slot: corner + side }, { group: 'genre', slot: opposite + side }, { group: 'status', slot: 'm' + side }] } };
+      L.invalidateSettings();
+      const put = (name, chip, tall) => {
+        if (!tall) return;
+        const group = document.createElement('div');
+        group.className = `${name}-overlay-container`;
+        group.innerHTML = `<span class="${chip}" ${name === 'quality' ? 'data-quality="4K"' : ''} style="display:block;box-sizing:border-box;width:30px;height:${tall}px"></span>`;
+        L.commitGroup(host, name, group);
+      };
+      put('quality', 'quality-overlay-label', height);
+      put('genre', 'genre-tag', other);
+      put('status', 'status-tag', 20);
+      L.flushFit();
+      L.flushFit();
+      return host.querySelector('.status-tag').getBoundingClientRect().top - host.getBoundingClientRect().top;
+    }, { side, count, corner, height, other });
+    expect(at, JSON.stringify({ side, count, corner, height, other })).toBeCloseTo(where === 'middle' ? 125 : where === 'as before' ? 135 : where, 0);
+  }
+});
+
 test('Flush mixed-height centre rows align chips on the touching edge', async ({page}) => {
   await setup(page);
   for (const slot of ['tc', 'bc']) {

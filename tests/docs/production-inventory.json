@@ -178,6 +178,10 @@
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Activity/PublicApi/ActivityApi.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Activity/Services/ActivityFavoriteMonitor.cs",
       "category": "Features"
     },
@@ -187,6 +191,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Activity/Services/ActivityService.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Activity/Services/KeptActivity.cs",
       "category": "Features"
     },
     {
@@ -323,6 +331,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Bookmarks/Services/BookmarkDocumentService.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/Bookmarks/Services/KeptBookmarks.cs",
       "category": "Features"
     },
     {
@@ -695,6 +707,14 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/ReclaimerrOverview.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/RemovalCopies.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/Services/RemovalServers.cs",
       "category": "Features"
     },
     {
@@ -1310,7 +1330,15 @@
       "category": "Infrastructure"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Persistence/AccessList.cs",
+      "category": "Infrastructure"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Persistence/DatabaseStamp.cs",
+      "category": "Infrastructure"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Persistence/FileOwner.cs",
       "category": "Infrastructure"
     },
     {
@@ -1322,11 +1350,19 @@
       "category": "Infrastructure"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Persistence/SettingsNotReadException.cs",
+      "category": "Infrastructure"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Persistence/UserConfigurationDocument.cs",
       "category": "Infrastructure"
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Persistence/WholeFile.cs",
+      "category": "Infrastructure"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Infrastructure/Persistence/XmlText.cs",
       "category": "Infrastructure"
     },
     {
@@ -1490,6 +1526,10 @@
       "category": "Shared"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Library/KeptThings.cs",
+      "category": "Shared"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Library/LargeReadLog.cs",
       "category": "Shared"
     },
@@ -1511,6 +1551,18 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Library/NumberedTitles.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Library/ReplacedFiles.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Library/ReplacedFilesWriter.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Library/ReturningTitles.cs",
       "category": "Shared"
     },
     {
@@ -1559,6 +1611,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/MediaTags/AwardLists.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/MediaTags/KeptTagLooks.cs",
       "category": "Shared"
     },
     {
@@ -1755,6 +1811,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Reviews/OrphanedReviewAuthors.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Reviews/ReviewAccess.cs",
       "category": "Shared"
     },
     {
@@ -1955,6 +2015,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/SpoilerFieldStripFilter.MediaSources.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/SpoilerGuard/SpoilerFieldStripFilter.PictureVersions.cs",
       "category": "Shared"
     },
     {
@@ -11806,6 +11870,46 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
     },
     {
+      "class": "ProcessedWatchlistItems",
+      "name": "Waiting",
+      "type": "List<WaitingWatchlistItem>",
+      "initializer": "new List<WaitingWatchlistItem>()",
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "WaitingWatchlistItem",
+      "name": "ItemId",
+      "type": "System.Guid",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "WaitingWatchlistItem",
+      "name": "TmdbId",
+      "type": "int",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "WaitingWatchlistItem",
+      "name": "MediaType",
+      "type": "string",
+      "initializer": "string.Empty",
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "WaitingWatchlistItem",
+      "name": "Recent",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
       "class": "WatchlistSyncState",
       "name": "Synced",
       "type": "List<string>",
@@ -12212,11 +12316,19 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfigurationManager.cs"
     },
     {
+      "literal": "hidden-content.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfigurationManager.cs"
+    },
+    {
       "literal": "processed-watchlist-items.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfigurationManager.cs"
     },
     {
       "literal": "reviews.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfigurationManager.cs"
+    },
+    {
+      "literal": "settings.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfigurationManager.cs"
     },
     {
@@ -12540,6 +12652,10 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Shared/Maintenance/MaintenanceModeService.cs"
     },
     {
+      "literal": "settings.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Shared/MediaTags/KeptTagLooks.cs"
+    },
+    {
       "literal": "media-tag-presets.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Shared/MediaTags/MediaTagsPortable.cs"
     },
@@ -12850,10 +12966,10 @@
   ],
   "counts": {
     "build_targets": 1,
-    "files": 783,
+    "files": 799,
     "routes": 256,
-    "configuration_properties": 834,
-    "storage_references": 113,
+    "configuration_properties": 839,
+    "storage_references": 116,
     "scheduled_tasks": 17,
     "locales": 33
   }

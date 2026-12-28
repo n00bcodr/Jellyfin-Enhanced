@@ -207,7 +207,7 @@ public sealed partial class IntegrationReclaimerrRoutesTests
     /// <summary>Has the library answer about them as Jellyfin does. One that is asked for by its id is there though it is hidden.</summary>
     private void LendPosters()
     {
-        IEnumerable<BaseItem> Select(InternalItemsQuery q) => (q.IncludeItemTypes.Length == 0 || q.IncludeItemTypes.Contains(BaseItemKind.Movie) ? q.IncludeOwnedItems ? _items.OfType<FilmFor>() : Posters(q.User) : [])
+        IEnumerable<BaseItem> Select(InternalItemsQuery q) => (q.IncludeItemTypes.Length == 0 || q.IncludeItemTypes.Contains(BaseItemKind.Movie) ? q.IncludeOwnedItems ? _items.OfType<FilmFor>().Where(i => q.User == null || i.IsVisibleStandalone(q.User)) : Posters(q.User) : [])
             .Where(i => q.ItemIds.Length == 0 || q.ItemIds.Contains(i.Id)).Skip(q.StartIndex ?? 0).Take(q.Limit ?? int.MaxValue);
         _library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => Select(q).Select(i => i.Id).ToList());
         _library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => Select(q).ToList());
@@ -527,7 +527,7 @@ public sealed partial class IntegrationReclaimerrRoutesTests
     {
         var film = Shelve(1, new Copy(), new Copy(Open: false, Merged: true));
         var other = Shelve(2, new Copy());
-        var collection = new BoxSet { Id = Guid.NewGuid(), Name = "Leaving Soon", LinkedChildren = [new LinkedChild { ItemId = film[0] }, new LinkedChild { ItemId = other[0] }] };
+        var collection = new PlacedLibrary.BoxSet(shows: true) { Id = Guid.NewGuid(), Name = "Leaving Soon", LinkedChildren = [new LinkedChild { ItemId = film[0] }, new LinkedChild { ItemId = other[0] }] };
         _items.Add(collection);
         _library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.IncludeItemTypes.Contains(BaseItemKind.BoxSet)))).Returns([collection]);
         _library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => _items.Select(i => i.Id).Where(id => q.ItemIds.Length == 0 || q.ItemIds.Contains(id)).ToList());
@@ -570,10 +570,10 @@ public sealed partial class IntegrationReclaimerrRoutesTests
         }
     }
 
-    // Whoever may ask for removals can have a title's menu say what is known of it, and ask. The day in both answers is the one their own page has, or
-    // none: the first day that any file leaves tells them of a file they may not open.
+    // Whoever may ask for removals can have a title's menu say what is known of it, and ask. Both answers say what their own page says: that a title
+    // leaves without a day, or in which list Reclaimerr has it, tells them of a file they may not open as well.
     [Fact]
-    public async Task Whoever_may_ask_for_a_removal_is_told_the_day_of_their_own_page_and_no_other()
+    public async Task Whoever_may_ask_for_a_removal_is_told_what_their_own_page_says_and_no_more()
     {
         using var server = new Reclaimerr();
         var (admin, viewer, users) = People();
@@ -591,10 +591,12 @@ public sealed partial class IntegrationReclaimerrRoutesTests
             await ReadAsync(leaving);
             static string Told(JsonElement state) => (state.GetProperty("Marked").GetBoolean() ? "leaves " : "stays ")
                 + (state.GetProperty("DeleteAt") is { ValueKind: JsonValueKind.Number } at ? $"in {(at.GetInt64() - Today.ToUnixTimeMilliseconds()) / 86_400_000}" : "on no day");
+            static string? Lists(JsonElement state) => state.GetProperty("CollectionName").GetString() ?? (state.GetProperty("CollectionId").ValueKind == JsonValueKind.Null ? null : "a number");
             string[] Menus(User caller) => new BaseItem[] { closed[0], both[0], show, asked[0] }
                 .Select(item => $"{item.Name} {Told(Answer(ControllerAs(caller, caller == admin, users.Object, cache).GetReclaimerrItemState(item.Id, actions)))}").ToArray();
             Assert.Equal(["1/1 leaves in 5", "2/1 leaves in 2", "Show leaves in 4", "3/1 stays on no day"], Menus(admin));
-            Assert.Equal(["1/1 leaves on no day", "2/1 leaves in 9", "Show leaves in 4", "3/1 stays on no day"], Menus(viewer));
+            Assert.Equal(["1/1 stays on no day", "2/1 leaves in 9", "Show leaves in 4", "3/1 stays on no day"], Menus(viewer));
+            Assert.All(new BaseItem[] { closed[0], both[0], show }, item => Assert.Null(Lists(Answer(ControllerAs(viewer, false, users.Object, cache).GetReclaimerrItemState(item.Id, actions)))));
 
             // The 4K file of the third film comes on the list while they ask for its removal.
             asked[0].SetProviderId(MetadataProvider.Tmdb, "550");
@@ -608,7 +610,49 @@ public sealed partial class IntegrationReclaimerrRoutesTests
                 return Task.Run(() => leaving.RefreshAsync(_f.Plugin.Configuration, force: true, CancellationToken.None));
             };
             var answer = Answer(await ControllerAs(viewer, false, users.Object, cache).RequestReclaimerrRemoval(new ReclaimerrItemRequest { ItemId = asked[0].Id }, actions, CancellationToken.None));
-            Assert.Equal("leaves on no day", Told(answer));
+            Assert.Equal(("stays on no day", null), (Told(answer), Lists(answer)));
+        }
+    }
+
+    // A title that is on the list already is not asked for again. Whether it is, is what the page of the one who asks says.
+    [Fact]
+    public async Task A_removal_can_be_asked_for_unless_the_own_page_has_the_title_already()
+    {
+        using var server = new Reclaimerr();
+        var (admin, viewer, users) = People();
+        var (closed, one, all) = (Shelve(server, 1, false, true), Shelve(server, 2, false, true), Shelve(server, 3, false, true));
+        closed[1].ClosedTo.Add(viewer.Id);
+        foreach (var (film, number) in new[] { (closed, 1), (one, 2), (all, 3) })
+        {
+            film[0].SetProviderId(MetadataProvider.Tmdb, $"55{number}");
+            server.Routes[$"GET /api/v1/movies?tmdb_id=55{number}&per_page=5"] = (200, $"{{\"items\":[{FilmOf(number, [film[0].Id])}]}}");
+        }
+
+        server.Routes[Feed] = (200, Page(Goes(1, closed, 2, 5), Goes(2, one, 2, 5), Goes(3, all, 1, 9), Goes(3, all, 2, 2)));
+        static string Linked(User user, int id) => $"{{\"id\":{id},\"username\":\"r{id}\",\"is_active\":true,\"media_identities\":[{{\"source_service\":\"jellyfin\",\"source_user_id\":\"{user.Id:N}\"}}]}}";
+        server.Routes["GET /api/v1/users?limit=1000&offset=0"] = (200, $"[{Linked(viewer, 4)},{Linked(admin, 5)}]");
+        server.Routes["POST /api/delete-requests"] = (200, "{\"id\":1}");
+        var (actions, leaving, cache) = Services(server);
+        using (cache)
+        {
+            _f.Plugin.Configuration.ReclaimerrUserRequests = true;
+            await ReadAsync(leaving);
+            async Task<string[]> Asks(User caller)
+            {
+                var told = new List<string>();
+                foreach (var film in new[] { closed, one, all })
+                {
+                    var answer = await ControllerAs(caller, caller == admin, users.Object, cache).RequestReclaimerrRemoval(new ReclaimerrItemRequest { ItemId = film[0].Id }, actions, CancellationToken.None);
+                    told.Add(answer is OkObjectResult ? "asked" : Error(answer));
+                }
+
+                return [.. told];
+            }
+
+            const string Already = "This item is already marked for removal.";
+            Assert.Equal(["asked", Already, Already], await Asks(viewer));
+            Assert.Equal([Already, Already, Already], await Asks(admin));
+            Assert.Single(server.All, hit => hit.Path == "/api/delete-requests" && hit.Method == "POST");
         }
     }
 

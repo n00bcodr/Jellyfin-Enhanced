@@ -62,7 +62,7 @@ async function data(t, { confirm = true, fail = null, title = 'Mine' } = {}) {
       core: { api: { plugin: async (url, options) => {
         calls.push([url, plain(options ?? {})]);
         if (fail && options?.method === 'DELETE') throw fail;
-        return { requests: [{ ...own, title }, theirs], totalPages: 1, canApproveRequests: false };
+        return { items: [], requests: [{ ...own, title }, theirs], totalPages: 1, canApproveRequests: false };
       } } } },
     apiClient: { getUrl: path => path } });
   t.after(() => h.close());

@@ -4,7 +4,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services;
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.PublicApi
 {
     /// <summary>
-    /// The Spoiler Guard feature's surface for other features (artifacts/restructure-plan/backend.md §7.7). Another
+    /// The Spoiler Guard feature's surface for other features. Another
     /// feature may reference this namespace and nothing else in Features.SpoilerGuard (FeatureBoundaryTests). Forwarding
     /// only: each member calls the existing implementation, with no logic of its own.
     /// </summary>

@@ -1,14 +1,29 @@
 // jellyfin-web keeps earlier views in the document, so there can be several copies of the settings page.
+import { JSDOM } from 'jsdom';
 import { pageHtml, settle } from './admin-config-page.mjs';
+import { evaluate } from './runtime/scripts.mjs';
+
+let template;
+function copyTemplate() {
+    if (!template) {
+        const dom = new JSDOM(pageHtml());
+        const parsed = dom.window.document.getElementById('JellyfinEnhancedPage');
+        const scripts = [...parsed.querySelectorAll('script')].map((script) => script.textContent);
+        parsed.querySelectorAll('script').forEach((script) => script.remove());
+        template = { markup: parsed.outerHTML, scripts };
+        dom.window.close();
+    }
+    return template;
+}
 
 /** Open another copy of the page the way jellyfin-web does: insert its markup, then run its scripts, then show it. */
 export async function openCopy(window) {
-    const parsed = new window.DOMParser().parseFromString(pageHtml(), 'text/html').getElementById('JellyfinEnhancedPage');
-    const scripts = [...parsed.querySelectorAll('script')].map((script) => script.textContent);
-    const page = window.document.importNode(parsed, true);
-    page.querySelectorAll('script').forEach((script) => script.remove());
+    const { markup, scripts } = copyTemplate();
+    const host = window.document.createElement('div');
+    host.innerHTML = markup;
+    const page = host.firstElementChild;
     window.document.body.appendChild(page);
-    for (const script of scripts) window.eval(script);
+    for (const script of scripts) evaluate(window, script, 'configPage.html');
     await showCopy(window, page);
     return page;
 }

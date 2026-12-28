@@ -10,6 +10,7 @@ import * as builtin from 'node:test/reporters';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { discoverTests, repositoryRoot, splitFirst, testArguments, testConcurrency, testEnvironment, typeScriptFlags } from './helpers/discovery.mjs';
+import featureContextHelper from './helpers/feature-context.cjs';
 import { runPool } from './pool/pool.mjs';
 
 const list = { type: 'string', multiple: true };
@@ -64,6 +65,8 @@ async function runInPool(files) {
   // JE_EARLY_FAILURES names a file that each failing test is appended to the moment it fails.
   const log = process.env.JE_EARLY_FAILURES;
   const onFailure = (file, path) => { if (log) try { appendFileSync(log, `✖ ${relative(process.cwd(), file)} :: ${path}\n`); } catch { /* reporting only */ } };
+  // Warm the disk cache for the compiled shared-runtime installers once so the pool workers skip esbuild.
+  if (process.env.JE_TEST_DOM !== '0') featureContextHelper.featureContextInstaller();
   const run = runPool(files, {
     root: repositoryRoot, env: testEnvironment(), concurrency: Number(values['test-concurrency']) || affordable, onFailure,
     ...(values['test-timeout'] ? { timeLimit: Number(values['test-timeout']) } : {}),

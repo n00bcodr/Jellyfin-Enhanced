@@ -132,6 +132,7 @@
     if (Array.isArray(value.Tags)) item.Tags = stringList(value.Tags);
     const userData = value.UserData;
     set(item, "Played", bool(field(userData, "Played")));
+    set(item, "PlayedPercentage", num(field(userData, "PlayedPercentage")));
     set(item, "UnplayedItemCount", num(field(userData, "UnplayedItemCount")));
     return item;
   }
@@ -550,6 +551,27 @@
     else window.location.hash = router?.show ? hash.replace("#/", "#!/") : hash;
   }
 
+  // client/src/features/shared/user-data.ts
+  function onUserData(name, client, heard) {
+    const user = () => client.getCurrentUserId?.() ?? "";
+    let tabs = null;
+    try {
+      tabs = new BroadcastChannel(`je-user-data-${name}`);
+    } catch {
+    }
+    if (tabs) tabs.onmessage = ({ data }) => {
+      if (data?.user === user()) heard(data.message);
+    };
+    const stop = client.subscribe?.(["UserDataChanged"], (message) => {
+      heard(message);
+      tabs?.postMessage({ user: user(), message });
+    });
+    return () => {
+      tabs?.close();
+      if (typeof stop === "function") stop();
+    };
+  }
+
   // client/src/features/details-providers/random-button.ts
   var JE2 = bridge("Random button");
   var ctx = detailsContext(JE2);
@@ -562,6 +584,7 @@
   var drawn = null;
   var openedAt = 0;
   var drawing = null;
+  var stopListening = null;
   async function fetchItem(itemId) {
     try {
       return await lookupDetailsItem(JE2.helpers, itemId, true);
@@ -612,6 +635,14 @@
     if (drawing && usable(drawing)) return drawing.done;
     const from = source(), live = sessionLease(JE2.session), done = draw(from, live), mine = drawing = { from, live, done };
     window.addEventListener("je-hidden-content-changed", forget2, { once: true });
+    if (JE2.currentSettings.randomUnwatchedOnly) {
+      try {
+        stopListening ?? (stopListening = onUserData("random", api(), () => {
+          drawn = drawing = null;
+        }));
+      } catch {
+      }
+    }
     done.then((titles) => {
       if (drawing === mine) drawn = titles;
     }, () => {
@@ -622,13 +653,17 @@
   }
   function forget2() {
     drawn = drawing = null;
+    stopListening?.();
+    stopListening = null;
   }
   function first({ ids }) {
     const list2 = ctx.peer("hiddenContent");
     while (ids[0] && list2?.getSettings().filterLibrary && list2.isHidden(ids[0])) ids.shift();
     return ids[0];
   }
+  var noKind = () => !JE2.currentSettings.randomIncludeMovies && !JE2.currentSettings.randomIncludeShows;
   function getReady() {
+    if (noKind()) return;
     const ahead = drawn && usable(drawn) && first(drawn) ? Promise.resolve(drawn) : drawAhead();
     ahead.then((titles) => {
       const itemId = titles === drawn ? first(titles) : void 0;
@@ -698,7 +733,11 @@
     }, { passive: true });
     randomButton.addEventListener("click", async () => {
       if (isIdle(randomButton) || Math.abs(Date.now() - openedAt) < AGAIN_MS) return;
-      const current = sessionLease(JE2.session);
+      if (noKind()) {
+        JE2.toast(JE2.t("toast_at_least_one_item_type"));
+        return;
+      }
+      const current = sessionLease(JE2.session), from = source(), { hash } = window.location;
       if (drawn && usable(drawn) && first(drawn)) {
         rollDice();
         openNext(drawn);
@@ -708,7 +747,7 @@
         const rollInterval = setInterval(rollDice, 120);
         try {
           const titles = await drawAhead();
-          if (current()) openNext(titles);
+          if (current() && JE2.currentSettings.randomButtonEnabled && from === source() && hash === window.location.hash) openNext(titles);
         } catch (error) {
           console.error("🪼 Jellyfin Enhanced: Error fetching random item:", error);
           if (current()) JE2.toast(`${JE2.icon(JE2.IconName.ERROR)} ${JE2.escapeHtml(errorMessage(error) || JE2.t("unknown_error"))}`, 2e3, { failed: true });

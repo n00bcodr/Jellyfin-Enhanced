@@ -50,13 +50,12 @@
       if (!export52(genre)) return {};
       return ["background", "border", "color"].some((f) => typeof genre[f] === "string") ? { "*": genre } : genre;
     }
-    function posterRules(P, groups) {
+    function posterRules(P, groups, whole) {
       const M = `${P}[data-je-poster-colour]`;
       const fill = "background: var(--je-tag-bg) !important; color: var(--je-tag-fg) !important;";
       const edge = "border-color: var(--je-tag-border) !important;";
       const ringed = "outline: 1px solid var(--je-tag-border) !important; outline-offset: -1px !important; --je-tag-ring-color: var(--je-tag-border) !important; outline-color: var(--je-tag-ring-outline, var(--je-tag-border)) !important;";
-      const all = !groups;
-      const on = (g) => all || groups.includes(g);
+      const on = (g) => !groups || groups.includes(g);
       const table = [
         // (0,4,0): over the quality module's !important label rules, level with the "*" override.
         ["quality", `${M} .quality-overlay-container.quality-overlay-container .quality-overlay-label { ${fill} ${edge} }`],
@@ -72,15 +71,15 @@
         ["status", `${M} .status-overlay-container .status-tag .status-tag-rank { color: var(--je-tag-fg) !important; }`]
       ];
       const byGroup = table.filter(([g]) => on(g)).map(([, rule]) => rule);
-      return all ? [
+      return whole ? [
         ...byGroup,
         `${M} .je-tag-pill { background: var(--je-tag-bg); border-color: var(--je-tag-border); color: var(--je-tag-fg); }`,
         `${M} .je-tag-pill .je-tag-pill-glyph { color: inherit; }`
       ] : byGroup;
     }
     function posterGroupsOf(styles) {
-      if (styles.preset === "poster") return null;
-      return Array.isArray(styles.posterGroups) ? styles.posterGroups : [];
+      if (Array.isArray(styles.posterGroups)) return styles.posterGroups;
+      return styles.preset === "poster" ? null : [];
     }
     function buildCss(input, scope) {
       const styles = export11(input);
@@ -91,7 +90,8 @@
       const P = scope ? `${scope} ` : "";
       const add = (selectors, body) => push(rules, (typeof selectors === "string" ? [selectors] : selectors).map((sel) => scope ? sel : sel + OUTSIDE_SCOPES).join(", "), body);
       const posterGroups = posterGroupsOf(styles);
-      if (!posterGroups || posterGroups.length) rules.push(...posterRules(P, posterGroups || void 0).map((rule) => scope ? rule : rule.replace(/ (\{)/, OUTSIDE_SCOPES + " $1")));
+      const wholePoster = styles.preset === "poster";
+      if (wholePoster || posterGroups?.length) rules.push(...posterRules(P, posterGroups, wholePoster).map((rule) => scope ? rule : rule.replace(/ (\{)/, OUTSIDE_SCOPES + " $1")));
       const quality = export11(styles.quality);
       const allQuality = export11(quality["*"]);
       const Q = `${P}.quality-overlay-container.quality-overlay-container.quality-overlay-container .quality-overlay-label`;
@@ -211,8 +211,8 @@
         const css = buildCss(styles);
         if (!css) JE.core.ui.removeCss(styleId);
         else if (css !== document.getElementById(styleId)?.textContent) JE.core.ui.injectCss(styleId, css);
-        const posterGroups = posterGroupsOf(export11(styles));
-        JE.tagPosterColours?.setActive(!posterGroups || posterGroups.length > 0);
+        const model = export11(styles);
+        JE.tagPosterColours?.setActive(model.preset === "poster" || !!posterGroupsOf(model)?.length);
       } catch (e) {
         console.warn(`${logPrefix} Could not load tag style overrides.`, e);
       }

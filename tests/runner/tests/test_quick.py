@@ -56,6 +56,7 @@ class QuickTests(unittest.TestCase):
         limited.run('git init -q . && git add -A && git -c user.name=t -c user.email=t@localhost commit -qm base', shell=True, cwd=cls.base, check=True)
         for tool in ('quick.mjs', 'reads.mjs'):
             shutil.copy(ROOT / 'tests/runner' / tool, cls.base / '.git' / tool)
+        shutil.copytree(ROOT / 'tests/runner/all', cls.base / '.git/all')
 
     def tree(self, **files):
         root = Path(tempfile.mkdtemp(dir=self.home)) / 'tree'

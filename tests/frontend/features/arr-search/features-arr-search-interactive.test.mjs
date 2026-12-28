@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, jsonResponse, deferred, plain } from '../../helpers/harness.mjs';
+import { liveFixture } from '../../helpers/live.mjs';
 import { rivalWindow } from '../../helpers/rival-window.mjs';
 
 const MOVIE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -33,7 +34,7 @@ const hang = ({ signal }) => new Promise((resolve, reject) => {
  * faked (`routes` by path after /JellyfinEnhanced: a value, a Response or a function of the
  * request); requests are recorded with their signal.
  */
-function setup(t, { config = {}, routes = {}, html = '<button id="opener">⋮</button>' } = {}) {
+function setup(t, { config = {}, routes = {}, html = '<button id="opener">⋮</button>', live } = {}) {
   const requests = [];
   const auth = { user: 'user-a' };
   const pages = [];
@@ -41,6 +42,7 @@ function setup(t, { config = {}, routes = {}, html = '<button id="opener">⋮</b
     html,
     JE: {
       pluginConfig: { ArrSearchEnabled: true, ArrSearchManageEnabled: true, ToastDuration: 1500, RadarrInstances: [{ Name: 'movies', Url: 'http://r', Enabled: true }], SonarrInstances: [{ Name: 'tv', Url: 'http://s', Enabled: true }], ...config },
+      live: live?.live,
       t: (key, params) => params ? `${key}:${Object.values(params).join('|')}` : key,
       helpers: { isAdmin: () => true },
       loader: { openPage: (...args) => pages.push(args) },
@@ -389,6 +391,21 @@ test('grab: one POST {itemId, key}; pending and grabbed survive re-renders (U3);
   assert.equal(handle.isActive(), false, 'View in Downloads closes the dialog');
   assert.equal(h.pages.length, 1);
   assert.equal(h.pages[0][0], 'requests-page');
+});
+
+test('Downloads switched off and on again after a grab: the way to it comes back to that message, and to no later one', async t => {
+  const live = liveFixture(), h = setup(t, { live, config: { DownloadsPageEnabled: true }, routes: { '/arr/search/context': movieCtx(), '/arr/search/releases': { releases: [rel('k1'), rel('k2')] }, '/arr/search/grab': { ok: true } } });
+  const save = on => { h.JE.pluginConfig.DownloadsPageEnabled = on; live.change({ config: ['DownloadsPageEnabled'] }); };
+  await h.open();
+  h.click(h.$$('.je-as-grab')[0]); await h.settle();
+  const said = h.status();
+  assert.equal(said.action, 'downloadarr_search_view_downloads');
+  save(false);
+  assert.equal(h.status().action, '');
+  save(true);
+  assert.deepEqual(h.status(), said);
+  save(false); h.click(h.$$('.je-as-grab')[1]); await h.settle(); save(true);
+  assert.deepEqual([h.status().text, h.status().action], ['arr_search_grab_sent', '']);
 });
 
 test('a failed grab (502) is sent once, reports the reason and re-enables the button', async t => {
@@ -791,6 +808,19 @@ test('the indexers are searched as the window opens when its item was asked abou
   assert.equal(h.$('.je-as-body > .je-as-spinner'), null); assert.ok(h.$('.je-as-toolbar'));
   await h.settle();
   assert.deepEqual(h.requests.map(r => r.path), ['/arr/search/context', '/arr/search/releases']);
+});
+
+test('an instance that did not answer on the way to the window is asked again when it opens the next time', async t => {
+  let away = true;
+  const h = setup(t, { routes: { '/arr/search/releases': { releases: [rel('k')] },
+    '/arr/search/context': () => away ? movieCtx({ targets: [], resolutionComplete: false, errors: [{ instanceName: 'movies', reason: 'HTTP 502' }] }) : movieCtx({ resolutionComplete: true }) } });
+  h.P.aboutToOpen(MOVIE, false); await h.settle();
+  await h.open();
+  assert.deepEqual([h.of('/arr/search/context').length, h.$('.je-as-errors > div').textContent], [1, 'movies: HTTP 502'], 'the window it was asked for shows it');
+  h.P.closeAll(); await h.wait(30);
+  away = false;
+  await h.open();
+  assert.deepEqual([h.of('/arr/search/context').length, h.titles()], [2, ['Release k']]);
 });
 
 test('Interactive Search does not fight over the focus with a menu that closes, and has it once the menu is gone', async t => {

@@ -53,7 +53,10 @@ export function createDepWiring(m: DepWiringDeps) {
         ['#jellyseerrUrls', '#JellyseerrApiKey'].forEach(function(sel) {
             needHtml(document.querySelector(sel)).addEventListener('input', debouncedUpdateDeps);
         });
-        document.querySelector('#bazarrUrl')?.addEventListener('input', debouncedUpdateDeps);
+        // What the cards of the Overview are drawn from besides (service-status.ts).
+        ['#bazarrUrl', '#bazarrUrlMappings', '#shokoUrl', '#shokoApiKey', '#LeavingSoonMaintainerrUrl', '#ReclaimerrUrl', '#mdblistApiKey', '#doesTheDogDieApiKey', '#reviewTranslationUrl'].forEach(function(sel) {
+            document.querySelector(sel)?.addEventListener('input', debouncedUpdateDeps);
+        });
 
         _wireInvalidate('#TMDB_API_KEY',         'tmdb');
 

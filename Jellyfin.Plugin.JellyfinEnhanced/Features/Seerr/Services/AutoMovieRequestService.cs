@@ -50,7 +50,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             _logger = logger;
             _userManager = userManager;
             _parentalFilter = parentalFilter;
-            _sender = new AutoRequestSender(httpClientFactory, logger, "[Auto-Movie-Request]");
+            _sender = new AutoRequestSender(httpClientFactory, logger, "[Auto-Movie-Request]", config => config.AutoMovieRequestEnabled);
         }
 
         /// <summary>
@@ -228,6 +228,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             => !(request.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.Number
                 && status.GetInt32() == RequestRemovalPlanner.RequestDeclined);
 
+        // Seerr's status of one copy, null when it says none. A deleted movie (7) stays one until its new file is in the library, so one
+        // that is downloading counts as processing (3), as on JE's request button.
+        private static int? StatusOf(JsonElement mediaInfo, string status, string downloads)
+        {
+            if (!mediaInfo.TryGetProperty(status, out var value) || value.ValueKind != JsonValueKind.Number) return null;
+            var number = value.GetInt32();
+            return number == 7 && mediaInfo.TryGetProperty(downloads, out var list) && list.ValueKind == JsonValueKind.Array && list.GetArrayLength() > 0 ? 3 : number;
+        }
+
         // Whether it is Seerr that refused. A sign-in in front of it, or another page at its address, has not answered for it.
         private static bool IsAnswer(Shared.Seerr.SeerrError error) => error.Code == Shared.Seerr.SeerrErrorCode.UpstreamError && IsAnswer(error.HttpStatus);
 
@@ -367,21 +376,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                                     if (nextPart.TryGetProperty("mediaInfo", out var mediaInfo))
                                     {
                                         // The 4K copy's status; checked once the request's own quality is known
-                                        if (mediaInfo.TryGetProperty("status4k", out var status4kProp) &&
-                                            status4kProp.ValueKind == JsonValueKind.Number)
+                                        status4k = StatusOf(mediaInfo, "status4k", "downloadStatus4k");
+                                        var statusValue = StatusOf(mediaInfo, "status", "downloadStatus");
+                                        // 5 = available, 2 = pending, 3 = processing
+                                        if (statusValue is 5 or 2 or 3)
                                         {
-                                            status4k = status4kProp.GetInt32();
-                                        }
-
-                                        if (mediaInfo.TryGetProperty("status", out var statusProp))
-                                        {
-                                            var statusValue = statusProp.GetInt32();
-                                            // 5 = available, 2 = pending, 3 = processing
-                                            if (statusValue == 5 || statusValue == 2 || statusValue == 3)
-                                            {
-                                                _logger.Debug($"[Auto-Movie-Request] Next movie already available or requested (status: {statusValue})");
-                                                return (null, true);
-                                            }
+                                            _logger.Debug($"[Auto-Movie-Request] Next movie already available or requested (status: {statusValue})");
+                                            return (null, true);
                                         }
                                     }
 

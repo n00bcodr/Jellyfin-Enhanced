@@ -145,6 +145,24 @@ public class CoreTagHiddenValuesTests
         Assert.DoesNotContain(noBadge, t => t.CountBadge is not null);
     }
 
+    /// <summary>"Badge only" goes by the number of languages, as on the web (languagetags.ts, buildGroup): a hidden badge does not bring the flags back.</summary>
+    [Theory]
+    [InlineData("dual", "eng,jpn", "")]
+    [InlineData("multi", "eng,jpn,fre", "")]
+    [InlineData("countBadge", "eng,jpn", "")]
+    [InlineData("dual", "eng", "gb")]
+    [InlineData("dual", "eng,jpn,fre", "Multi")]
+    public void BadgeOnlyWithItsBadgeHiddenDrawsNoFlags(string hidden, string audio, string expected)
+    {
+        var user = User();
+        user.LanguageTagsCountBadge = "only";
+        user.LanguageTagsShowSubtitles = true;
+        var entry = new TagCacheEntry { Type = "Movie", AudioLanguages = audio.Split(','), SubtitleLanguages = ["ger"] };
+        var tags = Chips(Resolve(entry, Config(new TagHiddenValues { Language = [hidden] }), user), PosterTagGroup.Language).Cast<LanguageTag>().ToList();
+        Assert.Equal(expected, string.Join(",", tags.Where(t => !t.Subtitle).Select(t => t.CountBadge ?? t.FlagCode)));
+        Assert.Equal("de", Assert.Single(tags, t => t.Subtitle).FlagCode);
+    }
+
     [Fact]
     public void NothingHiddenKeepsTheDigestAndAListRetiresPosterUrls()
     {

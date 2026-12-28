@@ -1,6 +1,6 @@
 """How tests/backend/fast.py takes part in a full run (tests/all.mjs): the shared budget of cores and memory, and test
-processes on the other machines of the run. The protocol is tests/runner/all/link.cjs's. Alone, `Link` grants everything
-at once and knows this machine only.
+processes on the other machines of the run. The protocol is tests/runner/all/link.cjs's. Alone, `Link` knows this machine
+only, and shares its cores with the other runs on it (tests/runner/all/machine.py).
 
 A test process on another machine is `python3 tests/backend/fast.py --elsewhere work` there: it passes the work and the
 results on between its own input and output and the test process's socket.
@@ -12,39 +12,75 @@ import socket
 import subprocess
 import sys
 import threading
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.append(str(ROOT / 'tests/runner/all'))
+import machine
 
 LOCAL = 'local'
 
 
 class Link:
-    """`fileno` and `read` are for the caller's selector; callbacks run inside `ask` and `read`."""
+    """`socket` and `read` are for the caller's selector; callbacks run inside `ask`, `free` and `read`. `socket` can be None,
+    and another one after `read`."""
 
     def __init__(self, suite, on_host=lambda name, cores: None):
         path = os.environ.pop('JE_TEST_BUDGET', None)  # a runner that a test starts is not a suite of the full run
         self.path, self.asks, self.streams, self.count, self.rest, self.on_host = path, {}, {}, 0, b'', on_host
         self.socket = socket.socket(socket.AF_UNIX) if path else None
+        self.machine, self.used, self.going = None, {}, False
         if path:
             self.socket.connect(path)
             self.say(suite=suite)
 
-    def fileno(self):
-        return self.socket.fileno()
+    def share_machine(self, name, line, tell):
+        """Alone: waits for its turn in this line of machine.py, and uses only the cores that the other runs on this machine leave it."""
+        if not self.path:
+            self.machine = machine.Share(ROOT, 2 * (os.cpu_count() or 4), name, line)
+            self.machine.await_turn(tell)
+            self.socket = self.machine.connection
 
     def say(self, **message):
         self.socket.sendall(json.dumps(message).encode() + b'\n')
 
-    def ask(self, go, host=LOCAL, **want):
-        """Calls go(share) when the work may start; `free(share)` when it is over."""
+    def ask(self, go, host=LOCAL, after=None, **want):
+        """Calls go(share) when the work may start; `free(share)` when it is over. `after`: a share that ends with this."""
         self.count += 1
         if not self.path:
-            go(self.count)
+            self.used.pop(after, None)
+            self.asks[self.count] = go, want.get('cpu', 0)
+            self.grant()
             return
         self.asks[self.count] = go
-        self.say(ask=self.count, host=host, **want)
+        self.say(ask=self.count, host=host, **want, **({} if after is None else {'after': after}))
+
+    def grant(self):
+        """Alone: whoever asked first goes first, as long as there are cores for it."""
+        if self.going:  # it was called by a go(), and goes on after that
+            return
+        self.going = True
+        while self.asks:
+            share, (go, cpu) = next(iter(self.asks.items()))
+            if self.machine and cpu and any(self.used.values()) and sum(self.used.values()) + cpu > self.machine.may:
+                break
+            del self.asks[share]
+            self.used[share] = cpu
+            go(share)
+        self.going = False
+        if self.machine:
+            used = sum(self.used.values())
+            self.machine.say(used + sum(cpu for _, cpu in self.asks.values()), used)
 
     def free(self, share):
-        if self.path and share is not None:
+        if share is None:
+            return
+        if self.path:
             self.say(free=share)
+        elif share in self.asks:
+            self.asks.pop(share)[0](None)
+        elif self.used.pop(share, None):
+            self.grant()
 
     def cancel(self):
         """There is nothing left to ask for: every waiting go() gets None."""
@@ -65,6 +101,11 @@ class Link:
         return stream
 
     def read(self):
+        if self.machine:
+            self.machine.read()
+            self.socket = self.machine.connection
+            self.grant()
+            return
         data = self.socket.recv(1 << 16)
         if not data:
             sys.exit(1)  # the full run was stopped

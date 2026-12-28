@@ -2,7 +2,7 @@ import { getApi } from './host';
 import { installOnce, onDispose } from './host';
 import { lease, pageLease } from './host';
 import { posterFallback } from './poster-fallback';
-import { newestFirst, tmdbKinds, type HiddenItem } from './model';
+import { kindText, newestFirst, tmdbKinds, type HiddenItem } from './model';
 import { drawnCards, growList } from '../shared/grow-list';
 import { hiddenContentContext, host, registry, seerrPeers, type HiddenHost } from './host';
 import { focusKeeper } from '../shared/focus-keeper';
@@ -13,6 +13,7 @@ import { dateLocale } from '../shared/date-locale';
 import { pressOnce } from '../../core/ui/held-key';
 import { tmdbImage } from '../../core/tmdb-image';
 import { followTitleLink } from '../shared/open-title';
+import { asGuardedNow } from './page-model';
 /**
  * @file Hidden Content — management panel overlay (searchable grid of hidden
  * items with unhide actions) and the shared hidden-item card factory.
@@ -159,7 +160,7 @@ import { followTitleLink } from '../shared/open-title';
             _scope === 'nextup'           ? JE.t('hidden_content_scope_nextup_label') :
             _scope === 'homesections'     ? JE.t('hidden_content_scope_homesections_label') :
             '';
-        metaDiv.textContent = [item.type, _scopeText, hiddenDate].filter(Boolean).join(' \u00B7 ');
+        metaDiv.textContent = [ofShow && item.seriesName, kindText(JE.t, item.type), _scopeText, hiddenDate].filter(Boolean).join(' \u00B7 ');
         info.appendChild(metaDiv);
 
         const unhideBtn = document.createElement('button');
@@ -191,12 +192,14 @@ import { followTitleLink } from '../shared/open-title';
         let closeQuestion: (() => void) | undefined;
         // It goes with the panel, when somebody else signs in too.
         const holdQuestion: HoldWindow = (element, closed) => closeQuestion = holdHere(JE)(element, closed);
-        const closeOverlay = () => {
+        /** @param goesOn A title was pressed: its page opens. */
+        const closeOverlay = (goesOn?: unknown) => {
             closeQuestion?.();
             release();
+            window.removeEventListener('je-hidden-content-changed', redraw);
             stopGrid();
             overlay.remove();
-            releaseFocus();
+            releaseFocus(goesOn);
         };
         header.querySelector('.je-hidden-management-close')?.addEventListener('click', closeOverlay);
         panel.appendChild(header);
@@ -207,16 +210,21 @@ import { followTitleLink } from '../shared/open-title';
         const gridContainer = document.createElement('div');
         panel.appendChild(gridContainer);
 
-        const unhide = (card: HTMLElement, key: string) => {
+        const keys = new WeakMap<Element, string>();
+        const drawn = () => [...gridContainer.querySelectorAll('.je-hidden-item-card')];
+        const controls = (card: Element) => [...card.querySelectorAll<HTMLElement>('a, button')];
+        /** The list changed: here, on another device, or by what the Spoiler Guard lets it name. */
+        const redraw = () => {
             if (!token.current() || !overlay.isConnected) return;
-            const place = [...card.parentElement?.children ?? []].indexOf(card), focused = card.contains(document.activeElement);
-            unhideItem(key);
+            const active = document.activeElement, before = drawn(), place = before.findIndex(card => card.contains(active)), had = before[place];
+            const focused = gridContainer.contains(active);
             renderGrid(drawnCards(gridContainer.firstElementChild));
             if (!focused) return;
-            // The card is gone: the one in its place, or the last one, has the focus now.
             pressOnce();
-            const cards = gridContainer.querySelectorAll('.je-hidden-item-card');
-            cards[Math.min(place, cards.length - 1)]?.querySelector<HTMLElement>('.je-hidden-item-unhide')?.focus();
+            const cards = drawn(), same = had && cards.find(card => keys.get(card) === keys.get(had));
+            if (same) controls(same)[controls(had).findIndex(control => control === active)]?.focus({ preventScroll: true });
+            // The card is gone: the one in its place, or the last one, has the focus now.
+            else cards[Math.min(place, cards.length - 1)]?.querySelector<HTMLElement>('.je-hidden-item-unhide')?.focus();
             focusWindow(JE, panel);
         };
 
@@ -227,7 +235,7 @@ import { followTitleLink } from '../shared/open-title';
          */
         function renderGrid(atLeast = 0) {
             const filter = toolbar.searchInput.value.toLowerCase(), items = getAllHiddenItems();
-            const filtered = newestFirst(items.filter(i => !filter || i.name?.toLowerCase().includes(filter)));
+            const filtered = newestFirst(items.filter(i => !filter || i.name?.toLowerCase().includes(filter) || i.seriesName?.toLowerCase().includes(filter)));
             header.querySelector('h2')!.textContent = `${JE.t('hidden_content_manage_title')} (${items.length})`;
             stopGrid();
             const damaged = internal.isDamaged();
@@ -255,13 +263,16 @@ import { followTitleLink } from '../shared/open-title';
             grid.className = 'je-hidden-management-grid';
             gridContainer.replaceChildren(grid);
             stopGrid = growList(grid, filtered, item => {
-                const card = createItemCard(item, closeOverlay);
-                card.querySelector('.je-hidden-item-unhide')?.addEventListener('click', () => unhide(card, item._key));
+                const card = createItemCard(item, () => closeOverlay(true));
+                keys.set(card, item._key);
+                for (const picture of card.querySelectorAll<HTMLImageElement>('img[src*="/Items/"]')) picture.src = asGuardedNow(picture.src, internal.guardChangedAt);
+                card.querySelector('.je-hidden-item-unhide')?.addEventListener('click', () => { if (token.current() && overlay.isConnected) unhideItem(item._key); });
                 return card;
             }, { atLeast });
         }
 
         renderGrid();
+        window.addEventListener('je-hidden-content-changed', redraw);
 
         toolbar.searchInput.addEventListener('input', () => { renderGrid(); });
 
@@ -271,7 +282,6 @@ import { followTitleLink } from '../shared/open-title';
             const question = { text: JE.t('hidden_content_clear_confirm'), accept: JE.t('hidden_content_clear_all') };
             if (!await ask(JE, question, holdQuestion) || !token.current()) return;
             unhideAll();
-            renderGrid();
         }
 
         overlay.appendChild(panel);

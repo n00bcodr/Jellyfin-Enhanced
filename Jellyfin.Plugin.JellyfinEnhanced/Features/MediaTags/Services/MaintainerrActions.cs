@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
@@ -19,7 +20,7 @@ using MediaBrowser.Model.Entities;
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 {
     /// <summary>One of Maintainerr's collections as its <c>GET /api/collections</c> lists it.</summary>
-    public sealed record MaintainerrCollection(int Id, string Title, string? LibraryId, string Type, bool IsActive, bool Manual, int? DeleteAfterDays, int? RadarrSettingsId, int? SonarrSettingsId, bool Deletes = true, bool RulesOff = false);
+    public sealed record MaintainerrCollection(int Id, string Title, string? LibraryId, string Type, bool IsActive, bool Manual, int? DeleteAfterDays, int? RadarrSettingsId, int? SonarrSettingsId, bool Deletes = true, bool RulesOff = false, IReadOnlyList<int>? FurtherServers = null);
 
     /// <summary>One of Maintainerr's Radarr or Sonarr servers (<c>GET /api/settings/radarr|sonarr</c>), with its key for the probe only.</summary>
     public sealed record MaintainerrArrServer(int Id, string Name, string Url, string ApiKey);
@@ -32,7 +33,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
     }
 
     /// <summary>The state of one item the item menu reads, and the answer of every action.</summary>
-    public sealed class MaintainerrItemState
+    public sealed record MaintainerrItemState
     {
         public string ItemId { get; init; } = string.Empty;
         public bool Marked { get; init; }
@@ -41,6 +42,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         public long? DeleteAt { get; init; }
         /// <summary>Whether the item is of a kind the actions handle (movies, series and seasons).</summary>
         public bool Supported { get; init; }
+        /// <summary>For administrators, when Jellyfin has the title more than once: what this copy's folder is called that the others' are not.</summary>
+        public string? Copy { get; init; }
+        /// <summary>For administrators, of a movie in several versions: the one that leaves, or would without one picked, as far as that is known.</summary>
+        public string? Version { get; init; }
+        /// <summary>Why a mark that the tool accepted did not put the title on its list, or null.</summary>
+        public string? Problem { get; init; }
     }
 
     /// <summary>
@@ -64,17 +71,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         private readonly LeavingSoonService _leaving;
         private readonly TagCacheService _cache;
         private readonly Logger _logger;
+        /// <summary>The collection each item was in that Keep took out of one, for Undo.</summary>
+        private readonly BoundedMap<Guid, int> _kept = new(200, TimeSpan.FromHours(1));
         private string? _loggedRedirectHost;
 
         /// <summary>The request timeout (tests shorten it).</summary>
         internal TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(30);
-
-        /// <summary>
-        /// Whether a Radarr/Sonarr server of Maintainerr's holds the item: by the movie's TMDB id or the series'
-        /// TVDB id, and for a movie whose version was picked, that version's file. Null when it could not say
-        /// (unreachable, refused). Tests replace it.
-        /// </summary>
-        internal Func<MaintainerrArrServer, string, BaseItem, MediaSourceInfo?, CancellationToken, Task<bool?>> ArrHolds { get; set; }
 
         public MaintainerrActions(IHttpClientFactory http, ILibraryManager library, LeavingSoonService leaving, TagCacheService cache, Logger logger)
         {
@@ -83,7 +85,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             _leaving = leaving;
             _cache = cache;
             _logger = logger;
-            ArrHolds = ProbeArrAsync;
         }
 
         /// <summary>Whether the actions are on: the switch, Maintainerr as the removal tool, and a Maintainerr URL.</summary>
@@ -111,6 +112,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 CollectionName = collectionId is { } id ? collections?.FirstOrDefault(c => c.Id == id)?.Title : null,
                 DeleteAt = fact?.DeleteAt,
                 Supported = MediaType(item) != null,
+                Copy = MediaType(item) == null ? null : _leaving.CopiesOf(item).Folder(),
             };
         }
 
@@ -177,6 +179,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             catch (Exception ex) when (ex is not OperationCanceledException) { return null; }
         }
 
+        /// <summary>
+        /// Whether a version was picked that this movie does not have (any more). The movie's own id is always it. What is done to the
+        /// movie instead would reach a file nobody picked.
+        /// </summary>
+        internal static bool VersionGone(BaseItem item, string? mediaSourceId)
+            => item is Movie && !string.IsNullOrWhiteSpace(mediaSourceId) && FindVersion(item, mediaSourceId) == null && !(Guid.TryParse(mediaSourceId, out var own) && own == item.Id);
+
         private static string FileName(string? path) => (path ?? string.Empty).Split('/', '\\').LastOrDefault() ?? string.Empty;
 
         /// <summary>
@@ -195,21 +204,77 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <summary>
         /// Add the item to the manual collection that fits it, then refresh the facts. <paramref name="mediaSourceId"/>
         /// is the version picked on the item page: when one library has a collection per Radarr (4K and 1080p), the
-        /// one whose Radarr holds that version's file is chosen.
+        /// one whose Radarr holds that version's file is chosen. A version that is gone is refused, and so is a copy that Maintainerr
+        /// might not be the one to delete (<see cref="EnsureHeldAsync"/>). <paramref name="undo"/> takes a Keep back instead: the
+        /// item returns to the collection it was in. Maintainerr's servers are asked at most once, and not for a title that Jellyfin has once.
         /// </summary>
-        public async Task<MaintainerrItemState> MarkAsync(BaseItem item, PluginConfiguration config, CancellationToken token, string? mediaSourceId = null)
+        public async Task<MaintainerrItemState> MarkAsync(BaseItem item, PluginConfiguration config, CancellationToken token, string? mediaSourceId = null, bool undo = false)
         {
             var type = MediaType(item) ?? throw new ActionException("Only movies, series and seasons can be marked.");
             var (collections, rulesError) = await GetCollectionsWithRulesAsync(config, token).ConfigureAwait(false);
             var existing = await MembershipAsync(item, config, token).ConfigureAwait(false);
             if (existing != null && collections.Any(c => c.Id == existing)) throw new ActionException("This item is already marked for removal.");
-            var libraryId = ItemLibraryResolver.Resolve(_library, item);
-            var version = FindVersion(item, mediaSourceId);
-            var match = await MatchAsync(item, libraryId, collections, kind => GetArrServersAsync(config, kind, token), (server, kind) => ArrHolds(server, kind, item, version, token), rulesError).ConfigureAwait(false);
-            if (match.Collection == null) throw new ActionException(match.Error ?? "No Maintainerr collection fits this item.");
-            await SendAsync(config, HttpMethod.Post, "/api/collections/media/add", new { action = 0, mediaId = item.Id.ToString("N"), context = new { id = item.Id.ToString("N"), type }, collectionId = match.Collection.Id }, token).ConfigureAwait(false);
-            _logger.Info($"[Maintainerr] Marked '{item.Name}' for removal in collection '{match.Collection.Title}'.");
-            return await AfterAsync(item, config, collections, token).ConfigureAwait(false);
+            string? version = null;
+            if (!undo || !_kept.TryGetValue(item.Id, out var was) || collections.FirstOrDefault(c => c.Id == was) is not { } collection)
+            {
+                var copies = _leaving.CopiesOf(item, FindVersion(item, mediaSourceId));
+                var servers = new RemovalServers(_http, _logger, "Maintainerr", copies.Title, token);
+                Task<IReadOnlyList<MaintainerrArrServer>?>? listed = null;
+                Task<IReadOnlyList<MaintainerrArrServer>?> Known() => listed ??= GetArrServersAsync(config, copies.Title is Movie ? "radarr" : "sonarr", token);
+                var match = await MatchAsync(item, ItemLibraryResolver.Resolve(_library, item), collections, async _ => await Known().ConfigureAwait(false) ?? [], (server, _) => HoldsAsync(server, copies, servers), rulesError).ConfigureAwait(false);
+                var gone = VersionGone(item, mediaSourceId) ? "This version is not there any more, so nothing was marked. Open the movie again and choose another one." : null;
+                collection = match.Collection ?? throw new ActionException(string.Join(' ', new[] { gone, match.Error }.OfType<string>()));
+                if (gone != null) throw new ActionException(gone);
+                version = await EnsureHeldAsync(copies, collection, Known, servers).ConfigureAwait(false);
+            }
+
+            await SendAsync(config, HttpMethod.Post, "/api/collections/media/add", new { action = 0, mediaId = item.Id.ToString("N"), context = new { id = item.Id.ToString("N"), type }, collectionId = collection.Id }, token).ConfigureAwait(false);
+            _kept.Remove(item.Id);
+            _logger.Info($"[Maintainerr] {(undo ? "Put back" : "Marked")} '{item.Name}' for removal in collection '{collection.Title}'.");
+            var (state, read) = await AfterAsync(item, config, collections, token).ConfigureAwait(false);
+            // Older versions of Maintainerr answer that all is well also when they added nothing. (A list that could not be read again says nothing.)
+            if (read && !state.Marked) _logger.Warning($"[Maintainerr] '{item.Name}' is not on the list after it was marked.");
+            return state with { Version = version, Problem = read && !state.Marked ? "Maintainerr did not add this title to its list, so nothing was marked." : null };
+        }
+
+        /// <summary>
+        /// Refuses to mark a copy that Maintainerr might not be the one to delete, and answers what the version is called that it will.
+        /// Maintainerr deletes what the collection's Radarr or Sonarr has under the title's number, and what each further server of the collection has. Of a
+        /// title that Jellyfin has once, that is the title. Else every one of them must surely hold this very copy (<see cref="RemovalCopies"/>).
+        /// </summary>
+        private static async Task<string?> EnsureHeldAsync(TitleCopies copies, MaintainerrCollection collection, Func<Task<IReadOnlyList<MaintainerrArrServer>?>> known, RemovalServers servers)
+        {
+            if (!copies.Several) return null;
+            var (service, title) = copies.Title is Movie ? ("Radarr", "movie") : ("Sonarr", "series");
+            if ((copies.Title is Movie ? collection.RadarrSettingsId : collection.SonarrSettingsId) is not { } main)
+            {
+                // Maintainerr then goes by the title's Jellyfin id: that is not its twin, but it is all of its versions.
+                if (!copies.OneVersion) return null;
+                throw new ActionException($"The Maintainerr collection {collection.Title} has no Radarr, so Maintainerr knows this movie only as a whole and not the version chosen here. Nothing was marked.");
+            }
+
+            var one = copies.Twins is { Count: 0 } ? "version" : "copy";
+            var which = $"which {one} of this {title}";
+            var unsure = new ActionException($"Could not tell {which} {service} holds, so nothing was marked. You can mark it in Maintainerr.");
+            var notAsked = new ActionException($"{service} could not be asked {which} it holds, so nothing was marked. Try again, or mark it in Maintainerr.");
+            if (!servers.CanAsk) throw unsure;
+            var listed = await known().ConfigureAwait(false) ?? throw notAsked;
+            var held = new List<CopyFile>();
+            foreach (var id in (collection.FurtherServers ?? []).Prepend(main).Distinct())
+            {
+                var server = listed.FirstOrDefault(s => s.Id == id) ?? throw unsure;
+                var files = await servers.FilesAsync(server).ConfigureAwait(false) ?? throw notAsked;
+                // A further server without the title has nothing to delete.
+                if (id != main && await servers.HeldAsync(server).ConfigureAwait(false) is { Count: 0 }) continue;
+                switch (copies.Tell(files))
+                {
+                    case HeldCopy.This: held.AddRange(files); break;
+                    case HeldCopy.Another: throw new ActionException($"{service} holds another {one} of this {title}, so nothing was marked: Maintainerr would remove that one.");
+                    default: throw unsure;
+                }
+            }
+
+            return copies.NameOf(held);
         }
 
         /// <summary>Remove the item from its Maintainerr collection (Keep), then refresh the facts.</summary>
@@ -220,8 +285,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             var collectionId = await MembershipAsync(item, config, token).ConfigureAwait(false);
             if (collectionId == null) throw new ActionException("This item is not marked for removal.");
             await SendAsync(config, HttpMethod.Post, "/api/collections/media/add", new { action = 1, mediaId = item.Id.ToString("N"), context = new { id = item.Id.ToString("N"), type }, collectionId }, token).ConfigureAwait(false);
+            _kept[item.Id] = collectionId.Value;
             _logger.Info($"[Maintainerr] Kept '{item.Name}' (removed from collection {collectionId}).");
-            return await AfterAsync(item, config, collections, token).ConfigureAwait(false);
+            return (await AfterAsync(item, config, collections, token).ConfigureAwait(false)).State;
         }
 
         /// <summary>
@@ -239,7 +305,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             object body = days is { } n ? new { collectionId, mediaId = item.Id.ToString("N"), days = n } : new { collectionId, mediaId = item.Id.ToString("N") };
             await SendAsync(config, HttpMethod.Post, "/api/collections/media/postpone", body, token).ConfigureAwait(false);
             _logger.Info(days is { } p ? $"[Maintainerr] Postponed '{item.Name}' by {p} days." : $"[Maintainerr] Reset the removal timer of '{item.Name}'.");
-            return await AfterAsync(item, config, collections, token).ConfigureAwait(false);
+            return (await AfterAsync(item, config, collections, token).ConfigureAwait(false)).State;
         }
 
         /// <summary>Maintainerr's collections, now, as <c>GET /api/collections</c> lists them.</summary>
@@ -329,18 +395,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                     c.TryGetProperty("deleteAfterDays", out var days) && days.ValueKind == JsonValueKind.Number && days.TryGetInt32(out var dd) ? dd : null,
                     RemovalToolJson.Int(c, "radarrSettingsId"),
                     RemovalToolJson.Int(c, "sonarrSettingsId"),
-                    LeavingSoonService.Deletes(c)));
+                    LeavingSoonService.Deletes(c),
+                    // Maintainerr repeats the deletion on these.
+                    FurtherServers: c.TryGetProperty("additionalArrSettingsIds", out var further) && further.ValueKind == JsonValueKind.Array ? further.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out _)).Select(v => v.GetInt32()).ToList() : null));
             }
 
             return result;
         }
 
-        private async Task<IReadOnlyList<MaintainerrArrServer>> GetArrServersAsync(PluginConfiguration config, string kind, CancellationToken token)
+        /// <summary>Maintainerr's servers of a kind, or null when it did not say.</summary>
+        private async Task<IReadOnlyList<MaintainerrArrServer>?> GetArrServersAsync(PluginConfiguration config, string kind, CancellationToken token)
         {
             try
             {
                 using var doc = await SendAsync(config, HttpMethod.Get, "/api/settings/" + kind, null, token).ConfigureAwait(false);
-                if (doc.RootElement.ValueKind != JsonValueKind.Array) return Array.Empty<MaintainerrArrServer>();
+                if (doc.RootElement.ValueKind != JsonValueKind.Array) return null;
                 var servers = new List<MaintainerrArrServer>();
                 foreach (var s in doc.RootElement.EnumerateArray())
                 {
@@ -355,44 +424,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger.Warning($"[Maintainerr] Could not read the {kind} servers ({MaintainerrHttp.Describe(ex)}); collections on one library cannot be told apart.");
-                return Array.Empty<MaintainerrArrServer>();
+                _logger.Warning($"[Maintainerr] Could not read the {kind} servers ({MaintainerrHttp.Describe(ex)}); collections on one library cannot be told apart, nor copies of one title.");
+                return null;
             }
         }
 
         /// <summary>
-        /// Ask one of Maintainerr's Radarr/Sonarr servers whether it holds the item (<c>GET /api/v3/movie?tmdbId=</c>,
-        /// <c>GET /api/v3/series?tvdbId=</c>), with the key Maintainerr gave; with a picked <paramref name="version"/>,
-        /// whether one of its movies has that version's file. A season is held by the server that holds its series.
-        /// The address goes through the same guard as every *arr address. Null when the item has no such id or the
-        /// server could not be asked.
+        /// Whether a Radarr/Sonarr server of Maintainerr's holds the item: for a movie whose version was picked, that version's file, and with
+        /// several copies not another one of them. Null when it could not say.
         /// </summary>
-        private async Task<bool?> ProbeArrAsync(MaintainerrArrServer server, string kind, BaseItem item, MediaSourceInfo? version, CancellationToken token)
+        private static async Task<bool?> HoldsAsync(MaintainerrArrServer server, TitleCopies copies, RemovalServers servers)
         {
-            var source = item is Season season ? _library.FindItem(season.SeriesId) ?? item : item;
-            var providerId = kind == "movie" ? source.GetProviderId(MetadataProvider.Tmdb) : source.GetProviderId(MetadataProvider.Tvdb);
-            if (string.IsNullOrWhiteSpace(providerId) || !providerId.All(char.IsAsciiDigit) || server.Url.Length == 0) return null;
-            var url = server.Url + (kind == "movie" ? "/api/v3/movie?tmdbId=" : "/api/v3/series?tvdbId=") + providerId;
-            try
-            {
-                if (!await Shared.Arr.ArrUrlGuard.IsAllowedUrlAsync(url, token).ConfigureAwait(false)) return null;
-                using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
-                limit.CancelAfter(TimeSpan.FromSeconds(10));
-                var client = _http.CreateClient(LeavingSoonService.ClientName);
-                using var request = new HttpRequestMessage(HttpMethod.Get, url);
-                request.Headers.Accept.ParseAdd("application/json");
-                if (server.ApiKey.Length > 0) request.Headers.TryAddWithoutValidation("X-Api-Key", server.ApiKey);
-                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode) return null;
-                using var doc = JsonDocument.Parse(await MaintainerrHttp.ReadAsync(response, limit.Token).ConfigureAwait(false));
-                var held = doc.RootElement.ValueKind == JsonValueKind.Array ? doc.RootElement.EnumerateArray().ToList() : doc.RootElement.ValueKind == JsonValueKind.Object ? new List<JsonElement> { doc.RootElement } : new List<JsonElement>();
-                return version == null || kind != "movie" ? held.Count > 0 : held.Any(m => FileMatchesVersion(m, version));
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
-            {
-                _logger.Warning($"[Maintainerr] Could not ask the {server.Name} server whether it holds '{item.Name}': {MaintainerrHttp.Describe(ex)}");
-                return null;
-            }
+            if (await servers.HeldAsync(server).ConfigureAwait(false) is not { } held) return null;
+            if (!held.Any(m => copies.Picked == null || FileMatchesVersion(m, copies.Picked))) return false;
+            if (!copies.Several) return true;
+            return await servers.FilesAsync(server).ConfigureAwait(false) is { } files ? copies.Tell(files) != HeldCopy.Another : null;
         }
 
         /// <summary>
@@ -407,13 +453,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             return _leaving.CollectionOf(item.Id, config);
         }
 
-        private async Task<MaintainerrItemState> AfterAsync(BaseItem item, PluginConfiguration config, IReadOnlyList<MaintainerrCollection> collections, CancellationToken token)
+        /// <summary>The item's state after an action, and whether it is as Maintainerr's list says now.</summary>
+        private async Task<(MaintainerrItemState State, bool Read)> AfterAsync(BaseItem item, PluginConfiguration config, IReadOnlyList<MaintainerrCollection> collections, CancellationToken token)
         {
+            var read = false;
             // The facts are read again now (the answer needs them); stamping the tag cache happens in the background, so the
             // answer never waits for the cache's rebuild lock (a rebuild after a restart can hold it for minutes).
-            try { await _leaving.RefreshAsync(config, force: true, token).ConfigureAwait(false); _cache.QueueLeavingPublish(); }
+            try { read = await _leaving.ReadAgainAsync(config, token).ConfigureAwait(false); _cache.QueueLeavingPublish(); }
             catch (Exception ex) when (ex is not OperationCanceledException) { _logger.Warning($"[Maintainerr] The refresh after an action failed: {ex.Message}"); }
-            return State(item, config, collections);
+            return (State(item, config, collections), read);
         }
 
         private async Task<JsonDocument> SendAsync(PluginConfiguration config, HttpMethod method, string path, object? body, CancellationToken token)

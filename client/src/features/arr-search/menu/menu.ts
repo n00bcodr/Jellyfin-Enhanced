@@ -3,6 +3,7 @@ import type { ArrSearchRuntime } from '../runtime';
 import { aboutToPress } from '../../shared/about-to-press';
 import { leavesHeld, noteMenu } from '../../shared/item-menu';
 import { liveFeature } from '../../shared/live-feature';
+import { createMenuTurns } from '../../shared/menu-turns';
 import type { ArrSearchFacade } from './facade';
 import { createPressTracker, type ItemPress } from './item-press';
 import { activeScroller, addRows, buildRow, isItemMenu, isMultiSelect, multiSelectOnScreen, touchesSheet } from './sheet';
@@ -25,6 +26,7 @@ export function createMenu(ctx: ArrSearchContext, runtime: ArrSearchRuntime): Ar
     const presses = createPressTracker(ctx, runtime);
     /** The press whose menu has not appeared yet. */
     let waiting: ItemPress | null = null;
+    const turns = createMenuTurns();
     /** The press each row acts for: pressing the same item again keeps its rows and binds them to the new press. */
     const pressOfRow = new WeakMap<HTMLElement, ItemPress>();
     let scheduled = false;
@@ -90,12 +92,16 @@ export function createMenu(ctx: ArrSearchContext, runtime: ArrSearchRuntime): Ar
         const rows = (): HTMLElement[] => [...scroller.querySelectorAll<HTMLElement>(ROW_SELECTOR)];
         // A sheet can be used again for another menu, with our rows still in it.
         if (isMultiSelect(scroller)) { for (const row of rows()) row.remove(); return; }
-        const press = waiting;
+        const menu = isItemMenu(scroller), sure = !menu || turns.came(scroller, waiting?.itemId);
+        // Not the menu of the title pressed last: that one's can still come, unless nobody can tell them apart.
+        if (!sure && !(waiting && turns.waits(waiting.itemId))) waiting = null;
+        const press = sure ? waiting : null;
         if (!press) return;
-        if (Date.now() - press.at > PRESS_TTL_MS || !runtime.isCurrent(press.epoch)) { waiting = null; return; }
+        // (Jellyfin opens a late menu over the page of another title too.)
+        if (Date.now() - press.at > PRESS_TTL_MS || !presses.isCurrent(press)) { waiting = null; return; }
         for (const row of rows()) if (row.dataset.jeItemId !== press.itemId) row.remove();
         // The sheet's own rows may still be on their way.
-        if (!isItemMenu(scroller)) return;
+        if (!menu) return;
         const existing = rows();
         if (existing.length || !allowed('search')) {
             for (const row of existing) pressOfRow.set(row, press);
@@ -108,7 +114,7 @@ export function createMenu(ctx: ArrSearchContext, runtime: ArrSearchRuntime): Ar
         if (!scroller.isConnected || !runtime.isCurrent(press.epoch)) return;
         // One press, one menu: a sheet that opens later is not about this item.
         waiting = null;
-        if (!type || !presses.sameVersion(press)) return;
+        if (!type || !presses.isCurrent(press)) return;
         addRows(ctx, scroller, planRows(type).map(({ kind, icon, text }) => {
             const row = buildRow(ctx, scroller, { dataId: ROWS[kind], icon, text });
             row.dataset.jeItemId = press.itemId;
@@ -139,10 +145,11 @@ export function createMenu(ctx: ArrSearchContext, runtime: ArrSearchRuntime): Ar
         start(undo) {
             lifecycle.teardown();
             undo(lifecycle);
-            undo(() => { waiting = null; dropRows(() => true); });
+            undo(() => { waiting = null; turns.forget(); dropRows(() => true); });
             for (const type of ['click', 'contextmenu', 'command']) {
                 lifecycle.addListener(document, type, event => {
                     const press = presses.capture(event);
+                    if (allowed('search')) turns.heard(event, press);
                     if (press !== undefined) waiting = press;
                     else if (leavesHeld(event, waiting?.opener)) waiting = null;
                 }, true);
@@ -151,13 +158,13 @@ export function createMenu(ctx: ArrSearchContext, runtime: ArrSearchRuntime): Ar
             lifecycle.addListener(document, 'beforetabchange', () => { presses.forget(); waiting = null; }, true);
             const sheets = JE.core.dom?.onBodyMutation?.('arr-search-item-menu', mutations => {
                 // Without a press, only a multi-select sheet that still holds our rows needs work.
-                if (!scheduled && touchesSheet(mutations) && (waiting || multiSelectOnScreen())) schedule();
+                if (!scheduled && touchesSheet(mutations) && (waiting || turns.waits() || multiSelectOnScreen())) schedule();
             }, { priority: 1, outsideCards: true });
             undo(() => { sheets?.unsubscribe(); });
             return () => { dropRows(kind => !allowed(kind)); };
         }
     })();
-    JE.session?.onUserChange('arr-search-item-menu', () => { waiting = null; });
+    JE.session?.onUserChange('arr-search-item-menu', () => { waiting = null; turns.forget(); });
 
     return {
         inject, ROWS,

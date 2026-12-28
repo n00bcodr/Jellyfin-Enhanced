@@ -230,31 +230,38 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             if (user == null) return new QueryResult<BaseItemDto>(Array.Empty<BaseItemDto>());
             // HSS keeps its own Hide Watched checkbox disabled for a plugin section, so the row has its own switch.
             var hideWatched = config!.LeavingSoonHideWatched;
-            var items = Pick(_leaving.Listed(config, item => LeavingFilms.CanOpen(item, user, _leaving.Find)), id => _library.GetItemById(id),
-                item => LeavingFilms.CanOpen(item, user, _leaving.Find) && (!hideWatched || !item.IsPlayed(user, null)));
+            bool CanOpen(BaseItem item) => LeavingFilms.CanOpen(item, user, _leaving.Find);
+            var items = Pick(_leaving.Listed(config, CanOpen), id => _library.GetItemById(id), CanOpen, item => !hideWatched || !item.IsPlayed(user, null));
             var dtos = _dto.GetBaseItemDtos(items, new DtoOptions(), user);
             return new QueryResult<BaseItemDto>(dtos);
         }
 
         /// <summary>
         /// The row's items: each title of the list (or, for a season or episode, its series) the user can see
-        /// (<paramref name="visible"/>; one that throws is left out), once, in the list's order, up to the limit.
+        /// (<paramref name="visible"/>; one that throws is left out), once, in the list's order, up to the limit. A season or
+        /// episode they cannot see says nothing about its series. <paramref name="wanted"/> is asked about the title shown only.
         /// </summary>
-        internal static List<BaseItem> Pick(IEnumerable<LeavingTitle> titles, Func<Guid, BaseItem?> resolve, Func<BaseItem, bool> visible)
+        internal static List<BaseItem> Pick(IEnumerable<LeavingTitle> titles, Func<Guid, BaseItem?> resolve, Func<BaseItem, bool> visible, Func<BaseItem, bool>? wanted = null)
         {
             var seen = new HashSet<Guid>();
             var picked = new List<BaseItem>();
             foreach (var title in titles)
             {
-                var item = resolve(title.ItemId);
-                item = item switch
+                var leaving = resolve(title.ItemId);
+                var item = leaving switch
                 {
                     Episode e when e.SeriesId != Guid.Empty => resolve(e.SeriesId),
                     Season s when s.SeriesId != Guid.Empty => resolve(s.SeriesId),
-                    _ => item,
+                    _ => leaving,
                 };
-                if (item is not (Movie or Series) || !seen.Add(item.Id)) continue;
-                try { if (!visible(item)) continue; } catch { continue; }
+                if (leaving == null || item is not (Movie or Series) || seen.Contains(item.Id)) continue;
+                try
+                {
+                    if (!ReferenceEquals(leaving, item) && !visible(leaving)) continue;
+                    seen.Add(item.Id);
+                    if (!visible(item) || wanted?.Invoke(item) == false) continue;
+                }
+                catch { continue; }
                 picked.Add(item);
                 if (picked.Count >= LeavingSoonHomeSection.Limit) break;
             }

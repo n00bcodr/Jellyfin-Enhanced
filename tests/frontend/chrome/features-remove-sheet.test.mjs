@@ -159,6 +159,19 @@ test('the question of the multi-select Remove is a dialog that has the keyboard,
   back();
 });
 
+test('on a phone Back closes the question of Remove for several titles, not the page, though the menu it came from took a step back', async t => {
+  const h = setup(t, { removeContinueWatchingEnabled: true }), question = () => h.document.querySelector('.je-remove-confirm-overlay');
+  h.load('core/ui-kit.js');
+  h.document.documentElement.classList.add('layout-mobile');
+  h.window.history.pushState({}, '', '#/list?type=nextup');
+  for (const box of h.document.querySelectorAll('.chkItemSelect')) box.checked = true;
+  const sheet = h.openSheet(MULTI_ROWS); await h.settle();
+  sheet.querySelector('[data-id="je-multiselect-remove"]').click(); await h.settle();
+  assert.ok(question(), 'the menu has gone back');
+  const back = async () => { h.window.history.back(); await h.settle(); return [h.window.location.hash, !!question()]; };
+  assert.deepEqual([await back(), await back()], [['#/list?type=nextup', false], ['#/home', false]]);
+});
+
 test('A of a controller in the Xbox app, held too long on Remove for several titles, does not answer the question; the next press does', async t => {
   const h = setup(t, { removeContinueWatchingEnabled: true });
   h.load('core/ui-kit.js');

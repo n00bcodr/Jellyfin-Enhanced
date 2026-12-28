@@ -119,6 +119,7 @@
             .je-hidden-management-panel {
                 width: 100%;
                 max-width: 900px;
+                flex-shrink: 0; /* as tall as its list: what is below the screen is scrolled to in the overlay, not cut off */
                 background: linear-gradient(135deg, rgba(30,30,35,0.98), rgba(20,20,25,0.98));
                 border-radius: 12px;
                 border: 1px solid rgba(255,255,255,0.1);
@@ -156,13 +157,15 @@
             }
             .je-hidden-management-toolbar {
                 display: flex;
+                flex-wrap: wrap; /* the button goes below the field where both do not fit */
                 align-items: center;
                 gap: 12px;
                 padding: 16px 24px;
                 border-bottom: 1px solid rgba(255,255,255,0.06);
             }
             .je-hidden-management-search {
-                flex: 1;
+                flex: 1 1 140px;
+                min-width: 0; /* a text field is some 200 wide by itself */
                 background: rgba(255,255,255,0.08);
                 border: 1px solid rgba(255,255,255,0.12);
                 border-radius: 6px;
@@ -171,8 +174,7 @@
                 font-size: 14px;
                 outline: none;
             }
-            .layout-tv .je-hidden-management-toolbar { flex-wrap: wrap; } /* as on the page: below the field, for a remote */
-            .layout-tv .je-hidden-management-search { flex: 1 0 100%; }
+            .layout-tv .je-hidden-management-search { flex: 1 0 100%; } /* as on the page: the button below the field, for a remote */
             .je-hidden-management-search::placeholder {
                 color: rgba(255,255,255,0.4);
             }

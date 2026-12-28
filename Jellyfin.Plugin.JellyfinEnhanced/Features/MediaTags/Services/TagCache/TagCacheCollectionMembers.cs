@@ -450,12 +450,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// this records). <c>NewestMember</c> is the most recently added member of any kind the
         /// cache holds, outside the excluded libraries (its DateCreated in Unix ms and its key), or
         /// null. A member whose added date changes queues the collection the same way.
-        /// <c>From</c> is the members the languages come from, in the entry's id format.
+        /// <c>From</c> is the members the languages come from, in the entry's id format, and <c>Within</c> those of
+        /// them that have no entry of their own with the episodes and further files read in them, or null.
         /// Throws when a member cannot be read, before anything is recorded.
         /// </summary>
-        private (string[] Audio, string[] Subtitles, string[] SdhSubtitles, (long Added, string Id)? NewestMember, string[] From) GetCollectionLanguages(BaseItem collection, bool record, EpisodeScanMemo? pass)
+        private (string[] Audio, string[] Subtitles, string[] SdhSubtitles, (long Added, string Id)? NewestMember, string[] From, string[]? Within) GetCollectionLanguages(BaseItem collection, bool record, EpisodeScanMemo? pass)
         {
-            if (collection is not Folder folder) return (Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), null, Array.Empty<string>());
+            if (collection is not Folder folder) return (Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), null, Array.Empty<string>(), null);
 
             var languages = new HashSet<string>();
             var subtitles = new HashSet<string>();
@@ -463,6 +464,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             var members = new HashSet<Guid>();
             var entryless = new Dictionary<Guid, string>();
             var from = new List<string>();
+            var within = new List<string>();
             (long Added, string Id)? newest = null;
             var linked = _libraryManager.ReadInPages(_libraryManager.MemberIds(folder)).ToList();
             // A folder-based box set holds its members as real children, not links.
@@ -482,17 +484,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 if (member.GetBaseItemKind() is not (BaseItemKind.Movie or BaseItemKind.Series)) continue;
                 members.Add(member.Id);
                 from.Add(member.Id.ToString("N"));
-                var (memberAudio, memberSubtitles, memberSdh, hasEntry) = MemberLanguages(member, pass);
-                if (pass?.LanguagesUnread.ContainsKey(member.Id) == true) pass.LanguagesUnread[collection.Id] = 0;
+                var (memberAudio, memberSubtitles, memberSdh, inside, hasEntry) = MemberLanguages(member, pass);
+                if (pass?.LanguagesUnread.GetValueOrDefault(member.Id) is { } unread) pass.LanguagesUnread[collection.Id] = unread;
                 languages.UnionWith(memberAudio);
                 subtitles.UnionWith(memberSubtitles);
                 sdh.UnionWith(memberSdh);
-                if (!hasEntry) entryless[member.Id] = LanguageFingerprint(memberAudio, memberSubtitles, memberSdh);
+                if (hasEntry) continue; // its entry says what it was read from
+                entryless[member.Id] = LanguageFingerprint(memberAudio, memberSubtitles, memberSdh, inside);
+                within.Add(member.Id.ToString("N"));
+                within.AddRange(inside);
             }
+
+            var read = within.Count == 0 ? null : within.Distinct(StringComparer.Ordinal).ToArray();
 
             // Only a build whose entry the cache stores records what it read: an on-demand
             // build (a native poster) racing a load or a rebuild must not stand for it.
-            if (!record) return (languages.ToArray(), subtitles.ToArray(), sdh.ToArray(), newest, from.Distinct(StringComparer.Ordinal).ToArray());
+            if (!record) return (languages.ToArray(), subtitles.ToArray(), sdh.ToArray(), newest, from.Distinct(StringComparer.Ordinal).ToArray(), read);
             var collectionKey = collection.Id.ToString("N").ToLowerInvariant();
             _collectionEntrylessLanguages[collectionKey] = entryless;
             if (SetCollectionMembers(collectionKey, members.ToArray()))
@@ -507,7 +514,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 Interlocked.Exchange(ref _collectionMembersDirty, 1);
             }
 
-            return (languages.ToArray(), subtitles.ToArray(), sdh.ToArray(), newest, from.Distinct(StringComparer.Ordinal).ToArray());
+            return (languages.ToArray(), subtitles.ToArray(), sdh.ToArray(), newest, from.Distinct(StringComparer.Ordinal).ToArray(), read);
         }
 
         /// <summary>
@@ -518,7 +525,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// </summary>
         private void SetCollectionFacts(TagCacheEntry entry, BaseItem collection, bool record, EpisodeScanMemo? pass)
         {
-            (entry.AudioLanguages, entry.SubtitleLanguages, entry.SdhSubtitleLanguages, var newestMember, entry.QualityEpisodeIds) = GetCollectionLanguages(collection, record, pass);
+            (entry.AudioLanguages, entry.SubtitleLanguages, entry.SdhSubtitleLanguages, var newestMember, entry.QualityEpisodeIds, entry.OtherFileIds) = GetCollectionLanguages(collection, record, pass);
             entry.LatestEpisodeAdded = newestMember?.Added;
             entry.LatestEpisodeId = newestMember?.Id;
         }
@@ -527,12 +534,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// A collection's languages as one user may see them: from the members in <paramref name="access"/> only, each
         /// as that user sees it (a series without its hidden episodes). The shared entry when that changes nothing. A
         /// visible member without an entry of its own (the server's cache is off, or its library is left out of it) is
-        /// read for <paramref name="reader"/>; without one, for a whole list, it adds nothing.
+        /// read for <paramref name="reader"/>; without one, where a list of posters waits, it adds nothing.
         /// </summary>
         private TagCacheEntry FilterCollectionLanguages(TagCacheEntry entry, string[] members, ItemAccess access, IReadOnlyDictionary<string, TagCacheEntry> cache, JUser? reader)
         {
             var visible = Array.FindAll(members, access.Contains);
-            var changed = visible.Length < members.Length;
+            var within = entry.OtherFileIds == null ? null : Array.FindAll(entry.OtherFileIds, access.Contains);
+            var changed = visible.Length < members.Length || within?.Length < entry.OtherFileIds?.Length;
             var seen = new List<SeenLanguages>(visible.Length);
             var unread = new List<string>();
             foreach (var id in visible)
@@ -548,14 +556,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 seen.Add(new(filteredMember.AudioLanguages, filteredMember.SubtitleLanguages, filteredMember.SdhSubtitleLanguages));
             }
 
-            if (reader != null && unread.Count > 0) changed |= ReadMembers(unread, reader, changed, seen);
+            // A member that lost its entry since is not among them: what it was read from is not known until the collection is built again.
+            changed = changed || (unread.Count > 0 && unread.Except(entry.OtherFileIds ?? [], StringComparer.Ordinal).Any());
             if (!changed) return entry;
+            if (reader != null) ReadMembers(unread, reader, seen);
             string[] Union(Func<SeenLanguages, IEnumerable<string>?> languages) => seen.SelectMany(member => languages(member) ?? Array.Empty<string>()).Distinct(StringComparer.Ordinal).ToArray();
             var filtered = entry.Clone();
             filtered.AudioLanguages = Union(member => member.Audio);
             filtered.SubtitleLanguages = Union(member => member.Subtitles);
             filtered.SdhSubtitleLanguages = Union(member => member.Sdh);
             filtered.QualityEpisodeIds = visible;
+            filtered.OtherFileIds = within;
             return filtered;
         }
 
@@ -563,50 +574,30 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         private readonly record struct SeenLanguages(IEnumerable<string>? Audio, IEnumerable<string>? Subtitles, IEnumerable<string>? Sdh);
 
         /// <summary>
-        /// Reads members without a cache entry as <paramref name="reader"/> sees them into <paramref name="seen"/>, and says
-        /// whether the collection then differs from its shared entry. Films alone do not make it differ, so they are read
-        /// only when something else did; of a series only its episodes tell whether one is hidden. One that cannot be read
-        /// adds nothing.
+        /// Reads members without a cache entry as <paramref name="reader"/> sees them into <paramref name="seen"/>. One that
+        /// cannot be read adds nothing.
         /// </summary>
-        private bool ReadMembers(List<string> ids, JUser reader, bool changed, List<SeenLanguages> seen)
+        private void ReadMembers(List<string> ids, JUser reader, List<SeenLanguages> seen)
         {
-            var films = new List<BaseItem>();
             foreach (var id in ids)
             {
                 try
                 {
                     if (_libraryManager.GetItemById(Guid.ParseExact(id, "N")) is not { } member) continue;
-                    if (member.GetBaseItemKind() != BaseItemKind.Series)
+                    if (member.GetBaseItemKind() == BaseItemKind.Series)
                     {
-                        films.Add(member);
+                        if (TryScanForUser(member, reader) is { } facts) seen.Add(new(facts.Languages, facts.Subtitles, facts.SdhSubtitles));
                         continue;
                     }
 
-                    changed = true;
-                    if (TryScanForUser(member, reader) is { } facts) seen.Add(new(facts.Languages, facts.Subtitles, facts.SdhSubtitles));
+                    var (streams, _, audio, _, subtitles) = ExtractMediaData(member, null, user: reader);
+                    seen.Add(new(audio, subtitles, SubtitleAccessibility.Languages(streams)));
                 }
                 catch (Exception ex)
                 {
-                    changed = true;
                     _logger.Warning($"[TagCache] Failed to read collection member {id} for a user: {ex.Message}");
                 }
             }
-
-            if (!changed) return false;
-            foreach (var film in films)
-            {
-                try
-                {
-                    var (audio, subtitles, sdh, _) = MemberLanguages(film, null);
-                    seen.Add(new(audio, subtitles, sdh));
-                }
-                catch (Exception ex)
-                {
-                    _logger.Warning($"[TagCache] Failed to read collection member {film.Id} for a user: {ex.Message}");
-                }
-            }
-
-            return true;
         }
 
         /// <summary>
@@ -623,25 +614,27 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// collection: a movie's own streams; a series' cache entry (from the full build in
         /// progress, else the published cache), or its episodes' streams when it has none
         /// (a series in an excluded library, or not built yet). <c>HasEntry</c> is false
-        /// when the member has no cache entry of its own.
+        /// when the member has no cache entry of its own; <c>Inside</c> then is the episodes and further files read
+        /// (N format): what is said of them is only for who may open them.
         /// </summary>
-        private (IEnumerable<string> Audio, IEnumerable<string> Subtitles, IEnumerable<string> Sdh, bool HasEntry) MemberLanguages(BaseItem member, EpisodeScanMemo? pass)
+        private (IEnumerable<string> Audio, IEnumerable<string> Subtitles, IEnumerable<string> Sdh, IReadOnlyCollection<string> Inside, bool HasEntry) MemberLanguages(BaseItem member, EpisodeScanMemo? pass)
         {
             var key = member.Id.ToString("N").ToLowerInvariant();
             if (member.GetBaseItemKind() == BaseItemKind.Movie)
             {
-                var (streams, _, audio, _, subtitles) = ExtractMediaData(member, pass);
-                return (audio, subtitles, SubtitleAccessibility.Languages(streams), (_buildingCache ?? _cache).ContainsKey(key));
+                var (streams, sources, audio, _, subtitles) = ExtractMediaData(member, pass);
+                return (audio, subtitles, SubtitleAccessibility.Languages(streams), OtherFiles(member.Id, sources) ?? [], (_buildingCache ?? _cache).ContainsKey(key));
             }
 
             if ((_buildingCache ?? _cache).TryGetValue(key, out var seriesEntry) && seriesEntry.AudioLanguages != null)
             {
-                return (seriesEntry.AudioLanguages, seriesEntry.SubtitleLanguages ?? Array.Empty<string>(), seriesEntry.SdhSubtitleLanguages ?? Array.Empty<string>(), true);
+                return (seriesEntry.AudioLanguages, seriesEntry.SubtitleLanguages ?? Array.Empty<string>(), seriesEntry.SdhSubtitleLanguages ?? Array.Empty<string>(), [], true);
             }
 
             var audioSet = new HashSet<string>();
             var subtitleSet = new HashSet<string>();
             var sdhSet = new HashSet<string>();
+            var inside = new List<string>();
             var episodes = _libraryManager.GetItemList(new InternalItemsQuery
             {
                 ParentId = member.Id,
@@ -652,21 +645,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             });
             foreach (var episode in episodes)
             {
-                var (episodeStreams, _, episodeLanguages, _, episodeSubtitles) = ExtractMediaData(episode, pass);
-                if (pass?.LanguagesUnread.ContainsKey(episode.Id) == true) pass.LanguagesUnread[member.Id] = 0;
+                var (episodeStreams, episodeSources, episodeLanguages, _, episodeSubtitles) = ExtractMediaData(episode, pass);
+                inside.Add(episode.Id.ToString("N"));
+                inside.AddRange(OtherFiles(episode.Id, episodeSources) ?? []);
+                if (pass?.LanguagesUnread.GetValueOrDefault(episode.Id) is { } unread) pass.LanguagesUnread[member.Id] = unread;
                 sdhSet.UnionWith(SubtitleAccessibility.Languages(episodeStreams));
                 audioSet.UnionWith(episodeLanguages ?? Array.Empty<string>());
                 subtitleSet.UnionWith(episodeSubtitles);
             }
 
-            return (audioSet, subtitleSet, sdhSet, (_buildingCache ?? _cache).ContainsKey(key));
+            return (audioSet, subtitleSet, sdhSet, inside, (_buildingCache ?? _cache).ContainsKey(key));
         }
 
-        /// <summary>An order-independent key for a member's language facts.</summary>
-        private static string LanguageFingerprint(IEnumerable<string> audio, IEnumerable<string> subtitles, IEnumerable<string> sdh) =>
+        /// <summary>An order-independent key for a member's language facts and the episodes and files they were read from.</summary>
+        private static string LanguageFingerprint(IEnumerable<string> audio, IEnumerable<string> subtitles, IEnumerable<string> sdh, IReadOnlyCollection<string> inside) =>
             string.Join(",", audio.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)) + "|"
             + string.Join(",", subtitles.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)) + "|"
-            + string.Join(",", sdh.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
+            + string.Join(",", sdh.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)) + "|"
+            + FormatAccessRevision(inside.Count, inside.Aggregate(0UL, (sum, id) => unchecked(sum + StableKeyHash(id))));
 
         /// <summary>
         /// Record a collection member that has no entry of its own when its languages differ
@@ -681,8 +677,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             string? fingerprint = null; // unknown: differs from every fingerprint, so the collections read it themselves
             try
             {
-                var (audio, subtitles, sdh, _) = MemberLanguages(item, null);
-                fingerprint = LanguageFingerprint(audio, subtitles, sdh);
+                var (audio, subtitles, sdh, inside, _) = MemberLanguages(item, null);
+                fingerprint = LanguageFingerprint(audio, subtitles, sdh, inside);
             }
             catch (Exception ex)
             {

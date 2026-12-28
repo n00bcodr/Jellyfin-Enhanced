@@ -402,7 +402,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             }
 
             // Built, but with the languages known before a file header that could not be read: tried again as well.
-            if (episodeScans.LanguagesUnread.ContainsKey(id)) RetryFailedBuild(id, item);
+            if (episodeScans.LanguagesUnread.TryGetValue(id, out var unread)) RetryFailedBuild(id, item, unread);
             else ForgetFailedBuild(id);
 
             // Before the no-op guard: tags can be missing while the entry is unchanged

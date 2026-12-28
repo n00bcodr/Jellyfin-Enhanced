@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate as settle } from 'node:timers/promises';
 import { deferred } from '../../helpers/harness.mjs';
-import { card, grid, idOf, labelsIn, libraryOf, row, tagPage } from '../../helpers/tag-page.mjs';
+import { card, grid, idOf, labelOf, labelsIn, libraryOf, row, tagPage } from '../../helpers/tag-page.mjs';
 
 // From a card on the page to its tags: which cards are asked for, in how many requests, and when they are drawn.
 // The screen is 1024 x 768; nothing moves (idle time, frames, timers, the clock) unless the test says so.
@@ -322,6 +322,188 @@ test('a confirming answer touches nothing on the page; a changed entry redraws i
   assert.deepEqual(page.refreshed, [['ac1']], 'and the facts renderers derived from it are dropped');
 });
 
+/** Home with the cards "a" and "b", kept out of sight while the page of "a" is open, whose entry is answered anew. */
+async function besideItsOwnPage(t, { meanwhile = async () => {}, wait = 6000 } = {}) {
+  const page = await tagPage(t, `<div id="home">${card('a')}${card('b', [200, 0, 180, 200])}</div>`, { library: libraryOf('a', 'b'), server: { confirm: ['a', 'b'] } });
+  await page.answer(); await page.rest();
+  const home = page.document.getElementById('home'), cleared = [], clear = page.JE.core.tagLayout.clearCard;
+  page.JE.core.tagLayout.clearCard = owner => { cleared.push(labelOf(owner.closest('.card').dataset.id)); clear(owner); };
+  home.className = 'hide';
+  await page.navigate('#/details');
+  await page.look();
+  await meanwhile(page);
+  page.clock.now += 6000;
+  await page.add(`<div id="details">${card('a')}</div>`);
+  const [request] = page.asks();
+  page.clock.now += wait;
+  return Object.assign(page, { home, cleared, request, atHome: label => home.querySelector(`[data-id="${idOf(label)}"] .probe-tag`)?.textContent ?? null,
+    async back() { page.document.getElementById('details').remove(); home.className = ''; await page.navigate('#/home'); } });
+}
+
+test('a poster on a page kept out of sight loses its tags as soon as the server says something else of the title, and has the new ones when it is shown', async t => {
+  const page = await besideItsOwnPage(t, { wait: 100 });
+  page.library.a = { Name: 'a without genre' };
+  await page.answer(page.request);
+  await page.back();
+  assert.deepEqual([page.atHome('a'), page.atHome('b')], [null, 'b tags'], 'what the page shows first');
+  await page.rest();
+  assert.equal(page.atHome('a'), 'a without genre');
+});
+
+test('a poster on a page kept out of sight is not touched when the server says the same of the title', async t => {
+  const page = await besideItsOwnPage(t, { wait: 100 });
+  await page.answer(page.request);
+  assert.deepEqual([page.atHome('a'), page.cleared], ['a tags', []]);
+});
+
+test('a poster on a page kept out of sight keeps its tags when the server could not be asked about the title', async t => {
+  const page = await besideItsOwnPage(t, { wait: 100 });
+  await page.fail(503, page.request); await page.rest();
+  assert.deepEqual([page.atHome('a'), page.cleared], ['a tags', []]);
+});
+
+test('titles that Spoiler Guard can hide while the server is gone for a moment: the tags on the page stay, a new card gets none of before, and after a pause each has what the server says', async t => {
+  const page = await tagPage(t, card('a') + card('b', [200, 0, 180, 200]), { library: libraryOf('a', 'b'), server: { confirm: ['a', 'b'] } });
+  await page.answer(); await page.rest();
+  await page.scrollTo(5000); page.clock.now += 6000; await page.scrollTo(0);
+  await page.add(`<div id="new">${card('a', [400, 0, 180, 200])}</div>`);
+  await page.fail(503); await page.rest(); await page.runTimers(50);
+  assert.deepEqual(page.fallbacks().map(({ ids }) => ids), [['a']], 'for the new card');
+  await page.fail(503, page.fallbacks()[0]); await page.rest();
+  const added = () => page.document.querySelector('#new .probe-tag')?.textContent ?? null;
+  assert.deepEqual([page.tagsOf('a'), page.tagsOf('b'), added()], ['a tags', 'b tags', null]);
+  page.library.a = { Name: 'a without genre' };
+  page.clock.now += 30_000;
+  await page.runTimers(30_000); await page.rest(); await page.answerAll(); await page.rest();
+  assert.deepEqual([page.tagsOf('a'), page.tagsOf('b'), added()], ['a without genre', 'b tags', 'a without genre']);
+});
+
+for (const [what, confirm, due] of [['a title that Spoiler Guard can hide', ['a', 'z'], 35], ['any other title', [], 30]]) test(`${what}: its question fails when the next one is planned already, and it is asked for again all the same, for as long as the server is gone`, async t => {
+  const page = await tagPage(t, card('a') + card('z', [0, 5000, 180, 200]), { library: libraryOf('a', 'z'), server: { confirm } });
+  await page.answer(); await page.rest();
+  await page.scrollTo(5000); await page.answerAll();
+  await page.pass(21_000); await page.scrollTo(0); await page.answerAll(); await page.pass(21_000);
+  const gone = page.clock.now, asked = () => page.requests.filter(({ at }) => at > gone).map(({ ids, at }) => `${ids} ${(at - gone) / 1000}`);
+  await page.scrollTo(5000); await page.fail(503);
+  await page.pass(15_000); await page.scrollTo(0); await page.fail(503);
+  page.library.a = { Name: 'a hidden' };
+  await page.pass(60_000);
+  assert.deepEqual(asked(), ['a 15', `a ${due}`], 'as soon as it is due');
+  await page.fail(503); await page.pass(60_000);
+  assert.deepEqual([asked().slice(2), page.tagsOf('a')], [['a 135'], 'a tags']);
+  await page.answer(); await page.rest();
+  assert.equal(page.tagsOf('a'), 'a hidden');
+  await page.pass(3_600_000);
+  assert.equal(asked().length, 3, 'no poster waits any more');
+});
+
+for (const TagCacheServerMode of [true, false]) test(`the server is gone, its index is ${TagCacheServerMode ? 'on' : 'off'}: nothing is asked while the browser tab is out of sight, and one question when it is shown again`, async t => {
+  let gone = true, hidden = false;
+  const page = await tagPage(t, card('a'), { library: libraryOf('a'), config: { TagCacheServerMode }, answers: request => {
+    request.answered = true;
+    if (gone) request.reject({ status: 503 });
+    else request.resolve(TagCacheServerMode ? page.entriesFor(request) : { StripRevision: 'none', Items: [{ Id: idOf('a'), Type: 'Movie', Name: 'a tags' }] });
+  } });
+  Object.defineProperty(page.document, 'hidden', { get: () => hidden });
+  Object.defineProperty(page.document, 'visibilityState', { get: () => (hidden ? 'hidden' : 'visible') });
+  const tab = async out => { hidden = out; page.document.dispatchEvent(new page.window.Event('visibilitychange')); await page.pass(0); };
+  await page.pass(1000);
+  const asked = () => page.requests.splice(0).length;
+  assert.notEqual(asked(), 0);
+  await tab(true); await tab(false);
+  assert.equal(asked(), 0, 'not each time');
+  await tab(true); await page.pass(3_600_000);
+  assert.equal(asked(), 0, 'out of sight');
+  gone = false;
+  await tab(false); await page.pass(1000); await page.rest();
+  assert.deepEqual([asked(), page.tagsOf('a')], [1, 'a tags']);
+  await tab(true); await tab(false); await page.pass(3_600_000);
+  assert.equal(asked(), 0, 'nothing waits any more');
+});
+
+test('a card that is taken off the page while its item waits for an answer is not asked for any more', async t => {
+  const page = await tagPage(t, card('a'), { library: libraryOf('a'), server: { confirm: ['a'] } });
+  await page.answer(); await page.rest();
+  await page.scrollTo(5000); await page.pass(6000); await page.scrollTo(0); await page.fail(503);
+  page.document.querySelector('.card').remove();
+  await page.pass(3_600_000);
+  assert.deepEqual(page.asks(), []);
+});
+
+test('a poster on a page kept out of sight that waits to be drawn again for a setting loses its old tags as well', async t => {
+  const page = await besideItsOwnPage(t, { wait: 100, meanwhile: async page => {
+    page.clock.now += 6000;
+    page.pipeline.redraw(['probe']);
+    await settle();
+  } });
+  assert.equal(page.atHome('a'), 'a tags');
+  page.library.a = { Name: 'a without genre' };
+  await page.answer(page.request);
+  await page.back();
+  assert.deepEqual([page.atHome('a'), page.atHome('b')], [null, 'b tags']);
+});
+
+test('a slow answer that is asked for once more takes the tags away that it says are over, on every page', async t => {
+  const page = await besideItsOwnPage(t);
+  page.library.a = { Name: 'a without genre' };
+  await page.answer(page.request);
+  await page.back();
+  await page.look();
+  assert.equal(page.atHome('a'), null, 'not until the next answer');
+});
+
+test('a slow answer that is asked for once more takes the tags of a poster on screen away as well', async t => {
+  const page = await tagPage(t, card('a') + card('b', [200, 0, 180, 200]), { library: libraryOf('a', 'b'), server: { confirm: ['a', 'b'] } });
+  await page.answer(); await page.rest();
+  await page.scrollTo(5000); page.clock.now += 6000; await page.scrollTo(0);
+  page.library.a = { Name: 'a without genre' };
+  page.clock.now += 6000;
+  await page.answer();
+  assert.deepEqual([page.tagsOf('a'), page.tagsOf('b')], [null, 'b tags']);
+});
+
+/** Answer the one request that is out, `ms` after it was sent. */
+async function answerAfter(page, ms) {
+  assert.equal(page.asks().length, 1);
+  page.clock.now += ms;
+  await page.answer();
+  await page.rest();
+}
+
+test('a server that needs six seconds for an answer: titles that Spoiler Guard can hide have their tags too, after one more question', async t => {
+  const page = await tagPage(t, card('guarded') + card('plain', [200, 0, 180, 200]), { library: libraryOf('guarded', 'plain', 'next'), server: { confirm: ['guarded', 'next'] } });
+  await page.rest();
+  await answerAfter(page, 6000);
+  assert.deepEqual([page.tagsOf('plain'), page.tagsOf('guarded')], ['plain tags', null], 'it may have been hidden within those seconds');
+  assert.deepEqual(page.asks().map(({ ids }) => ids), [['guarded']], 'asked for again without anybody scrolling');
+  await answerAfter(page, 6000);
+  assert.deepEqual([page.tagsOf('guarded'), page.requests.length], ['guarded tags', 2]);
+  // It is known by now how slow the server is.
+  await page.add(card('next', [400, 0, 180, 200])); await page.rest();
+  await answerAfter(page, 6000);
+  assert.deepEqual([page.tagsOf('next'), page.requests.length], ['next tags', 3]);
+});
+
+test('one slow answer among quick ones is asked for once more each time, and a title that waited through several has its tags after the second', async t => {
+  const page = await tagPage(t, card('a'), { library: libraryOf('a', 'b', 'c'), server: { confirm: ['a', 'b', 'c'] } });
+  await page.rest();
+  await answerAfter(page, 6000);
+  const [again] = page.asks();
+  await page.add(card('b', [200, 0, 180, 200])); await page.rest();
+  await page.answer(page.asks()[1]); await page.rest();
+  assert.equal(page.tagsOf('b'), 'b tags');
+  page.clock.now += 6000;
+  await page.answer(again); await page.rest();
+  assert.equal(page.tagsOf('a'), 'a tags');
+  await page.add(card('c', [400, 0, 180, 200])); await page.rest();
+  await answerAfter(page, 100);
+  assert.deepEqual([page.tagsOf('c'), page.asks().length], ['c tags', 0]);
+  await page.scrollTo(5000); page.clock.now += 6000; await page.scrollTo(0);
+  page.library.c = { Name: 'c hidden' };
+  await answerAfter(page, 6000);
+  assert.equal(page.asks().length, 1, 'the slow one stands for nothing once the server was quick again');
+});
+
 test('an item the index does not have goes to tag-data; the index\'s cards do not', async t => {
   const page = await tagPage(t, card('known') + card('new', [200, 0, 180, 200]), { library: libraryOf('known') });
   await page.answer();
@@ -337,6 +519,24 @@ test('an item the index does not have goes to tag-data; the index\'s cards do no
   await page.runTimers(0);
   await page.answerAll();
   assert.equal(page.tagsOf('new'), 'from the index');
+});
+
+test('an item that left the index is not looked up once more after 3,000 other titles, as long as the server still has no entry for it', async t => {
+  const others = Array.from({ length: 3000 }, (_, i) => `f${i}`), page = await tagPage(t, card('gone'), { library: libraryOf('gone', others) });
+  const look = async () => { page.clock.now += 21_000; await page.scrollTo(5000); await page.scrollTo(0); await page.answerAll(); await page.rest(); await page.runTimers(50); };
+  await page.answer();
+  delete page.library.gone;
+  await look();
+  const [lookup] = page.fallbacks();
+  lookup.answered = true;
+  lookup.resolve({ Items: [{ Id: idOf('gone'), Type: 'Movie', Name: 'from tag-data' }], StripRevision: 'none' });
+  await page.rest();
+  assert.equal(page.tagsOf('gone'), 'from tag-data');
+  await page.add(others.map(label => card(label)).join(''));
+  await page.rest(); await page.answerAll(); await page.rest();
+  await look();
+  assert.equal(page.requests.filter(({ ids }) => ids.includes('gone') && ids.length > 1).length, 1, 'the server was asked for its entry again');
+  assert.deepEqual([page.tagsOf('gone'), page.fallbacks().length], ['from tag-data', 0]);
 });
 
 test('a failed request is not taken for "no tags": new cards ask tag-data, drawn ones keep theirs and ask again', async t => {
@@ -460,6 +660,27 @@ test('the data of the tags is read so that a page being opened can break it off,
   }
 });
 
+test('the poster of a details page kept out of sight, which jellyfin-web takes the artwork off, loses its tags as soon as the server says something else of the title', async t => {
+  const art = `background-image: url("http://jellyfin.test/Items/${idOf('film')}/Images/Primary")`;
+  const page = await tagPage(t, `<div class="page"><div class="card" data-type="Movie"><div class="cardScalable"><div class="cardImageContainer" style='${art}' data-rect="0,0,180,200"></div></div></div></div>`,
+    { library: libraryOf('film'), server: { confirm: ['film'] } });
+  const view = page.document.querySelector('.page'), image = view.querySelector('.cardImageContainer'), says = () => view.querySelector('.probe-tag')?.textContent ?? null;
+  await page.rest(); await page.answerAll(); await page.rest();
+  assert.equal(says(), 'film tags');
+  view.classList.add('hide'); image.style.backgroundImage = '';
+  await page.navigate('#/details?id=similar'); await page.rest();
+  page.clock.now += 6000;
+  page.library.film = { Name: 'film without genre' };
+  await page.add(`<div id="similar">${card('film')}</div>`); await page.rest(); await page.answerAll();
+  page.document.getElementById('similar').remove();
+  view.classList.remove('hide');
+  await page.navigate('#/details?id=film');
+  assert.equal(says(), null, 'what the page shows first');
+  image.setAttribute('style', art);
+  await settle(); await page.rest(); await page.answerAll(); await page.rest();
+  assert.equal(says(), 'film without genre');
+});
+
 test('a details poster out of sight, which jellyfin-web takes the artwork off, has what changed meanwhile when it is back', async t => {
   const art = `background-image: url("http://jellyfin.test/Items/${idOf('film')}/Images/Primary")`;
   const page = await tagPage(t, `<div class="page"><div class="card" data-type="Movie"><div class="cardScalable"><div class="cardImageContainer" style='${art}' data-rect="0,0,180,200"></div><div class="cardOverlayContainer"></div></div></div></div>`,
@@ -486,4 +707,22 @@ test('a details poster out of sight, which jellyfin-web takes the artwork off, h
   assert.equal(said(), 'Kritiker');
   assert.equal(page.document.querySelectorAll('.said').length, 1);
   assert.equal(page.fallbacks().length, 0);
+});
+
+test('a search that replaces its results again and again lets go of the cards it had', async t => {
+  const page = await tagPage(t, '<div id="results"></div>', { library: {} });
+  const maps = new Set(), set = page.window.Map.prototype.set;
+  page.window.Map.prototype.set = function (key, value) { maps.add(this); return set.call(this, key, value); };
+  t.after(() => { page.window.Map.prototype.set = set; });
+  const results = page.document.querySelector('#results');
+  const held = new Set();
+  for (let search = 0; search < 100; search++) {
+    results.replaceChildren();
+    page.window.location.hash = `#/search?query=${search}`;
+    await page.add(row(`s${search}n`, 0, 5), results);
+    await page.answerAll();
+    await page.rest();
+  }
+  for (const map of maps) for (const value of map.values()) if (value instanceof page.window.HTMLElement && !value.isConnected) held.add(value);
+  assert.ok(held.size <= 200, `${held.size} cards of earlier searches are held, ${page.document.querySelectorAll('.card').length} are on the page`);
 });

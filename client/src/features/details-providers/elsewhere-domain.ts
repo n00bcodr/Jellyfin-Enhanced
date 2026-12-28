@@ -68,16 +68,21 @@ export function isDefaultSeasonOrder(order: string | undefined): boolean {
     return value === '' || value === 'aired' || value === 'airdate' || value === 'default';
 }
 
-/** One answer per key. A failure is null and asked again; one that comes late leaves alone what has taken its place since. */
-export function askOnce<T>(kept: Map<string, Promise<T | null>>, key: string, ask: () => Promise<T | null>): Promise<T | null> {
+/** As long as the answer about the show itself is kept (core/api/api.ts). */
+const KEPT_MS = 30 * 60_000;
+export interface Kept<T> { answer: Promise<T | null>; until: number }
+/** One answer per key, for half an hour. A failure is null and asked again; one that comes late leaves alone what has taken its place since. */
+export function askOnce<T>(kept: Map<string, Kept<T>>, key: string, ask: () => Promise<T | null>): Promise<T | null> {
+    const now = Date.now();
+    for (const [old, { until }] of kept) if (now >= until) kept.delete(old);
     const known = kept.get(key);
-    if (known) return known;
-    const answer: Promise<T | null> = ask().catch(() => {
-        if (kept.get(key) === answer) kept.delete(key);
+    if (known) return known.answer;
+    const mine: Kept<T> = { until: now + KEPT_MS, answer: ask().catch(() => {
+        if (kept.get(key) === mine) kept.delete(key);
         return null;
-    });
-    kept.set(key, answer);
-    return answer;
+    }) };
+    kept.set(key, mine);
+    return mine.answer;
 }
 
 /** Concurrency-limited ordered map. */

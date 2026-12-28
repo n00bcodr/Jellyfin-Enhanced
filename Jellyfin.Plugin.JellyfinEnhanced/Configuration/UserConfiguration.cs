@@ -434,6 +434,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         /// <param name="series">Which of the two it is.</param>
         /// <returns>True when it does, or when that could not be found out.</returns>
         bool Guards(Guid id, bool series);
+
+        /// <summary>Whether a guarded title with this number has gone, and what is stored does not say yet what became of its guard.</summary>
+        /// <param name="key">The number, as <see cref="UserSpoilerBlur.PendingTmdb"/> has it.</param>
+        /// <returns>True while that is so.</returns>
+        bool Guards(string key);
     }
 
     [KeepsWhatFits]
@@ -528,6 +533,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
     public class ProcessedWatchlistItems
     {
         public List<ProcessedWatchlistItem> Items { get; set; } = new List<ProcessedWatchlistItem>();
+
+        /// <summary>Requested titles that go on the watchlist as soon as Jellyfin has given back what the person had of them, also after a restart.</summary>
+        public List<WaitingWatchlistItem> Waiting { get; set; } = new List<WaitingWatchlistItem>();
+    }
+
+    public class WaitingWatchlistItem
+    {
+        /// <summary>The title in the library.</summary>
+        public System.Guid ItemId { get; set; }
+        public int TmdbId { get; set; }
+        public string MediaType { get; set; } = string.Empty; // "movie" or "tv"
+        /// <summary>Whether it goes on the watchlist also when they have seen it: the request is one of the newest.</summary>
+        public bool Recent { get; set; }
     }
 
     /// <summary>

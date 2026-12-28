@@ -315,7 +315,7 @@ public class TaskAutoRequestTests
 
     [Theory]
     // A 4K request is blocked by a pending, processing or available 4K copy (status4k), like status blocks
-    // today; once the 4K copy is gone the next play sends the expected body.
+    // today; once the 4K copy is gone the next check sends the expected body.
     [InlineData("custom", 1, 2, false, true, Custom4kBody)]
     [InlineData("custom", 1, 3, false, true, Custom4kBody)]
     [InlineData("custom", 1, 5, false, true, Custom4kBody)]
@@ -385,12 +385,46 @@ public class TaskAutoRequestTests
         if (blocked)
         {
             Assert.Empty(bodies);
-            // A blocked request leaves no per-user cache entry, so once the 4K copy or request is gone the
-            // next play requests again within the hour.
+            // A blocked request leaves no per-user cache entry, so once the 4K copy or request is gone the next check
+            // requests. (AutoMovieRequestMonitor checks one viewer and film once an hour.)
             nextStatus4k = null;
             await service.CheckMovieForCollectionRequestAsync(movie, user.Id);
         }
         Assert.Equal(new[] { expectedBody }, bodies);
+    }
+
+    // Seerr says "deleted" (7) of a film until its new file is in the library, also while Radarr downloads that.
+    [Theory]
+    [InlineData("status", "downloadStatus", "default", false)]
+    [InlineData("status", "downloadStatus", "default", true)]
+    [InlineData("status4k", "downloadStatus4k", "custom", false)]
+    [InlineData("status4k", "downloadStatus4k", "custom", true)]
+    public async Task ADeletedMovieIsRequestedAgainUnlessItIsDownloadingAlready(string status, string downloads, string mode, bool downloading)
+    {
+        using var f = new ApiPluginFixture();
+        var config = f.Plugin.Configuration;
+        config.AutoMovieRequestEnabled = config.JellyseerrEnabled = true;
+        (config.TMDB_API_KEY, config.JellyseerrUrls, config.JellyseerrApiKey) = ("test-tmdb", "http://seerr.test", "test-seerr");
+        (config.AutoMovieRequestQualityMode, config.AutoMovieRequestCustomServerId, config.AutoMovieRequestCustomProfileId, config.AutoMovieRequestCustomRootFolder) = (mode, 1, 7, "/movies");
+        var user = new User("viewer", "default", "default") { Id = Guid.NewGuid() };
+        var users = new Mock<IUserManager>();
+        users.Setup(u => u.GetUserById(user.Id)).Returns(user);
+        var requests = 0;
+        var next = new Dictionary<string, object> { ["status"] = 1, ["status4k"] = 1, ["downloadStatus"] = Array.Empty<object>(), ["downloadStatus4k"] = Array.Empty<object>() };
+        next[status] = 7;
+        if (downloading) next[downloads] = new[] { new { title = "Release", status = "downloading", size = 100, sizeLeft = 40 } };
+        using var transport = new IntegrationTransport((request, _) => Task.FromResult(request.RequestUri!.AbsolutePath switch
+        {
+            "/3/movie/123" => IntegrationTransport.Response("{\"belongs_to_collection\":{\"id\":9,\"name\":\"Saga\"}}"),
+            "/api/v1/collection/9" => IntegrationTransport.Response(JsonSerializer.Serialize(new { parts = new object[] { new { id = 123, title = "First" }, new { id = 124, title = "Second", mediaInfo = next } } })),
+            "/api/v1/service/radarr" => IntegrationTransport.Response(RadarrServers),
+            "/api/v1/user" => IntegrationTransport.Response(JsonSerializer.Serialize(new { results = new[] { new { id = 22, jellyfinUserId = user.Id.ToString("N") } } })),
+            "/api/v1/request" => IntegrationTransport.Response("{\"id\":1}", 200 + (++requests)),
+            _ => throw new InvalidOperationException("Unexpected URL " + request.RequestUri),
+        }));
+        await new AutoMovieRequestService(transport, f.Core.Logger, users.Object, Parental(transport, users.Object, f.Core.Logger))
+            .CheckMovieForCollectionRequestAsync(new Movie { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = "123" } }, user.Id);
+        Assert.Equal(downloading ? 0 : 1, requests);
     }
 
     [Fact]
@@ -636,6 +670,9 @@ public class TaskAutoRequestTests
     [InlineData(10, 10, 5, false, 0)]
     [InlineData(10, 10, 6, false, 0)]
     [InlineData(10, 10, 7, false, 1)]
+    // It is downloading again already; another season's download says nothing about it.
+    [InlineData(10, 10, 7, false, 0, false, false, false, null, 2, false, 2)]
+    [InlineData(10, 10, 7, false, 1, false, false, false, null, 2, false, 1)]
     [InlineData(10, 10, 1, true, 0)]
     // A request for the 4K copy only is another request.
     [InlineData(10, 10, 1, true, 1, false, false, false, null, 2, true)]
@@ -647,7 +684,7 @@ public class TaskAutoRequestTests
     [InlineData(8, 10, 1, false, 1, false, false, false, "TV-PG")]
     // Upstream 87c20b8c: a stored threshold below the page's 1..20 range counts as 1, so the last-but-one episode still requests.
     [InlineData(9, 10, 1, false, 1, false, false, false, null, 0)]
-    public async Task SeasonThresholdAvailabilityAndExistingRequestsControlAutomaticRequest(int episodeNumber, int nextEpisodeCount, int nextStatus, bool existingRequest, int expectedPosts, bool requireWatched = false, bool priorPlayed = false, bool failFirst = false, string? rating = null, int threshold = 2, bool existingIs4k = false)
+    public async Task SeasonThresholdAvailabilityAndExistingRequestsControlAutomaticRequest(int episodeNumber, int nextEpisodeCount, int nextStatus, bool existingRequest, int expectedPosts, bool requireWatched = false, bool priorPlayed = false, bool failFirst = false, string? rating = null, int threshold = 2, bool existingIs4k = false, int? downloading = null)
     {
         using var f = new ApiPluginFixture();
         var config = f.Plugin.Configuration;
@@ -687,6 +724,7 @@ public class TaskAutoRequestTests
                         {
                             seasons = new[] { new { seasonNumber = 1, status = 5, status4k = 1 }, new { seasonNumber = 2, status = nextStatus, status4k = 1 } },
                             requests = existingRequest ? new[] { new { is4k = existingIs4k, seasons = new[] { new { seasonNumber = 2 } } } } : Array.Empty<object>(),
+                            downloadStatus = downloading is null ? Array.Empty<object>() : [new { title = "Release", status = "downloading", episode = new { seasonNumber = downloading, episodeNumber = 1 } }],
                         },
                         contentRatings = new { results = rating == null ? Array.Empty<object>() : new object[] { new { iso_3166_1 = "US", rating } } },
                     }));
@@ -714,4 +752,60 @@ public class TaskAutoRequestTests
         finally { BaseItem.LibraryManager = previousLibrary; }
     }
 
+    // Seerr keeps a finished request (5) in its list and takes a new one for a season that was deleted (7) since. One that waits
+    // (1, 2) still brings the season, and what somebody declined (3) is not asked for again by itself.
+    [Theory]
+    [InlineData(5, 7, 1)]
+    [InlineData(5, 5, 0)]
+    [InlineData(1, 7, 0)]
+    [InlineData(2, 7, 0)]
+    [InlineData(3, 7, 0)]
+    // With several, the newest one for the season decides, wherever it is in the list; one for another season says nothing.
+    [InlineData(3, 7, 1, 5)]
+    [InlineData(3, 7, 1, 5, 2, true)]
+    [InlineData(5, 7, 0, 3)]
+    [InlineData(5, 7, 0, 1, 2, true)]
+    [InlineData(3, 7, 0, 5, 1)]
+    public async Task AFinishedRequestDoesNotHoldBackASeasonDeletedSince(int requestStatus, int seasonStatus, int expectedPosts, int? newerStatus = null, int newerSeason = 2, bool newerFirst = false)
+    {
+        using var f = new ApiPluginFixture();
+        var config = f.Plugin.Configuration;
+        config.AutoSeasonRequestEnabled = config.JellyseerrEnabled = true;
+        (config.JellyseerrUrls, config.JellyseerrApiKey) = ("http://seerr.test", "test");
+        var user = new User("viewer", "default", "default") { Id = Guid.NewGuid() };
+        var users = new Mock<IUserManager>();
+        users.Setup(u => u.GetUserById(user.Id)).Returns(user);
+        var series = new Series { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = "42" } };
+        var library = new Mock<ILibraryManager>();
+        library.Setup(l => l.GetItemById(series.Id)).Returns(series);
+        var posts = 0;
+        object Request(int id, int status, int season) => new { id, is4k = false, status, seasons = new[] { new { seasonNumber = season, status } } };
+        var requests = new List<object> { Request(8, requestStatus, 2) };
+        if (newerStatus is { } newer) requests.Insert(newerFirst ? 0 : 1, Request(11, newer, newerSeason));
+        using var transport = new IntegrationTransport((request, _) => Task.FromResult(request.RequestUri!.AbsolutePath switch
+        {
+            "/api/v1/tv/42" => IntegrationTransport.Response(JsonSerializer.Serialize(new
+            {
+                id = 42,
+                seasons = new[] { new { seasonNumber = 1, episodeCount = 10 }, new { seasonNumber = 2, episodeCount = 10 } },
+                mediaInfo = new
+                {
+                    seasons = new[] { new { seasonNumber = 1, status = 5 }, new { seasonNumber = 2, status = seasonStatus } },
+                    requests,
+                },
+            })),
+            "/api/v1/user" => IntegrationTransport.Response(JsonSerializer.Serialize(new { results = new[] { new { id = 22, jellyfinUserId = user.Id.ToString() } } })),
+            "/api/v1/request" => IntegrationTransport.Response("{\"id\":1}", 200 + (++posts)),
+            _ => throw new InvalidOperationException("Unexpected URL " + request.RequestUri),
+        }));
+        var previousLibrary = BaseItem.LibraryManager;
+        BaseItem.LibraryManager = library.Object;
+        try
+        {
+            await new AutoSeasonRequestService(transport, f.Core.Logger, users.Object, Mock.Of<IUserDataManager>(), library.Object, Parental(transport, users.Object, f.Core.Logger))
+                .CheckEpisodeCompletionAsync(new Episode { Id = Guid.NewGuid(), SeriesId = series.Id, ParentIndexNumber = 1, IndexNumber = 10 }, user.Id);
+        }
+        finally { BaseItem.LibraryManager = previousLibrary; }
+        Assert.Equal(expectedPosts, posts);
+    }
 }

@@ -676,6 +676,8 @@ Requests are included only when **Requested media goes on the requester's watchl
 
     Incoming sync tries configured URLs until a user-list fetch succeeds, reads each user's whole watchlist, and examines up to 500 requests. The event monitor uses the first configured URL that gives its request list. When a title arrives in the library, it reads the whole list, so the request can be years old; this lasts for a day after it arrived, in case its TMDB ID is found only later. When a title that is already there is edited or refreshed, only the newest 1000 requests count. A request older than those counts only while Seerr itself does not have the title yet, in either quality, and has neither completed nor declined the request: Jellyfin takes a title that was moved, renamed or added again for a new one, and Seerr knows better. An account that may not see a new title yet, because its age rating or a tag is still missing, gets it at the next save of the title after it may, for the same day, as long as Jellyfin is not restarted and the file is not replaced. So when Seerr finds a new title before Jellyfin has its TMDB ID, such an old request does not bring it to the watchlist. An old request does not bring back a movie its requester has already watched either. Apart from that, both exclude blocked users and do not check watched status before setting `Likes`. When the library holds a title more than once, the scheduled sync uses a copy the user can open.
 
+    When a title that was deleted comes back, Jellyfin gives each person back what they had on it (watched, play count, date, rating, favorite, position) once it has read the title in. The title goes on the watchlist after that, usually within seconds and also when Jellyfin is restarted in between, and everything the person had stays. It can take up to 13 minutes from a refresh of the title when another copy of it was deleted, because what the person had on that copy stays aside for as long as 90 days, and about an hour when a metadata source fails each time. A title that is on the watchlist already does not wait. One that a person takes off their watchlist meanwhile is not put back. In Jellyfin the watchlist and the personal rating are one number, so a title somebody rated below 6.5 keeps its rating and is not put on their watchlist. A rating of exactly 1 is also what Jellyfin saves for a title that was taken off the watchlist: it is kept only when the person's own review here gives half a star.
+
 #### Jellyfin → Seerr
 
 Bring Jellyfin movie and series watchlist entries into Seerr.
@@ -696,7 +698,7 @@ Watching an item counts as a removal, because KefinTweaks drops watched items fr
 
 ??? info "How it works"
 
-    After each pass the plugin remembers, per user, the items that were on both watchlists. An item from that list that is now missing from one side was removed there; an item on only one side that was never on both is a pending addition and is never deleted. The first run only records what is on both lists. This task uses only the first configured URL, because what it remembers belongs to that Seerr, and to the person's account there: one that was deleted and made again starts as a first run. Before a title is taken off the Jellyfin watchlist, Seerr's list is read a second time. If Seerr or a user's list cannot be read, that user is skipped. Items missing from the Jellyfin library are not treated as removals. The add syncs skip an item that was removed on the side whose removals are followed, so they do not put it back.
+    After each pass the plugin remembers, per user, the items that were on both watchlists. An item from that list that is now missing from one side was removed there; an item on only one side that was never on both is a pending addition and is never deleted. The first run only records what is on both lists. This task uses only the first configured URL, because what it remembers belongs to that Seerr, and to the person's account there: one that was deleted and made again starts as a first run. Before a title is taken off the Jellyfin watchlist, Seerr's list is read a second time. If Seerr or a user's list cannot be read, that user is skipped. The same goes for a list with fewer titles than Seerr says it has, which stays so as long as a title without a TMDB id is on a Plex watchlist that Seerr shows; the Jellyfin Enhanced log says for whom. Items missing from the Jellyfin library are not treated as removals. The add syncs skip an item that was removed on the side whose removals are followed, so they do not put it back.
 
 #### Retention and access limits
 
@@ -837,7 +839,7 @@ Every option and default: [Seerr settings → Auto Season Requests](seerr-settin
 
     Remaining episodes are the upstream season total minus the current episode number, clamped to zero. Seasons numbered by year (2025, 2026) count like any other, also when a year is left out. Specials are not followed by a season, so watching them requests nothing.
 
-    Start detection requires playback at most two minutes in and below 5%; stop detection requires completion or at least 90%. The series needs a TMDB ID; counts are read through Seerr without a separate TMDB key. The next season must contain episodes, and Seerr must not already have it in regular quality: requested, pending, processing, partly or fully available, or blocklisted. Recent season requests are deduplicated across users for about an hour.
+    Start detection requires playback at most two minutes in and below 5%; stop detection requires completion or at least 90%. The series needs a TMDB ID; counts are read through Seerr without a separate TMDB key. The next season must contain episodes, and Seerr must not already have it in regular quality: requested, pending, processing, partly or fully available, blocklisted, or deleted and already downloading again. A season whose latest request was declined is not asked for again; one that arrived and was deleted since is. Recent season requests are deduplicated across users for about an hour.
 
 #### Auto Movie Request
 
@@ -847,7 +849,7 @@ Admin trigger settings; every option and default is in the [complete trigger and
 
 ??? info "How it works"
 
-    JE considers the entry immediately after the watched movie in Seerr's returned collection parts. It does not locally sort that array or search farther ahead if that next entry is already available/pending/processing or skipped by release checking.
+    JE considers the entry immediately after the watched movie in Seerr's returned collection parts. It does not locally sort that array or search farther ahead if that next entry is already available/pending/processing or skipped by release checking. A deleted entry is requested again, unless it is downloading already.
 
     User/movie checks are throttled to about once per hour. When TMDB or Seerr gives no answer (also about the age rating, for a user with a parental limit), the check is made again after 30 seconds, 2 minutes and 10 minutes while the movie plays. **Original** copies Seerr request settings rather than the watched file's quality. Unusable original settings and an empty **Custom** configuration fall back to **Default**. The default **Use default instead of 4K fallback** behavior also falls back when original settings were 4K.
 
@@ -869,7 +871,7 @@ Admin settings; every option and default is in the [full reference](seerr-settin
 
     Only the request record is deleted. The media stays available in Seerr and in the Jellyfin library, and nothing is removed from Radarr/Sonarr. Pending, declined and failed requests are never removed.
 
-    Only the requester's own viewing counts. A movie counts once any library version is watched. A series request counts once every requested season is available in Seerr (for the request's quality, 4K or not), is present in the library, and every episode of it is watched.
+    Only the requester's own viewing counts. A movie counts once any library version is watched. A series request counts once every requested season is available in Seerr (for the request's quality, 4K or not), is present in the library, and every episode of it is watched. Specials that were requested count as a season too.
 
     Each request is judged on its own. When several people asked for the same title, every request is removed only after the person who made it has watched it, and removing one never touches the others. A series can have separate requests for different seasons, and each one is checked against its own seasons.
 

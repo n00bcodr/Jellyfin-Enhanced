@@ -263,6 +263,7 @@ export function createComponentGroups(JE: LoaderNamespace, pluginPagesInstalled:
         if (typeof onNavigate === 'function') onNavigate(navigated);
         else window.addEventListener('hashchange', navigated);
         opener.moved(); // Where the user is by now: the start may have led on from a sign-in.
+        wait.update(true);
 
         watchPlaceholders();
 
@@ -317,6 +318,7 @@ export function createComponentGroups(JE: LoaderNamespace, pluginPagesInstalled:
          */
         loadBootGroups(planned: readonly string[] | null, view: FirstView | null): Promise<void> {
             if (view) starting ??= new Promise(resolve => { allStarted = () => { starting = null; resolve(); }; });
+            wait.update(); // The settings are there: a page of JE's at the address is one that is still to come.
             return loader.ensure(neededGroups().filter(id => !planned || planned.includes(id)), { pace: 'boot', boot: true, view });
         },
         startLoadedFeatures,

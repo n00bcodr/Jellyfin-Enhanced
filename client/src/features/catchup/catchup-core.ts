@@ -1,5 +1,5 @@
 import {catchupHost} from './host';
-import {currentLease, array, string} from '../shared/wire';
+import {currentLease, array, object, string} from '../shared/wire';
 import type {CatchHost} from './host';
 import type {SocialApi, RequestOptions} from '../activity/public-api';
 import type {CatchRuntime, State, Item, Image, Gesture, Mode, Options, Pile, Swipe} from './types';
@@ -8,6 +8,8 @@ import {createWrites} from './catchup-writes';
 
 /** Titles in a random batch; then titles per page, and pages at most, when a batch had nothing to show. */
 const RANDOM_PAGE=40, LIST_PAGE=200, LIST_PAGES=50;
+/** Dismissed titles whose numbers are asked for at once: their ids are in the address. */
+const LEARN_PAGE=100;
 /** How long a pile can be gone on with: one that was left (somebody watches a film from it and comes back), and one that was read ahead. */
 const KEPT_MS=6*60*60_000, AHEAD_MS=5*60_000;
 /** Read just now, as the pointer came to the button: nothing in it can have been watched since. */
@@ -38,16 +40,61 @@ function createCatchUp(JE: CatchHost, api: () => SocialApi, navigate: (id: strin
   const old=localStorage.getItem(legacy)||'[]'; array(JSON.parse(old),string);
   try {localStorage.setItem(`${legacy}:server`,server); localStorage.setItem(key,old);} catch { /* retain readable legacy data when storage is full */ } return old;
  }
- function loadDismissed() {try {state.dismissed=new Set(array(JSON.parse(storedDismissed()),string));} catch {state.dismissed=new Set();}}
- function saveDismissed() {try {localStorage.setItem(dismissKey(),JSON.stringify([...state.dismissed]));} catch { /* blocked storage */ }}
+ const readDismissed=()=>new Set(array(JSON.parse(storedDismissed()),string));
+ // Jellyfin gives a film whose file was replaced a new id, so which film a dismissed id was is kept too, under a key of its own:
+ // the list of ids is all that earlier versions know, and what one of them takes off it counts no more here either.
+ const numbersKey=()=>`${dismissKey()}:numbers`;
+ let numbers=new Map<string,string>(), dismissedNumbers=new Set<string>();
+ const asked=new Set<string>();
+ // TMDB numbers films and shows separately. 0 is no number, as on the server (ArrivingTitles.KeyOf).
+ const numberOf=(item:Item)=>{const tmdb=item.ProviderIds?.Tmdb, kind=item.Type==='Movie' ? 'movie' : item.Type==='Series' ? 'tv' : ''; return tmdb && kind && /^\d+$/.test(tmdb) && Number(tmdb)>0 ? `${kind}:${tmdb}` : '';};
+ const countNumbers=()=>{numbers=new Map([...numbers].filter(([id,number])=>number && state.dismissed.has(id)));dismissedNumbers=new Set(numbers.values());};
+ /** Adds what is stored: another tab can have learned some since. */
+ function readNumbers() {try {for(const [id,number] of Object.entries(object(JSON.parse(localStorage.getItem(numbersKey())||'{}'))))if(!numbers.has(id))numbers.set(id,string(number));} catch { /* blocked, or not a list: what this tab knows */ }}
+ function loadDismissed() {
+  try {state.dismissed=readDismissed();} catch {state.dismissed=new Set();}
+  numbers=new Map(); readNumbers(); countNumbers();
+ }
+ function saveNumbers(list: Set<string>) {countNumbers(); try {localStorage.setItem(numbersKey(),JSON.stringify(Object.fromEntries([...numbers].filter(([id])=>list.has(id)))));} catch { /* blocked storage */ }}
+ /** The list is read again for it: another tab can have changed it since. */
+ function dismiss(item:Item, back=false) {
+  const id=item.SeriesId||item.Id, number=numberOf(item);
+  readNumbers();
+  if(!back && number && !item.SeriesId)numbers.set(id,number);
+  const change=(list: Set<string>)=>{if(!back){list.add(id);return;} list.delete(id); for(const [other,its] of numbers)if(its===number)list.delete(other);};
+  change(state.dismissed);
+  let list=state.dismissed; try {list=readDismissed(); change(list);} catch { /* blocked, or not a list: what this tab knows */ }
+  for(const other of list)state.dismissed.add(other);
+  try {localStorage.setItem(dismissKey(),JSON.stringify([...list]));} catch { /* blocked storage */ }
+  saveNumbers(list);
+ }
+ async function learnNumbers() {
+  const current=personLease(), unknown=[...state.dismissed].filter(id=>!numbers.has(id)&&!asked.has(id));
+  let learned=false;
+  for(let at=0;at<unknown.length;at+=LEARN_PAGE) {
+   const ids=unknown.slice(at,at+LEARN_PAGE);
+   for(const id of ids)asked.add(id);
+   let items: Item[];
+   try {items=readItems(await jf(`/Items?userId=${userId()}&Ids=${ids.map(id=>encodeURIComponent(id)).join(',')}&Fields=ProviderIds&EnableImages=false&EnableUserData=false&EnableTotalRecordCount=false`));}
+   catch(e) {if(current())for(const id of ids)asked.delete(id); throw e;}
+   if(!current())return false;
+   const found=items.filter(item=>state.dismissed.has(item.Id)&&numberOf(item));
+   if(!found.length)continue;
+   learned=true; readNumbers();
+   for(const item of found)numbers.set(item.Id,numberOf(item));
+   let list=state.dismissed; try {list=readDismissed();} catch { /* blocked, or not a list: what this tab knows */ }
+   saveNumbers(list);
+  }
+  return learned;
+ }
  const onTheWay=new Set<Swipe>(), newest=new Map<string,Swipe>(), rewinding=new Map<string,Promise<void>>();
- const isHidden=(item:Item)=>state.dismissed.has(item.Id) || !!(item.SeriesId && state.dismissed.has(item.SeriesId)) || [...onTheWay].some(s=>!s.cancelled && s.dir==='right' && s.item.Id===item.Id);
+ const isHidden=(item:Item)=>state.dismissed.has(item.Id) || !!(item.SeriesId && state.dismissed.has(item.SeriesId)) || dismissedNumbers.has(numberOf(item)) || [...onTheWay].some(s=>!s.cancelled && s.dir==='right' && s.item.Id===item.Id);
  async function refill(into: Pile=state, current=lease()) {
   if(into.loading)return 0;
   into.loading=true;
   try {
    const page=async (part:Record<string,string>)=>{
-    const query=new URLSearchParams({IncludeItemTypes:into.mode,Recursive:'true',Filters:'IsUnplayed',EnableTotalRecordCount:'false',...part,Fields:'Overview,Genres,CommunityRating,RunTimeTicks,ProductionYear,ChildCount',ImageTypeLimit:'1',EnableImageTypes:'Primary'});
+    const query=new URLSearchParams({IncludeItemTypes:into.mode,Recursive:'true',Filters:'IsUnplayed',EnableTotalRecordCount:'false',...part,Fields:'Overview,Genres,CommunityRating,RunTimeTicks,ProductionYear,ChildCount,ProviderIds',ImageTypeLimit:'1',EnableImageTypes:'Primary'});
     const answer=await jf(`/Items?userId=${userId()}&${query}`), items=readItems(answer);
     if(!current())return null;
     let added=0;
@@ -107,7 +154,7 @@ function createCatchUp(JE: CatchHost, api: () => SocialApi, navigate: (id: strin
  const ACT_NAME:Record<Gesture,string>={right:'watched',left:'dismiss',up:'watchlist',down:'open'};
  const logEvent=(event:unknown)=>{JE.core.api.plugin('/catchup/event',{method:'POST',body:event,skipRetry:true}).catch(()=>{});};
  const logSwipe=(item:Item,dir:Gesture,opts:Options|null|undefined,ok:boolean)=>logEvent({type:'swipe',action:ACT_NAME[dir],itemId:item.Id,ok,seasons:dir==='right'&&item.Type==='Series'?(opts?.numbers??['all']):undefined});
- return {LOG:'🪼 Jellyfin Enhanced: Catch Up:',state,tt,h,icon,userId,jf,imageOf,imageUrl,navigateToItem:navigate,loadDismissed,saveDismissed,isHidden,refill:()=>refill(),onTheWay,newest,rewinding,send,withdraw,rewind,ahead,keep,shelve,take,unwatched,forget:()=>{drop();onTheWay.clear();newest.clear();rewinding.clear();},ACT_NAME,logEvent,logSwipe,reset,lease};
+ return {LOG:'🪼 Jellyfin Enhanced: Catch Up:',state,tt,h,icon,userId,jf,imageOf,imageUrl,navigateToItem:navigate,loadDismissed,dismiss,learnNumbers,isHidden,refill:()=>refill(),onTheWay,newest,rewinding,send,withdraw,rewind,ahead,keep,shelve,take,unwatched,forget:()=>{drop();asked.clear();numbers.clear();dismissedNumbers.clear();onTheWay.clear();newest.clear();rewinding.clear();},ACT_NAME,logEvent,logSwipe,reset,lease};
 }
 const {ctx, getApi, Emby}=catchupHost();
 const JE=ctx?.core;

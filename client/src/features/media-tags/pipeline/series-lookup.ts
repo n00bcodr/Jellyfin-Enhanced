@@ -153,7 +153,8 @@ export function createSeriesLookup(s: PipelineState, JE: TagRuntimeBridge, deps:
      * @param item - The item, just answered.
      */
     async function itemExtras(item: JsonRecord): Promise<RenderExtras> {
-        const userId = deps.apiClient().getCurrentUserId() ?? '', stripRevision = s.tagStripRevision;
+        // (Not to be kept while a title is guarded: whether it is watched is not in the revision, queue.ts.)
+        const userId = deps.apiClient().getCurrentUserId() ?? '', stripRevision = s.tagStripRevision === 'none' ? 'none' : null;
         const enabled = [...s.renderers.values()].filter(renderer => renderer.isEnabled());
         const first = isRecord(item.FirstEpisode) ? item.FirstEpisode : null;
         const seriesId = neededSeriesId(item, enabled);

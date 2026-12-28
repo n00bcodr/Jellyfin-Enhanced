@@ -118,10 +118,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             ulong excludedSum = 0;
             var excludedCount = 0;
             Interlocked.Increment(ref _accessDigestWalks);
+            var opens = access.Opens;
             foreach (var kvp in generation.Cache)
             {
                 if (!accessibleSet.Contains(kvp.Key))
                 {
+                    // A version that opens is behind its title: not in the list, and not hidden either.
+                    if (opens.Contains(kvp.Key)) continue;
                     excludedSum = unchecked(excludedSum + StableKeyHash(kvp.Key));
                     excludedCount++;
                     continue;
@@ -132,7 +135,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                     continue;
                 }
 
-                result[kvp.Key] = ProjectForUser(kvp.Key, signs.On(kvp.Key, kvp.Value), accessibleSet, generation.Cache);
+                result[kvp.Key] = ProjectForUser(kvp.Key, signs.On(kvp.Key, kvp.Value), opens, generation.Cache);
                 if (facetOnly != null && since.HasValue && FacetPatchable(kvp.Value, since.Value)
                     && (alsoInclude == null || !alsoInclude(kvp.Key, kvp.Value)))
                 {
@@ -150,7 +153,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             // result as shareable.
             if (StoreAccessDigest(access, generation, keyRevision) && !since.HasValue && alsoInclude == null && signs.Unstamped.Length == 0)
             {
-                shareKey = new SerializedItemsKey(generation.Version, generation.Timestamp, generation.Epoch, accessRevision, lean);
+                var shared = accessRevision + HiddenOutside(user, access, generation);
+                if (IsUnchangedSince(generation)) shareKey = new SerializedItemsKey(generation.Version, generation.Timestamp, generation.Epoch, shared, lean);
             }
 
             return result;
@@ -197,7 +201,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             {
                 var key = keys[i];
                 if (!accessibleSet.Contains(key) || !generation.Cache.TryGetValue(key, out var entry)) continue;
-                result[key] = ProjectForUser(key, signs.On(key, entry), accessibleSet, generation.Cache);
+                result[key] = ProjectForUser(key, signs.On(key, entry), access.Opens, generation.Cache);
                 next = key;
             }
 
@@ -272,18 +276,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             return filtered;
         }
 
+        /// <summary>
+        /// Quality, languages and tracks as a user with <paramref name="access"/> may see them: a film or episode without its
+        /// hidden files, a series or season from the episodes the user sees, each as that user sees it.
+        /// </summary>
         private TagCacheEntry FilterQuality(TagCacheEntry entry, ItemAccess access, IReadOnlyDictionary<string, TagCacheEntry> cache, BaseItem? container = null, JUser? user = null)
         {
-            if (access.Everything || entry.QualityEpisodeIds is not { } ids) return entry;
+            if (access.Everything) return entry;
+            var everyFile = entry.OtherFileIds is not { } others || Array.TrueForAll(others, access.Contains);
+            if (entry.QualityEpisodeIds is not { } ids) return everyFile ? entry : WithoutHiddenFiles(entry, access);
             if (entry.Type == nameof(Jellyfin.Data.Enums.BaseItemKind.BoxSet)) return FilterCollectionLanguages(entry, ids, access, cache, container == null ? null : user);
-            if (Array.TrueForAll(ids, access.Contains)) return entry;
+            if (everyFile && Array.TrueForAll(ids, access.Contains)) return entry;
             var filtered = entry.Clone();
             var accessible = ids.Where(access.Contains).ToArray();
             // Each entry is read once: an event may remove it from the live cache at any moment.
             var visible = new List<TagCacheEntry>(accessible.Length);
             foreach (var id in accessible)
             {
-                if (cache.TryGetValue(id, out var episode)) visible.Add(episode);
+                if (cache.TryGetValue(id, out var episode)) visible.Add(FilterQuality(episode, access, cache));
             }
 
             if (container != null && user != null && visible.Count < accessible.Length && TryScanForUser(container, user) is { } scan)
@@ -294,6 +304,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 filtered.SubtitleLanguages = scan.Subtitles;
                 filtered.SdhSubtitleLanguages = scan.SdhSubtitles;
                 filtered.StreamData = scan.FirstEpisode?.StreamData;
+                if (entry.GenresFromEpisode) filtered.Genres = scan.FirstEpisode?.Genres;
                 filtered.Source = scan.FirstEpisode?.NamingTags?.Source;
                 filtered.Edition = scan.FirstEpisode?.NamingTags?.Edition;
             }
@@ -305,6 +316,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 var representative = visible.FirstOrDefault(episode => Usable(episode) && (entry.Type == "Season" || episode.SeasonNumber != 0))
                     ?? visible.FirstOrDefault(Usable);
                 filtered.StreamData = representative?.StreamData;
+                if (entry.GenresFromEpisode) filtered.Genres = representative?.Genres;
                 filtered.SdhSubtitleLanguages = visible.SelectMany(e => e.SdhSubtitleLanguages ?? Array.Empty<string>()).Distinct(StringComparer.Ordinal).ToArray();
                 // Languages from the visible episodes only, by the same union and partial rule as the full scan.
                 var languages = new ContainerLanguages(entry.Type == "Season", _languageIdentities.Of);
@@ -314,6 +326,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 filtered.Edition = representative?.Edition;
             }
             filtered.QualityEpisodeIds = accessible;
+            filtered.OtherFileIds = entry.OtherFileIds == null ? null : Array.FindAll(entry.OtherFileIds, access.Contains);
             return filtered;
         }
 

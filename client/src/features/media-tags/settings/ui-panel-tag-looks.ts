@@ -19,7 +19,7 @@ import type { Layout } from '../layout/layout-rules';
 import type { LookRule } from '../layout/tag-look';
 import { apiClient, optionalApiClient, panelHost, registry, type PanelBridge } from './host';
 import type { PanelContext } from '../../settings-panel/public-api';
-import { field, genreNames, itemsOf, libraryNames } from './look-names';
+import { field, genreNames, itemsOf, libraryNames, withNames } from './look-names';
 import { focusElement, queryElements, querySelect } from '../../shared/dom';
 
 type Deps = Pick<PanelBridge, 'internals' | 'core' | 'session' | 'currentSettings' | 't' | 'toast' | 'tagPipeline' | 'normalizeOfficialRating' | 'tagItemEditor'>;
@@ -574,11 +574,11 @@ function installUiPanelTagLooks(JE: Deps): void {
     /**
      * The add/edit rule form (always open). New rules default to Caption and
      * Compact; every condition needs a value; at most five conditions.
-     * Returns the form and a re-check of the rule limit for after a change
-     * made outside it.
+     * Returns the form, a re-check of the rule limit for after a change made
+     * outside it, and what each row does once the libraries and genres are there.
      */
     function buildForm(state: LooksState, rules: readonly LookRule[], touch: () => void, saveRules: SaveRules,
-        onSaved: (savedId: string, added: boolean) => void, onCancel: () => void): { form: HTMLFormElement; syncCapacity: () => boolean } {
+        onSaved: (savedId: string, added: boolean) => void, onCancel: () => void): { form: HTMLFormElement; syncCapacity: () => boolean; named: Array<() => void> } {
         const look = tagLook();
         const existing = (state.editing && rules.find((r) => r.id === state.editing)) || null;
         const form = el('form', 'je-tag-looks-form');
@@ -595,7 +595,7 @@ function installUiPanelTagLooks(JE: Deps): void {
         conditions.appendChild(condList);
         form.appendChild(conditions);
 
-        let rowSeq = 0;
+        const named: Array<() => void> = [];
         /** Drop a value's invalid mark once it changes. */
         const clearError = (control: Element) => {
             control.removeAttribute('aria-invalid');
@@ -668,7 +668,7 @@ function installUiPanelTagLooks(JE: Deps): void {
 
         /** Add one condition row: "Condition N", the field, "is", the value, ✕. */
         const addRow = (cond: { field: string; value: string }) => {
-            const n = ++rowSeq;
+            const n = named.length + 1;
             const row = el('div', 'je-tag-looks-cond');
             row.dataset.jeCond = '1';
             const fieldId = `jeTagLooksField${n}`;
@@ -690,6 +690,7 @@ function installUiPanelTagLooks(JE: Deps): void {
                 control.replaceWith(next);
                 control = next;
             });
+            named.push(() => { if (['library', 'genre'].includes(fieldSelect.value)) control = withNames(control, valueControl(fieldSelect.value, control.value, valueId)); });
             const remove = button('✕', () => {
                 touch();
                 const rows = queryElements(condList, '[data-je-cond]');
@@ -801,7 +802,7 @@ function installUiPanelTagLooks(JE: Deps): void {
             saveRules(next, 'tag_looks_saved_toast');
             onSaved(candidate.id, !still);
         });
-        return { form, syncCapacity };
+        return { form, syncCapacity, named };
     }
 
     /** The open panel's section, for the hub's tab switch. */
@@ -828,8 +829,8 @@ function installUiPanelTagLooks(JE: Deps): void {
             if (state.shown && [...look.normalizeLocks(JE.currentSettings.tagLayoutLocks).keys()].some(id => !state.titles.has(id))) renderLocks(view, state, touch, renderLists);
         });
         const touch = () => { try { ctx?.resetAutoCloseTimer?.(); } catch { /* panel closing */ } };
-        /** The open form's rule-limit check. */
-        let syncFormCapacity: (() => boolean) | null = null;
+        /** The open form's rule-limit check, and what its rows do once the names are there. */
+        let syncFormCapacity: (() => boolean) | null = null, formNames: Array<() => void> = [];
 
         /** Save the rules (shown at once, put back on failure) and redraw the lists. */
         const saveRules: SaveRules = (next, doneKey) => {
@@ -854,7 +855,7 @@ function installUiPanelTagLooks(JE: Deps): void {
         const openForm = (focus = true) => {
             const rules = look.read().rules;
             if (state.editing && !rules.some((r) => r.id === state.editing)) state.editing = '';
-            const { form, syncCapacity } = buildForm(state, rules, touch, saveRules, (savedId, added) => {
+            const { form, syncCapacity, named } = buildForm(state, rules, touch, saveRules, (savedId, added) => {
                 state.editing = '';
                 openForm(false);
                 const row = view.rows.get(savedId);
@@ -869,7 +870,7 @@ function installUiPanelTagLooks(JE: Deps): void {
                 focusOn(view.rows.get(was)?.edit);
             });
             view.side.replaceChildren(form);
-            syncFormCapacity = syncCapacity;
+            [syncFormCapacity, formNames] = [syncCapacity, named];
             formObserver?.disconnect();
             formObserver?.observe(form);
             if (scroller) formObserver?.observe(scroller);
@@ -914,8 +915,7 @@ function installUiPanelTagLooks(JE: Deps): void {
         Promise.all([loadLibraries(state), loadGenres(state)]).then(() => {
             if (closed) return;
             renderLists();
-            // Rebuild the form for the lists unless the user started on it.
-            if (!view.side.contains(document.activeElement)) openForm(false);
+            for (const fill of formNames) fill();
         });
         active = {
             /** The tab is on screen: load the locked items' titles. */

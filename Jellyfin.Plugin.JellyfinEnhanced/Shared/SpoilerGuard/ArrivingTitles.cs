@@ -5,6 +5,8 @@ using System.Linq;
 using System.Threading;
 using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
@@ -47,11 +49,42 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         private long _releases;
         private volatile bool _shown;
 
+        // What went and what its guards count for now, by the new title's key and by the number of the old one, with the decision
+        // that wrote it (a state read before that names only the old ones, and no stored guard leads to that number; by then a
+        // user can have switched the guard off), and the users it could not be written for.
+        private readonly BoundedMap<string, Moving> _moving = new(3 * ReplacedFiles.Most, ReplacedFiles.KeepFor, StringComparer.OrdinalIgnoreCase);
+        private readonly ReplacedFiles _files;
+
+        // Those that went before their guards were written, with the users that is so for; null for everybody.
+        private readonly BoundedMap<Guid, IReadOnlySet<Guid>?> _undecided = new(ReplacedFiles.Most, ReplacedFiles.KeepFor);
+
+        // Those that came and went again. Before the guard one had got is written, no state names it.
+        private readonly BoundedMap<string, bool> _wentAgain = new(ReplacedFiles.Most, ReplacedFiles.KeepFor);
+
+        private sealed record Moving(IReadOnlyList<ReplacedFiles.Change> Changes, long Decision, IReadOnlySet<Guid>? Left);
+
         public ArrivingTitles(ILibraryManager libraryManager, Func<TimeProvider> clock, Action<Exception> failed)
         {
             _libraryManager = libraryManager;
             _clock = clock;
             _failed = failed;
+            _files = new ReplacedFiles(change =>
+            {
+                if (change is { Wrong: true, By: { } wrong })
+                {
+                    // It is a new title after all.
+                    _moving.Remove(wrong.Key);
+                    if (_libraryManager.GetItemById(wrong.Id) is { } item)
+                    {
+                        Arrives(item);
+                        Met?.Invoke(item, true);
+                    }
+                }
+
+                if (change.By == null && _moving.TryGetValue(change.Gone.Key, out _)) _wentAgain[change.Gone.Key] = true;
+                foreach (var key in KeysOf(change)) _moving.Update(key, before => new Moving([.. (before?.Changes ?? []).TakeLast(ReplacedFiles.MostAlike - 1), change], long.MaxValue, null));
+                Replaced?.Invoke(change);
+            });
             _libraryManager.ItemAdded += OnItemAdded;
             _libraryManager.ItemUpdated += OnItemUpdated;
             _libraryManager.ItemRemoved += OnItemRemoved;
@@ -63,11 +96,27 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         /// </summary>
         public event Action<BaseItem, bool>? Met;
 
+        /// <summary>A series or film left the library, or its guards count for another one. On the scan's thread.</summary>
+        public event Action<ReplacedFiles.Change>? Replaced;
+
         /// <summary>Whether "guard what is added to the library" covers the library a title is in; without an answer it does.</summary>
         public Func<BaseItem, bool>? CoversLibrary { get; set; }
 
         /// <summary>How many decisions there have been: a state read after one knows it.</summary>
         public long Decisions => Interlocked.Read(ref _decisions);
+
+        /// <summary>
+        /// Whether a title Jellyfin has added is an old one for a user, with another file or back again. One that went before
+        /// its own guards were written makes no other an old one, but only for those they were not written for.
+        /// </summary>
+        /// <param name="id">The title.</param>
+        /// <param name="user">The user.</param>
+        public bool WasThereBefore(Guid id, Guid user)
+            => _moving.TryGetValue(id.ToString("N"), out var moving) && moving.Changes.Any(change => !_undecided.TryGetValue(change.Gone.Id, out var users) || users?.Contains(user) == false);
+
+        /// <summary>The titles with this number that went within a day.</summary>
+        /// <param name="key">The number (<see cref="KeyOf"/>).</param>
+        public IEnumerable<string> Gone(string key) => _moving.TryGetValue(key, out var moving) ? moving.Changes.Select(change => change.Gone.Key).Distinct() : [];
 
         /// <summary>Stops listening for library changes.</summary>
         public void Dispose()
@@ -79,11 +128,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
 
         /// <summary>The key a request for this title waits under.</summary>
         /// <param name="item">A library item.</param>
-        /// <returns><c>tv:{tmdb}</c> or <c>movie:{tmdb}</c>; null for anything but a series or film with a TMDB id.</returns>
+        /// <returns><c>tv:{tmdb}</c> or <c>movie:{tmdb}</c>; null for anything but a series or film with a TMDB id, which 0 is not.</returns>
         public static string? KeyOf(BaseItem item)
         {
             var mediaType = item switch { Series => "tv", Movie => "movie", _ => null };
-            return mediaType != null && item.ProviderIds?.TryGetValue("Tmdb", out var tmdbId) == true && !string.IsNullOrEmpty(tmdbId)
+            return mediaType != null && item.ProviderIds?.TryGetValue("Tmdb", out var tmdbId) == true && int.TryParse(tmdbId, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0
                 ? $"{mediaType}:{tmdbId}"
                 : null;
         }
@@ -116,8 +165,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                     if (arrival.Undecided || arrival.Unidentified || arrival.Left != null || clock.GetElapsedTime(arrival.Since, now) < KeepDecided) continue;
                     if (arrival.Key != null && SpoilerSeerrPendingPromoter.IsAwaited(arrival.Key)) continue;
                     _arriving.Remove(id);
-                    _settled.Add(id);
+                    if (!arrival.Unreported) _settled.Add(id);
                 }
+            }
+        }
+
+        private static IEnumerable<string> KeysOf(ReplacedFiles.Change change) => change is { Wrong: false, By: { } by } ? change.Gone.Numbers.Append(by.Key) : change.Gone.Numbers;
+
+        /// <summary>Says that the guards of titles that went are written for the others.</summary>
+        /// <param name="changes">What happened.</param>
+        /// <param name="left">The users they could not be written for.</param>
+        public void GuardsMoved(IEnumerable<ReplacedFiles.Change> changes, IReadOnlySet<Guid> left)
+        {
+            var decision = Interlocked.Increment(ref _decisions);
+            var written = changes.ToHashSet();
+            foreach (var key in written.SelectMany(KeysOf).Distinct())
+            {
+                // Not when more has happened meanwhile: that is not written yet. In one step, as titles go and come while this runs.
+                // And not anew when it was only tried again, and for nobody with success.
+                _moving.UpdateExisting(key, moving => written.Contains(moving.Changes[^1]) && moving.Left?.SetEquals(left) != true ? moving with { Decision = decision, Left = left } : moving);
             }
         }
 
@@ -191,7 +257,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         {
             foreach (var item in waiting)
             {
-                if (_settled.Remove(item.Id)) _arriving[item.Id] = new Arrival(item) { Undecided = false, Since = clock.GetTimestamp() };
+                if (_settled.Remove(item.Id)) _arriving[item.Id] = new Arrival(item) { Undecided = false, Since = clock.GetTimestamp(), Unreported = NeverReadIn(item) };
             }
         }
 
@@ -205,27 +271,35 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         };
 
         // Titles in the library that somebody still waits for: the server stopped after they arrived and before the guard
-        // was written. One Jellyfin had not read in by then has no TMDB id yet, so it could be any of those waited for.
+        // was written. One Jellyfin had not read in by then has no TMDB id yet, so it could be any of those waited for. So can one
+        // that is saved and not reported yet be one that went.
         private List<BaseItem> ReadWaiting(TimeProvider clock)
         {
-            var awaited = SpoilerSeerrPendingPromoter.AwaitedKeys();
+            var gone = _moving.ToList().Select(moving => moving.Key).Where(key => key.Contains(':', StringComparison.Ordinal));
+            var awaited = SpoilerSeerrPendingPromoter.AwaitedKeys().Concat(gone).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var found = new List<BaseItem>();
             if (awaited.Count == 0) return found;
-            var options = new DtoOptions(false) { EnableImages = false, Fields = [ItemFields.ProviderIds] };
-            foreach (var ids in awaited.Select(key => key[(key.IndexOf(':', StringComparison.Ordinal) + 1)..]).Distinct().Chunk(500))
-            {
-                var query = Titles();
-                query.HasAnyProviderIds = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase) { ["Tmdb"] = ids };
-                query.DtoOptions = options;
-                found.AddRange((_libraryManager.GetItemList(query) ?? []).Where(item => KeyOf(item) is { } key && awaited.Contains(key)));
-            }
-
+            found.AddRange(WithKeys(awaited));
             var unread = Titles();
             unread.HasTmdbId = false;
             unread.MinDateLastSaved = clock.GetUtcNow().UtcDateTime.AddDays(-1);
-            unread.DtoOptions = options;
+            unread.DtoOptions = NumbersOnly();
             found.AddRange((_libraryManager.GetItemList(unread) ?? []).Where(item => item is Series or Movie && NeverReadIn(item) && KeyOf(item) == null));
             return found;
+        }
+
+        private static DtoOptions NumbersOnly() => new(false) { EnableImages = false, Fields = [ItemFields.ProviderIds] };
+
+        /// <summary>The titles of the library with one of these keys (<see cref="KeyOf"/>).</summary>
+        public IEnumerable<BaseItem> WithKeys(IReadOnlySet<string> keys)
+        {
+            foreach (var ids in keys.Select(key => key[(key.IndexOf(':', StringComparison.Ordinal) + 1)..]).Distinct().Chunk(500))
+            {
+                var query = Titles();
+                query.HasAnyProviderIds = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase) { ["Tmdb"] = ids };
+                query.DtoOptions = NumbersOnly();
+                foreach (var item in _libraryManager.GetItemList(query) ?? []) if (KeyOf(item) is { } key && keys.Contains(key)) yield return item;
+            }
         }
 
         // Jellyfin notes the time when it has read a title in from every source without a failure.
@@ -235,18 +309,25 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         private void OnItemAdded(object? sender, ItemChangeEventArgs e)
         {
             if (e?.Item is not (Series or Movie)) return;
-            var arrival = new Arrival(e.Item);
+            _files.Saved(e.Item, added: true);
+            Arrives(e.Item);
+        }
+
+        private void Arrives(BaseItem item)
+        {
+            var arrival = new Arrival(item);
             lock (_gate)
             {
-                _settled.Remove(e.Item.Id);
-                arrival.Shown = _arriving.TryGetValue(e.Item.Id, out var before) && before.Shown;
-                _arriving[e.Item.Id] = arrival;
+                _settled.Remove(item.Id);
+                arrival.Shown = _arriving.TryGetValue(item.Id, out var before) && before.Shown;
+                _arriving[item.Id] = arrival;
             }
         }
 
         private void OnItemUpdated(object? sender, ItemChangeEventArgs e)
         {
             if (e?.Item is not (Series or Movie)) return;
+            _files.Saved(e.Item, added: false);
             var (id, key) = (e.Item.Id, KeyOf(e.Item));
             lock (_gate)
             {
@@ -271,7 +352,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         private void OnItemRemoved(object? sender, ItemChangeEventArgs e)
         {
             if (e?.Item is not (Series or Movie)) return;
-            lock (_gate) _settled.Remove(e.Item.Id);
+            lock (_gate)
+            {
+                _settled.Remove(e.Item.Id);
+                // While the library is read, it can still be among what that finds.
+                if (!_arriving.TryGetValue(e.Item.Id, out var arrival) && !_ready) _arriving[e.Item.Id] = arrival = new Arrival(e.Item) { Undecided = false, Since = _clock().GetTimestamp() };
+                if (arrival != null) arrival.Unreported = true;
+                if (arrival is { Undecided: true } or { Left: not null }) _undecided[e.Item.Id] = arrival.Undecided ? null : arrival.Left;
+                else _undecided.Remove(e.Item.Id);
+            }
+
+            _files.Removed(e.Item);
         }
 
         private static bool GuardsWhatIsAdded(PluginConfiguration? config, bool series)
@@ -282,7 +373,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             if (id == Guid.Empty) return false;
             var config = JellyfinEnhanced.Instance?.Configuration;
             var adds = GuardsWhatIsAdded(config, series);
-            if (!adds && !reader.Waits(series)) return false;
+            if (!adds && !reader.Waits(series) && !reader.Misses(series)) return false;
             if (!Read()) return true;
             try
             {
@@ -305,7 +396,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             {
                 if (_settled.Contains(id)) return false;
                 if (!_arriving.TryGetValue(id, out arrival)) return null;
-                if (reader.Waits(series) && (arrival.Key is { } key ? reader.WaitsFor(key) : arrival.Unidentified)) return Show(arrival);
+                if (arrival.Key is { } key ? reader.WaitsFor(key) || (arrival.Unreported && reader.MissesFor(key)) : arrival.Unidentified && (reader.Waits(series) || reader.Misses(series))) return Show(arrival);
                 if (!adds || !(arrival.Undecided || arrival.Decision > reader.ReadAt || arrival.Left?.Contains(reader.UserId) == true)) return false;
             }
 
@@ -332,7 +423,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             lock (_gate)
             {
                 if (_arriving.ContainsKey(id) || _settled.Contains(id)) return;
-                if (isNew) _arriving[id] = new Arrival(item);
+                if (isNew) _arriving[id] = new Arrival(item) { Unreported = true };
                 else _settled.Add(id);
             }
 
@@ -348,6 +439,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
 
             /// <summary>Jellyfin has not found out yet which title it is.</summary>
             public bool Unidentified { get; set; } = KeyOf(item) == null && NeverReadIn(item);
+
+            /// <summary>
+            /// It was seen before Jellyfin reported it, or it went and is seen again, so nobody has said yet for which titles that
+            /// went it can stand.
+            /// </summary>
+            public bool Unreported { get; set; }
 
             /// <summary>Its guards for "guard what is added to the library" are not written yet.</summary>
             public bool Undecided { get; set; } = true;
@@ -376,6 +473,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             private readonly bool _unknown;
             private readonly bool _waitsForSeries;
             private readonly bool _waitsForFilms;
+            private volatile Missed? _missed;
+            private volatile Chosen? _chosen;
 
             /// <param name="titles">The arriving titles.</param>
             /// <param name="state">The state.</param>
@@ -400,6 +499,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
 
             public long ReadAt { get; }
 
+            public bool Unknown => _unknown;
+
             /// <inheritdoc/>
             public bool MayGuardAny => MayGuard(series: true) || MayGuard(series: false);
 
@@ -407,14 +508,83 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             public string? Stamp => _unknown ? "unknown" : _titles._shown && MayGuardAny ? Interlocked.Read(ref _titles._releases).ToString(CultureInfo.InvariantCulture) : null;
 
             /// <inheritdoc/>
-            public bool MayGuard(bool series) => _unknown || Waits(series) || GuardsWhatIsAdded(JellyfinEnhanced.Instance?.Configuration, series);
+            public bool MayGuard(bool series) => _unknown || Waits(series) || Misses(series) || (_titles._moving.Count > 0 && (series ? _state.Series.Count : _state.Movies.Count) > 0) || GuardsWhatIsAdded(JellyfinEnhanced.Instance?.Configuration, series);
 
             /// <inheritdoc/>
-            public bool Guards(Guid id, bool series) => (_unknown && id != Guid.Empty) || _titles.Guards(this, id, series);
+            public bool Guards(Guid id, bool series) => (_unknown && id != Guid.Empty) || Guards(id.ToString("N")) || _titles.Guards(this, id, series)
+                // Again, as it can have been reported in between: then it is only an old title for the second and was none yet for the first.
+                || Guards(id.ToString("N"));
+
+            /// <inheritdoc/>
+            public bool Guards(string key)
+            {
+                if (!_titles._moving.TryGetValue(key, out _)) return false;
+                var version = _titles._moving.Version; // after that, so what was found is in it
+                if (_chosen is not { } chosen || chosen.Version != version) _chosen = chosen = new Chosen(version, new(StringComparer.OrdinalIgnoreCase));
+                lock (chosen.At)
+                {
+                    if (!chosen.At.ContainsKey(key)) Choose(key, chosen.At);
+                    return chosen.At[key].Count > 0;
+                }
+            }
+
+            // Finds out when the user chose the guards a title has got, as long as this state does not say yet what they guard now.
+            // One that went can have got its own only since, too, and so on, also in a circle when titles go and come back. So first
+            // comes who has them from whom, and then they are handed on until nothing is new: that is the answer for all of them.
+            private void Choose(string asked, Dictionary<string, HashSet<string?>> at)
+            {
+                var ways = new List<(string To, ReplacedFiles.Change Change)>();
+                var open = new Queue<string>([asked]);
+                while (open.TryDequeue(out var key))
+                {
+                    if (!at.TryAdd(key, []) || !_titles._moving.TryGetValue(key, out var moving) || !(moving.Decision > ReadAt || moving.Left?.Contains(UserId) == true)) continue;
+                    foreach (var change in moving.Changes)
+                    {
+                        ways.Add((key, change));
+                        if (!_state.Movies.ContainsKey(change.Gone.Key) && !_state.Series.ContainsKey(change.Gone.Key)) open.Enqueue(change.Gone.Key);
+                    }
+                }
+
+                ways.Reverse();
+                bool more;
+                do
+                {
+                    more = false;
+                    foreach (var (to, change) in ways)
+                    {
+                        IEnumerable<string?> chosen = _state.Movies.TryGetValue(change.Gone.Key, out var film) ? [film?.EnabledAt]
+                            : _state.Series.TryGetValue(change.Gone.Key, out var series) ? [series?.EnabledAt] : at[change.Gone.Key];
+                        foreach (var time in chosen.Where(change.Covers).ToList()) more |= at[to].Add(time);
+                    }
+                }
+                while (more);
+            }
 
             internal bool Waits(bool series) => series ? _waitsForSeries : _waitsForFilms;
 
             internal bool WaitsFor(string key) => _state.PendingTmdb.ContainsKey(key);
+
+            /// <summary>Whether the user guards a title with this number that went and is not back.</summary>
+            internal bool MissesFor(string number) => _titles._moving.TryGetValue(number, out var moving)
+                && moving.Changes.Any(change => _titles._files.Misses(change.Gone.Key) && (_state.Movies.ContainsKey(change.Gone.Key) || _state.Series.ContainsKey(change.Gone.Key) || Guards(change.Gone.Key)));
+
+            /// <summary>Whether the user guards a title that went, and a new one can be that one until Jellyfin knows its number.</summary>
+            internal bool Misses(bool series)
+            {
+                var version = _titles._files.Version;
+                if (_missed is not { } missed || missed.Version != version)
+                {
+                    _missed = missed = new Missed(version, Any(_state.Series.Keys), Any(_state.Movies.Keys));
+                }
+
+                return series ? missed.Series : missed.Films;
+
+                bool Any(IEnumerable<string> guarded) => guarded.Any(_titles._files.Misses) || _titles._wentAgain.ToList().Any(gone => _titles._files.Misses(gone.Key) && Guards(gone.Key));
+            }
+
+            private sealed record Missed(long Version, bool Series, bool Films);
+
+            private sealed record Chosen(long Version, Dictionary<string, HashSet<string?>> At);
         }
     }
 }

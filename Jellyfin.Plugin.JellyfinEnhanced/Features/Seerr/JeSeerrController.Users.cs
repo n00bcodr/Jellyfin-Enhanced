@@ -172,7 +172,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 // The scheduled task's own pass, so a manual sync honours the same
                 // blocked users, re-addition prevention and requested-media settings.
                 var summary = await new ScheduledTasks.JellyseerrWatchlistSyncTask(
-                    _libraryManager, _userManager, _userDataManager, _httpClientFactory, _userConfigurationManager, _logger)
+                    _libraryManager, _userManager, _userDataManager, _dbContextFactory, _httpClientFactory, _userConfigurationManager, _logger)
                     .RunAsync(null, CancellationToken.None);
                 if (summary == null)
                 {

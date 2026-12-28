@@ -66,10 +66,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
             if (guards == null) return;
             foreach (var calendarEvent in events)
             {
-                var tmdbId = calendarEvent.TmdbId?.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 if (calendarEvent.Type == "Movie")
                 {
-                    var policy = guards.ForTitle(false, tmdbId, null, null);
+                    var policy = guards.ForFilm(calendarEvent);
                     if (policy == null) continue;
                     if (policy.HideOverview) calendarEvent.Overview = null;
                     if (policy.HidePoster) calendarEvent.PosterUrl = null;
@@ -77,12 +76,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
                     continue;
                 }
 
-                var tvdbId = calendarEvent.TvdbId?.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                var shokoId = calendarEvent.ShokoSeriesId?.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                var itemEpisodeId = calendarEvent.ItemEpisodeId;
-                var episodeTvdbId = calendarEvent.EpisodeTvdbId?.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                if (guards.HidesEpisodeOverview(tmdbId, tvdbId, shokoId, itemEpisodeId, episodeTvdbId)) calendarEvent.Overview = null;
-                if (!guards.HidesEpisodeTitle(tmdbId, tvdbId, shokoId, itemEpisodeId, episodeTvdbId)) continue;
+                if (guards.HidesEpisodeOverview(calendarEvent)) calendarEvent.Overview = null;
+                if (!guards.HidesEpisodeTitle(calendarEvent)) continue;
 
                 var suffix = " - " + calendarEvent.EpisodeTitle;
                 if (calendarEvent.Subtitle?.EndsWith(suffix, StringComparison.Ordinal) == true)
@@ -200,6 +195,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
             {
                 evt.ItemId = ProviderHelper.FindTitle(evt, itemMap, CanOpen);
                 evt.ItemEpisodeId = ProviderHelper.FindEpisode(evt, itemMap, CanOpen);
+                ProviderHelper.FindCopies(evt, itemMap);
             }
 
             // Build access info now so the dedup step can consult it. Null while there is no user to ask the library for.
@@ -208,7 +204,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
             // Two instances may use the same path for different folders (every container has its own /movies),
             // so what is known about a folder holds for its own instance only.
             static (string Source, int Position, string Path)? RootFolderOf(ArrItem e)
-                => string.IsNullOrEmpty(e.RootFolderPath) ? null : (e.Source, e.InstancePosition, e.RootFolderPath.ToUpperInvariant());
+                => e.RootFolderPath is not { Length: > 0 } path ? null
+                    : (e.Source, e.InstancePosition, ArrInstanceClient.IsWindowsPath(path) ? path.ToUpperInvariant() : path);
             if (config.CalendarFilterByLibraryAccess)
             {
                 if (calendarUser != null)
@@ -726,12 +723,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
 
                             var airing = entry.Airing;
                             // A date-only entry belongs to its calendar day; a timed one carries the real slot.
-                            object? airDate = (bool?)entry.IsAllDay == true
+                            var allDay = (bool?)entry.IsAllDay == true;
+                            object? airDate = allDay
                                 ? (string?)day.Date
                                 : ((Newtonsoft.Json.Linq.JValue?)entry.Time)?.Value;
 
                             ArrItem? item = CreateShokoCalendarItem(
-                                includedTypes, ParseDate(airDate),
+                                includedTypes, ParseDate(airDate), allDay,
                                 (string?)airing.Type,
                                 (string?)airing.Series?.Title,
                                 (string?)airing.EpisodeTitle,
@@ -762,7 +760,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
                     foreach (var episode in ArrInstanceClient.ListIn(data))
                     {
                         ArrItem? item = CreateShokoCalendarItem(
-                            includedTypes, ParseDate((string?)episode.AirDate),
+                            includedTypes, ParseDate((string?)episode.AirDate), allDay: true,
                             (string?)episode.Type,
                             (string?)episode.SeriesTitle,
                             (string?)episode.Title,
@@ -782,7 +780,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
         }
 
         private static ArrItem? CreateShokoCalendarItem(
-            HashSet<string> includedTypes, DateTime? airDate, string? episodeType,
+            HashSet<string> includedTypes, DateTime? airDate, bool allDay, string? episodeType,
             string? seriesTitle, string? episodeTitle, int? number,
             int? shokoSeriesId, int? shokoEpisodeId, bool hasFile)
         {
@@ -801,7 +799,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
                 Title = seriesTitle ?? "Unknown Series",
                 EpisodeTitle = title,
                 Subtitle = $"{episodeType} {episodeNumber} - {title}",
-                ReleaseDate = airDate.Value.ToUniversalTime().ToString("o"),
+                // Midnight in London would be the evening before in New York, and a time of day elsewhere: a day is sent as one.
+                ReleaseDate = airDate.Value.ToUniversalTime().ToString(allDay ? "yyyy-MM-dd" : "o", System.Globalization.CultureInfo.InvariantCulture),
                 ReleaseType = "Anime",
                 HasFile = hasFile,
                 Monitored = true,

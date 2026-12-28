@@ -10,7 +10,7 @@ const GROUPS = [{ id: 'calendar-page', modules: ['fake/calendar-page-1.js'] }, {
 const SILENT = 'Jellyfin is not answering.';
 
 /** Home, reached from a film, with the code of both pages in the test's hands. As the pages do, they show themselves as their code runs if the address is theirs. */
-async function atHome(t, { fails = false, starts } = {}) {
+async function atHome(t, { fails = false, starts, reachable } = {}) {
   const code = { 'calendar-page': deferred(), 'requests-page': deferred() }, seen = [], shown = new Set(), told = [];
   const show = (name, address) => JE => {
     JE[name] = { showPage() {
@@ -28,7 +28,7 @@ async function atHome(t, { fails = false, starts } = {}) {
     url: 'http://jellyfin.test/web/index.html#/details?id=1', translations: { calendar_title: 'Kalender', requests_requests: 'Anfragen', page_waits_for_jellyfin: SILENT },
     html: '<div class="mainAnimatedPages"><div class="page mainAnimatedPage" id="indexPage"><button>A film</button></div></div>',
     expectedConsoleErrors: fails ? [/Failed to load script 'fake\//] : [], file: () => (fails ? 'error' : 'ok'),
-    bundle: ids => { const page = ids?.find(id => code[id]); return page && { hold: code[page].promise, fail: fails }; } });
+    reachable, bundle: ids => { const page = ids?.find(id => code[id]); return page && { hold: code[page].promise, fail: fails }; } });
   const { document } = boot;
   const frames = () => [...document.querySelectorAll('.je-page-frame')];
   // (Visibility alone lets a part show that is `visible` by itself, as Jellyfin's column of letters.)
@@ -202,4 +202,17 @@ test('a page whose code cannot be had gives the view back; a server that stays s
   await landed;
   assert.deepEqual([h.boot.window.history.state, h.told], [{ idx: 7 }, []]);
   assert.equal(await h.back(), '#/details?id=1', 'nothing is left of the page to go back through');
+});
+
+for (const [when, comes, asked] of [['its code is still on its way', false, 1], ['it is there', true, 0]]) test(`a slow page is not said to wait for Jellyfin, which is asked itself: ${asked} time(s) when ${when}`, async t => {
+  let asks = 0;
+  const h = await atHome(t, { reachable: () => { asks++; return true; } });
+  const timers = [], real = h.boot.window.setTimeout;
+  h.boot.window.setTimeout = (callback, delay, ...rest) => (delay === 3000 || delay === 1500 ? timers.push({ callback, delay }) : real(callback, delay, ...rest));
+  t.after(() => { h.boot.window.setTimeout = real; });
+  const opening = h.open('calendar'), sentence = h.frames()[0].querySelector('p');
+  if (comes) { h.code['calendar-page'].resolve(); await opening; }
+  for (const { callback } of timers.sort((a, b) => a.delay - b.delay)) { callback(); await new Promise(resolve => { setTimeout(resolve); }); }
+  if (!comes) assert.equal(sentence.textContent, '');
+  assert.equal(asks, asked);
 });

@@ -16,7 +16,7 @@ const TYPES = [
     ['Language', 'language', /^(languageTags(?!Position)|tagHiddenValues)/],
     ['Rating', 'rating', /^(ratingTags(?!Position|On)|showUserR|mdblistRatings)/],
     ['AgeRating', 'agerating', null],
-    ['Status', 'status', /^(statusTags(?!Position)|leavingSoonAvailable)/],
+    ['Status', 'status', /^statusTags(?!Position)/],
     ['Awards', 'awards', /^awardsTags(?!Position)/],
     ['Logo', 'logos', /^(logoTags(?!Position)|tagHiddenValues)/],
     ['Custom', 'custom', /^customTagRule/],
@@ -24,7 +24,7 @@ const TYPES = [
 /** Where a group shows at all: tags come or go there, the others stay. A look rule can need more of an item than was asked for. */
 const PLACES = /^(tagGroupScopes|ratingTagsOn|disableTagsOnSearchPage|tagLook|tagLayoutLocks)/;
 /** What the server's tag entries depend on, among the settings that pages are told by name. */
-const ANSWERS = /^(customTagRule|(awards|logo)Tags(?!Position)|showUserR|leavingSoonAvailable)/;
+const ANSWERS = /^(customTagRule|(awards|logo)Tags(?!Position)|showUserR)/;
 /** How entries are had, and what the browser keeps of them: each renderer reads that as it registers. */
 const SOURCE = /^(tagCacheServerMode|enableTagsLocal|tagsCacheTtl|clearLocalStorage)/;
 /** After these nothing that is known of an item may be used: its tags come from elsewhere, or an administrator cleared all browsers' tags. */
@@ -37,7 +37,12 @@ const lower = (name: string): string => name.charAt(0).toLowerCase() + name.slic
  * @param sourceChanged - How entries are had changed; anew: nothing known of an item may be used any more.
  */
 export function followSettings(JE: TagRuntimeBridge, sourceChanged: (anew: boolean) => void): void {
+    // The status badges also go by what the server works out from settings that pages are not told (its sources of "Leaving
+    // soon", a TMDB key): such a change only says `answers`, and names neither of these.
+    const workedOut = (): string => `${JE.pluginConfig?.LeavingSoonAvailable}|${JE.pluginConfig?.TmdbEnabled}`;
+    let known = workedOut();
     function apply({ config, settings, answers, words, user }: LiveChange): void {
+        const before = known, others = (known = workedOut()) !== before;
         // Another user: every tag was dropped and is drawn from their settings (tag-pipeline.ts, on je:user-data-loaded).
         if (user) return;
         const named = [...config, ...settings], names = named.map(lower);
@@ -51,7 +56,7 @@ export function followSettings(JE: TagRuntimeBridge, sourceChanged: (anew: boole
             const key = `${lower(type)}TagsEnabled`, on = !!JE.currentSettings?.[key], switched = names.includes(key);
             // On for the first time: registering it has every card looked at.
             if (on && (source || (switched && !JE.tagPipeline?.getRenderer(renderer)))) JE[`initialize${type}Tags`]?.();
-            else if (switched || (on && (words || (shows && changed(shows))))) JE[`reinitialize${type}Tags`]?.();
+            else if (switched || (on && (words || (shows && changed(shows)) || (others && type === 'Status')))) JE[`reinitialize${type}Tags`]?.();
             // (With every type off, new cards were not even looked at.)
             if (on && switched) JE.tagPipeline?.scheduleScan();
         }

@@ -35,6 +35,7 @@
     isNamedByGuard: () => isNamedByGuard,
     isSameItem: () => isSameItem,
     isSameTmdbTitle: () => isSameTmdbTitle,
+    kindText: () => kindText,
     mergeHomeScope: () => mergeHomeScope,
     newestFirst: () => newestFirst,
     normalizeId: () => normalizeId,
@@ -91,13 +92,33 @@
         return ["movie", "tv"];
     }
   }
+  function kindText(t, type) {
+    switch (type?.toLowerCase()) {
+      case "movie":
+        return t("jellyseerr_card_badge_movie");
+      case "series":
+      case "tv":
+        return t("jellyseerr_card_badge_series");
+      case "season":
+        return t("requests_season");
+      case "episode":
+        return t("calendar_episode");
+      case "person":
+        return t("hidden_content_group_cast");
+      case "collection":
+      case "boxset":
+        return t("jellyseerr_card_badge_collection");
+      default:
+        return type || "";
+    }
+  }
   function tmdbKey(items, tmdbId, type) {
     const plain = `tmdb-${tmdbId}`, kinds = tmdbKinds(type), held = items[plain];
     if (kinds.length !== 1) return plain;
     const typed = `tmdb-${kinds[0]}-${tmdbId}`;
     return items[typed] || held && !tmdbKinds(held.type).some((kind) => kinds.includes(kind)) ? typed : plain;
   }
-  var isNamedByGuard = ({ type }) => /^(?:episode|video)$/i.test(type ?? "");
+  var isNamedByGuard = ({ type, itemId, posterPath }) => /^(?:episode|season|video)$/i.test(type ?? "") || tmdbKinds(type).includes("movie") && (!!posterPath || !itemId);
   var isGlobalHide = (item) => (item.hideScope || "global").toLowerCase() === "global";
   function isSameItem(item, itemId) {
     const wanted = normalizeId(itemId);
@@ -385,7 +406,9 @@
   function runtime(JE) {
     const internals = JE.internals ?? (JE.internals = {});
     if (internals.hiddenContentRuntime) return internals.hiddenContentRuntime;
-    const state = { modules: /* @__PURE__ */ new Set(), view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
+    const state = { modules: /* @__PURE__ */ new Set(), arrived() {
+      counted = location.href;
+    }, view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
     internals.hiddenContentRuntime = state;
     let counted = location.href;
     const invalidate = () => {
@@ -1024,6 +1047,7 @@
       captureItemIntent,
       isLoadOk: () => loadValid,
       isDamaged: () => damaged,
+      guardChangedAt: 0,
       noteDamage,
       startAnew,
       askIfMissing,

@@ -3,7 +3,6 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Controller.Entities;
-using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using Moq;
 
@@ -28,13 +27,15 @@ internal sealed class PlacedLibrary
             .Where(place => user == null || (Opens(user, place.Item1) && place.Item1 != SwitchedOff)).Select(place => new CollectionFolder { Id = LibraryAt(place.Item1), CollectionType = place.Item2, PhysicalFolderIds = [place.Item1] })]));
         // What Jellyfin works out for the libraries of a user, at the price of reading every collection.
         Library.Setup(l => l.ConfigureUserAccess(It.IsAny<InternalItemsQuery>(), It.IsAny<User>())).Callback((InternalItemsQuery query, User user) => query.TopParentIds = Views(user));
-        Library.Setup(l => l.GetItemById(It.IsAny<Guid>())).Returns((Guid id) => Titles.FirstOrDefault(title => title.Id == id && title.TopParent == Collections) is { } found ? new Collection(CollectionsShow) { Id = found.Id } : null);
+        Library.Setup(l => l.GetItemById(It.IsAny<Guid>())).Returns((Guid id) => Titles.FirstOrDefault(title => title.Id == id && title.TopParent == Collections) is { } found ? new BoxSet(Shows(found)) { Id = found.Id } : null);
+        Library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(query => query.IncludeItemTypes.Contains(BaseItemKind.BoxSet)))).Returns(() => [.. Titles.Where(title => title.TopParent == Collections).Select(title => new BoxSet(Shows(title)) { Id = title.Id })]);
         Library.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery query) =>
         {
             Assert.False(query.GroupByPresentationUniqueKey);
             var places = query.TopParentIds.Length == 0 && query.ItemIds.Length == 0 ? Views(query.User!) : query.TopParentIds;
             return [.. Titles.Where(title => (places.Length == 0 || places.Contains(title.TopParent))
                 && (query.ItemIds.Length == 0 || query.ItemIds.Contains(title.Id))
+                && (query.IncludeItemTypes.Length == 0 || query.IncludeItemTypes.Contains(KindOf(title))) && !query.ExcludeItemTypes.Contains(KindOf(title))
                 && (query.MaxParentalRating == null || title.Rating <= query.MaxParentalRating.Score)).Select(title => title.Id)];
         });
     }
@@ -46,6 +47,12 @@ internal sealed class PlacedLibrary
     /// <summary>Whether Jellyfin shows the user any collection: it asks each what is in it, which no query tells.</summary>
     public bool CollectionsShow { get; init; } = true;
 
+    /// <summary>The items in the place of the collections are films too, for who asks about films and series alone.</summary>
+    public bool FilmsOnly { get; init; }
+
+    /// <summary>A collection of which the user may open nothing: queries name it all the same, only the collection itself says it is hidden.</summary>
+    public Item? Hidden { get; set; }
+
     /// <summary>The place whose library an administrator has switched off: it is in nobody's lists.</summary>
     public Guid? SwitchedOff { get; init; }
 
@@ -53,7 +60,7 @@ internal sealed class PlacedLibrary
     public static Guid LibraryAt(Guid place) => new([.. place.ToByteArray().Reverse()]);
 
     /// <summary>What Jellyfin's own list of everything holds for the user.</summary>
-    public Guid[] SeenBy(User user) => [.. Titles.Where(title => Views(user).Contains(title.TopParent) && (user.MaxParentalRatingScore is not { } most || title.Rating <= most)).Select(title => title.Id)];
+    public Guid[] SeenBy(User user) => [.. Titles.Where(title => Views(user).Contains(title.TopParent) && title != Hidden && (user.MaxParentalRatingScore is not { } most || title.Rating <= most)).Select(title => title.Id)];
 
     public Item In(Guid place, bool adult) => Titles[(Array.IndexOf(Places, place) * 2) + (adult ? 1 : 0)];
 
@@ -93,7 +100,20 @@ internal sealed class PlacedLibrary
         public override IReadOnlyList<BaseItem> GetChildren(User user, bool includeLinkedChildren, InternalItemsQuery? query = null) => children(user);
     }
 
-    private sealed class Collection(bool shows) : BoxSet
+    private BaseItemKind KindOf(Item title) => title.TopParent == Collections && !FilmsOnly ? BaseItemKind.BoxSet : BaseItemKind.Movie;
+
+    private bool Shows(Item collection) => CollectionsShow && collection != Hidden;
+
+    // Jellyfin derives an item's kind from its class name, so the doubles keep it.
+
+    /// <summary>A collection that says itself whether it shows.</summary>
+    public sealed class BoxSet(bool shows) : MediaBrowser.Controller.Entities.Movies.BoxSet
+    {
+        public override bool IsVisible(User user, bool skipAllowedTagsCheck = false) => shows;
+    }
+
+    /// <summary>A playlist, which says so too: it is its owner's until they share it.</summary>
+    public sealed class Playlist(bool shows) : MediaBrowser.Controller.Playlists.Playlist
     {
         public override bool IsVisible(User user, bool skipAllowedTagsCheck = false) => shows;
     }

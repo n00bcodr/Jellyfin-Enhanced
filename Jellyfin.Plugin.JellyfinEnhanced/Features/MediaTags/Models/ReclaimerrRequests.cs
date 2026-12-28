@@ -35,6 +35,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Models
         /// <summary>Gets or sets, for mark of a series or season kept more than once, whether every copy is removed.</summary>
         [JsonPropertyName("allCopies")]
         public bool AllCopies { get; set; }
+
+        /// <summary>
+        /// Gets or sets the <c>source</c> of the copies that <see cref="CopyIds"/> was chosen from (<c>reclaimerr/item/{itemId}/copies</c>):
+        /// each Reclaimerr numbers its own, so the action is refused (409) when the Reclaimerr address changed since.
+        /// </summary>
+        [JsonPropertyName("source")]
+        public string? Source { get; set; }
     }
 
     /// <summary>Body of the request review routes (approve, deny).</summary>

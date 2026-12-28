@@ -88,8 +88,12 @@ function backfillCard(card: Element, season: JsonRecord, details: JsonRecord, tm
     }
 }
 
+/** Moves on as seasons are to be filled in: what was asked for the ones before can be from before Spoiler Guard was switched on. */
+let backfills = 0;
+
 /** Fills in seasons Seerr left bare from TMDB and each season's episodes, then updates their cards. */
 async function backfillSeasonMetadata(tmdbId: TmdbId, details: unknown): Promise<void> {
+    const mine = ++backfills;
     try {
         const modal = state.currentModal;
         if (!modal || !isRecord(details) || !Array.isArray(details.seasons)) return;
@@ -108,7 +112,7 @@ async function backfillSeasonMetadata(tmdbId: TmdbId, details: unknown): Promise
         const [tmdbData, episodes] = await Promise.all([tmdbLookup, Promise.all(episodeLookups)]);
 
         // A modal closed, replaced or reopened on another title has different cards.
-        if (state.currentModal !== modal || modal._isClosing || String(modal.dataset?.tmdbId) !== String(tmdbId)) return;
+        if (mine !== backfills || state.currentModal !== modal || modal._isClosing || String(modal.dataset?.tmdbId) !== String(tmdbId)) return;
 
         const tmdbSeasons = new Map<number, JsonRecord>();
         for (const season of records(record(tmdbData)?.seasons)) {
@@ -167,7 +171,7 @@ async function fetchJellyfinSeasonMap(seriesId: string): Promise<SeasonLinkMap> 
     return jellyfinSeasonMap(reply);
 }
 
-/** Per details object: a refresh of the same title asks again, and a failed lookup is never kept. */
+/** By the list of seasons in the details, which each answer of Seerr brings anew: it can be from after a change of Spoiler Guard, and the names here from before. A failed lookup is never kept. */
 const seasonMaps = new WeakMap<object, { seriesId: string; map: SeasonLinkMap }>();
 /** Each modal's latest season-link lookup; a newer one (or close) cancels any retry it armed. */
 const seasonLinkLoads = new WeakMap<MoreInfoModalElement, { dispose(): void }>();
@@ -207,8 +211,9 @@ async function enrichSeasonCardsWithJellyfinLinks(details: unknown, modal: MoreI
         && (target.dataset?.mediaType === undefined || target.dataset.mediaType === 'tv');
     if (!isLive(state, target) || !sameTitle()) return;
 
-    if (options.refresh) seasonMaps.delete(data);
-    const cached = seasonMaps.get(data);
+    const seasons = Array.isArray(data.seasons) ? data.seasons : data;
+    if (options.refresh) seasonMaps.delete(seasons);
+    const cached = seasonMaps.get(seasons);
     if (cached && cached.seriesId === seriesId) {
         applySeasonLinks(target, data, cached.map);
         return;
@@ -231,7 +236,7 @@ async function enrichSeasonCardsWithJellyfinLinks(details: unknown, modal: MoreI
         try {
             const map = await fetchJellyfinSeasonMap(seriesId);
             if (!current()) return;
-            seasonMaps.set(data, { seriesId, map });
+            seasonMaps.set(seasons, { seriesId, map });
             applySeasonLinks(target, data, map);
         } catch (error) {
             if (!current()) return;
@@ -239,7 +244,7 @@ async function enrichSeasonCardsWithJellyfinLinks(details: unknown, modal: MoreI
             if (times < ASK_AGAIN.length && isAway(error)) {
                 timer = window.setTimeout(() => { void load(times + 1); }, ASK_AGAIN[times]);
             } else if (!isAway(error)) {
-                seasonMaps.delete(data);
+                seasonMaps.delete(seasons);
                 applySeasonLinks(target, data, {});
             }
         }

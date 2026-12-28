@@ -19,9 +19,10 @@ export function closeOnBack(event: KeyboardEvent, close: () => void, ui?: FocusU
  * @param backdrop - The mounted element that holds the dialog.
  * @param dialog - The dialog itself; focusable (tabindex="-1").
  * @param focusables - Its controls in Tab order, read at each Tab.
+ * @param close - Closes the dialog: a phone's Back does (window-step.ts).
  * @returns Lets the focus go; call it when the dialog closes.
  */
-export function holdFocus(backdrop: HTMLElement, dialog: HTMLElement, focusables: () => readonly HTMLElement[], ui?: FocusUi): () => void {
+export function holdFocus(backdrop: HTMLElement, dialog: HTMLElement, focusables: () => readonly HTMLElement[], ui: FocusUi | undefined, close: () => void): () => void {
     // Jellyfin's remote navigation stays inside a focuscontainer.
     dialog.classList.add('focuscontainer');
     pressOnce();
@@ -42,9 +43,11 @@ export function holdFocus(backdrop: HTMLElement, dialog: HTMLElement, focusables
         e.preventDefault();
         list[e.shiftKey ? list.length - 1 : 0]?.focus();
     };
+    const leaveStep = ui?.windowStep?.(dialog, close);
     document.addEventListener('focusin', onFocusIn, true);
     document.addEventListener('keydown', onKeydown, true);
     return () => {
+        leaveStep?.();
         document.removeEventListener('focusin', onFocusIn, true);
         document.removeEventListener('keydown', onKeydown, true);
     };

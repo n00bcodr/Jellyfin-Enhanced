@@ -1,16 +1,16 @@
 /**
  * @file Subtitle sync: which subtitle track is playing, and its lines.
  *
- * The track comes from the server's view of this device's session, once that view is known to describe
- * what is on screen, checked against the item the page is playing. The lines come from the server's JSON
- * rendering of the track (`Stream.js`, the request jellyfin-web itself makes for text subtitles), so every
- * text format the server reads works: SRT, ASS/SSA, WebVTT and text tracks inside the file. Image
+ * The track comes from Jellyfin's player in this page. When that cannot be asked, it comes from the server's view of this
+ * device's session, once that view is known to describe what is on screen, checked against the item the page is playing.
+ * The lines come from the server's JSON rendering of the track (`Stream.js`, the request jellyfin-web itself makes for text
+ * subtitles), so every text format the server reads works: SRT, ASS/SSA, WebVTT and text tracks inside the file. Image
  * formats (PGS, VobSub, DVB) have no text to list.
  */
 import type { PlayerBridge, PlayerFeatureContext, playerHost } from '../host';
-import { decodeItem, type PlayingSession, type Stream } from '../wire';
+import { decodeItem, decodeStreams, type PlayingSession, type Stream } from '../wire';
 import { normalizeId, parseTrackEvents, TICKS_PER_SECOND, withTimeout, type SubtitleLine } from './lines';
-import { videoSrc, type SubtitleWatch } from './watch';
+import { cueSample, videoSrc, type SubtitleWatch } from './watch';
 import { osdItemId } from '../../shared/osd-playback';
 
 const FETCH_TIMEOUT_MS = 30000;
@@ -119,11 +119,29 @@ export function createTrackLookup({ JE, ApiClient, ctx, watch }: TrackHost, isCu
         streams.find(s => s.Type === 'Subtitle' && s.Index === index) || null;
 
     /**
-     * Resolves which subtitle track is playing: the server's view of this device's session, checked against
-     * the item the page is playing.
+     * The track Jellyfin's player in this page has been given, which its reports to the server are written from: nothing is
+     * newer, while a report can arrive ten seconds after it was written, with the track from before a change. Null when the
+     * player cannot be asked, or has another title than the page still shows (an HLS source names none: the OSD's button does).
+     * Until a title starts, the player still counts the track of the one before it as chosen; the title's own is in its source.
+     */
+    function trackInPage(video: HTMLVideoElement): TrackAnswer | null {
+        const here = ctx.own.player?.playing?.(video), hint = itemHint(video) || normalizeId(osdItemId()), mediaSourceId = here?.source['Id'];
+        if (!here || typeof mediaSourceId !== 'string' || (hint && hint !== here.itemId)) return null;
+        const starting = !video.played.length && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA, own = here.source['DefaultSubtitleStreamIndex'];
+        const index = !starting ? here.track('subtitle') : typeof own === 'number' ? own : -1;
+        if (index < 0) return { error: 'none' };
+        const stream = subtitleStream(decodeStreams(here.source), index);
+        return stream?.IsTextSubtitleStream === false ? { error: 'image', stream } : { itemId: here.itemId, mediaSourceId, index, stream };
+    }
+
+    /**
+     * Resolves which subtitle track is playing: Jellyfin's player in this page, else the server's view of this device's
+     * session, checked against the item the page is playing.
      * @returns null when the dialog is no longer the current one.
      */
     async function resolveTrack(state: LookupState): Promise<TrackAnswer | null> {
+        const inPage = trackInPage(state.video);
+        if (inPage) return inPage;
         const session = await probeFreshSession(state);
         if (!isCurrent(state)) return null;
         const itemId = session?.NowPlayingItem.Id;
@@ -173,9 +191,12 @@ export function createTrackLookup({ JE, ApiClient, ctx, watch }: TrackHost, isCu
         return { itemId, mediaSourceId, index, stream };
     }
 
-    /** Fetches the track's lines (or reuses the last track's). */
+    /**
+     * Fetches the track's lines (or reuses the last track's). A file can be corrected under the same number: subtitles with
+     * cues are compared with the lines, those without (ASS) are asked for again once Jellyfin draws them anew.
+     */
     async function loadLines(state: LookupState, track: TrackRef): Promise<SubtitleLine[]> {
-        const key = [currentUserId(), normalizeId(track.itemId), normalizeId(track.mediaSourceId), track.index].join('|');
+        const key = [currentUserId(), normalizeId(track.itemId), normalizeId(track.mediaSourceId), track.index, cueSample(state.video) ? '' : watch.generation()].join('|');
         if (lineCache && lineCache.key === key) return lineCache.lines;
         const api = JE.core.api;
         if (!api) throw new Error('The Jellyfin request helper is not available');

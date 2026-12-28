@@ -81,6 +81,26 @@ for (const dir of ['ltr', 'rtl']) test(`the icon of a release date stands apart 
   })).toBeCloseTo(6, 0);
 });
 
+// German has one long word for "Release date", which no browser breaks.
+test('a release date stands whole beside its icon, however long the name of its row is', async ({ page }) => {
+  await setup(page);
+  await page.addStyleTag({ content: '.je-msym-rounded { width: 1em; overflow: hidden; }' }); // as core's settings-panel/ui-styles.ts has it
+  await page.evaluate(() => {
+    const { t } = window.JellyfinEnhanced;
+    window.JellyfinEnhanced.t = key => (key === 'jellyseerr_modal_release_date' ? 'Veröffentlichungsdatum' : t(key));
+    window.moreOfMovie = { releases: { results: [{ iso_3166_1: 'US', release_dates: [{ type: 3, release_date: '2026-09-17T00:00:00.000Z' }, { type: 4, release_date: '2026-11-27T00:00:00.000Z' }] }] } };
+  });
+  await page.locator('.discover-card').click();
+  const icons = modal(page).locator('.je-more-info-release-icon');
+  await expect(icons).toHaveCount(2);
+  expect(await icons.evaluateAll(all => all.map(icon => {
+    const date = document.createRange();
+    date.selectNodeContents(icon.nextSibling);
+    const { top, bottom } = icon.getBoundingClientRect(), lines = [...date.getClientRects()];
+    return `${date} in ${lines.length} line(s), ${lines[0].top < bottom && lines[0].bottom > top ? 'beside' : 'under'} its icon`;
+  }))).toEqual(['September 17, 2026', 'November 27, 2026'].map(date => `${date} in 1 line(s), beside its icon`));
+});
+
 // A television is no phone; its size is set here. A long overview makes the left side the longer one, a short one the facts.
 for (const [width, height, count, side, sentences] of [[1280, 720, 40, 'short', 1], [1280, 720, 12, 'long', 150], [1920, 1080, 40, 'long', 150]]) test(`Read More pressed with the remote stays in the picture at ${width}x${height}, with ${count} studios beside a ${side} overview`, { tag: '@desktop-only' }, async ({ page }) => {
   await page.setViewportSize({ width, height });

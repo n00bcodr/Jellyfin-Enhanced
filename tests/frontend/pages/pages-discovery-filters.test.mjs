@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createHarness, englishT, jsRoot, plain } from '../helpers/harness.mjs';
+import { createHarness, deferred, englishT, jsRoot, plain } from '../helpers/harness.mjs';
 import { pressEnter } from '../helpers/window-keys.mjs';
 
 const DISCOVERY = 'jellyseerr/discovery';
@@ -732,6 +732,87 @@ test('the tabs\' choice repaints the button: a type other than All is said besid
   assert.equal(s.button.querySelector('.jellyseerr-filters-type').textContent, '');
 });
 
+/** A section whose tabs are out of sight, as on a phone while its header is held: All / Movies / Series is in the menu. */
+function typeInMenu(h, mode, options = {}) {
+  h.JE.discoveryFilter.getFilterMode = () => mode;
+  const s = section(h, { name: 'genre', feeds: { tv: [1], movie: [11] }, ...options });
+  const tabs = h.document.createElement('div');
+  tabs.dataset.typeGroup = '';
+  s.header.querySelector('.jellyseerr-discovery-bar').prepend(tabs);
+  h.JE.discoveryFilter.typePickerOf = element => element === tabs ? {
+    groupOf: () => ({ id: 'type', name: 'Type', choices: [['mixed', 'All'], ['movies', 'Movies'], ['tv', 'Series']].map(([id, name]) => ({ id, name, selected: id === mode })) }),
+    choose: next => { mode = next; h.F.repaint(tabs); },
+    tabsShowing: () => false
+  } : undefined;
+  return { ...s, now: () => mode, choose: id => bodyOf(h, 'type').querySelector(`.actionSheetMenuItem[data-id="${id}"]`).click() };
+}
+
+test('the type chosen in the open menu is followed there: only its content ratings are offered, also after Clear and while they load', async t => {
+  const h = setup(t, { lists: FILTER_LISTS });
+  const ask = h.JE.discoveryFilter.fetchWithManagedRequest, slow = deferred();
+  h.JE.discoveryFilter.fetchWithManagedRequest = async (...args) => { await slow.promise; return ask(...args); };
+  const s = typeInMenu(h, 'movies');
+  const ratings = () => [...bodyOf(h, 'rating').querySelectorAll('.jellyseerr-menu-label, .actionSheetItemText')].map(node => node.textContent);
+  s.button.click();
+  // Opened for films, and left for the type before its answer is there.
+  assert.equal(bodyOf(h, 'rating').textContent, 'Loading…');
+  s.choose('tv');
+  bodyOf(h, 'rating');
+  slow.resolve();
+  await until(() => ratings().length, 'ratings');
+  same(ratings(), ['TV-PG'], 'the series\' own, once');
+  s.choose('movies');
+  await until(() => ratings().length, 'ratings of films');
+  same(ratings(), ['G', 'PG'], 'a group opened before is not left as it was');
+  s.choose('mixed');
+  await until(() => ratings().length, 'ratings of both');
+  same(ratings(), ['Movies', 'G', 'PG', 'Series', 'TV-PG']);
+  s.choose('tv');
+  menuOf(h).querySelector('.jellyseerr-menu-clear').click();
+  assert.equal(s.now(), 'mixed');
+  await until(() => ratings().length, 'ratings after Clear');
+  same(ratings(), ['Movies', 'G', 'PG', 'Series', 'TV-PG']);
+});
+
+test('what is set in the open menu is followed by its saved filters: which one is in use, and that there is something to save', async t => {
+  const h = setup(t);
+  h.window.ApiClient.ajax = async () => ({ max: 30, profiles: [{ id: 'a1', name: 'Films', filters: 'jeType=movies' }] });
+  const s = typeInMenu(h, 'movies');
+  // (The page's address form of what is set: the type, and a score.)
+  const read = () => [s.now() === 'mixed' ? '' : `jeType=${s.now() === 'tv' ? 'series' : 'movies'}`, h.F.selectionOf('genre').score ? 'jeScore=7..' : ''].filter(Boolean).join('&');
+  const button = h.F.createFiltersControl(s.header, 'genre', 'feed', () => {}, undefined, undefined, [], { read, apply() {} });
+  s.button.replaceWith(button);
+  // (The visit's list is kept once its callbacks have run: a turn of the event loop.)
+  await new Promise(resolve => setTimeout(resolve, 0));
+  button.click();
+  const row = () => groupOf(h, 'profiles').textContent;
+  const inUse = () => [...bodyOf(h, 'profiles').querySelectorAll('.jellyseerr-menu-profile')].map(one => one.hasAttribute('aria-current'));
+  const canName = () => !bodyOf(h, 'profiles').querySelector('.jellyseerr-menu-profile-form input').disabled;
+  assert.equal(row(), 'Saved filtersFilms');
+  await until(() => inUse().length, 'the saved filters');
+  same([inUse(), canName()], [[true], true]);
+  s.choose('tv');
+  assert.equal(row(), 'Saved filters1 saved', 'the type is another one now');
+  await until(() => inUse().length, 'the saved filters for series');
+  same([inUse(), canName()], [[false], true]);
+  s.choose('mixed');
+  await until(() => inUse().length, 'the saved filters with nothing set');
+  same([inUse(), canName()], [[false], false], 'nothing is set: nothing to save');
+  // Any other filter set in the same menu is something to save, too.
+  typeRange(h, 'score', '7', null);
+  await until(() => inUse().length, 'the saved filters with a score');
+  same([inUse(), canName()], [[false], true]);
+  s.choose('movies');
+  assert.equal(row(), 'Saved filters1 saved', 'films with a score');
+  // (Said once the choice has been taken.)
+  typeRange(h, 'score', '', null); await Promise.resolve();
+  assert.equal(row(), 'Saved filtersFilms', 'without the score it is the saved set again');
+  typeRange(h, 'score', '7', null); await Promise.resolve();
+  assert.equal(row(), 'Saved filters1 saved', 'and with one it is not');
+  menuOf(h).querySelector('.jellyseerr-menu-clear').click();
+  assert.equal(row(), 'Saved filters1 saved', 'none is in use after Clear');
+});
+
 test('a list matched by any of what is ticked is asked with a bar, by all of it with a comma; a route naming the list keeps all', t => {
   const h = setup(t);
   const { feedFilterQuery, keepByFilters, routeFeed, matchOf } = h.F;
@@ -1188,4 +1269,36 @@ test('saved filters: the user\'s profiles first in the menu, saved under a name,
   await until(() => again.querySelector('.jellyseerr-menu-profile'), 'the profiles again');
   assert.equal(again.querySelector('.jellyseerr-menu-profile-save').disabled, true);
   assert.equal(asked.length, askedBefore, 'not asked again');
+});
+
+test('saved filters: a set that the person before saved does not come into the list of whoever signed in meanwhile', async t => {
+  let user = 'user-a', answerSave;
+  const h = createHarness({ apiClient: { getCurrentUserId: () => user, setAuthenticationInfo(_token, id) { user = id; } }, JE: { pluginConfig: {}, t: englishT } });
+  t.after(() => h.close());
+  for (const file of ['core/session.js', 'jellyseerr/seamless-scroll.js', `${DISCOVERY}/discovery-entry.js`, `${DISCOVERY}/discovery-filter-utils.js`]) h.load(file);
+  Object.assign(h.JE.discoveryFilter, { MODES: { MIXED: 'mixed', MOVIES: 'movies', TV: 'tv' }, getFilterMode: () => 'mixed', fetchWithManagedRequest: async () => [], fetchTmdbGenreList: async () => [] });
+  h.window.ApiClient.ajax = ({ type, data }) => type === 'POST'
+    ? new Promise(resolve => { answerSave = () => resolve({ profile: { id: 'a1', ...JSON.parse(data) } }); })
+    : Promise.resolve({ max: 30, profiles: [] });
+  const host = { read: () => 'jeScore=7..', apply() {} }, turn = () => new Promise(resolve => setTimeout(resolve, 5));
+  const button = () => { const header = h.document.createElement('div'); h.document.body.append(header); const made = h.JE.discoveryFilters.createFiltersControl(header, 'network', 'feed', () => {}, undefined, undefined, [], host); header.append(made); return made; };
+  button().click();
+  await turn();
+  const body = bodyOf(h, 'profiles');
+  await until(() => body.querySelector('.jellyseerr-menu-profile-form input'), 'the form');
+  const field = body.querySelector('.jellyseerr-menu-profile-form input');
+  field.value = 'Mine alone';
+  field.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  body.querySelector('.jellyseerr-menu-profile-save').click();
+  await until(() => answerSave, 'the save');
+  h.window.ApiClient.setAuthenticationInfo('token', 'user-b');
+  h.document.body.replaceChildren();
+  const theirs = button();
+  await turn();
+  answerSave();
+  await turn();
+  theirs.click();
+  const list = bodyOf(h, 'profiles');
+  await turn();
+  assert.deepEqual([...list.querySelectorAll('.jellyseerr-menu-profile .actionSheetItemText')].map(row => row.textContent), []);
 });

@@ -39,7 +39,9 @@
   function runtime(JE) {
     const internals = JE.internals ?? (JE.internals = {});
     if (internals.hiddenContentRuntime) return internals.hiddenContentRuntime;
-    const state = { modules: /* @__PURE__ */ new Set(), view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
+    const state = { modules: /* @__PURE__ */ new Set(), arrived() {
+      counted = location.href;
+    }, view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
     internals.hiddenContentRuntime = state;
     let counted = location.href;
     const invalidate = () => {
@@ -93,8 +95,8 @@
 
   // client/generated-shared/stub/client/src/features/hidden-content/model.ts
   var shared = /* @__PURE__ */ sharedModule("features/hidden-content/model");
-  var export13 = /* @__PURE__ */ sharedExport(shared, "newestFirst");
-  var export14 = /* @__PURE__ */ sharedExport(shared, "normalizeId");
+  var export14 = /* @__PURE__ */ sharedExport(shared, "newestFirst");
+  var export15 = /* @__PURE__ */ sharedExport(shared, "normalizeId");
 
   // client/src/features/shared/grow-list.ts
   var AHEAD = "1200px";
@@ -240,7 +242,7 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
   }
 
   // client/src/features/shared/modal-focus.ts
@@ -293,10 +295,12 @@
     };
     document.addEventListener("keydown", onKey2, true);
     window.addEventListener("popstate", onLeave);
+    const leaveStep = ui?.windowStep?.(dialog, close);
     focusWindow(JE, dialog);
-    return () => {
+    return (goesOn) => {
       document.removeEventListener("keydown", onKey2, true);
       window.removeEventListener("popstate", onLeave);
+      leaveStep?.(goesOn);
       dialog.removeAttribute("data-je-window");
       const active = document.activeElement;
       if (active && active !== document.body && !dialog.contains(active)) return;
@@ -417,6 +421,7 @@
       toolbar.appendChild(searchInput);
       const scopedToggle = document.createElement("button");
       scopedToggle.className = "je-hidden-scoped-filter" + (state.scopedOnly ? " active" : "");
+      scopedToggle.setAttribute("aria-pressed", String(state.scopedOnly));
       scopedToggle.textContent = JE.t("hidden_content_scope_filter_button");
       toolbar.appendChild(scopedToggle);
       const unhideAllBtn = document.createElement("button");
@@ -559,7 +564,7 @@
     }
     function showKey(item) {
       const isSeries = item.type === "Series";
-      const id = export14(isSeries ? item.itemId : item.seriesId);
+      const id = export15(isSeries ? item.itemId : item.seriesId);
       if (id) return `id:${id}`;
       if (isSeries && item.tmdbId) return `tmdb:${item.tmdbId}`;
       return `name:${(isSeries ? "" : item.seriesName) || item.name || ""}`;
@@ -674,7 +679,7 @@
       const viewingOther = !!state.selectedAdminUserId;
       const adminReady = viewingOther && state.adminItemsUserId === state.selectedAdminUserId;
       const allItems = viewingOther ? adminReady ? state.adminItems || [] : [] : JE.hiddenContent.getAllHiddenItems();
-      const newest = export13([...allItems]);
+      const newest = export14([...allItems]);
       const view = JSON.stringify([JE.session?.getEpoch(), state.selectedAdminUserId, state.adminEditMode, state.adminLoadToken, state.guardChangedAt]);
       if (cards.view !== view) cards = { view, made: /* @__PURE__ */ new Map() };
       const typing = container.querySelector(".je-hidden-content-page-search");
@@ -711,13 +716,14 @@
           }), room("hidden_content_group_cast"));
           return;
         }
+        if (viewingOther && state.adminLoadError) {
+          list.innerHTML = errorStateHtml(JE.t("hidden_content_admin_load_error"), JE.t("discovery_retry"));
+          list.querySelector("button")?.addEventListener("click", () => onAdminUserChange(state.selectedAdminUserId));
+          return;
+        }
         const emptyDiv = document.createElement("div");
         emptyDiv.className = "je-hidden-content-page-empty";
-        if (viewingOther && state.adminLoadError) {
-          emptyDiv.textContent = JE.t("hidden_content_admin_load_error");
-          emptyDiv.style.cursor = "pointer";
-          emptyDiv.addEventListener("click", () => onAdminUserChange(state.selectedAdminUserId));
-        } else if (viewingOther && !adminReady) {
+        if (viewingOther && !adminReady) {
           emptyDiv.append(JE.core.ui.skeletonGrid(4, { minWidth: "100%", height: "3em", label: JE.t("hidden_content_admin_loading") }));
         } else {
           emptyDiv.textContent = JE.t("hidden_content_manage_empty");
@@ -744,6 +750,7 @@
       toolbar.scopedToggle.addEventListener("click", () => {
         state.scopedOnly = !state.scopedOnly;
         toolbar.scopedToggle.classList.toggle("active", state.scopedOnly);
+        toolbar.scopedToggle.setAttribute("aria-pressed", String(state.scopedOnly));
         state.groupsOpen = state.scopedOnly;
         state.openGroups.clear();
         listed = null;

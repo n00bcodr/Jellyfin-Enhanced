@@ -191,9 +191,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             return (all, false);
         }
 
-        /// <summary>A short fingerprint of the Reclaimerr in use (its address), so an answer read from one is never acted on at another.</summary>
+        /// <summary>
+        /// A short fingerprint of the Reclaimerr in use (its address), so an answer read from one is never acted on at another.
+        /// Capitals do not count in the scheme and the host, and do in the path: /Media and /media can be two of them.
+        /// </summary>
         internal static string SourceId(PluginConfiguration config)
-            => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(BaseUrl(config).ToLowerInvariant())))[..16].ToLowerInvariant();
+        {
+            var address = Uri.TryCreate(BaseUrl(config), UriKind.Absolute, out var url) ? url.AbsoluteUri.TrimEnd('/') : BaseUrl(config);
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(address)))[..16].ToLowerInvariant();
+        }
 
         /// <summary>
         /// One request to Reclaimerr as <paramref name="reclaimerrUser"/> through its trusted-proxy sign-in: no bearer token, only

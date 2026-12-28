@@ -16,24 +16,34 @@ public class ApiAssetTests
     internal static JePlatformController Controller(CoreFixture fixture, params object[] services)
         => (JePlatformController)Controller(typeof(JePlatformController), fixture, services);
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, (System.Reflection.ConstructorInfo Ctor, System.Reflection.ParameterInfo[] Parameters)> Constructors = new();
+    private static readonly IHttpClientFactory SharedHttpClientFactory = Moq.Mock.Of<IHttpClientFactory>();
+    private static readonly MediaBrowser.Model.Globalization.ILocalizationManager SharedLocalization = Moq.Mock.Of<MediaBrowser.Model.Globalization.ILocalizationManager>();
+    private static readonly MediaBrowser.Controller.Configuration.IServerConfigurationManager SharedServerConfig = Moq.Mock.Of<MediaBrowser.Controller.Configuration.IServerConfigurationManager>();
+    private static readonly ILibraryManager SharedLibrary = Moq.Mock.Of<ILibraryManager>();
+
     // Any plugin controller type: each constructor parameter is filled from `services` (first instance of a matching
     // type), the fixture logger, an inert SpoilerSeerrRedactor, or the real parental filter; anything else is null.
     internal static ControllerBase Controller(Type controllerType, CoreFixture fixture, params object[] services)
     {
         // Asset actions use only the logger and HTTP context; unrelated host services are deliberately absent.
-        var constructor = controllerType.GetConstructors().Single();
+        var (constructor, parameters) = Constructors.GetOrAdd(controllerType, static type =>
+        {
+            var ctor = type.GetConstructors().Single();
+            return (ctor, ctor.GetParameters());
+        });
         // The product never treats a missing filter as "no limit", so a test about something else gets the real one, and accounts without a limit.
-        if (constructor.GetParameters().Any(p => p.ParameterType == typeof(SeerrParentalFilter)) && !services.OfType<SeerrParentalFilter>().Any())
+        if (parameters.Any(p => p.ParameterType == typeof(SeerrParentalFilter)) && !services.OfType<SeerrParentalFilter>().Any())
         {
             if (!services.OfType<IUserManager>().Any()) services = [.. services, AccountsWithoutALimit()];
-            services = [.. services, new SeerrParentalFilter(services.OfType<IHttpClientFactory>().FirstOrDefault() ?? Moq.Mock.Of<IHttpClientFactory>(), services.OfType<IUserManager>().First(),
-                Moq.Mock.Of<MediaBrowser.Model.Globalization.ILocalizationManager>(), Moq.Mock.Of<MediaBrowser.Controller.Configuration.IServerConfigurationManager>(), fixture.Logger)];
+            services = [.. services, new SeerrParentalFilter(services.OfType<IHttpClientFactory>().FirstOrDefault() ?? SharedHttpClientFactory, services.OfType<IUserManager>().First(),
+                SharedLocalization, SharedServerConfig, fixture.Logger)];
         }
 
-        var arguments = constructor.GetParameters().Select(p => p.ParameterType == typeof(Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerSeerrRedactor) && !services.OfType<Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerSeerrRedactor>().Any()
+        var arguments = parameters.Select(p => p.ParameterType == typeof(Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerSeerrRedactor) && !services.OfType<Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerSeerrRedactor>().Any()
             // Redacts nothing until a test turns Spoiler Guard on, and then it supplies its own; the start-up answer asks it for a revision.
             ? new Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerSeerrRedactor(services.OfType<Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerUserResolver>().FirstOrDefault()
-                ?? new(fixture.Manager, Moq.Mock.Of<MediaBrowser.Controller.Library.ILibraryManager>(), fixture.Logger, null!), null!, null!, null!, null!)
+                ?? new(fixture.Manager, SharedLibrary, fixture.Logger, null!), null!, null!, null!, null!)
             // The fixture's own secret, as the registration would make it.
             : p.ParameterType == typeof(PluginSecretFile) && !services.OfType<PluginSecretFile>().Any() ? new PluginSecretFile(PluginSecretFile.DefaultPath(fixture.Paths.Object), _ => { })
             : p.ParameterType == typeof(Jellyfin.Plugin.JellyfinEnhanced.Logger) ? (object)fixture.Logger : services.FirstOrDefault(p.ParameterType.IsInstanceOfType)).ToArray();
@@ -122,10 +132,10 @@ public class ApiAssetTests
             (controller.GetScript("component-scripts.json"), "application/json"),
             (controller.GetMainScript(), "application/javascript") })
         {
-            if (result is ContentResult content)
+            if (result is FileContentResult content)
             {
                 Assert.Equal(mime, content.ContentType);
-                Assert.NotEmpty(content.Content ?? string.Empty);
+                Assert.NotEmpty(content.FileContents);
                 continue;
             }
             var file = Assert.IsType<FileStreamResult>(result);
@@ -258,18 +268,19 @@ public class ApiAssetTests
         using var fixture = new CoreFixture();
         var controller = Controller(fixture);
 
-        var script = Assert.IsType<ContentResult>(controller.GetAdminScript());
-        Assert.Equal("application/javascript", script.ContentType);
+        var served = Assert.IsType<FileContentResult>(controller.GetAdminScript());
+        Assert.Equal("application/javascript", served.ContentType);
+        var script = Encoding.UTF8.GetString(served.FileContents);
         // Engine first, then every embedded Configuration/admin/*.js section file.
-        Assert.Contains("window.JEAdmin", script.Content);
-        Assert.Contains("JEAdmin.define(", script.Content);
-        Assert.Contains("JEAdmin.setPerUser(", script.Content);
-        var engineAt = script.Content.IndexOf("window.JEAdmin = ", StringComparison.Ordinal);
-        Assert.True(engineAt >= 0 && engineAt < script.Content.IndexOf("JEAdmin.setPerUser(", StringComparison.Ordinal));
+        Assert.Contains("window.JEAdmin", script);
+        Assert.Contains("JEAdmin.define(", script);
+        Assert.Contains("JEAdmin.setPerUser(", script);
+        var engineAt = script.IndexOf("window.JEAdmin = ", StringComparison.Ordinal);
+        Assert.True(engineAt >= 0 && engineAt < script.IndexOf("JEAdmin.setPerUser(", StringComparison.Ordinal));
 
-        var styles = Assert.IsType<ContentResult>(controller.GetAdminStylesheet());
+        var styles = Assert.IsType<FileContentResult>(controller.GetAdminStylesheet());
         Assert.Equal("text/css", styles.ContentType);
-        Assert.Contains(".jea-section", styles.Content);
+        Assert.Contains(".jea-section", Encoding.UTF8.GetString(styles.FileContents));
         Assert.Equal("public, max-age=31536000, immutable", controller.Response.Headers.CacheControl);
     }
 }

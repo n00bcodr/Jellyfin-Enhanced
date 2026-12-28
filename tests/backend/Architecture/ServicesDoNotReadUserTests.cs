@@ -4,7 +4,7 @@ using Xunit.Abstractions;
 
 namespace JE.Tests.Architecture;
 
-// Companion to Gate B (artifacts/restructure-plan/backend.md §3): request identity is read only by controllers (and
+// Companion to Gate B: request identity is read only by controllers (and
 // JeControllerBase), UserHelper and RequestIdentityService. A helper that reads ControllerBase.User or calls a
 // controller's IsAdminUser must stay a controller member; moving it into a service would make Gate B's counts lie.
 //

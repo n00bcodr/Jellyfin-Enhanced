@@ -193,7 +193,12 @@ function compoundMatches(node, compound, scope) {
   const { classes, attributes, pseudos } = compound;
   if (classes !== null) {
     const own = node.classes;
-    for (let i = 0; i < classes.length; i++) if (!own.includes(classes[i])) return false;
+    if (own.length === 0) return false;
+    if (classes.length === 1) {
+      if (own.length === 1 ? own[0] !== classes[0] : !own.includes(classes[0])) return false;
+    } else {
+      for (let i = 0; i < classes.length; i++) if (!own.includes(classes[i])) return false;
+    }
   }
   if (attributes !== null) for (let i = 0; i < attributes.length; i++) if (!attributeMatches(node, attributes[i])) return false;
   if (pseudos !== null) for (let i = 0; i < pseudos.length; i++) if (!pseudoMatches(node, pseudos[i], scope)) return false;
@@ -244,11 +249,23 @@ function inTreeOrder(a, b) {
  * bucket until it is next sorted: every element taken from a bucket is tested in full and must be below the root asked.
  */
 class Bucket {
-  constructor() { this.nodes = new Set(); this.sorted = true; }
-  add(node) { this.nodes.add(node); this.sorted = this.nodes.size < 2; }
+  constructor(index = null, kind = 0, key = null) { this.nodes = new Set(); this.sorted = true; this.queried = false; this.index = index; this.kind = kind; this.key = key; }
+  add(node) {
+    this.nodes.add(node);
+    if (this.sorted && this.nodes.size > 1) {
+      this.sorted = false;
+      this.index?.dirty.add(this);
+    }
+  }
   ordered(document) {
+    this.queried = true;
     if (this.sorted) return this.nodes;
+    if (this.index !== null && this.nodes.size > 64) {
+      this.index.sortLargeDirty();
+      if (this.sorted) return this.nodes;
+    }
     this.sorted = true;
+    this.index?.dirty.delete(this);
     const present = [];
     for (const node of this.nodes) if (node.object._attached && node.object._ownerDocument === document) present.push(node);
     if (present.length <= 64) return (this.nodes = new Set(present.sort(inTreeOrder)));
@@ -270,17 +287,64 @@ class Index {
     this.classes = new Map(); this.names = new Map();
     this.attributes = new Map();                             // attribute name -> elements that have it
     this.values = new Map();                                 // attribute name -> value -> elements
+    this.dirty = new Set();
     this.pending = []; this.left = 0;
     const root = document[LINK];
     for (let node = following(root, root, false); node !== null; node = following(node, root, false)) if (node.name !== null) this.take(node);
     this.settled();
   }
-  settled() { for (const map of [this.classes, this.names]) for (const bucket of map.values()) bucket.sorted = true; }
-  put(map, key, node) { let bucket = map.get(key); if (bucket === undefined) map.set(key, bucket = new Bucket()); bucket.add(node); }
+  settled() {
+    for (const map of [this.classes, this.names]) for (const bucket of map.values()) bucket.sorted = true;
+    this.dirty.clear();
+  }
+  put(map, key, node, kind = 0) {
+    let bucket = map.get(key);
+    if (bucket === undefined) map.set(key, bucket = new Bucket(this, kind, key));
+    bucket.add(node);
+  }
+  /** Sorts all large unsorted buckets that selectors have queried in one single walk over the document. */
+  sortLargeDirty() {
+    let dirtyNames = null, dirtyClasses = null, dirtyOther = null;
+    for (const bucket of this.dirty) {
+      if (!bucket.queried || bucket.nodes.size <= 64) continue;
+      this.dirty.delete(bucket);
+      bucket.sorted = true;
+      if (bucket.kind === 1) {
+        (dirtyNames ??= new Map()).set(bucket.key, bucket.nodes = new Set());
+      } else if (bucket.kind === 2) {
+        (dirtyClasses ??= new Map()).set(bucket.key, bucket.nodes = new Set());
+      } else {
+        const wanted = bucket.nodes, fresh = new Set();
+        bucket.nodes = fresh;
+        (dirtyOther ??= []).push([wanted, fresh]);
+      }
+    }
+    if (dirtyNames === null && dirtyClasses === null && dirtyOther === null) return;
+    const root = this.document[LINK];
+    for (let node = following(root, root, false); node !== null; node = following(node, root, false)) {
+      if (node.name === null) continue;
+      if (dirtyNames !== null) {
+        const set = dirtyNames.get(node.name);
+        if (set !== undefined) set.add(node);
+      }
+      if (dirtyClasses !== null) {
+        const { classes } = node;
+        for (let i = 0; i < classes.length; i++) {
+          const set = dirtyClasses.get(classes[i]);
+          if (set !== undefined) set.add(node);
+        }
+      }
+      if (dirtyOther !== null) {
+        for (let i = 0; i < dirtyOther.length; i++) {
+          if (dirtyOther[i][0].has(node)) dirtyOther[i][1].add(node);
+        }
+      }
+    }
+  }
   take(node) {
-    this.put(this.names, node.name, node);
+    this.put(this.names, node.name, node, 1);
     const { classes } = node;
-    for (let i = 0; i < classes.length; i++) this.put(this.classes, classes[i], node);
+    for (let i = 0; i < classes.length; i++) this.put(this.classes, classes[i], node, 2);
     if (this.attributes.size === 0) return;
     const list = node.object._attributeList;
     for (let i = 0; i < list.length; i++) {
@@ -303,13 +367,20 @@ class Index {
     }
     return this;
   }
-  classesChanged(node) { for (const cls of node.classes) this.put(this.classes, cls, node); }
-  attributeChanged(node, name) {
+  classesChanged(node, before = []) {
+    const next = node.classes;
+    for (let i = 0; i < next.length; i++) {
+      const cls = next[i];
+      if (before.length === 0 || !before.includes(cls)) this.put(this.classes, cls, node, 2);
+    }
+  }
+  attributeChanged(node, name, before) {
     const bucket = this.attributes.get(name);
     if (bucket === undefined) return;
     const now = attributeOf(node, name);
     if (now === null) return;
-    if (!bucket.nodes.has(node)) bucket.add(node);
+    // One that did not have it may stand there from an earlier time, and at the place it had then.
+    if (before === null || !bucket.nodes.has(node)) bucket.add(node);
     const values = this.values.get(name);
     if (values !== undefined) this.put(values, now, node);
   }
@@ -319,7 +390,7 @@ class Index {
     // One walk for this name and all others that selectors have asked for in any document of this process.
     askedAttributes.add(name);
     const added = new Map();
-    for (const each of askedAttributes) if (!this.attributes.has(each)) added.set(each, new Bucket());
+    for (const each of askedAttributes) if (!this.attributes.has(each)) added.set(each, new Bucket(this));
     const root = this.document[LINK];
     for (let node = root; node !== null; node = following(node, root, false)) {
       if (node.name === null) continue;
@@ -335,7 +406,7 @@ class Index {
       const bucket = this.withAttribute(name);
       this.values.set(name, values = new Map());
       for (const node of bucket.ordered(this.document)) { const own = attributeOf(node, name); if (own !== null) this.put(values, own, node); }
-      for (const found of values.values()) found.sorted = true;
+      for (const found of values.values()) { found.sorted = true; this.dirty.delete(found); }
     }
     return values.get(value) ?? EMPTY;
   }
@@ -427,6 +498,17 @@ exports.select = (impl, selectors, all) => {
     }
   }
   if (root !== document[LINK]) {
+    // If an index is already built, rule out impossible single-chain queries in O(1) before walking descendants.
+    if (list.length === 1 && document._jeIndex !== undefined) {
+      const existing = document._jeIndex.current();
+      if (existing !== null) {
+        const last = list[0][list[0].length - 1];
+        if (last.name !== null && (existing.names.get(last.name)?.nodes.size ?? 0) === 0) return [];
+        if (last.classes !== null) {
+          for (let i = 0; i < last.classes.length; i++) if ((existing.classes.get(last.classes[i])?.nodes.size ?? 0) === 0) return [];
+        }
+      }
+    }
     // Most elements asked hold only a few nodes.
     const results = walk(root, list, scope, all, 60);
     if (results !== null) return results;
@@ -470,6 +552,31 @@ exports.inputs = root => {
   const found = [];
   for (const node of (indexOf(document).names.get('input') ?? EMPTY).ordered(document)) if (node.object._attached && node.object._ownerDocument === document) found.push(node.object);
   return found;
+};
+
+/** Attached HTML <label> elements of a document in tree order, via the document index. */
+exports.labels = document => {
+  if (!document._attached) return null;
+  const found = [];
+  for (const node of (indexOf(document).names.get('label') ?? EMPTY).ordered(document)) {
+    if (node.html && node.object._attached && node.object._ownerDocument === document) found.push(node.object);
+  }
+  return found;
+};
+
+/** Rightmost selector keys for CSS rule indexing (styles.cjs): [{ kind: 0|1|2|3, value }], or null for universal. */
+exports.ruleKeys = selector => {
+  const list = parsedList(selector) ?? looseList(selector);
+  if (list === null) return null;
+  const keys = [];
+  for (let i = 0; i < list.length; i++) {
+    const chain = list[i], last = chain[chain.length - 1];
+    if (last.id !== null) keys.push({ kind: 1, value: last.id });
+    else if (last.classes !== null && last.classes.length > 0) keys.push({ kind: 2, value: last.classes[0] });
+    else if (last.name !== null) keys.push({ kind: 3, value: last.name });
+    else keys.push({ kind: 0, value: null });
+  }
+  return keys;
 };
 
 const usesScope = list => list.some(chain => chain.some(({ pseudos }) => pseudos !== null && pseudos.some(({ kind }) => kind === 'scope')));

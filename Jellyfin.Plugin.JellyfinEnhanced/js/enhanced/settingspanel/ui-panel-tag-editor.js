@@ -712,11 +712,11 @@
       const current = conf.profiles[conf.layout][group];
       const name = JE.t(GROUP_META[group].nameKey);
       const slots = slotsFor(conf.layout, group);
-      const stop = current !== void 0 && slots.includes(current) ? current : slots[0];
+      const stop = current !== void 0 && slots.includes(current) ? current : slots[0], tv = document.documentElement.classList.contains("layout-tv");
       return slots.map((slot) => {
         const label = slotLabel(conf.layout, slot);
         const content = slot === "off" && conf.layout === "corners" ? '<span class="material-icons" aria-hidden="true">visibility_off</span>' : escapeHtml(label);
-        return `<button type="button" class="je-tge-pill" data-slot="${slot}" aria-pressed="${slot === current}" tabindex="${slot === stop ? 0 : -1}" aria-label="${escapeHtml(`${name}: ${label}`)}" title="${escapeHtml(label)}">${content}</button>`;
+        return `<button type="button" class="je-tge-pill" data-slot="${slot}" aria-pressed="${slot === current}" tabindex="${slot === stop || tv ? 0 : -1}" aria-label="${escapeHtml(`${name}: ${label}`)}" title="${escapeHtml(label)}">${content}</button>`;
       }).join("");
     }
     function stepperState(conf, group) {
@@ -760,7 +760,7 @@
                 <button type="button" data-rating-move="1" ${index === order.length - 1 ? "disabled" : ""} aria-label="${escapeHtml(JE.t("rating_sources_down", { source }))}">↓</button>
             </div>`;
       }).join("")}
-        <label>${escapeHtml(JE.t("rating_sources_minimum"))} <select data-rating-minimum>${[0, 5, 6, 7, 8].map((n) => `<option value="${n}" ${conf.minimum === n ? "selected" : ""}>${n || escapeHtml(JE.t("track_off"))}</option>`).join("")}</select></label>
+        <label>${escapeHtml(JE.t("rating_sources_minimum"))} <select data-rating-minimum>${[.../* @__PURE__ */ new Set([0, 5, 6, 7, 8, conf.minimum])].sort((a, b) => a - b).map((n) => `<option value="${escapeHtml(String(n))}" ${conf.minimum === n ? "selected" : ""}>${escapeHtml(n ? String(n) : JE.t("track_off"))}</option>`).join("")}</select></label>
         <label><input type="checkbox" data-rating-color ${conf.color ? "checked" : ""}>${escapeHtml(JE.t("rating_sources_color"))}</label>
         <div class="je-tge-hint">${escapeHtml(JE.t("rating_sources_help"))}</div></div>`;
     }
@@ -1396,7 +1396,7 @@
       };
       root.addEventListener("keydown", (e) => {
         const pill = closestTarget(e, ".je-tge-pills .je-tge-pill");
-        if (!pill || !pill.parentElement || e.altKey || e.ctrlKey || e.metaKey) return;
+        if (!pill || !pill.parentElement || e.altKey || e.ctrlKey || e.metaKey || document.documentElement.classList.contains("layout-tv")) return;
         const pills = queryElements(pill.parentElement, ".je-tge-pill");
         const at = pills.indexOf(pill);
         const keySteps = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 };

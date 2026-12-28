@@ -120,7 +120,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         public async Task<bool> RefreshLeavingAsync(bool force, CancellationToken token)
         {
             var config = JellyfinEnhanced.Instance?.Configuration;
-            if (_leavingSoonService == null || config == null) return false;
+            if (_leavingSoonService == null || config == null || config.IsStandIn) return false; // What is stored of a source nobody can read stays.
             var changed = await _leavingSoonService.RefreshAsync(config, force, token).ConfigureAwait(false);
             if (!changed && !_leavingSoonService.PublishPending) return false;
             await _rebuildLock.WaitAsync(token).ConfigureAwait(false);

@@ -114,6 +114,13 @@ public class PrivacySpoilerCollectionScopeTests
             return movie;
         }
 
+        public T Add<T>(T item) where T : BaseItem
+        {
+            _items[item.Id] = item;
+            Access.Add(item.Id);
+            return item;
+        }
+
         public Movie[] AddMovies(int count) => Enumerable.Range(0, count).Select(_ => AddMovie()).ToArray();
 
         public BoxSet AddBox(params BaseItem[] members)

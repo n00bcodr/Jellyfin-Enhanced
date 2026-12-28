@@ -206,6 +206,21 @@ test('administrator: what could not be unhidden for another user says so and is 
  assert.deepEqual(said,['hidden_content_admin_unhide_failed']);
  assert.deepEqual([...page.querySelectorAll('.je-hidden-group-item')].map(row=>row.style.opacity),['','']);
 });
+test('administrator: a list that could not be loaded is asked for again with a button, which a keyboard and a TV remote reach',async t=>{
+ let away=true;
+ const h=setup(t,{html:'<div id="management"></div>',ajax:async request=>{
+  if(request.url.includes('/admin/hidden-content-users'))return {users:[{userId:'a',userName:'Alice',count:1}]};
+  if(away)throw Object.assign(new Error('HTTP 503'),{status:503});
+  return {hiddenContent:{items:{film:{itemId:'film',name:'A film',type:'Movie'}},settings:{}}};
+ }});
+ const page=h.document.querySelector('#management'),settled=async()=>{for(let i=0;i<5;i++)await tick();h.frames();};
+ h.page.renderForCustomTab(page);await settled();await h.page.onAdminUserChange('a');await settled();
+ assert.match(page.textContent,/hidden_content_admin_load_error/);
+ const again=page.querySelector('.je-page-state button');
+ assert.equal(again?.textContent,'discovery_retry');
+ away=false;again.click();await settled();
+ assert.doesNotMatch(page.textContent,/hidden_content_admin_load_error/);assert.match(page.textContent,/A film/);
+});
 test('administrator: an unhide that fails late is said wherever the page is by then, and the list shows what the server has',async t=>{
  const film=id=>({itemId:id,name:'Film '+id,type:'Movie'}),held={a:{f1:film('f1'),f2:film('f2')},b:{f3:film('f3')}},sent=[];let slow=null;
  const h=setup(t,{html:'<div id="management"></div>',ajax:async request=>{
@@ -562,6 +577,19 @@ test('admin add-items search offers only titles Seerr links to the library, as t
  assert.deepEqual([...grid.querySelectorAll('.je-hidden-item-name')].map(n=>n.textContent),['Star Trek: The Next Generation']);
  assert.deepEqual([...grid.querySelectorAll('.je-hidden-item-meta')].map(n=>n.textContent.split(' · ').at(-1)),['hidden_content_admin_add_source_library']);
  assert.match(grid.querySelector('img').src,/646003098f4dc870953118d252d50fb6/);
+});
+test('the kind of a title is said in the language of the page: there, in the panel and in the window that adds titles',async t=>{
+ const dutch=JSON.parse(readFileSync(new URL('../../../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/nl.json',import.meta.url)));
+ const listed=Object.fromEntries(['Movie','Series','Person'].map(type=>[type,{itemId:type,name:'A name',type}]));
+ const h=setup(t,{items:listed,html:'<div id="management"></div>'});h.JE.t=key=>dutch[key]??key;
+ const page=h.document.querySelector('#management'),kinds=root=>[...root.querySelectorAll('.je-hidden-item-meta,.je-hidden-group-meta')].map(line=>line.textContent.split(' · ')[0]);
+ h.page.renderForCustomTab(page);
+ assert.deepEqual(kinds(page),['Film','Serie','Cast / acteurs']);
+ // Any card can be hidden; one of a kind without a word in the locales keeps Jellyfin's name for it.
+ for(const [type,word] of [['Episode','Aflevering'],['Season','Seizoen'],['BoxSet','Collectie'],['tv','Serie'],['MusicVideo','MusicVideo'],[undefined,'']])
+  assert.deepEqual(kinds(h.JE.hiddenContent.createItemCard({itemId:'x',name:'A name',type})),[word],String(type));
+ const grid=await adminSearch(h,{library:async()=>({Items:[{Id:'l1',Name:'Alpha',Type:'Movie'},{Id:'l2',Name:'Alphas',Type:'Series'}]}),seerr:async()=>({results:[]})});
+ assert.deepEqual(kinds(grid),['Film','Serie']);
 });
 // Seerr cards used to store their titles HTML-escaped; such stored entries read back as the plain title.
 test('a stored HTML-escaped title reads back as the plain title without rewriting the stored entry',t=>{

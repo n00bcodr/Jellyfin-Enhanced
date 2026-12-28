@@ -274,7 +274,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             var grouped = new Dictionary<(int Season, string Episode), bool>();
             foreach (var episode in episodes)
             {
-                if (episode.ParentIndexNumber is not int season || season <= 0) continue;
+                if (episode.ParentIndexNumber is not int season || season < 0) continue; // 0 are the specials
                 var episodeKey = episode.IndexNumber?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? episode.Id.ToString("N");
                 var played = states.GetValueOrDefault(episode.Id)?.Played == true;
                 grouped[(season, episodeKey)] = played || (grouped.TryGetValue((season, episodeKey), out var other) && other);
@@ -362,7 +362,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
         }
 
         // Turns one Seerr request row into a planner candidate. Rows that cannot be matched to a
-        // requester or a TMDB id are skipped.
+        // requester or a TMDB id, or that ask for a season without a number, are skipped.
         internal static ParsedRequest? Parse(JsonElement row)
         {
             if (!TryInt(row, "id", out var requestId)) return null;
@@ -389,7 +389,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             {
                 foreach (var season in seasons.EnumerateArray())
                 {
-                    if (TryInt(season, "seasonNumber", out var n)) requestedSeasons.Add(n);
+                    if (!TryInt(season, "seasonNumber", out var n)) return null; // it may be one that was not watched
+                    requestedSeasons.Add(n);
                 }
             }
 

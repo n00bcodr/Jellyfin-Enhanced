@@ -66,9 +66,9 @@ const closePaths = {
   toggle: async h => { await h.JE.showEnhancedPanel(); },
   'auto-close': async h => {
     // The pointer leaves the panel and the (shortened) auto-close delay runs out.
-    h.JE.pluginConfig.HelpPanelAutocloseDelay = 10;
+    h.JE.pluginConfig.HelpPanelAutocloseDelay = 1000;
     h.panel().dispatchEvent(new h.window.MouseEvent('mouseleave'));
-    await new Promise(resolve => setTimeout(resolve, 50));
+    await new Promise(resolve => setTimeout(resolve, 1050));
     h.JE.pluginConfig.HelpPanelAutocloseDelay = 60000;
   },
 };

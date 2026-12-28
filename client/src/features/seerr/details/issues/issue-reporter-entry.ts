@@ -4,10 +4,10 @@ import { backdropSource, isResolved, isSeasonOrEpisode, isSpecial, itemYear, mat
 import { detailButtonContent, reportFormHtml, type IssueType } from './report-markup';
 import { loadExistingIssues } from './issue-list';
 import { INDICATOR_STYLE, markOpenIssues, openIssueCount, readOpenIssues, titleKey } from './open-issues';
-import { buildTvControls, selectedNumber } from './report-form';
+import { buildTvControls, namesFromNow, selectedNumber } from './report-form';
 import { answerFirst } from '../../../../core/answer-first';
 import { mayHaveGoneThrough, seerrHasChanged } from '../../../shared/seerr-failure';
-import { isDrawn, onDetailsDrawn, visibleDetailPage } from '../../../shared/details-drawn';
+import { asRoom, isDrawn, onDetailsDrawn, visibleDetailPage } from '../../../shared/details-drawn';
 import { createCustomElement } from '../../../shared/dom';
 import { liveFeature } from '../../../shared/live-feature';
 import type { LiveChange, Undo } from '../../../../core/live';
@@ -244,10 +244,13 @@ function createReportButton(container: Element | null, tmdbId: TmdbId, itemName:
     button.setAttribute('aria-label', title);
     button.title = title;
     button.innerHTML = detailButtonContent('', ' warning');
+    const about = record(item), named = namesFromNow();
     button.addEventListener('click', event => {
         event.preventDefault();
         event.stopPropagation();
-        showReportModal(tmdbId, itemName, mediaType, backdropUrl, item);
+        // Until the page has its new button (renewButtons, which waits for Seerr) this one may know a title that is hidden by now.
+        if (about && isSeasonOrEpisode(about) && !named()) showReportModal(tmdbId, str(about.SeriesName) ?? '', mediaType, backdropUrl, { ...about, Name: null });
+        else showReportModal(tmdbId, itemName, mediaType, backdropUrl, item);
     });
     return button;
 }
@@ -336,7 +339,7 @@ function placeButton(container: Element, button: HTMLElement, former?: HTMLEleme
         if (focused) button.focus();
         return;
     }
-    // Spoiler Guard keeps its button next to "More".
+    // Behind "Hide", which goes before this one when it comes later (details-page.ts). Spoiler Guard keeps its button next to "More".
     const next = container.querySelector('.je-spoiler-blur-btn, .btnMoreCommands');
     if (next) container.insertBefore(button, next);
     else container.appendChild(button);
@@ -360,10 +363,9 @@ function holdButtonPlace(page: Element): HTMLElement | null {
     const container = findButtonContainer(page);
     if (!container) return null;
     const room = createCustomElement('button', 'emby-button');
-    room.className = 'button-flat detailButton emby-button';
-    room.style.visibility = 'hidden';
+    room.className = 'je-report-room button-flat detailButton emby-button';
     room.innerHTML = detailButtonContent('warning');
-    placeButton(container, room);
+    placeButton(container, asRoom(room));
     return room;
 }
 

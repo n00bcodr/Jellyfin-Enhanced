@@ -46,6 +46,9 @@ public class PrivacyGuardSurfacesTests
     [InlineData("episode watched", Everywhere)]
     [InlineData("episode watched, unreadable", Nowhere)]
     [InlineData("episode of another series", Everywhere)]
+    // Jellyfin has listed it and not read it in: it names no series yet, only the folder it lies in does.
+    [InlineData("episode not read in", Nowhere)]
+    [InlineData("season 2 not read in", Nowhere)]
     [InlineData("film", Nowhere)]
     [InlineData("film watched", Everywhere)]
     [InlineData("film watched, unreadable", Nowhere)]
@@ -96,7 +99,6 @@ public class PrivacyGuardSurfacesTests
         private readonly User _viewer = new("viewer", "default", "default") { Id = Guid.NewGuid() };
         private readonly UserSpoilerBlur _state = new();
         private readonly BaseItem _item;
-        private readonly Guid _seriesId;
         private readonly bool _unreadable;
         private readonly Mock<ILibraryManager> _library = new();
         private readonly SpoilerUserResolver _resolver;
@@ -128,7 +130,6 @@ public class PrivacyGuardSurfacesTests
             _unreadable = description.EndsWith(", unreadable", StringComparison.Ordinal);
             var guarded = !description.Contains("another", StringComparison.Ordinal);
             var series = Add(new Series { Id = Guid.NewGuid(), Name = "Show", PresentationUniqueKey = "show" });
-            _seriesId = series.Id;
             _state.Series[(guarded ? series.Id : Guid.NewGuid()).ToString("N")] = new();
             _item = Create(description, guarded, series);
             _plugin.Core.Manager.SaveUserConfiguration(_viewer.Id.ToString("N"), SpoilerBlurImageFilter.SpoilerBlurFileName, _state);
@@ -171,7 +172,7 @@ public class PrivacyGuardSurfacesTests
             if (description.StartsWith("season", StringComparison.Ordinal))
             {
                 int? number = description.Contains("without", StringComparison.Ordinal) ? null : description["season ".Length] - '0';
-                var season = Add(new Season { Id = Guid.NewGuid(), SeriesId = series.Id, IndexNumber = number });
+                var season = Add(new Season { Id = Guid.NewGuid(), SeriesId = Named(description, series), ParentId = series.Id, IndexNumber = number });
                 var episode = Add(new Episode { Id = Guid.NewGuid(), SeriesId = series.Id, SeasonId = season.Id, ParentIndexNumber = number, IndexNumber = 1 });
                 if (description.Contains("started", StringComparison.Ordinal)) _watched.Add(episode.Id);
                 return season;
@@ -187,7 +188,7 @@ public class PrivacyGuardSurfacesTests
             }
             else
             {
-                title = Add(new Episode { Id = Guid.NewGuid(), SeriesId = series.Id, ParentIndexNumber = 2, IndexNumber = 3 });
+                title = Add(new Episode { Id = Guid.NewGuid(), SeriesId = Named(description, series), ParentId = series.Id, ParentIndexNumber = 2, IndexNumber = 3 });
             }
 
             if (watched) _watched.Add(title.Id);
@@ -196,6 +197,8 @@ public class PrivacyGuardSurfacesTests
             title.AdditionalParts = [part.Path];
             return part;
         }
+
+        private static Guid Named(string description, Series series) => description.EndsWith("not read in", StringComparison.Ordinal) ? Guid.Empty : series.Id;
 
         public async Task<List<string>> ShownIn()
         {
@@ -229,7 +232,7 @@ public class PrivacyGuardSurfacesTests
 
         private SpoilerTagStripPolicy Policy => SpoilerTagDataStripper.CreatePolicy(_plugin.Plugin.Configuration, _state)!;
 
-        private Guid? SeriesOfDto => _item is Episode or Season ? _seriesId : null;
+        private Guid? SeriesOfDto => _item is IHasSeries { SeriesId: var id } && id != Guid.Empty ? id : null;
 
         private TagCacheEntry Entry() => new() { Type = _item.GetBaseItemKind().ToString(), SeriesId = SeriesOfDto?.ToString("N"), Genres = ["Secret"] };
 

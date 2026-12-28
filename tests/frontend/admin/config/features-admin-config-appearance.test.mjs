@@ -1,3 +1,4 @@
+// je-test: with admin-cfg-1
 // What the configuration page shows: shortened descriptions, the Seerr cards before Seerr is connected, and What's New.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -178,4 +179,10 @@ test('Sonarr and Radarr offer adding, importing and validating in one row, in th
         assert.deepEqual([...row.children].map((button) => button.id), [`add${name}Instance`, `import${name}FromSeerr`, `validate${name}MappingsBtn`]);
         assert.ok(row.matches('.je-arr-instance-actions'));
     }
+});
+
+test('each field for a picture has the name that stands above it, which a screen reader says', async (t) => {
+    const { document } = await boot(t);
+    const names = Object.fromEntries([...document.querySelectorAll('#JellyfinEnhancedForm input[type="file"]')].map((field) => [field.id, [...field.labels].map((label) => label.textContent).join()]));
+    assert.deepEqual(names, { elsewhereIconInput: 'Upload Icon', iconTransparentInput: 'Icon Transparent', faviconInput: 'Favicon', bannerDarkInput: 'Banner Dark', bannerLightInput: 'Banner Light', touchiconInput: 'Apple Touch Icon' });
 });

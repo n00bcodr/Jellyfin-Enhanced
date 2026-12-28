@@ -78,18 +78,45 @@ public class ApiMediaTagsPageTests
 
         SignIn(admin: true);
         var body = JsonConvert.SerializeObject(Assert.IsType<OkObjectResult>(ApiAssetTests.SiblingOf<JeMediaTagsController>(controller).GetTagCacheSummary()).Value);
-        Assert.Equal("{\"enabled\":true,\"idle\":false,\"entries\":0,\"lastModified\":0,\"rebuilding\":false}", body);
+        Assert.Equal("{\"enabled\":true,\"idle\":false,\"entries\":0,\"lastModified\":0,\"rebuilding\":false,\"rebuildFailed\":false}", body);
 
         f.Plugin.Configuration.TagCacheServerMode = false;
         body = JsonConvert.SerializeObject(Assert.IsType<OkObjectResult>(ApiAssetTests.SiblingOf<JeMediaTagsController>(controller).GetTagCacheSummary()).Value);
-        Assert.Equal("{\"enabled\":false,\"idle\":false,\"entries\":0,\"lastModified\":0,\"rebuilding\":false}", body);
+        Assert.Equal("{\"enabled\":false,\"idle\":false,\"entries\":0,\"lastModified\":0,\"rebuilding\":false,\"rebuildFailed\":false}", body);
 
         // On, with nothing that reads it (no tag type for the administrator or any user): idle.
         f.Plugin.Configuration.TagCacheServerMode = true;
         cache.InitializeDemand(f.Core.Manager);
         Assert.True(cache.TryEnterIdleAtStartup());
         body = JsonConvert.SerializeObject(Assert.IsType<OkObjectResult>(ApiAssetTests.SiblingOf<JeMediaTagsController>(controller).GetTagCacheSummary()).Value);
-        Assert.Equal("{\"enabled\":true,\"idle\":true,\"entries\":0,\"lastModified\":0,\"rebuilding\":false}", body);
+        Assert.Equal("{\"enabled\":true,\"idle\":true,\"entries\":0,\"lastModified\":0,\"rebuilding\":false,\"rebuildFailed\":false}", body);
+    }
+
+    [Fact]
+    public async Task CacheSummarySaysWhetherTheLastRebuildBrokeOff()
+    {
+        using var f = new ApiPluginFixture();
+        f.Plugin.Configuration.TagCacheServerMode = true;
+        var fails = true;
+        var library = new Mock<ILibraryManager>();
+        library.Setup(l => l.GetItemIds(It.IsAny<MediaBrowser.Controller.Entities.InternalItemsQuery>())).Returns(() => fails ? throw new InvalidOperationException("database is locked") : []);
+        using var cache = new TagCacheService(library.Object, f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger));
+        var controller = ApiAssetTests.Controller(f.Core, cache);
+        controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(Guid.NewGuid(), true) } };
+        var tags = ApiAssetTests.SiblingOf<JeMediaTagsController>(controller);
+        async Task<string> Rebuild()
+        {
+            Assert.IsType<OkObjectResult>(tags.RebuildTagCache());
+            await Until.True(() => !cache.IsRebuilding, "the rebuild ended");
+            return JsonConvert.SerializeObject(Assert.IsType<OkObjectResult>(tags.GetTagCacheSummary()).Value);
+        }
+
+        Assert.Contains("\"rebuildFailed\":true", await Rebuild());
+        fails = false;
+        Assert.Contains("\"rebuildFailed\":false", await Rebuild());
+        // Switched off while it ran: it stopped without a cache.
+        library.Setup(l => l.GetItemIds(It.IsAny<MediaBrowser.Controller.Entities.InternalItemsQuery>())).Returns(() => { f.Plugin.Configuration.TagCacheServerMode = false; return []; });
+        Assert.Contains("\"rebuildFailed\":true", await Rebuild());
     }
 
     [Fact]
@@ -774,5 +801,28 @@ public class ApiMediaTagsPageTests
         Assert.True(after.ShowFileSizes);
         Assert.False(after.QualityTagsEnabled);
         Assert.Equal("top-left", after.QualityTagsPosition);
+    }
+
+    [Fact]
+    public void ARuleThatGetsAnotherLayoutKeepsItsPositionsForTheWayBack()
+    {
+        // The form says "Saving keeps them": it sends the rule's own positions along with the new layout.
+        List<TagLookRule> Save(string layout, params (string Group, string Slot)[] slots)
+        {
+            var rule = new TagLookRule { Id = "kids", When = [new() { Field = "type", Value = "Movie" }], Layout = layout, Density = "full", Slots = slots.Select(s => new TagLayoutGroupSlot { Group = s.Group, Slot = s.Slot }).ToList() };
+            Assert.True(MediaTagsPageFields.TryNormalize("TagLookRules", new List<TagLookRule> { rule }, out var stored, out var error), error);
+            return (List<TagLookRule>)stored!;
+        }
+
+        static (string Group, string Slot)[] Slots(List<TagLookRule>? rules) => rules!.Single().Slots?.Select(s => (s.Group, s.Slot)).ToArray() ?? [];
+
+        var summary = Save("summary", ("quality", "caption"), ("rating", "poster"), ("genre", "off"));
+        Assert.Equal([("genre", "off"), ("quality", "caption"), ("rating", "poster")], Slots(summary).Order());
+        // Cards and posters read only what the rule's layout has; the way back has everything.
+        Assert.Equal([("genre", "off")], Slots(TagLookValidation.NormalizeRules(summary)));
+        Assert.Equal([("genre", "off"), ("quality", "caption"), ("rating", "poster")], Slots(TagLookValidation.NormalizeRules(Save("caption", Slots(summary)))).Order());
+        // A position in the new layout takes the old one's place, and what no layout has is not kept.
+        Assert.Equal([("quality", "pill")], Slots(Save("summary", ("quality", "caption"), ("quality", "pill"), ("genre", "dots"), ("rating", "nowhere"), ("mood", "caption"))));
+        Assert.Null(Save("summary", ("rating", "nowhere")).Single().Slots);
     }
 }

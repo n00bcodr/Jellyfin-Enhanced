@@ -47,6 +47,20 @@ test('markers follow the OSD to the next item when its rating button changes aft
   const asked = h.lookups.length; await h.pass(); await h.pass();
   assert.equal(h.lookups.length, asked, 'nothing more to do for this item');
 });
+test('bookmarks that did not come with the start-up answers are asked for once as the player begins, and their marks appear', async t => {
+  for (const away of [false, true]) {
+    const h = setup(t), inner = h.window.ApiClient.ajax; let reads = 0;
+    h.JE.userConfig = {bookmark: {bookmarks: {}}, bookmarkRevision: null};
+    h.window.ApiClient.ajax = async request => {
+      if (!request.url.includes('/bookmark-document')) return inner(request);
+      reads++; if (away) throw new Error('unreadable');
+      return {Document: JSON.stringify({Bookmarks: {a: {ItemId: A, Timestamp: 10, MediaType: 'movie'}}}), Revision: 'server:4'};
+    };
+    h.JE.initializeBookmarks(); await h.pass(); await h.pass();
+    assert.deepEqual([h.markers(), reads], [away ? [] : ['10%'], 1]);
+    assert.equal(h.JE.userConfig.bookmarkRevision, away ? null : 'server:4');
+  }
+});
 test('markers and button appear once the OSD is ready, however late', async t => {
   const h = setup(t, {html: osd(A, {controls: false})}); h.play(BLOB, NaN);
   h.JE.initializeBookmarks(); await h.pass(); await h.pass();

@@ -608,10 +608,10 @@
         const localCacheTimestamp = parseInt(localStorage.getItem(TIMESTAMP_KEY) || "0", 10);
         if (serverClearTimestamp > localCacheTimestamp) {
           console.log(`${logPrefix} Server triggered cache clear (${new Date(serverClearTimestamp).toISOString()})`);
-          localStorage.removeItem(CACHE_KEY);
-          localStorage.setItem(TIMESTAMP_KEY, serverClearTimestamp.toString());
           state.cache = {};
           if (state.hot) state.hot.clear();
+          localStorage.removeItem(CACHE_KEY);
+          localStorage.setItem(TIMESTAMP_KEY, serverClearTimestamp.toString());
         }
       }
       function injectCss() {
@@ -716,7 +716,11 @@
       });
       function initialize() {
         loadCacheSettings();
-        cleanupOldCaches();
+        try {
+          cleanupOldCaches();
+        } catch (e) {
+          console.warn(`${logPrefix} cache cleanup failed`, e);
+        }
         if (spec.cache && state.localStorageEnabled) {
           if (JE2._cacheManager && !state.saveRegistered) {
             JE2._cacheManager.register(saveCache);

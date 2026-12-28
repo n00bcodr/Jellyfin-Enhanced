@@ -163,9 +163,9 @@ Adjust how long the Enhanced panel and ordinary JE toast messages stay visible.
 
 ??? note "Details"
 
-    Previews fall back for invalid values or values below 200 ms and cap at 120000 ms. These preview limits do not constrain the saved settings. Preview fallbacks are 15000 ms for the panel and 3000 ms for the toast; the latter differs from the actual client default. The number inputs declare no minimum or maximum. Zero uses the client default and does not disable auto-close.
+    Previews fall back for invalid values or values below 200 ms and cap at 120000 ms. These preview limits do not constrain the saved settings. Preview fallbacks are 15000 ms for the panel and 1500 ms for the toast, as an emptied box is stored. The number inputs declare no minimum or maximum. Zero uses the client default and does not disable auto-close.
 
-    The toast field's help text says 3000 ms, but the server default and client fallback are **1500 ms**. Hidden Content's Undo toast lasts eight seconds independently; broadcasts use their own timeout.
+    Hidden Content's Undo toast lasts eight seconds independently; broadcasts use their own timeout.
 
 ## Letterboxd Integration
 
@@ -455,7 +455,7 @@ Keep maintenance on until you disable it, or set a duration.
 
 !!! warning "Select specific users: tick at least one"
 
-    With **Select specific users** and nobody ticked, **Apply** stores no maintenance setting and starts nothing; the page says so. **Deselect All** does not mean “affect nobody”: in the stored settings an empty list means all eligible non-admin users.
+    With **Select specific users** and nobody ticked, **Apply** stores no maintenance setting and starts nothing; the page says so. **Deselect All** does not mean “affect nobody”: in the stored settings an empty list means all eligible non-admin users. A stored choice that cannot be read (a settings file that was damaged or edited by hand) starts no scheduled window: JE writes that to its log, and the page shows it with nobody ticked.
 
 ??? info "How it works"
 
@@ -497,7 +497,7 @@ Run a daily maintenance window using the server's local clock. Manual maintenanc
 
 !!! warning "Restoration and recovery"
 
-    JE restores only policy changes it recorded as applied. Accounts already disabled, or remote access already restricted before maintenance, stay that way. Partial failures can leave restoration pending. Preserve `maintenance-state.json`, check logs and actual user policies, and follow [Maintenance recovery](other-features.md#maintenance-recovery) if the journal is unreadable. Deleting it alone does not restore users.
+    JE restores only policy changes it made itself. Accounts already disabled, or remote access already restricted before maintenance, stay that way. Partial failures can leave restoration pending. Preserve `maintenance-state.json`, check logs and actual user policies, and follow [Maintenance recovery](other-features.md#maintenance-recovery) if the journal is unreadable. Deleting it alone does not restore users.
 
 ## Usage Statistics
 

@@ -1,3 +1,4 @@
+// je-test: with client-sources
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { focusKeeper } from '../../../client/src/features/shared/focus-keeper.ts';

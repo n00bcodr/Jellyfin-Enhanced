@@ -23,6 +23,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits
         private readonly Func<TValue, long>? _size;
         private readonly long _mostSize;
         private long _total;
+        private long _version;
         private readonly Dictionary<TKey, LinkedListNode<Entry>> _entries;
         private readonly LinkedList<Entry> _byUse = new(); // the last used first
 
@@ -51,6 +52,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits
             get
             {
                 lock (_lock) return _entries.Count;
+            }
+        }
+
+        /// <summary>Another number after each change: what was worked out from the entries holds as long as it is the same.</summary>
+        public long Version
+        {
+            get
+            {
+                lock (_lock) return _version;
             }
         }
 
@@ -113,6 +123,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits
             }
         }
 
+        /// <summary>Remembers what <paramref name="change"/> makes of an entry, in one step; nothing when there is none.</summary>
+        /// <param name="key">The key.</param>
+        /// <param name="change">Gets the entry and returns the one to keep. It runs under the lock.</param>
+        public void UpdateExisting(TKey key, Func<TValue, TValue> change)
+        {
+            lock (_lock)
+            {
+                if (Live(key) is { } node) Put(key, change(node.Value.Value));
+            }
+        }
+
         /// <summary>Remembers an entry unless there is one.</summary>
         /// <param name="key">The key.</param>
         /// <param name="value">What to remember.</param>
@@ -157,6 +178,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits
                 _entries.Clear();
                 _byUse.Clear();
                 _total = 0;
+                _version++;
             }
         }
 
@@ -194,6 +216,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits
             while (_entries.Count >= _most || _total > _mostSize - size) Drop(_byUse.Last!);
             _entries[key] = _byUse.AddFirst(new Entry(key, value, _clock.GetTimestamp(), size));
             _total += size;
+            _version++;
         }
 
         private void Drop(LinkedListNode<Entry> node)
@@ -201,6 +224,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits
             _entries.Remove(node.Value.Key);
             _byUse.Remove(node);
             _total -= node.Value.Size;
+            _version++;
         }
     }
 }

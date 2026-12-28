@@ -10,6 +10,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <summary>A whole number property, or null when it is absent, not a number or out of range (never throws, as <c>TryGetInt32</c> does on a string).</summary>
         internal static int? Int(JsonElement obj, string name)
             => obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) ? number : null;
+
+        /// <summary>A text property, or null when it is absent or something else.</summary>
+        internal static string? Text(JsonElement obj, string name)
+            => obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     }
 
     /// <summary>

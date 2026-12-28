@@ -33,12 +33,14 @@ export function splitFirst(files, listed) {
 
 /**
  * Test files run at once: JE_TEST_CONCURRENCY when it is a positive integer, otherwise one
- * less than the machine's cores and never below 4 (the four-core CI runner keeps 4).
+ * less than the machine's cores, capped at 8 (fewer longer-lived workers amortize startup,
+ * Maglev JIT, and pooled admin pages for far lower CPU while staying faster than the baseline
+ * wall time) and never below 4 (the four-core CI runner keeps 4).
  */
 const requestedConcurrency = Number(process.env.JE_TEST_CONCURRENCY);
 export const testConcurrency = Number.isInteger(requestedConcurrency) && requestedConcurrency > 0
   ? requestedConcurrency
-  : Math.max(4, availableParallelism() - 1);
+  : Math.max(4, Math.min(8, availableParallelism() - 1));
 
 /**
  * For runs without the pool (JE_TEST_POOL=0; pool.mjs has its own limits). A hung test fails on its own instead of

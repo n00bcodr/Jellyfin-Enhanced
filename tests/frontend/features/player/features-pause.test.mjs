@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHarness,deferred} from '../../helpers/harness.mjs';
 import {advance,until} from '../../helpers/runtime/clock.mjs';
-import {pressEnter} from '../../helpers/window-keys.mjs';
+import {checkPhoneBack,pressEnter} from '../../helpers/window-keys.mjs';
 function setup(t,enabled=true){
  let subscriptions=0,releases=0;const handlers=[];const h=createHarness({JE:{session:{onUserChange:(key,fn)=>handlers.push(fn)},currentSettings:{pauseScreenEnabled:enabled,pauseScreenDelaySeconds:0},t:key=>key,helpers:{onBodyMutation:()=>{subscriptions++;return {unsubscribe:()=>releases++};}}}});
  h.window.localStorage.setItem('jellyfin_credentials',JSON.stringify({Servers:[{Id:'wrong',UserId:'other',AccessToken:'wrong'},{Id:'server-a',UserId:'user-a',AccessToken:'test'}]}));
@@ -55,6 +55,10 @@ test('pause overlay keeps remote keys on TV layout and Back closes only the over
  p._dismissedThisPause=false;p.showOverlay();press({key:'Escape'});assert.equal(p.overlay.getAttribute('aria-hidden'),'true');assert.equal(p._dismissedThisPause,true);
  p._dismissedThisPause=false;p.showOverlay();press({key:'Unidentified',keyCode:10009});assert.equal(p.overlay.getAttribute('aria-hidden'),'true');
  assert.equal(reached,0);
+});
+test('on a phone Back closes the pause screen for this pause, and the film stays',async t=>{
+ const h=setup(t);h.window.history.replaceState({},'','#/video');h.document.body.insertAdjacentHTML('beforeend','<div class="videoPlayerContainer"></div>');h.JE.initializePauseScreen();const p=h.JE.pauseScreenInstance;
+ await checkPhoneBack(h,{open:()=>{p._dismissedThisPause=false;p.showOverlay();},find:()=>p.overlay.getAttribute('aria-hidden')==='false'?p.overlay:null,shut:()=>p.closeButton.click()});assert.equal(p._dismissedThisPause,true);
 });
 test('pause overlay leaves arrow keys alone outside the TV layout',t=>{
  const h=setup(t);h.JE.initializePauseScreen();const p=h.JE.pauseScreenInstance;p.showOverlay();
@@ -116,6 +120,25 @@ test('a blob stream is identified by the one matching server session with the sa
  assert.equal(mismatch.p.currentItemId,null);assert.equal(mismatch.overlay(),'true');
  const ambiguous=playing(t,{current:'blob:http://jellyfin.test/1',sessions:[...session(B,27000000000),...session(A,27000000000)]});ambiguous.p.checkForVideoChanges();await ambiguous.pause();
  assert.equal(ambiguous.p.currentItemId,null);assert.equal(ambiguous.overlay(),'true');
+});
+/** A film of 45 minutes, paused at its start at noon; `due` is how the screen says that it ends in so many minutes. */
+async function pausedAtNoon(t,speed){
+ const x=playing(t),clock={now:new Date(2026,0,1,12).getTime(),drawn:0};x.h.window.Date.now=()=>clock.now;
+ x.h.JE.t=(key,params)=>{if(key!=='pausescreen_ends_at')return key;clock.drawn++;return `ends ${params.time}`;};
+ x.p.checkForVideoChanges();await flush();x.video.playbackRate=speed;await x.pause();assert.equal(x.overlay(),'false');
+ return {...x,clock,shown:()=>x.p.progressMeta.querySelector('.progress-ends-at').textContent,
+  due:minutes=>`ends ${new Date(clock.now+minutes*60_000).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}`};
+}
+test('the pause screen says when the film ends at the speed it plays at, also when the speed or the place changes meanwhile',async t=>{
+ const x=await pausedAtNoon(t,1.5);assert.equal(x.shown(),x.due(30));
+ x.video.playbackRate=0.5;x.video.dispatchEvent(new x.h.window.Event('ratechange'));assert.equal(x.shown(),x.due(90));
+ x.video.currentTime=900;x.video.dispatchEvent(new x.h.window.Event('seeked'));assert.equal(x.shown(),x.due(60));
+});
+test('the end moves on while the pause screen is open, and nothing is drawn any more once it is closed',async t=>{
+ const x=await pausedAtNoon(t,1);assert.equal(x.shown(),x.due(45));
+ x.clock.now+=600_000;await advance(30_000);assert.equal(x.shown(),x.due(45),'ten minutes later');
+ x.video.play();x.video.dispatchEvent(new x.h.window.Event('play'));assert.equal(x.overlay(),'true');
+ const {drawn}=x.clock;await advance(600_000);x.video.dispatchEvent(new x.h.window.Event('ratechange'));assert.equal(x.clock.drawn,drawn);
 });
 test('a film the server does not know yet when the pause begins is asked for once more, and only once',async t=>{
  // The connection broke off: the server made this device's session anew, and hears of the film with the pause itself.

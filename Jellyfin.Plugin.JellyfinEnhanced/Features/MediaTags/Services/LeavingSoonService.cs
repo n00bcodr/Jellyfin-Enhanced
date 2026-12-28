@@ -15,6 +15,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.DependencyInjection;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
@@ -96,8 +97,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             {
                 if (!File.Exists(_path)) return;
                 var disk = JsonSerializer.Deserialize<Snapshot>(File.ReadAllText(_path));
-                // An older layout is read again by the next refresh.
-                if (disk?.Schema != SnapshotSchema) return;
+                // An older layout, or a file without one of its lists, is read again by the next refresh.
+                if (disk is not
+                    {
+                        Schema: SnapshotSchema, Signature: not null, Api: not null, ApiCollections: not null, ApiSizes: not null, Named: not null, NamedCollections: not null, Shown: not null,
+                        Films: null or { Films: not null, Files: not null, Named: not null, Whole: not null, Mains: not null },
+                    }) return;
                 _snapshot = disk;
                 if (disk is { Films: { } films, LastSuccess: { } read }) Films.Restore(disk.Signature, DateTimeOffset.FromUnixTimeMilliseconds(read), films.Files);
             }
@@ -402,6 +407,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <summary>The library's item, or null.</summary>
         internal BaseItem? Find(Guid id) => _library?.GetItemById(id);
 
+        /// <summary>Every copy Jellyfin has of an item's title, seen from the version <paramref name="picked"/> when there is one.</summary>
+        internal TitleCopies CopiesOf(BaseItem item, MediaSourceInfo? picked = null) => new(item, picked, _library, _logger);
+
+        /// <summary>The items of the files that leave with an entry of the list (<see cref="CollectionOf"/>), when it is about files and not about the whole film.</summary>
+        internal HashSet<Guid> FilesLeavingWith(int owner, PluginConfiguration config)
+        {
+            Snapshot now;
+            lock (_sync) now = _snapshot;
+            return now.Films is not { } films || now.Signature != Signature(config) ? []
+                : films.Films.Values.SelectMany(entries => entries).Where(entry => entry.Owner == owner && entry.File != null).SelectMany(entry => entry.Items).ToHashSet();
+        }
+
         /// <summary>
         /// The rule for "One version" as of the last read, for what Reclaimerr says beside the removal list (deletions on hold
         /// or done). <paramref name="alsoNamed"/>: deletions that the list may not have, as film and file. Null: not known.
@@ -457,6 +474,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// whether the published item map changed.
         /// </summary>
         public async Task<bool> RefreshAsync(PluginConfiguration config, bool force, CancellationToken token)
+            => (await ReadAsync(config, force, token).ConfigureAwait(false)).Changed;
+
+        /// <summary>Has the removal tool's list read again now. False when that failed: what is known is then from before.</summary>
+        internal async Task<bool> ReadAgainAsync(PluginConfiguration config, CancellationToken token)
+            => (await ReadAsync(config, true, token).ConfigureAwait(false)).ListRead;
+
+        private async Task<(bool Changed, bool ListRead)> ReadAsync(PluginConfiguration config, bool force, CancellationToken token)
         {
             await _refresh.WaitAsync(token).ConfigureAwait(false);
             try
@@ -465,11 +489,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 lock (_sync) before = _snapshot;
                 if (!Configured(config))
                 {
-                    if (before.Api.Count == 0 && before.Named.Count == 0 && before.Signature.Length == 0) return false;
+                    if (before.Api.Count == 0 && before.Named.Count == 0 && before.Signature.Length == 0) return default;
                     var cleared = Merge(before).Count > 0;
                     lock (_sync) _snapshot = new Snapshot { Revision = before.Revision + (cleared ? 1 : 0), PublishedRevision = before.PublishedRevision, Shown = NotStamped(before) };
                     Save();
-                    return cleared;
+                    return (cleared, false);
                 }
 
                 var signature = Signature(config);
@@ -477,10 +501,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 var sameSource = before.Signature == signature;
                 // Read by an earlier version of JE, which did not note the files of films.
                 var filmsMissing = UsesReclaimerr(config) && before is { Films: null, LastError: null };
-                if (!force && sameSource && !filmsMissing && DueAt(before, config) is { } due && now < due) return false;
+                if (!force && sameSource && !filmsMissing && DueAt(before, config) is { } due && now < due) return default;
 
                 var next = new Snapshot { Signature = signature, LastAttempt = now, Failures = sameSource ? before.Failures : 0, Revision = before.Revision, PublishedRevision = before.PublishedRevision };
                 string? error = null;
+                var listRead = false;
                 if (ApiConfigured(config))
                 {
                     try
@@ -489,6 +514,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                             ? await FetchReclaimerrAsync(config, token).ConfigureAwait(false)
                             : await FetchMaintainerrAsync(config, token).ConfigureAwait(false);
                         (next.Api, next.ApiCollections, next.ApiSizes, next.Films) = read;
+                        listRead = true;
                         // A file that is off the list may have been deleted: then it is not one that stays.
                         if (read.Films is { } listed)
                         {
@@ -559,7 +585,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
                 Save();
                 if (next.Films is { } films && films != before.Films) FilmsRead = ReadFilmsAsync(films, config);
-                return changed;
+                return (changed, listRead);
             }
             finally
             {

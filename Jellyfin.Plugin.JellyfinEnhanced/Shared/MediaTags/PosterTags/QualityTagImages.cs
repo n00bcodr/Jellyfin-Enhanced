@@ -76,6 +76,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
         /// </summary>
         public const float MaxAspect = 5f;
 
+        /// <summary>The version a request names for a tag without an image.</summary>
+        public const string NoImage = "none";
+
         private const string FolderName = "quality_tag_images";
 
         private static readonly object Gate = new();
@@ -148,9 +151,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
         /// <summary>Checks and stores an upload for a label, replacing any image it had.</summary>
         /// <param name="label">A catalog label.</param>
         /// <param name="data">The uploaded bytes.</param>
-        /// <param name="error">Why it was refused.</param>
+        /// <param name="error">Why it was refused; null when the tag holds another image than expected.</param>
+        /// <param name="expected">The version it replaces (<see cref="NoImage"/> for none), or null for whatever is there.</param>
         /// <returns>The stored image, or null when refused.</returns>
-        public static QualityTagImage? Store(string label, byte[] data, out string? error)
+        public static QualityTagImage? Store(string label, byte[] data, out string? error, string? expected = null)
         {
             ArgumentNullException.ThrowIfNull(data);
             if (!SlugByLabel.Value.TryGetValue(label, out var slug))
@@ -170,6 +174,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
 
             lock (Gate)
             {
+                if (!Holds(label, expected)) return null;
                 Directory.CreateDirectory(dir);
                 var path = Path.Combine(dir, slug + ".png");
                 var temp = path + ".tmp";
@@ -183,14 +188,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
 
         /// <summary>Removes a label's image; its tags show their text again.</summary>
         /// <param name="label">A catalog label.</param>
-        /// <returns>True when there was one.</returns>
-        public static bool Remove(string label)
+        /// <param name="expected">The version to remove, or null for whatever is there.</param>
+        /// <returns>True when there was one; null when the tag holds another image than expected.</returns>
+        public static bool? Remove(string label, string? expected = null)
         {
             if (!SlugByLabel.Value.TryGetValue(label, out var slug)) return false;
             var dir = DirectoryProvider();
             if (string.IsNullOrEmpty(dir)) return false;
             lock (Gate)
             {
+                if (!Holds(label, expected)) return null;
                 var path = Path.Combine(dir, slug + ".png");
                 var existed = File.Exists(path);
                 if (existed) File.Delete(path);
@@ -198,6 +205,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
                 return existed;
             }
         }
+
+        private static bool Holds(string label, string? expected) => expected is null || expected == (Current.Of(label)?.Version ?? NoImage);
 
         /// <summary>The stored file of an image key (slug@version), or null when that exact version is gone.</summary>
         /// <param name="key">An image key.</param>

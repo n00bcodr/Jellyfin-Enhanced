@@ -10,7 +10,7 @@ import { flatLink } from '../shared/flat-link';
 import { liveFeature } from '../shared/live-feature';
 import { externalLink, placeLinks, removeLinks } from './links';
 import {
-    decodeInstanceErrors, decodeRadarrMatches, decodeSonarrMatches, enabledInstances, externalTmdbIds,
+    decodeInstanceErrors, decodeRadarrMatches, decodeSonarrMatches, enabledInstances, linkedFilmId, numberIn,
     radarrDropdownItems, singleRadarrLink, singleSonarrLink, sonarrDropdownItems
 } from './arr-domain';
 import type { ArrInstance, ArrStatus, DropdownItem, FromServer, InstanceError, RadarrMatch, SonarrMatch } from './arr-domain';
@@ -317,26 +317,25 @@ function initializeArrLinksScript(undo: Undo): () => void {
         rescan = false;
         try {
             const itemId = hashItemId();
-            const linksShown = () => [...visiblePage.querySelectorAll<HTMLAnchorElement>('.itemExternalLinks a:not(.arr-link):not(.arr-dropdown-item), .externalIdLinks a')].map(link => link.href);
-            const idsShown = () => externalTmdbIds(linksShown());
+            const linksShown = () => [...visiblePage.querySelectorAll<HTMLAnchorElement>('.itemExternalLinks a:not(.arr-link):not(.arr-dropdown-item):not(.arr-tag-link), .externalIdLinks a')].map(link => link.href);
             const looked = [itemId, ...linksShown()].join(' ');
-            // Only movies and TV shows, with a TMDB link on the page
-            if (!itemId || itemId === noTitle || looked === noLinks || !idsShown().hasTmdbLink) return;
+            // Only movies and TV shows, and nothing is asked for one that Jellyfin links to nowhere: nobody has identified it
+            if (!itemId || itemId === noTitle || looked === noLinks || !linksShown().length) return;
             const item = await lookupDetailsItem(JE.helpers, itemId, false);
             if (!isStillValidTarget()) return;
             if (item?.Type !== 'Movie' && item?.Type !== 'Series') {
                 if (item) noTitle = itemId;
                 return;
             }
-            const ids = idsShown();
-            if (!ids.hasTmdbLink) return;
+            const links = linksShown();
+            if (!links.length) return;
             // One instance collapses to a plain link (status opt-in);
             // dropdowns always show status, distinguishing instances.
             const showStatusOnSingle = JE.pluginConfig.ArrLinksShowStatusSingle === true;
             let answer: Answer<unknown> | null = null;
 
             if (item.Type === 'Series' && item.Name && servers.sonarr.length > 0) {
-                const tvdbId = item.ProviderIds.Tvdb, slugs = answer = tvdbId ? await lookUp(sonarr, tvdbId) : null;
+                const tvdbId = numberIn(item.ProviderIds.Tvdb), slugs = answer = tvdbId ? await lookUp(sonarr, tvdbId) : null;
                 if (!isStillValidTarget()) return;
                 const valid = (slugs?.matches ?? []).filter((match): match is SonarrMatch & { instanceUrl: string } => !!match.instanceUrl);
                 const [single] = valid;
@@ -348,7 +347,7 @@ function initializeArrLinksScript(undo: Undo): () => void {
                 }
             }
 
-            const tmdbId = ids.tmdb;
+            const tmdbId = linkedFilmId(links) ?? numberIn(item.ProviderIds.Tmdb);
             if (item.Type === 'Movie' && tmdbId && servers.radarr.length > 0) {
                 const instances = answer = await lookUp(radarr, tmdbId);
                 if (!isStillValidTarget()) return;

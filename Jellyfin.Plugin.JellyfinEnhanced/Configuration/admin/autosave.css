@@ -80,7 +80,8 @@
 .je-changes-chip.je-changes-new { background: color-mix(in srgb, var(--primary-accent-color, #00a4dc) 25%, transparent); }
 .je-changes-row > .je-changes-btn { grid-column: 2; }
 .je-changes-row > .je-changes-back { display: none; grid-column: 1; justify-self: start; margin-top: 4px; padding: 4px 0; font-size: 0.85em; text-align: left; }
-.je-changes-row:hover > .je-changes-back, .je-changes-row:focus-within > .je-changes-back { display: inline-flex; }
+/* Right after the words it is the row's only button: hidden, the keyboard would have nothing to reach the row by. */
+.je-changes-row:hover > .je-changes-back, .je-changes-row:focus-within > .je-changes-back, .je-changes-what + .je-changes-back { display: inline-flex; }
 .je-changes-empty { margin: 14px; opacity: 0.6; }
 
 /* Without a pointer to hover with, the second action is always there. */

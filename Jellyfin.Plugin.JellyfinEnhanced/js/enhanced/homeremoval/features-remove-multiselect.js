@@ -28,7 +28,9 @@
   function runtime(JE) {
     const internals = JE.internals ?? (JE.internals = {});
     if (internals.hiddenContentRuntime) return internals.hiddenContentRuntime;
-    const state = { modules: /* @__PURE__ */ new Set(), view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
+    const state = { modules: /* @__PURE__ */ new Set(), arrived() {
+      counted = location.href;
+    }, view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
     internals.hiddenContentRuntime = state;
     let counted = location.href;
     const invalidate = () => {
@@ -59,7 +61,8 @@
     return true;
   }
   function onDispose(JE, cleanup) {
-    const cleanups = runtime(JE).cleanups;
+    const { arrived, cleanups } = runtime(JE);
+    arrived();
     cleanups.add(cleanup);
     return () => cleanups.delete(cleanup);
   }
@@ -187,6 +190,7 @@
           if (activeConfirmClose === close) activeConfirmClose = null;
           document.removeEventListener("keydown", onKey2, true);
           window.removeEventListener("popstate", onLeave);
+          leaveStep?.();
           overlay.remove();
           release();
           pressOnce();
@@ -219,6 +223,7 @@
         });
         overlay.appendChild(dialog);
         document.body.appendChild(overlay);
+        const leaveStep = JE.core.ui.windowStep?.(overlay, onLeave);
         ok.focus();
       });
     }

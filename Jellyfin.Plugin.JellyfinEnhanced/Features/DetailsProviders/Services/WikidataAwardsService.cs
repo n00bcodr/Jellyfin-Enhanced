@@ -62,7 +62,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         private static readonly TimeSpan MaxPause = TimeSpan.FromHours(1);
         // Queries are a second apart, which a page waits for; a longer wait is a pause Wikidata asked for.
         private static readonly TimeSpan LongestPageWait = TimeSpan.FromSeconds(2);
-        private const int CurrentSchemaVersion = 1;
+        // Version 1 named nominees who lost among the winners (see MayNameALoser).
+        private const int CurrentSchemaVersion = 2;
         // Titles kept in memory and in awards.json. Well above a library's movies and series, as for the
         // MDBList cache: the awards tag refresh reads every library title through this cache.
         internal const int MaxCacheEntries = 50000;
@@ -383,28 +384,21 @@ SELECT ?award ?awardLabel ?result ?year ?workLabel WHERE {{
             }
 
             // Wikidata sometimes carries both a "nominated for" and an "award
-            // received" statement for the exact same category/year (a real, if
-            // slightly redundant, data quirk — not a query bug) — that would
-            // otherwise show the same award listed twice and double-count it in
-            // Wins+Nominations. Winning subsumes being nominated, so drop the
-            // redundant "Nominated" sibling wherever a "Won" exists for the same
-            // (Name, Year), folding in any recipients/works only the dropped
-            // entry had (defensive — normally identical, but never silently
-            // lose data if they ever differ).
-            var wonKeys = new HashSet<(string Name, int? Year)>(
-                groups.Values.Where(a => a.Result == "Won").Select(a => (a.Name, a.Year)));
-
-            foreach (var award in groups.Values.Where(a => a.Result == "Nominated" && wonKeys.Contains((a.Name, a.Year))))
+            // received" statement for the same win: listed twice it would count
+            // twice, so the names that won leave the nomination of that category
+            // and year, and a nomination that names nobody else goes. Who is left
+            // was nominated beside the winner and lost.
+            foreach (var nominated in groups.Values.Where(a => a.Result == "Nominated").ToList())
             {
-                if (groups.TryGetValue((award.Name, "Won", award.Year), out var wonEntry))
-                {
-                    foreach (var r in award.Recipients) if (!wonEntry.Recipients.Contains(r)) wonEntry.Recipients.Add(r);
-                    foreach (var w in award.Works) if (!wonEntry.Works.Contains(w)) wonEntry.Works.Add(w);
-                }
+                if (!groups.TryGetValue((nominated.Name, "Won", nominated.Year), out var won)) continue;
+                var (winners, nominees) = isPerson ? (won.Works, nominated.Works) : (won.Recipients, nominated.Recipients);
+                // A person's win that does not say for what: it is for the one work they were nominated for.
+                if (isPerson && winners.Count == 0 && nominees.Count == 1) winners.AddRange(nominees);
+                nominees.RemoveAll(winners.Contains);
+                if (nominees.Count == 0) groups.Remove((nominated.Name, "Nominated", nominated.Year));
             }
 
             var awards = groups.Values
-                .Where(a => !(a.Result == "Nominated" && wonKeys.Contains((a.Name, a.Year))))
                 .OrderByDescending(a => a.Year ?? 0)
                 .ThenBy(a => a.Result == "Won" ? 0 : 1) // wins before nominations within the same year
                 .ToList();
@@ -430,6 +424,11 @@ SELECT ?award ?awardLabel ?result ?year ?workLabel WHERE {{
         /// language, instead of a real display name.</summary>
         private static bool IsWikidataQid(string value) => WikidataQidPattern.IsMatch(value);
 
+        /// <summary>Whether an answer of version 1 can hold a loser among its winners: a title's that names a winner,
+        /// a person's that names several works for one win. All others are the same today.</summary>
+        private static bool MayNameALoser(AwardsCacheEntry entry) =>
+            entry.Awards?.Any(a => a is { Result: "Won", Recipients.Count: > 0 } or { Result: "Won", Works.Count: > 1 }) == true;
+
         private void LoadFromDisk()
         {
             var path = CacheFilePath;
@@ -445,7 +444,7 @@ SELECT ?award ?awardLabel ?result ?year ?workLabel WHERE {{
                 var data = JsonSerializer.Deserialize<AwardsCacheDiskFormat>(stream);
                 if (data?.Items == null) return;
 
-                if (data.SchemaVersion != CurrentSchemaVersion)
+                if (data.SchemaVersion is not (1 or CurrentSchemaVersion))
                 {
                     _logger.Info($"[Awards] On-disk cache schema v{data.SchemaVersion} != current v{CurrentSchemaVersion}; discarding {data.Items.Count} entries.");
                     return;
@@ -455,6 +454,8 @@ SELECT ?award ?awardLabel ?result ?year ?workLabel WHERE {{
                 {
                     if (kvp.Value == null || kvp.Value.FetchedAtUnixMs < DateTimeOffset.MinValue.ToUnixTimeMilliseconds()
                         || kvp.Value.FetchedAtUnixMs > DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()) continue;
+                    // Run out, not dropped: it is shown until Wikidata has answered again.
+                    if (data.SchemaVersion == 1 && MayNameALoser(kvp.Value)) kvp.Value.FetchedAtUnixMs = 0;
                     _cache[kvp.Key] = kvp.Value;
                 }
                 _logger.Info($"[Awards] Loaded {_cache.Count} entries from disk");

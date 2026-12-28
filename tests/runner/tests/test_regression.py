@@ -40,6 +40,31 @@ class RegressionToolingTests(unittest.TestCase):
             after[section].pop(key)
         self.assertEqual(before, after)
 
+    def test_an_answer_that_breaks_off_while_jellyfin_starts_is_asked_for_again(self):
+        # Jellyfin 12.4 can fail in the middle of drawing its own start page.
+        import importlib.util
+        import socketserver
+        import threading
+        spec = importlib.util.spec_from_file_location('je_host_run', ROOT / 'tests/host/run.py')
+        host = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(host)
+        answers = [b'HTTP/1.1 200 OK\r\nContent-Length: 9000\r\n\r\n<html>', b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\n<html>\r\n',
+                   b'HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n12.20']
+        asked = []
+
+        class Answer(socketserver.BaseRequestHandler):
+            def handle(self):
+                asked.append(self.request.recv(4096))
+                self.request.sendall(answers[min(len(asked), len(answers)) - 1])
+
+        with socketserver.TCPServer(('127.0.0.1', 0), Answer) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                host.Host(f'http://127.0.0.1:{server.server_address[1]}').ready()
+            finally:
+                server.shutdown()
+        self.assertEqual(3, len(asked))
+
     def coverage(self, folder, lines=0.5, branches=0.4, plugin=True):
         path = self.output / folder / 'coverage.cobertura.xml'
         path.parent.mkdir(parents=True, exist_ok=True)

@@ -317,6 +317,7 @@
   function createActiveStreams(JE2, readClient) {
     const host = window;
     let panelOpen = false;
+    let leaveStep;
     let observer = null;
     let lifecycle = null;
     let outsideClickListener = null;
@@ -416,6 +417,7 @@
         link.href = "#";
         link.addEventListener("click", (event) => {
           event.preventDefault();
+          closePanel(true);
           showItem(itemId);
         });
         titleEl.appendChild(link);
@@ -741,13 +743,15 @@
       else emptyPanel();
       panel.classList.add("je-as-panel-open");
       btn?.setAttribute("aria-expanded", "true");
+      leaveStep = JE2.core.ui?.windowStep?.(panel, closePanel);
       focusWindow(JE2, panel);
       if (escapeListener) document.removeEventListener("keydown", escapeListener);
       document.addEventListener("keydown", escapeListener = (event) => handleEscape(event, panel));
       if (!answeredWithin(PRESS_FRESH_MS)) void updateCounter();
     }
-    function closePanel() {
+    function closePanel(goesOn) {
       panelOpen = false;
+      leaveStep?.(goesOn);
       if (escapeListener) {
         document.removeEventListener("keydown", escapeListener);
         escapeListener = null;
@@ -798,7 +802,7 @@
       outsideClickListener = (event) => {
         const btn = document.getElementById("je-active-streams");
         const target = event.target;
-        if (panelOpen && target instanceof Node && !panel.contains(target) && btn && !btn.contains(target)) closePanel();
+        if (panelOpen && target instanceof Node && !panel.contains(target) && btn && !btn.contains(target)) closePanel(target instanceof Element && !!target.closest('a, button, [role="button"], [data-action], .card'));
       };
       document.addEventListener("click", outsideClickListener);
     }

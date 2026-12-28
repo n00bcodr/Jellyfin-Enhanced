@@ -94,7 +94,11 @@ export const REVIEWS_CSS = `
                 .tmdb-review-text a:hover { color: rgb(50, 200, 250); }
                 /* emby-linkbutton gives links button padding, margin and weight, which breaks line spacing */
                 .tmdb-review-text a[is="emby-linkbutton"] { display: inline !important; padding: 0 !important; margin: 0 !important; min-width: 0 !important; font-weight: inherit !important; vertical-align: baseline !important; }
+                .tmdb-review-toggle, .je-review-translate { background: none; border: 0; padding: 0; font: inherit; }
                 .tmdb-review-toggle { color: rgb(1, 180, 228); font-weight: bold; cursor: pointer; text-decoration: underline; margin-left: 0.3em; }
+                /* A TV remote goes from button to button, past whatever is higher than the screen: there an opened text scrolls above its button (readOn). */
+                .layout-tv .expanded > .je-review-body { display: block; max-height: 40vh; overflow-y: auto; }
+                .layout-tv .expanded > .tmdb-review-toggle { margin: 0.5em 0.2em 0; }
                 .je-review-translate { display: inline-flex; align-items: center; gap: 0.3em; margin-top: 0.5em; color: rgb(1, 180, 228); font-size: 0.9em; cursor: pointer; }
                 .je-review-translate .je-msym-rounded { font-size: 1.3em; }
                 .je-review-translate-label { text-decoration: underline; }
@@ -146,6 +150,7 @@ export const REVIEWS_CSS = `
                     flex-direction: column;
                     gap: 0.75em;
                 }
+                .je-review-form > .tmdb-review-card { flex: none; max-width: none; }
                 .je-review-form-title { margin: 0; font-size: 1em; color: rgb(var(--je-ink)); font-weight: 600; }
                 .je-review-star-picker { display: flex; align-items: center; gap: 0.3em; }
                 .je-star-btn {

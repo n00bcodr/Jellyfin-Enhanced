@@ -78,8 +78,10 @@ const home = panels => `<header></header><div class="mainDrawer-scrollContainer"
   <main><div class="tabContent pageTabContent is-active" id="homeTab" data-index="0"></div><div class="tabContent pageTabContent" id="favoritesTab" data-index="1"></div>${panels}</main>`;
 
 async function open(t, { publicConfig = {}, pages, tabs, modern = false, hash = '#/home', real = BOOT_MODULES, expectedConsoleErrors, bundle, file }) {
-  const server = { publicConfig, pages: pages ?? [], tabs: tabs ?? [], config: 0, answers: 0, asked: [], build: '1.2.3-build123', start: 'start' };
+  const server = { publicConfig, pages: pages ?? [], tabs: tabs ?? [], config: 0, answers: 0, asked: [], build: '1.2.3-build123', start: 'start', hold: null };
   let say;
+  /** A list as it is when it is asked for; it arrives once `hold` of that moment is over. */
+  const listed = list => server.hold ? server.hold.then(() => list) : list;
   const stamp = () => `${server.build},${server.start}.${server.config},${server.start}.0`;
   const page = bootLoader(t, {
     manifest: MODULES, groups: GROUPS, real: [...real, SCRIPT], expectedConsoleErrors, bundle, file, url: `http://jellyfin.test/web/index.html${hash}`,
@@ -90,8 +92,8 @@ async function open(t, { publicConfig = {}, pages, tabs, modern = false, hash = 
       const name = path.replace(/^\/(JellyfinEnhanced\/)?/, '');
       if (name !== 'bootstrap') server.asked.push(name);
       if (name === 'bootstrap') return bootstrapFixture({ UserId: USER_A, PublicConfig: { ...server.publicConfig }, HasPluginPages: !!pages, HasCustomTabs: !!tabs, Live: { Stamp: stamp(), Answers: `${server.start}.${server.answers}` }, ComponentScripts: MODULES, ComponentGroups: GROUPS });
-      if (name === 'CustomTabs/Config') return server.tabs;
-      if (name === 'PluginPages/User') return { Items: server.pages, TotalRecordCount: server.pages.length, StartIndex: 0 };
+      if (name === 'CustomTabs/Config') return listed(server.tabs);
+      if (name === 'PluginPages/User') return listed({ Items: server.pages, TotalRecordCount: server.pages.length, StartIndex: 0 });
       if (name === 'live') return stamp();
       throw new Error(`Unexpected endpoint ${path}`);
     }
@@ -304,4 +306,31 @@ test('after an update of the plugin an open page asks for nothing of its old bui
     await page.save({ CalendarPageEnabled: false });
     assert.deepEqual([page.asks(), page.links()], [0, ['Other']], heard ? 'heard of before the update, fetched after it' : 'heard of after it');
   }
+});
+
+test('of two readings of a list the later one counts, whichever answer comes last', async t => {
+  const page = await open(t, { pages: [CALENDAR], tabs: [marker('calendar')], publicConfig: { CalendarPageEnabled: true, CalendarUsePluginPages: true, CalendarUseCustomTabs: true, BookmarksEnabled: true, BookmarksUseCustomTabs: false } });
+  let arrive;
+  Object.assign(page.server, { hold: new Promise(resolve => { arrive = resolve; }), pages: [], tabs: [marker('calendar'), marker('bookmarks')] });
+  await page.save({ CalendarUsePluginPages: false, BookmarksUseCustomTabs: true });
+  assert.deepEqual(page.server.asked.toSorted(), ['CustomTabs/Config', 'PluginPages/User']);
+  Object.assign(page.server, { hold: null, pages: [CALENDAR], tabs: [marker('calendar')] });
+  await page.save({ CalendarUsePluginPages: true, BookmarksUseCustomTabs: false });
+  assert.deepEqual([page.links(), page.tabs()], [['Calendar'], ['calendar']], 'the newest lists are shown');
+  arrive();
+  await wait(100);
+  assert.deepEqual([page.links(), page.tabs()], [['Calendar'], ['calendar']], 'after the late answers of before');
+});
+
+test('a tab that is taken back before its list has come does not appear when it comes', async t => {
+  const page = await open(t, { tabs: [], publicConfig: { ActivityFeedEnabled: true, ActivityFeedUseCustomTabs: false } });
+  let arrive;
+  Object.assign(page.server, { hold: new Promise(resolve => { arrive = resolve; }), tabs: [marker('activity')] });
+  await page.save({ ActivityFeedUseCustomTabs: true });
+  assert.deepEqual(page.server.asked, ['CustomTabs/Config']);
+  Object.assign(page.server, { hold: null, tabs: [] });
+  await page.save({ ActivityFeedUseCustomTabs: false });
+  arrive();
+  await wait(100);
+  assert.deepEqual(page.tabs(), []);
 });

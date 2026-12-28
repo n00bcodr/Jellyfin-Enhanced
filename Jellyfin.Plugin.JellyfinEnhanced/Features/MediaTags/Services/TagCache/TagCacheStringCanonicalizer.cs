@@ -72,6 +72,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             entry.LatestEpisodeId = Str(entry.LatestEpisodeId);
             entry.Status = Str(entry.Status);
             entry.SeriesId = Str(entry.SeriesId);
+            entry.VersionOf = Str(entry.VersionOf);
             entry.LibraryId = Str(entry.LibraryId);
             entry.Genres = Strings(entry.Genres);
             entry.AudioLanguages = Strings(entry.AudioLanguages);
@@ -82,6 +83,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             // this pass (RestoreStatusLists); sharing by content keeps that, now with the key strings inside.
             entry.StatusEpisodeIds = ContributorList(entry.StatusEpisodeIds);
             entry.QualityEpisodeIds = Strings(entry.QualityEpisodeIds);
+            entry.OtherFileIds = Strings(entry.OtherFileIds);
             entry.CustomTags = Strings(entry.CustomTags);
             entry.Logos = Logos(entry.Logos);
             if (entry.Leaving is { } leaving) entry.Leaving = Leaving(leaving);

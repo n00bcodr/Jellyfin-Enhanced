@@ -10,8 +10,21 @@ import { decodeCultures, decodeLocaleCodes, displayLanguageOptions, normalizeLan
 
 type Deps = Pick<PanelBridge, 'live' | 'internals' | 'currentSettings' | 'userConfig' | 'session' | 'saveUserSettings' | 'toast' | 't'>;
 
-const CACHE_PREFIX = 'JE_translation_';
-const CACHE_TIMESTAMP_PREFIX = 'JE_translation_ts_';
+/** Forget the translations kept in this browser: they are fetched again. @returns How many entries that were. */
+function forgetTranslations(): number {
+    const kept = Array.from(localStorage, (_, index) => localStorage.key(index)).filter(key => key?.startsWith('JE_translation_'));
+    for (const key of kept) if (key) localStorage.removeItem(key);
+    return kept.length;
+}
+
+/** Keep the language where Jellyfin and JE read it. A full store makes room with JE's translations. @returns Whether it has it. */
+function keepLanguage(key: string, language: string): boolean {
+    for (const last of [false, true]) {
+        try { localStorage.setItem(key, language); return true; }
+        catch { if (!last) try { forgetTranslations(); } catch { /* refused altogether */ } }
+    }
+    return false;
+}
 
 function installUiPanelLanguage(JE: Deps): void {
     const internal = registry(JE);
@@ -48,7 +61,8 @@ function installUiPanelLanguage(JE: Deps): void {
                 displayLanguageSelect.removeEventListener('change', saveLanguage);
             };
             ctx.onClose?.(dispose);
-            const localStorageLang = localStorage.getItem(languageKey);
+            let localStorageLang: string | null = null;
+            try { localStorageLang = localStorage.getItem(languageKey); } catch { /* No store: the user's settings say it. */ }
             const fromSettings = settings.displayLanguage;
             const savedLanguage = (typeof fromSettings === 'string' && fromSettings) || localStorageLang || '';
             let userChanged = false;
@@ -104,11 +118,11 @@ function installUiPanelLanguage(JE: Deps): void {
                     await JE.saveUserSettings('settings.json', settings, { throwOnError: true, isCurrent: sameDocument, notifyOnError: current, onError: rollback });
                     if (!sameDocument()) return;
                     // A user-requested write may finish after close: the interface has the language then all the same.
-                    localStorage.setItem(languageKey, normalizeLangCode(newLang) || '');
+                    const kept = keepLanguage(languageKey, normalizeLangCode(newLang) || '');
                     // The loader has Jellyfin and every open part of JE, this panel among them, say it in the new language.
                     const seen = current();
                     await JE.live?.changed(new Set(['displayLanguage']));
-                    if (seen && sameDocument()) JE.toast(JE.t('toast_language_switched'));
+                    if (kept && seen && sameDocument()) JE.toast(JE.t('toast_language_switched'));
                 } catch (_) {
                     rollback();
                     // The settings writer reports the failure; no success follows.
@@ -125,21 +139,12 @@ function installUiPanelLanguage(JE: Deps): void {
         const clearTranslationCacheButton = document.getElementById('clearTranslationCacheButton');
         if (clearTranslationCacheButton) {
             clearTranslationCacheButton.addEventListener('click', async () => {
-                const cacheKeys: string[] = [];
-                for (let i = 0; i < localStorage.length; i++) {
-                    const key = localStorage.key(i);
-                    if (key && (key.startsWith(CACHE_PREFIX) || key.startsWith(CACHE_TIMESTAMP_PREFIX))) {
-                        cacheKeys.push(key);
-                    }
-                }
-
-                cacheKeys.forEach(key => localStorage.removeItem(key));
-
+                const count = forgetTranslations();
                 resetAutoCloseTimer();
                 const epoch = JE.session?.getEpoch();
                 // The words are fetched again, and every open part of JE says them anew if they are different.
                 await JE.live?.changed(new Set(['displayLanguage']));
-                if (epoch === JE.session?.getEpoch()) JE.toast(JE.t('toast_translation_cache_emptied', { count: cacheKeys.length }));
+                if (epoch === JE.session?.getEpoch()) JE.toast(JE.t('toast_translation_cache_emptied', { count }));
             });
         }
     };

@@ -38,7 +38,7 @@
     // Vertical grids: keep at least this much rendered content below the viewport.
     bufferViewports: 3,
     minBufferPx: 2400,
-    // Horizontal rows: keep this many visible-row-widths of cards to the right once the
+    // Horizontal rows: keep this many visible-row-widths of cards ahead once the
     // viewer has interacted with the row (scrolled, wheeled, touched, focused it)...
     bufferRowWidths: 4,
     // ...and only this many before that, so a row that is merely displayed costs one page.
@@ -70,6 +70,9 @@
   }
   function errorText(error) {
     return typeof error === "object" && error !== null && "message" in error ? error.message : error;
+  }
+  function reach(box) {
+    return document.documentElement.dir === "rtl" ? { from: window.innerWidth - box.right, to: window.innerWidth - box.left } : { from: box.left, to: box.right };
   }
   function cardsNeeded(container, hint, fallback = 40) {
     if (!container || !hint || !(hint.deficitPx > 0)) return fallback;
@@ -256,12 +259,12 @@
           if (!track) return { ahead: 0, target: 0, span: 0, inRange };
           const cards = track.querySelectorAll(".card");
           const last = cards[cards.length - 1] ?? track;
-          const endRight = last.getBoundingClientRect().right;
+          const end = reach(last.getBoundingClientRect()).to;
           const scrollerRect = scroller.getBoundingClientRect();
-          const visibleRight = Math.min(scrollerRect.right, window.innerWidth);
+          const visibleEnd = Math.min(reach(scrollerRect).to, window.innerWidth);
           const span = Math.max(scrollerRect.width || window.innerWidth, 400);
           const widths = engaged ? CONFIG.bufferRowWidths : CONFIG.idleRowWidths;
-          return { ahead: endRight - visibleRight, target: span * widths, span, inRange };
+          return { ahead: end - visibleEnd, target: span * widths, span, inRange };
         }
         const top = sentinel.getBoundingClientRect().top;
         const target = verticalBufferPx();
@@ -273,7 +276,7 @@
           const last = track ? track.querySelectorAll(".card") : null;
           const card = last?.[last.length - 1];
           if (!track || !card) return 0;
-          return card.getBoundingClientRect().right - track.getBoundingClientRect().left;
+          return reach(card.getBoundingClientRect()).to - reach(track.getBoundingClientRect()).from;
         }
         return sentinel.getBoundingClientRect().top + window.scrollY;
       };
@@ -506,7 +509,7 @@
         if (!row || row.bottom <= 0 || row.top >= window.innerHeight) return 0;
         let last = container.lastElementChild;
         while (last && !last.classList.contains("card")) last = last.previousElementSibling;
-        const end = last ? last.getBoundingClientRect().right : rect.left;
+        const end = last ? reach(last.getBoundingClientRect()).to : reach(rect).from;
         const gapPx2 = window.innerWidth * 1.5 - end;
         return gapPx2 > 0 ? cardsNeeded(container, { deficitPx: gapPx2, horizontal: true }, Infinity) : 0;
       }

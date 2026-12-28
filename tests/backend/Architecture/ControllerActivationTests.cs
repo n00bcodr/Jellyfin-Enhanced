@@ -9,7 +9,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform;
 
 namespace JE.Tests.Architecture;
 
-// R5 (artifacts/restructure-plan/backend.md §6): MVC activates controllers per request, so a moved controller whose
+// R5: MVC activates controllers per request, so a moved controller whose
 // constructor asks for an unregistered plugin service would only fail at request time. This builds the plugin's own
 // ServiceCollection (PluginServiceRegistrator) plus host fakes and constructs every controller type with
 // ActivatorUtilities. Host fakes are generated only for types from outside the plugin assembly (Jellyfin and

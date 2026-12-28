@@ -43,6 +43,7 @@ import { host, registry } from './host';
 
     const scopedToggle = document.createElement("button");
     scopedToggle.className = 'je-hidden-scoped-filter' + (state.scopedOnly ? ' active' : '');
+    scopedToggle.setAttribute('aria-pressed', String(state.scopedOnly));
     scopedToggle.textContent = JE.t('hidden_content_scope_filter_button');
     toolbar.appendChild(scopedToggle);
 
@@ -418,14 +419,15 @@ import { host, registry } from './host';
         }), room('hidden_content_group_cast'));
         return;
       }
-      const emptyDiv = document.createElement("div");
-      emptyDiv.className = "je-hidden-content-page-empty";
       if (viewingOther && state.adminLoadError) {
         // Load failed — show a retry affordance rather than a misleading "empty".
-        emptyDiv.textContent = JE.t('hidden_content_admin_load_error');
-        emptyDiv.style.cursor = 'pointer';
-        emptyDiv.addEventListener('click', () => onAdminUserChange(state.selectedAdminUserId));
-      } else if (viewingOther && !adminReady) {
+        list.innerHTML = errorStateHtml(JE.t('hidden_content_admin_load_error'), JE.t('discovery_retry'));
+        list.querySelector('button')?.addEventListener('click', () => onAdminUserChange(state.selectedAdminUserId));
+        return;
+      }
+      const emptyDiv = document.createElement("div");
+      emptyDiv.className = "je-hidden-content-page-empty";
+      if (viewingOther && !adminReady) {
         // Another user's items are still loading — show a loading hint rather than "empty".
         emptyDiv.append(JE.core.ui.skeletonGrid(4, { minWidth: '100%', height: '3em', label: JE.t('hidden_content_admin_loading') }));
       } else {
@@ -457,6 +459,7 @@ import { host, registry } from './host';
     toolbar.scopedToggle.addEventListener('click', () => {
       state.scopedOnly = !state.scopedOnly;
       toolbar.scopedToggle.classList.toggle('active', state.scopedOnly);
+      toolbar.scopedToggle.setAttribute('aria-pressed', String(state.scopedOnly));
       // What is hidden from some rows only is mostly episodes: they are listed.
       state.groupsOpen = state.scopedOnly;
       state.openGroups.clear();

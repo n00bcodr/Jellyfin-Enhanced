@@ -8,13 +8,14 @@ import CSS from './leaving-soon-page.css';
 import { loadOverview, paintOverview, type OverviewPainter, type ReclaimerrOverview } from './leaving-soon-overview';
 import { drawRows } from '../../shared/keyed-rows';
 import { pressedChanges, type PressedChange } from '../../shared/pressed-changes';
+import { removalName } from '../editor/removal-name';
 import { secondPresses } from '../second-press';
 import { cardFor, keepingFocus, wayBack, type DrawnCard } from './leaving-soon-cards';
 import { createKeptList, lockButton } from './leaving-soon-kept';
 import { isIdle } from '../../shared/idle-control';
 import { withDecided, withMoved, type Decided, type Moved } from './leaving-soon-changes';
 import { unreadPage } from './leaving-soon-unread';
-import { listOf, requesterNote, type LeavingItem, type LeavingList, type LeavingRequest } from './leaving-soon-list';
+import { answeredList, canMove, requesterNote, type LeavingItem, type LeavingList, type LeavingRequest } from './leaving-soon-list';
 import { paintPopups } from './leaving-soon-popups';
 import { answerFirst } from '../../../core/answer-first';
 import { shortDate } from '../../shared/date-locale';
@@ -156,7 +157,7 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
 
     /** How long ago, as the Requests page words it ("3d ago", then "23 Nov 2026" after a month); the same strings. */
     function relativeDate(value: string): string {
-        const date = new Date(value);
+        const date = utcDate(value);
         if (Number.isNaN(date.getTime())) return '';
         const diff = Date.now() - date.getTime();
         if (diff < 0) return shortDate(date);
@@ -187,7 +188,7 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
     async function load(opening = false) {
         const client = apiClient(), itemsKnown = moved.asking(), requestsKnown = decided.asking(), keep = last.keeper();
         // A page that opens does not wait for Reclaimerr: it gets the requests as they were last, or none yet, and asks again.
-        const list = listOf(await client.ajax({ type: 'GET', url: client.getUrl('JellyfinEnhanced/leaving-soon/list', opening ? { last: true } : undefined), dataType: 'json' }));
+        const list = answeredList(await client.ajax({ type: 'GET', url: client.getUrl('JellyfinEnhanced/leaving-soon/list', opening ? { last: true } : undefined), dataType: 'json' }));
         keep(list);
         return { list, itemsKnown, requestsKnown };
     }
@@ -317,7 +318,7 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
             // One file of a movie kept in several versions is leaving; the title and its other versions stay.
             + (item.versionOnly ? `<span class="je-ls-scope">${esc(t('leavingsoon_one_version'))}</span>` : '') + '</div>'
             + (when ? `<div class="je-ls-sub">${esc(when)}</div>` : '')
-            + (data.actions ? '<div class="je-ls-actions"></div>' : '') + '</div>';
+            + (canMove(data, item) ? '<div class="je-ls-actions"></div>' : '') + '</div>';
         const img = el.querySelector('img');
         img?.addEventListener('error', () => img.remove());
         linkTo(el, item.id);
@@ -327,11 +328,11 @@ export function createLeavingSoonPage(JE: TagRuntimeBridge): LeavingSoonPage | n
             const keep = iconButton('keep', 'shield', t('maintainerr_keep'));
             keep.addEventListener('click', () => {
                 if (isIdle(keep)) return;
-                move({ id: item.id, kept: true }, () => (JE.removalMenu ?? JE.maintainerrMenu)?.act?.('unmark', { itemId: item.id }, 'maintainerr_kept', reclaimerr ? null : { path: 'mark', body: { itemId: item.id }, doneKey: 'maintainerr_marked' }));
+                move({ id: item.id, kept: true }, () => (JE.removalMenu ?? JE.maintainerrMenu)?.act?.('unmark', { itemId: item.id }, 'maintainerr_kept', reclaimerr ? null : { path: 'mark', body: { itemId: item.id }, doneKey: 'maintainerr_marked' }, data.provider));
             });
             const when = iconButton('date', 'event', t(reclaimerr ? 'reclaimerr_change_date' : 'maintainerr_postpone'));
             // (The list can be read again while the window is open, and the card drawn anew.)
-            when.addEventListener('click', () => { if (!isIdle(when)) (JE.removalMenu ?? JE.maintainerrMenu)?.postpone?.(item.id, { Marked: true, DeleteAt: item.movesFrom ?? item.deleteAt ?? null }, view && wayBack(view.leaving, when, focusTop), 'postpone', undefined, null,
+            when.addEventListener('click', () => { if (!isIdle(when)) (JE.removalMenu ?? JE.maintainerrMenu)?.postpone?.(item.id, { Marked: true, DeleteAt: item.movesFrom ?? item.deleteAt ?? null, Name: removalName(item.name, item.year, item.detail, item.versionOnly ? t('leavingsoon_one_version') : ''), Tool: data.provider }, view && wayBack(view.leaving, when, focusTop), 'postpone', undefined, null,
                 (deleteAt, send) => { move({ id: item.id, kept: false, deleteAt }, send); }); });
             last.waits('leaving', keep, when);
             actions.append(keep, when);

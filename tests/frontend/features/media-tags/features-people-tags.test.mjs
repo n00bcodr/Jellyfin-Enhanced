@@ -178,12 +178,12 @@ test('an empty pass\'s latch waits for the cards while the visit\'s prefetch has
  b.mount(range(1,4));await b.settle();assert.equal(b.tagged(),4);assert.equal(b.calls.length,1);
  assert.equal(b.view().innerHTML,old.view().innerHTML);
 });
-test('once the waiting prefetch is dropped, an empty pass\'s latch ends the item as before',async t=>{
- const h=setup(t,{server:()=>new Promise(()=>{})});await h.quiet();h.prefetch(itemOf(range(1,4)));await h.advance(2000);
+test('once the waiting prefetch is dropped, an empty pass\'s latch ends the item until its cards come after all',async t=>{
+ const h=setup(t,{server:(ids,options,call)=>h.calls.indexOf(call)?Promise.resolve(answer(ids)):new Promise(()=>{})});await h.quiet();h.prefetch(itemOf(range(1,4)));await h.advance(2000);
  h.leave();assert.equal(h.calls[0].options.signal.aborted,true);
  h.flush();await h.quiet();await h.advance(2000);
  h.prefetch(itemOf(range(1,4)));assert.equal(h.calls.length,1,'done: no prefetch');
- h.mount(range(1,4));await h.quiet();assert.equal(h.tagged(),0);assert.equal(h.calls.length,1);
+ h.mount(range(1,4));await h.quiet();await h.settle();assert.equal(h.tagged(),4);assert.equal(h.calls.length,2);
 });
 test('an item change or a user switch leaves no late caching or painting',async t=>{
  const first=deferred();const h=setup(t,{server:()=>first.promise});h.prefetch(itemOf(range(1,4)));h.mount(range(1,4));await h.settle();
@@ -260,6 +260,37 @@ test('at most the visit\'s item and the item a pass owns keep a prefetch',async 
  assert.deepEqual(h.calls.slice(1).map(({options})=>options.signal.aborted),[true,true,false]);
 });
 
+// Jellyfin keeps the page only for Back: every other visit draws a new one, with new cards.
+test('the same item opened again after Home: its new cards get their tags too, and nobody is asked about twice',async t=>{
+ const h=setup(t);h.prefetch(itemOf([1,2]));h.mount([1,2]);await h.settle();await h.quiet();await h.advance(2000);
+ const first=h.view();assert.equal(h.tagged(),2);assert.equal(h.calls.length,1);
+ const home=()=>{h.leave();h.view().classList.add('hide');h.window.location.hash='#/home';h.flush();};
+ home();h.navigate('movie');h.flush();await h.quiet();
+ // The new page waits for its item longer than the 2 s after which a page counts as done.
+ await h.advance(2000);h.prefetch(itemOf([1,2]));h.mount([1,2]);await h.settle();
+ assert.equal(h.tagged(),2,'the second visit, with its cards');await h.quiet();assert.equal(h.tagged(),2);assert.equal(h.calls.length,1);
+ await h.advance(2000);const second=h.view();
+ // Back to the first page: its cards are still there, tagged; nothing is painted or asked again.
+ second.classList.add('hide');first.classList.remove('hide');const chip=first.querySelector('.je-people-age-container');
+ h.flush();await h.quiet();assert.equal(h.tagged(),2);assert.equal(first.querySelector('.je-people-age-container'),chip);
+ // Opened from a row of its own page: the address stays.
+ h.navigate('movie');h.mount([1,2]);await h.settle();await h.quiet();
+ assert.equal(h.tagged(),2,'the third visit');assert.equal(h.calls.length,1);
+});
+// "Version" on the page of a film with several files: Jellyfin reads the other one and draws its cast anew, on the same page.
+test('another version of the film is chosen on its page: the new cast cards get their tags, and only new people are asked for',async t=>{
+ const h=setup(t);h.mount(range(1,4));await h.settle();await h.quiet();await h.advance(2000);assert.equal(h.tagged(),4);
+ const choose=async cast=>{h.view().querySelector('#castContent').replaceChildren();h.flush();h.mount(cast);await h.settle();await h.quiet();await h.advance(2000);};
+ await choose(range(1,4));assert.deepEqual([h.cards(),h.tagged(),h.calls.length],[4,4,1]);
+ await choose([1,2,9]);assert.deepEqual([h.cards(),h.tagged()],[3,3]);assert.deepEqual(h.calls.slice(1).map(({ids})=>ids),[[pid(9)]]);
+ // Done again: what else is added to the page starts nothing.
+ const armed=h.armed();h.flush();assert.equal(h.armed(),armed);
+});
+test('the first version has no cast and the other one has: its cards get their tags',async t=>{
+ const h=setup(t);h.flush();await h.quiet();await h.advance(2000);
+ h.mount([1,2]);await h.settle();await h.quiet();await h.settle();
+ assert.deepEqual([h.cards(),h.tagged()],[2,2]);
+});
 test('switched off and on again elsewhere, or other words: the cast of the open item follows',async t=>{
  const {live,change}=liveFixture(),h=await oldFlow(t,range(1,6),[7],{live}),asked=h.calls.length;
  assert.equal(h.tagged(),7);

@@ -1,6 +1,7 @@
 import { captureIdentity, isSameIdentity, type BodyMutationCallback, type ChromeLifecycle, type ChromeSession, type IdentityClient, type IdentitySnapshot, type Unsubscribe } from './host';
 import type { Live } from '../../core/live';
 import { pressOnce } from '../../core/ui/held-key';
+import type { WindowStep } from '../../core/ui/window-step';
 import { ACTIVE_STREAMS_CSS } from './active-streams-styles';
 import { createCustomElement } from '../shared/dom';
 import { dateLocale } from '../shared/date-locale';
@@ -34,7 +35,7 @@ export interface ActiveStreamsBridge extends HeaderButtons {
         api: { plugin(path: string, options?: { method?: string; body?: unknown; skipRetry?: boolean; givesWay?: boolean; skipCache?: boolean }): Promise<unknown> };
         lifecycle: { register(name: string): ChromeLifecycle };
         navigation: { onNavigate(callback: () => void): () => void };
-        ui?: { isTvBackKey?(event: KeyboardEvent): boolean; swallowTvBack?(): void; isTvLayout?(): boolean };
+        ui?: { isTvBackKey?(event: KeyboardEvent): boolean; swallowTvBack?(): void; isTvLayout?(): boolean; windowStep?: WindowStep };
     };
     activeStreams?: { initialize(): void; destroy(): void };
 }
@@ -131,6 +132,7 @@ function decodeBroadcast(value: unknown): BroadcastResult {
 export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => ActiveStreamsClient | undefined) {
     const host: StreamsWindow = window;
     let panelOpen = false;
+    let leaveStep: ReturnType<WindowStep> | undefined;
     let observer: Unsubscribe | null = null;
     let lifecycle: ChromeLifecycle | null = null;
     let outsideClickListener: ((event: MouseEvent) => void) | null = null;
@@ -244,7 +246,7 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
         if (itemId && client) {
             const link = el('a', 'je-as-card-title-link', title);
             link.href = '#';
-            link.addEventListener('click', event => { event.preventDefault(); showItem(itemId); });
+            link.addEventListener('click', event => { event.preventDefault(); closePanel(true); showItem(itemId); });
             titleEl.appendChild(link);
         } else {
             titleEl.textContent = title;
@@ -568,14 +570,17 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
         if (last) renderPanel(last.sessions); else emptyPanel();
         panel.classList.add('je-as-panel-open');
         btn?.setAttribute('aria-expanded', 'true');
+        leaveStep = JE.core.ui?.windowStep?.(panel, closePanel);
         focusWindow(JE, panel);
         if (escapeListener) document.removeEventListener('keydown', escapeListener);
         document.addEventListener('keydown', escapeListener = event => handleEscape(event, panel));
         if (!answeredWithin(PRESS_FRESH_MS)) void updateCounter();
     }
 
-    function closePanel(): void {
+    /** @param goesOn What was pressed may open a page. */
+    function closePanel(goesOn?: unknown): void {
         panelOpen = false;
+        leaveStep?.(goesOn);
         if (escapeListener) { document.removeEventListener('keydown', escapeListener); escapeListener = null; }
         const panel = document.getElementById('je-active-streams-panel'), btn = document.getElementById('je-active-streams');
         const focused = panel?.contains(document.activeElement);
@@ -624,7 +629,7 @@ export function createActiveStreams(JE: ActiveStreamsBridge, readClient: () => A
         outsideClickListener = event => {
             const btn = document.getElementById('je-active-streams');
             const target = event.target;
-            if (panelOpen && target instanceof Node && !panel.contains(target) && btn && !btn.contains(target)) closePanel();
+            if (panelOpen && target instanceof Node && !panel.contains(target) && btn && !btn.contains(target)) closePanel(target instanceof Element && !!target.closest('a, button, [role="button"], [data-action], .card'));
         };
         document.addEventListener('click', outsideClickListener);
     }

@@ -1,13 +1,14 @@
-import { asObject, shown, text, type AdminConfig } from '../domain/config';
+import { asObject, shown, standsIn, text, type AdminConfig } from '../domain/config';
 import { clientOrigin, startup } from '../../../host/admin-config-host';
 import { sameWriteOrigin } from '../domain/write-scope';
 import { copiesSaving } from '../page-copy';
 import { settingDescriptions } from '../setting-descriptions';
 import type { PageModules } from './modules';
+import { postSettings } from './settings-post';
 import { SEERR } from './auto-movie';
 import { failureDescription } from '../domain/http';
 import { shortcutEntries } from '../domain/shortcuts';
-import { NOBODY_TICKED, maintenanceUserIds } from '../domain/config-values';
+import { NOBODY_TICKED, maintenanceUserIds, shownMaintenanceUsers } from '../domain/config-values';
 import { asControl, asInput, needControl, needHtml, needInput } from './dom';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
@@ -25,11 +26,19 @@ function takeEarlySettings(): Promise<AdminConfig> | null {
     return performance.now() - early.at < EARLY_LIMIT_MS && sameWriteOrigin(early.origin, clientOrigin()) ? early.answer : null;
 }
 
+/** The server cannot read its settings file; the message is its own reason. */
+class Unreadable extends Error {}
+
 export function createLoad(m: LoadDeps) {
     const { ApiClient, Dashboard, JEAdmin, lifecycle, pluginId } = m.context;
 
     let loadSequence = 0;
     let analyticsConfigured = false;
+    /**
+     * Counts the previews of the usage report asked for (button, a switch, the first enabling, a new reading of the
+     * settings): only the answer to the last one is shown, or it could contradict the switches.
+     */
+    let previewSeq = 0;
     const wired = new Set<string>();
     /** Handlers on the page's own controls: the page reloads its settings every time it is shown. */
     function wireOnce(key: string, wire: () => void): void {
@@ -83,7 +92,7 @@ export function createLoad(m: LoadDeps) {
             needInput(document.getElementById('mmAction_remote')).checked   = savedAction === 'disable_remote'   || savedAction === 'both';
             // Restore user selection radio + checkboxes
             if (redraw('MaintenanceModeAffectedUsers')) {
-                const savedUsers = text(config.MaintenanceModeAffectedUsers) || 'all';
+                const savedUsers = shownMaintenanceUsers(text(config.MaintenanceModeAffectedUsers));
                 // An empty selection means every user to the server, so it is shown as that.
                 needHtml(document.getElementById('je-mm-user-list')).dataset.preselect = '';
                 if (!maintenanceUserIds(savedUsers).length && savedUsers !== NOBODY_TICKED) {
@@ -190,6 +199,8 @@ export function createLoad(m: LoadDeps) {
                 masterEl.checked = !!config.AnalyticsEnabled;
                 if (analyticsConfigured && !stored.AnalyticsHasBeenConfigured) masterEl.dataset.jeTouched = '1';
                 else delete masterEl.dataset.jeTouched;
+                const selected = (): string => [flagsEl, countsEl, sizesEl].map(box => box.checked).join();
+                const selectedBefore = selected();
                 flagsEl.checked = config.AnalyticsShareFeatureFlags !== false;
                 countsEl.checked = config.AnalyticsShareUsageCounts !== false;
                 sizesEl.checked = config.AnalyticsShareDataSizes !== false;
@@ -228,16 +239,12 @@ export function createLoad(m: LoadDeps) {
                         // The programmatic .checked writes above fire no change
                         // events, so refresh an open preview by hand — it must
                         // never show less than what would now be sent.
-                        if (previewContainer.style.display !== 'none') runPreview();
+                        if (previewed()) runPreview();
                     }
                 }));
 
-                // Monotonic token: runPreview has several auto-triggers
-                // (button, sub-toggle changes, the first-enable cascade),
-                // and overlapping responses would otherwise race
-                // last-write-wins — the preview could show a payload
-                // contradicting the current checkboxes.
-                var previewSeq = 0;
+                /** Whether a preview is on screen, or on its way there: the button is off for that long. */
+                var previewed = function(): boolean { return previewContainer.style.display !== 'none' || previewBtn.disabled; };
                 async function runPreview() {
                     var seq = ++previewSeq;
                     previewBtn.disabled = true;
@@ -275,10 +282,12 @@ export function createLoad(m: LoadDeps) {
                     // sub-option updates it live instead of looking stuck until re-clicked.
                     [flagsEl, countsEl, sizesEl].forEach(function(el) {
                         el.addEventListener('change', function() {
-                            if (previewContainer.style.display !== 'none') runPreview();
+                            if (previewed()) runPreview();
                         });
                     });
                 });
+                // Discarded here, or changed elsewhere.
+                if (previewed() && selected() !== selectedBefore) runPreview();
             })();
 
             needInput(document.querySelector('#activityFeedUseNativeTab')).checked = config.ActivityFeedUseNativeTab === true;
@@ -410,6 +419,15 @@ export function createLoad(m: LoadDeps) {
             m.autosave.loaded();
         }
 
+        /** The server cannot read its settings file. Who saves is told why, so nothing is saved to hear that. */
+        async function readOnceMore(): Promise<AdminConfig> {
+            const answer = await postSettings(ApiClient, {});
+            // Being asked, the server has looked at the file again.
+            const again = await ApiClient.getPluginConfiguration(pluginId);
+            if (!standsIn(again)) return again;
+            throw new Unreadable(answer.kind === 'refused' ? answer.reason : '');
+        }
+
         /** Fill the controls from the stored configuration. Settles once they show it, or once they cannot. */
         function loadConfig(): Promise<void> {
             // A view set aside has no controls to fill: the ids are another copy's.
@@ -422,22 +440,25 @@ export function createLoad(m: LoadDeps) {
             const read = (): Promise<AdminConfig> => ApiClient.getPluginConfiguration(pluginId);
             const saving = copiesSaving(() => { if (!lifecycle.disposed) m.autosave.readAgain(); });
             const early = takeEarlySettings();
-            // What another copy is still saving is not in what was asked for early.
-            return (saving ? saving.then(read) : early ? early.catch(read) : read()).then((stored) => {
+            const show = (stored: AdminConfig): void | Promise<void> => {
                 // A newer load owns the form; a dropped view has no form to fill.
                 if (sequence !== loadSequence) return;
                 if (lifecycle.disposed) { Dashboard.hideLoadingMsg(); return; }
+                // Not what somebody has stored, so not to be shown as that.
+                if (standsIn(stored)) return readOnceMore().then(show);
                 fill(stored, null);
                 m.plugins.setProbeWarning('config', null);
                 Dashboard.hideLoadingMsg();
                 // Lists still loading keep their stored values, so this is already what the page would save.
                 m.autosave.loaded();
-            }).catch((err) => {
+            };
+            // What another copy is still saving is not in what was asked for early.
+            return (saving ? saving.then(read) : early ? early.catch(read) : read()).then(show).catch((err) => {
                 if (sequence !== loadSequence) return;
                 Dashboard.hideLoadingMsg();
                 console.error('🪼 Jellyfin Enhanced: could not read the plugin configuration', err);
                 if (lifecycle.disposed) return;
-                m.plugins.setProbeWarning('config', "Couldn't read the saved settings, so these controls may not show them and changes are not saved. Retry, or reload this page.");
+                m.plugins.setProbeWarning('config', err instanceof Unreadable && err.message ? err.message : "Couldn't read the saved settings, so these controls may not show them and changes are not saved. Retry, or reload this page.");
                 m.autosave.loadFailed();
             });
         }

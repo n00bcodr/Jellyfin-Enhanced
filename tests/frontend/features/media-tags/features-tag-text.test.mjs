@@ -57,3 +57,36 @@ test('a quality label replaces the whole chip text and leaves the other chips', 
   assert.equal(chips.find((c) => c.dataset.quality === '4K')?.textContent, 'UHD');
   assert.ok(chips.some((c) => c.dataset.quality !== '4K' && c.textContent !== 'UHD'), 'other chips keep their own text');
 });
+
+const summary = (group, setting) => ({ [setting]: true, tagLayout: 'summary', tagLayouts: { summary: { groups: [{ group, slot: 'pill' }] } } });
+
+test('the Summary pill says a genre in the administrator\'s words, and in its own without any', t => {
+  for (const [genre, words] of [['Drame', 'Serious'], ['Comedy', 'Comedy']]) {
+    const h = setup(t, { settings: summary('genre', 'genreTagsEnabled'), overrides: JSON.stringify({ genre: { drama: 'Serious' } }), files: ['tags/genretags.js'] });
+    h.JE.initializeGenreTags();
+    h.render('genre', { Type: 'Movie', Genres: [genre] });
+    const pill = h.host.querySelector('.je-tag-pill');
+    assert.deepEqual([pill.textContent, pill.getAttribute('aria-label'), h.host.querySelector('.genre-text').textContent], [words, words, words]);
+  }
+});
+
+test('the Summary pill says the dynamic range in the administrator\'s words, and in the short form without any', t => {
+  for (const [quality, words] of [[{ 'Dolby Vision': 'DoVi' }, '4K DoVi'], [{ '4K': 'UHD' }, 'UHD DV']]) {
+    const h = setup(t, { settings: { ...summary('quality', 'qualityTagsEnabled'), qualityTagsPreferredAudioLanguage: 'none', tagGroupCaps: { quality: 0 } }, overrides: JSON.stringify({ quality }), files: ['tags/qualitytags.js'] });
+    h.JE.initializeQualityTags();
+    h.render('quality', { Type: 'Movie', StreamData: { Sources: [{ Id: 'a' }], Streams: [{ Type: 'Video', Codec: 'hevc', Width: 3840, Height: 2160, SourceId: 'a', VideoRangeType: 'DOVI' }] } });
+    const pill = h.host.querySelector('.je-tag-pill');
+    assert.deepEqual([pill.textContent, pill.getAttribute('aria-label')], [words, words]);
+  }
+});
+
+test('an award in the administrator\'s words says them in its tooltip, to a screen reader and in the Summary pill, with its rank or year', t => {
+  const texts = { overrides: JSON.stringify({ awards: { oscar: 'Academy Award' } }), files: ['tags/awardstags.js'] }, facts = { Type: 'Movie', Awards: { OscarWinner: true, OscarYear: 2024, ImdbRank: 12 } };
+  const h = setup(t, { settings: { awardsTagsEnabled: true, tagGroupCaps: { awards: 0 } }, ...texts });
+  h.JE.pluginConfig.AwardsTagsEnabled = true; h.JE.initializeAwardsTags(); h.render('awards', facts);
+  const said = h.shown('.awards-tag').map(chip => [chip.textContent, chip.title, chip.getAttribute('aria-label')]);
+  assert.deepEqual(said, [['Top 250', ...Array(2).fill('IMDb Top 250 \u00b7 Rank #12')], ['Academy Award', ...Array(2).fill('Academy Award \u00b7 2024')]]);
+  const pill = setup(t, { settings: summary('awards', 'awardsTagsEnabled'), ...texts });
+  pill.JE.pluginConfig.AwardsTagsEnabled = true; pill.JE.initializeAwardsTags(); pill.render('awards', { ...facts, Awards: { OscarWinner: true, OscarYear: 2024 } });
+  assert.equal(pill.host.querySelector('.je-tag-pill').getAttribute('aria-label'), 'Academy Award \u00b7 2024');
+});

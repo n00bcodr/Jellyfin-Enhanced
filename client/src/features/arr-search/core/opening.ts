@@ -11,6 +11,8 @@ interface Read<T> { readonly answer: Promise<T>; until: number }
 interface Known { readonly itemId: string; readonly epoch: number; context?: Read<ArrContext> | undefined; status?: Read<StatusAnswer> | undefined }
 
 const isTracked = (context: ArrContext): boolean => !!context.service && context.hasIdentity && context.serviceConfigured && context.targets.length > 0;
+/** What a window was told is missing may be put right by the next time. */
+const isWhole = (context: ArrContext): boolean => isTracked(context) && context.resolutionComplete && !context.errors.length;
 
 /**
  * The first reads of the Manage and Interactive Search windows. They start while the pointer or the focus is still on the
@@ -34,8 +36,7 @@ export function createOpening(JE: ArrSearchHost, gates: Gates, calls: Pick<Calls
 
     function readContext(item: Known, signal?: AbortSignal): Promise<ArrContext> {
         const read = started(calls.fetchContext(item.itemId, signal), () => { if (item.context === read) item.context = undefined; },
-            // What a window was told is missing may be put right by the next time.
-            context => !signal || isTracked(context) && context.resolutionComplete && !context.errors.length);
+            context => !signal || isWhole(context));
         item.context = read;
         return read.answer;
     }
@@ -60,8 +61,11 @@ export function createOpening(JE: ArrSearchHost, gates: Gates, calls: Pick<Calls
         },
         /** The context a window opens with. */
         openingContext(itemId: string, signal: AbortSignal): Promise<ArrContext> {
-            const item = of(itemId);
-            return usable(item.context)?.answer ?? readContext(item, signal);
+            const item = of(itemId), read = usable(item.context);
+            if (!read) return readContext(item, signal);
+            // Asked for on the way here: when something is missing, it is for this window alone.
+            read.answer.then(context => { if (!isWhole(context) && item.context === read) item.context = undefined; }, () => { /* the window says so */ });
+            return read.answer;
         },
         /** The queue a window opens with. It moves on, so it is handed out once. */
         openingStatus(itemId: string, signal: AbortSignal): Promise<StatusAnswer> {

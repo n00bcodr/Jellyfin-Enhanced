@@ -1,3 +1,4 @@
+// je-test: with admin-bare-2
 // The MDBList "Configure ratings shown" list and its linked copy on the Services tab (upstream 782a8364): both lists
 // carry the saved ticks and order, an edit in either one is what Save writes, and the card is a group like the others.
 // Driven through the generated page, as the dashboard runs it.

@@ -5,8 +5,11 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
@@ -46,6 +49,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
     // for them (they stay registered and are retried on later events), which
     // would otherwise be a UX bug (entry shows up in their management UI for
     // a title they can't access).
+    //
+    // A user whose guarded title leaves the library waits for it in the same way, and every title its guard counts for
+    // (ReplacedFiles) gets one as soon as that is known.
     public sealed class SpoilerSeerrPendingPromoter : IHostedService
     {
         // Populated on StartAsync from the per-user spoilerblur.json files and
@@ -93,7 +99,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         /// <summary>The settle delay before a scheduled sweep runs (tests shorten it).</summary>
         internal TimeSpan SweepSettleDelay { get; set; } = TimeSpan.FromMilliseconds(SweepSettleDelayMs);
 
-        /// <summary>How long until what could not be read at the start is tried again (tests shorten it).</summary>
+        /// <summary>How long until what could not be read at the start, or written later, is tried again (tests shorten it).</summary>
         internal TimeSpan ReadAgainAfter { get; set; } = TimeSpan.FromSeconds(5);
 
         // Sweeps this instance scheduled and that have not finished yet. StopAsync
@@ -107,6 +113,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
 
         // The folder with the users' folders could not be listed: neither is known who has a file. Tried again as well.
         private volatile bool _unlisted;
+
+        // Gives the guards of titles that left the library to those they count for now.
+        private readonly ReplacedFilesWriter<Guid> _replaced;
+
+        // The titles that got the guard of one that went, with the time it was stored with: only such an entry is taken back, and
+        // one that is not there any more was switched off. An entry the user had already is noted as it was.
+        private readonly BoundedMap<(Guid User, string Title), Given> _given = new(ReplacedFiles.Most, ReplacedFiles.KeepFor);
+
+        private sealed record Given(DateTimeOffset At, string EnabledAt, (string Name, string EnabledAt)? Own);
 
         /// <summary>Notes that a user waits for a title. Doing it again is harmless.</summary>
         /// <param name="pendingKey">The title, as <c>tv:{tmdb}</c> or <c>movie:{tmdb}</c>.</param>
@@ -159,20 +174,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         /// <param name="change">Changes the state and returns more than 0 to save it.</param>
         /// <returns>What <paramref name="change"/> returned.</returns>
         internal static int ChangeGuards(UserConfigurationManager configManager, Guid userId, string pendingKey, Func<UserSpoilerBlur, int> change)
+            => ChangeGuards(configManager, userId, [pendingKey], change);
+
+        private static int ChangeGuards(UserConfigurationManager configManager, Guid userId, HashSet<string> pendingKeys, Func<UserSpoilerBlur, int> change)
         {
             var userKey = userId.ToString("N");
             const string FileName = Features.SpoilerGuard.Services.SpoilerBlurImageFilter.SpoilerBlurFileName;
             lock (configManager.GetUserFileLock(userKey, FileName))
             {
-                var waits = false;
+                HashSet<string> waits = [];
                 var changed = configManager.RmwUserConfiguration<UserSpoilerBlur>(userKey, FileName, state =>
                 {
                     var result = change(state);
-                    waits = state.PendingTmdb.ContainsKey(pendingKey);
+                    waits = [.. pendingKeys.Where(state.PendingTmdb.ContainsKey)];
                     return result;
                 });
-                if (waits) RegisterPending(pendingKey, userId);
-                else UnregisterPending(pendingKey, userId);
+                foreach (var pendingKey in waits) RegisterPending(pendingKey, userId);
+                foreach (var pendingKey in pendingKeys.Except(waits)) UnregisterPending(pendingKey, userId);
                 return changed;
             }
         }
@@ -198,6 +216,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             _appPaths = appPaths;
             _spoilerResolver = spoilerResolver;
             _logger = logger;
+            _replaced = new ReplacedFilesWriter<Guid>(
+                userManager.GetUsersIds,
+                MoveGuards,
+                ex => logger.Warning($"SpoilerSeerrPromoter: could not list the users to move the guards of replaced or deleted titles; trying again: {ex.Message}"),
+                () => ReadAgainAfter,
+                RunInBackground);
         }
 
         public Task StartAsync(CancellationToken cancellationToken)
@@ -232,6 +256,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             // place is harmless.
             _libraryManager.ItemUpdated += OnItemAdded;
             _spoilerResolver.Arriving.Met += OnMet;
+            _spoilerResolver.Arriving.Replaced += _replaced.Add;
             // Which titles are there before anything new arrives, and which of them somebody still waits for because the
             // server stopped before their guard was written.
             RunInBackground(async () =>
@@ -249,7 +274,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             _libraryManager.ItemAdded -= OnItemAdded;
             _libraryManager.ItemUpdated -= OnItemAdded;
             _spoilerResolver.Arriving.Met -= OnMet;
+            _spoilerResolver.Arriving.Replaced -= _replaced.Add;
             _stopping.Cancel();
+            RunInBackground(_replaced.StopAsync);
             try
             {
                 await WaitForSweepsAsync(cancellationToken).ConfigureAwait(false);
@@ -410,6 +437,110 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 _logger.Warning($"SpoilerSeerrPromoter: handler failed before scheduling: {ex.Message}");
             }
         }
+
+        private List<Guid> MoveGuards(IReadOnlyDictionary<Guid, List<ReplacedFiles.Change>> due)
+        {
+            // Now, when a scan has only begun to remove titles: a request would have to look for one in the place of each.
+            _spoilerResolver.Arriving.Read();
+            var everything = due.Values.Distinct().SelectMany(changes => changes).ToList();
+            // The titles with the number of one that went, read once and only for a pass that needs them.
+            var copies = new Lazy<ILookup<string?, Guid>>(() => _spoilerResolver.Arriving.WithKeys(NumbersOf(everything)).ToLookup(ArrivingTitles.KeyOf, item => item.Id));
+            var failed = new HashSet<Guid>();
+            var again = new List<Guid>();
+            foreach (var (userId, changes) in due)
+            {
+                try
+                {
+                    var state = _spoilerResolver.LoadUserState(userId);
+                    // Of a file that cannot be read it is not known what it guards.
+                    if (state.Arriving is not ArrivingTitles.Reader { Unknown: true } && !changes.Exists(change => EntryOf(state, change.Gone.Key) != null || (change is { Wrong: true, By: { } wrong } && EntryOf(state, wrong.Key) != null))) continue;
+                    if (_userManager.GetUserById(userId) is not { } user) continue;
+                    var given = new Dictionary<string, Given?>();
+                    ChangeGuards(_configManager, userId, NumbersOf(changes), stored => changes.Count(change => MoveGuard(stored, user, change, copies, given)));
+                    // Only what is saved counts.
+                    foreach (var (key, one) in given)
+                    {
+                        if (one != null) _given[(userId, key)] = one;
+                        else _given.Remove((userId, key));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    failed.Add(userId);
+                    _logger.Warning($"SpoilerSeerrPromoter: could not move the guards of replaced or deleted titles for user {userId}, who keeps them until it works: {ex.Message}");
+                    // A damaged file reads no better the next time.
+                    if (!UserConfigurationManager.IsDamage(ex)) again.Add(userId);
+                }
+            }
+
+            _spoilerResolver.Arriving.GuardsMoved(everything, failed);
+            return again;
+        }
+
+        private static HashSet<string> NumbersOf(IEnumerable<ReplacedFiles.Change> changes) => changes.SelectMany(change => change.Gone.Numbers).ToHashSet();
+
+        private static (string Name, string EnabledAt)? EntryOf(UserSpoilerBlur state, string key)
+            => state.Movies.TryGetValue(key, out var film) ? (film?.MovieName ?? string.Empty, film?.EnabledAt ?? string.Empty)
+                : state.Series.TryGetValue(key, out var series) ? (series?.SeriesName ?? string.Empty, series?.EnabledAt ?? string.Empty) : null;
+
+        // Whether the state has changed. The entry of the title that is gone stays: the same file may come back. A user who
+        // switches the guard off takes that entry with it, and so nothing here switches it on again.
+        private bool MoveGuard(UserSpoilerBlur state, User user, ReplacedFiles.Change change, Lazy<ILookup<string?, Guid>> copies, Dictionary<string, Given?> given)
+        {
+            Given? GivenTo(string key) => given.TryGetValue(key, out var now) ? now : _given.TryGetValue((user.Id, key), out var before) ? before : null;
+
+            var gone = change.Gone;
+            var changed = false;
+            if (change is { Wrong: true, By: { } wrong })
+            {
+                foreach (var key in VersionsOf(wrong, user))
+                {
+                    // Not one the user has switched off, or made their own since.
+                    if (GivenTo(key) is not { } got || EntryOf(state, key)?.EnabledAt != got.EnabledAt) continue;
+                    if (got.Own is { } own) MovieGuardEntries.Join(state, [key], own.Name, own.EnabledAt);
+                    else if (!state.Movies.Remove(key)) state.Series.Remove(key);
+                    given[key] = null;
+                    changed = true;
+                }
+            }
+
+            if (EntryOf(state, gone.Key) is not { } guard) return changed;
+            if (change.By is not { } by || change.Wrong)
+            {
+                // It waits under its number, unless the user sees another copy or version: that one is as they left it. Many that
+                // wait leave the rest of that list to what the user asks for.
+                foreach (var number in gone.Numbers)
+                {
+                    if (state.PendingTmdb.Count >= SpoilerPendingService.MaxPendingTmdbPerUser / 2) break;
+                    if (copies.Value[number].Any(copy => copy != gone.Id && _libraryManager.GetItemById<BaseItem>(copy, user) != null)) continue;
+                    var parts = number.Split(':', 2);
+                    changed |= state.PendingTmdb.TryAdd(number, new SpoilerBlurPendingEntry { MediaType = parts[0], TmdbId = parts[1], DisplayName = guard.Name, RequestedAt = guard.EnabledAt });
+                }
+
+                return changed;
+            }
+
+            // Also for a user who cannot see the new one, as before Jellyfin has read its age rating: nobody tells of it again when
+            // they can. Until then it is not in what they are sent (SpoilerTitleVisibility.WithoutHiddenTitles). And for one that has
+            // gone again: it goes on to the next.
+            if (!change.Covers(guard.EnabledAt)) return false;
+            var versions = VersionsOf(by, user);
+            // It had the guard, and the user has switched it off there.
+            if (versions.Any(key => EntryOf(state, key) == null && GivenTo(key) is { } got && !ReplacedFiles.IsLater(guard.EnabledAt, got.At))) return false;
+            var had = versions.Append(gone.Key).Distinct().ToDictionary(key => key, key => EntryOf(state, key));
+            // One guard under several titles, with the oldest time: who switches it off switches off all of it.
+            guard = had.Values.OfType<(string Name, string EnabledAt)>().Where(entry => entry.EnabledAt.Length > 0).DefaultIfEmpty(guard).MinBy(entry => entry.EnabledAt, StringComparer.Ordinal);
+            if (state.Series.ContainsKey(gone.Key)) state.Series.TryAdd(by.Key, new SpoilerBlurSeriesEntry { SeriesId = by.Key });
+            else MovieGuardEntries.Add(state, [.. versions.Select(Guid.Parse)], guard.Name, guard.EnabledAt);
+            MovieGuardEntries.Join(state, had.Keys, guard.Name, guard.EnabledAt);
+            foreach (var key in versions) given[key] = new Given(DateTimeOffset.UtcNow, guard.EnabledAt, had[key] is { } entry && GivenTo(key) is { } got && got.EnabledAt == entry.EnabledAt ? got.Own : had[key]);
+            // Who cannot see it goes on waiting, for this one or another.
+            if (_libraryManager.GetItemById<BaseItem>(by.Id, user) != null) foreach (var number in gone.Numbers) state.PendingTmdb.Remove(number);
+            return true;
+        }
+
+        private List<string> VersionsOf(ReplacedFiles.Title title, User user)
+            => _spoilerResolver.VisibleMovieVersions(title.Id, user).Append(title.Id).Distinct().Select(version => version.ToString("N")).ToList();
 
         // Coalesced background sweep scheduler. At most one sweep per key runs
         // at a time; items that arrive while one is running (or settling) are

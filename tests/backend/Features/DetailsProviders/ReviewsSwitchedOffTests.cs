@@ -64,18 +64,18 @@ public class ReviewsSwitchedOffTests
     private static readonly JeDetailsProvidersController.ReviewPayload Text = new() { Content = "Posted while reviews are off", Rating = 4 };
 
     [Fact]
-    public void NoUserCanPostReadOrRemoveReviewsWhileTheyAreSwitchedOff()
+    public async Task NoUserCanPostReadOrRemoveReviewsWhileTheyAreSwitchedOff()
     {
         using var lab = new Lab(reviewsOn: false);
         var reviews = lab.Controller<JeDetailsProvidersController>();
 
-        Assert.IsType<NotFoundResult>(reviews.UpsertReview("movie", "603", Text));
+        Assert.IsType<NotFoundResult>(await reviews.UpsertReview("movie", "603", Text));
         Assert.Empty(lab.Plugin.Core.Manager.GetAllReviews().Reviews);
 
         // A review stored while the feature was on is neither shown nor counted, and stays for the admin.
         lab.Plugin.Core.Manager.UpsertReview(lab.Viewer.Id.ToString("N"), "movie", "603", "Posted earlier", 5, DateTime.UtcNow.ToString("o"));
-        Assert.IsType<NotFoundResult>(reviews.GetItemReviews("movie", "603"));
-        Assert.IsType<NotFoundResult>(reviews.GetReviewRatings("movie:603"));
+        Assert.IsType<NotFoundResult>(await reviews.GetItemReviews("movie", "603"));
+        Assert.IsType<NotFoundResult>(await reviews.GetReviewRatings("movie:603"));
         Assert.IsType<NotFoundResult>(reviews.DeleteReview("movie", "603"));
         Assert.Single(lab.Plugin.Core.Manager.GetAllReviews().Reviews);
         Assert.DoesNotContain("Reviewed", lab.FeedTypes());
@@ -86,14 +86,14 @@ public class ReviewsSwitchedOffTests
     }
 
     [Fact]
-    public void WithReviewsOnTheRoutesAndTheFeedWorkAsBefore()
+    public async Task WithReviewsOnTheRoutesAndTheFeedWorkAsBefore()
     {
         using var lab = new Lab(reviewsOn: true);
         var reviews = lab.Controller<JeDetailsProvidersController>();
 
-        Assert.IsType<OkObjectResult>(reviews.UpsertReview("movie", "603", Text));
-        Assert.Contains(Text.Content, JsonSerializer.Serialize(Assert.IsType<OkObjectResult>(reviews.GetItemReviews("movie", "603")).Value));
-        Assert.Contains("\"count\":1", JsonSerializer.Serialize(Assert.IsType<OkObjectResult>(reviews.GetReviewRatings("movie:603")).Value));
+        Assert.IsType<OkObjectResult>(await reviews.UpsertReview("movie", "603", Text));
+        Assert.Contains(Text.Content, JsonSerializer.Serialize(Assert.IsType<OkObjectResult>(await reviews.GetItemReviews("movie", "603")).Value));
+        Assert.Contains("\"count\":1", JsonSerializer.Serialize(Assert.IsType<OkObjectResult>(await reviews.GetReviewRatings("movie:603")).Value));
         Assert.Contains("Reviewed", lab.FeedTypes());
         Assert.IsType<OkObjectResult>(reviews.DeleteReview("movie", "603"));
         Assert.Empty(lab.Plugin.Core.Manager.GetAllReviews().Reviews);

@@ -316,7 +316,7 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
   }
 
   // client/src/features/shared/focus-keeper.ts
@@ -670,6 +670,7 @@
       applyAccent(dialog, JE2.themer?.getThemeVariables?.().primaryAccent);
       const picker = createTvPicker(JE2, dialog);
       const closeCallbacks = [];
+      const out = /* @__PURE__ */ new Map();
       let closing = null;
       function finish(takeBack) {
         if (closing) return closing;
@@ -755,6 +756,17 @@
             status.replaceChildren();
           }
         },
+        followDownloads() {
+          if (gates2.downloadsAvailable()) {
+            for (const [place, link] of out) place.replaceWith(link);
+            out.clear();
+          } else for (const link of dialog.querySelectorAll(".je-as-to-downloads")) {
+            if (link === document.activeElement) dialog.focus();
+            const place = document.createComment("");
+            out.set(place, link);
+            link.replaceWith(place);
+          }
+        },
         close: () => finish(true),
         onClose(callback) {
           if (closing) callback();
@@ -794,10 +806,7 @@
       apply() {
         for (const [handle, allowed] of [...open]) {
           if (!allowed()) void handle.close();
-          else if (!gates2.downloadsAvailable()) for (const link of handle.dialog.querySelectorAll(".je-as-to-downloads")) {
-            if (link === document.activeElement) handle.dialog.focus();
-            link.remove();
-          }
+          else handle.followDownloads();
         }
       }
     });
@@ -920,6 +929,7 @@
   // client/src/features/arr-search/core/opening.ts
   var FRESH_MS = 1e4;
   var isTracked = (context) => !!context.service && context.hasIdentity && context.serviceConfigured && context.targets.length > 0;
+  var isWhole = (context) => isTracked(context) && context.resolutionComplete && !context.errors.length;
   function createOpening(JE2, gates2, calls2) {
     let known = null;
     function of(itemId) {
@@ -941,8 +951,7 @@
         () => {
           if (item.context === read) item.context = void 0;
         },
-        // What a window was told is missing may be put right by the next time.
-        (context) => !signal || isTracked(context) && context.resolutionComplete && !context.errors.length
+        (context) => !signal || isWhole(context)
       );
       item.context = read;
       return read.answer;
@@ -965,8 +974,13 @@
       },
       /** The context a window opens with. */
       openingContext(itemId, signal) {
-        const item = of(itemId);
-        return usable(item.context)?.answer ?? readContext(item, signal);
+        const item = of(itemId), read = usable(item.context);
+        if (!read) return readContext(item, signal);
+        read.answer.then((context) => {
+          if (!isWhole(context) && item.context === read) item.context = void 0;
+        }, () => {
+        });
+        return read.answer;
       },
       /** The queue a window opens with. It moves on, so it is handed out once. */
       openingStatus(itemId, signal) {

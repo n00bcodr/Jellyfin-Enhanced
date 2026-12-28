@@ -129,9 +129,10 @@ export function createManage(JE: ArrSearchHost, runtime: ArrSearchRuntime): (ite
             const buttons: HTMLButtonElement[] = [];
             if (context.targets.length) buttons.push(search);
             if (isPartial(context) || isUnresolved(context)) buttons.push(tryAgain);
-            if (runtime.downloadsAvailable() && queue.rows.length) buttons.push(viewDownloads);
+            if (queue.rows.length) buttons.push(viewDownloads);
             const focused = buttons.find(button => button === document.activeElement);
             handle.foot.replaceChildren(...buttons);
+            handle.followDownloads();
             focused?.focus();
         }
         /** Focus a control of what was just drawn, unless the user is in one already. */

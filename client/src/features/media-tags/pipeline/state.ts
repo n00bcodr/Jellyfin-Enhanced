@@ -8,8 +8,12 @@ export interface ItemFacts { entry: JsonRecord; fetchedAt: number; expires: numb
 /** The token a card waits on while its look needs item data. */
 export type CardWait = false | undefined | { cardId: string; generation: number };
 export interface ScannedCard { el: HTMLElement; itemId: string; itemType: string | null; reuse: number }
-/** `clear`: takes off what it shows from before, in one step with drawing its new tags. */
-export interface QueuedCard extends ScannedCard { renderTarget: HTMLElement; cardId: string; awaiting: CardWait; clear?: (() => void) | undefined }
+/**
+ * `clear`: takes off what it shows from before, in one step with drawing its new tags. `was`: the tag data these are from,
+ * when nothing else is to be found out than whether the server still says the same. `answered`: the server said what it shows.
+ * `queuedAt`: performance.now().
+ */
+export interface QueuedCard extends ScannedCard { renderTarget: HTMLElement; cardId: string; awaiting: CardWait; queuedAt: number; clear?: () => void; was?: JsonRecord | undefined; answered?: boolean }
 
 /** A response's first item. A later item never stands in for a first one that is not an item. */
 export function firstItem(response: JsonRecord): JsonRecord | null {
@@ -66,6 +70,9 @@ export interface PipelineState {
     cancelBatchWait: (() => void) | null;
     activeBatch: QueuedCard[]; // entries whose request is currently in flight
     requestQueue: QueuedCard[];
+    /** Card images whose tag data could not be had, until they are asked for again (ask-again.ts); and how many questions failed since the last answer. */
+    readonly failed: Set<HTMLElement>;
+    failures: number;
     readonly cardReuse: WeakMap<Element, number>; // card image → invalidations from reuse or updated metadata (scan.ts release)
     // The server's effective data-affecting strip policy for this user's tag entries and /tag-data answers
     // ("none": nothing; SpoilerTagDataStripper.TagStripRevision): the page-load bootstrap's value, then that of
@@ -109,6 +116,8 @@ export function createPipelineState(JE: TagRuntimeBridge): PipelineState {
         cancelBatchWait: null,
         activeBatch: [],
         requestQueue: [],
+        failed: new Set<HTMLElement>(),
+        failures: 0,
         cardReuse: new WeakMap<Element, number>(),
         tagStripRevision: typeof prefetchedStripRevision === 'string' ? prefetchedStripRevision : null,
         lookFacts: null,
@@ -128,17 +137,25 @@ export interface PipelineFns {
     applyReviewRatings: (answer: JsonRecord, requestedAt: number) => void;
     askEntries: (ids: Iterable<string>) => Promise<void>;
     askAnew: () => Promise<void>;
+    askLater: (cards: Iterable<HTMLElement>) => void;
+    lookAgain: (cards: ReadonlySet<HTMLElement>, now: number) => void;
+    planQuestion: (now?: number, asked?: number) => void;
+    unansweredDueAt: (id: string) => number;
     asksAnswered: () => Promise<void>;
     drawableEntry: (id: string) => JsonRecord | null | undefined;
     dropKept: () => void;
     dropRecent: (signedOut?: boolean) => void;
     enrichedLookFacts: (facts: JsonRecord | undefined) => boolean;
-    drawnFrom: (itemId: string) => { readonly entry: JsonRecord } | undefined;
-    entriesArrived: (changed?: readonly string[]) => void;
+    drawnFrom: (itemId: string) => { readonly entry: JsonRecord | null } | undefined;
+    entriesArrived: (changed?: readonly string[], tagData?: ReadonlyMap<string, JsonRecord>, own?: ReadonlySet<HTMLElement>) => void;
     entriesServed: () => boolean;
     entryDue: (id: string) => boolean;
     entryDueAt: (id: string) => number;
     itemReadAgain: (id: string) => void;
+    isEntryGone: (id: string, from: JsonRecord | null | undefined) => boolean;
+    isOlderTagData: (item: JsonRecord | undefined, from: JsonRecord | null | undefined) => boolean;
+    isTagDataPast: (item: JsonRecord) => boolean;
+    sameTagData: (before: JsonRecord | null | undefined, now: JsonRecord | undefined) => boolean;
     forgetDrawnTags: (signedOut?: boolean) => void;
     forgetEntries: () => void;
     forgetItemFacts: (id: string) => void;
@@ -161,8 +178,10 @@ export interface PipelineFns {
     lookupItemFacts: (ids: readonly string[]) => Promise<void>;
     needsLibraryFacts: () => boolean;
     noteDrawn: (image: HTMLElement, host: HTMLElement, itemId: string, entry: JsonRecord) => void;
+    noteMadeFrom: (image: HTMLElement, item: JsonRecord | null) => void;
     noteSpots: (images: readonly HTMLElement[]) => void;
     noteStripRevision: (revision: string | null) => boolean;
+    noteTagData: (item: JsonRecord, at: number) => void;
     onPageAdditions: (mutations: readonly MutationRecord[]) => void;
     pageLeft: (cancelled: readonly HTMLElement[]) => void;
     peekItemFacts: (id: string) => JsonRecord | null;
@@ -187,4 +206,5 @@ export interface PipelineFns {
     waitForServerCache: (ready: (entries: Iterable<JsonRecord>) => boolean, options?: { delays?: readonly number[]; }) => Promise<boolean>;
     warmFirstEpisodes: (userId: string, containers: readonly FirstEpisodeRef[]) => void;
     warmParentSeries: (userId: string, seriesIds: readonly string[]) => void;
+    wipe: (el: HTMLElement) => void;
 }

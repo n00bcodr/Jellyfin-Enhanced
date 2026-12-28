@@ -166,6 +166,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         public IReadOnlySet<Guid> ShownSeasonsOf(User user, IReadOnlyCollection<Guid> seriesIds)
             => ProgressIn(user, seriesIds).Values.SelectMany(series => series?.Shown ?? new HashSet<Guid>()).ToHashSet();
 
+        /// <summary>These series and the other folders of those that Jellyfin shows as one series. Throws when Jellyfin cannot say.</summary>
+        /// <param name="user">The user, as read for this request.</param>
+        /// <param name="seriesIds">The series.</param>
+        /// <returns>The ids of the series.</returns>
+        public IReadOnlyCollection<Guid> WithOtherFolders(User user, IReadOnlyCollection<Guid> seriesIds)
+            => ProgressIn(user, seriesIds).Values.SelectMany(series => series?.Series ?? []).Concat(seriesIds).ToHashSet();
+
         /// <summary>What is read each time and not kept.</summary>
         internal ISeriesProgressReader Reader => _reader;
 

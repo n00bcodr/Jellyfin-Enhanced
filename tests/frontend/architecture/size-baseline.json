@@ -1,6 +1,6 @@
 {
   "_comment": "frontend.md §5.1 ratchet, recorded at step S1. {file: lines} for files over their limit (800; 1500 for *-styles.ts/*.css; generated-header files exempt). Lines may only fall: lower or delete an entry when a file shrinks or is split. A file move renames its key. Never add an entry or raise a count.",
-  "client/src/features/media-tags/admin/page.ts": 865,
+  "client/src/features/media-tags/admin/page.ts": 863,
   "client/src/features/media-tags/admin/tag-styles-editor.ts": 971,
   "client/src/features/media-tags/pipeline/tag-renderer-base.ts": 887,
   "client/src/features/media-tags/settings/ui-panel-media-tags.ts": 1111,

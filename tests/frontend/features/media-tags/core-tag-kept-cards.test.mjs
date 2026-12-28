@@ -8,6 +8,8 @@ import { card, idOf, labelOf, libraryOf, row, tagPage } from '../../helpers/tag-
 
 const HOME = 'indexPage', FILMS = 'moviesPage';
 const pageOf = (id, cards) => `<div class="page" id="${id}"><div class="itemsContainer">${cards}</div></div>`;
+/** The same four cards on a phone or a TV: without the layer for a mouse over the image. */
+const TOUCH = [0, 1, 2, 3].map(i => card(`ac${i}`, [i * 200, 0, 180, 200], { hover: false })).join('');
 
 /** A page with the real pipeline and the real layout controller; its one renderer draws the group "quality". */
 async function open(t, { labels = ['ac0', 'ac1', 'ac2', 'ac3'], ...options } = {}) {
@@ -43,9 +45,9 @@ async function open(t, { labels = ['ac0', 'ac1', 'ac2', 'ac3'], ...options } = {
   });
 }
 /** Home with its tags drawn, then another page. */
-async function visited(t, options) {
+async function visited(t, { cards = row('a', 0, 4), ...options } = {}) {
   const page = await open(t, options);
-  await page.show(HOME, row('a', 0, 4));
+  await page.show(HOME, cards);
   await page.answerAll();
   await page.rest();
   assert.deepEqual(page.texts(), ['ac0 tags', 'ac1 tags', 'ac2 tags', 'ac3 tags']);
@@ -71,6 +73,88 @@ test('going back to a page shows the very tags it had: none drawn, no frame or i
   await page.show(FILMS, '');
   await page.show(HOME, row('a', 0, 4));
   assert.deepEqual([page.drawn.length, page.hosts()[0]], [0, page.first[0]]);
+});
+
+test('on a phone and a TV going back shows the very tags the page had, too', async t => {
+  const page = await visited(t, { cards: TOUCH });
+  page.idle.length = page.frames.length = 0;
+  await page.show(HOME, TOUCH);
+  assert.deepEqual([page.texts(), page.drawn], [['ac0 tags', 'ac1 tags', 'ac2 tags', 'ac3 tags'], []]);
+  assert.deepEqual(page.hosts().map(host => page.first.indexOf(host)), [0, 1, 2, 3], 'the same elements');
+  assert.equal(page.hosts().every(host => host === host.closest('.cardScalable').lastElementChild), true, 'last in the card, as when drawn');
+  assert.deepEqual(page.returned.map(([label]) => label), ['ac0', 'ac1', 'ac2', 'ac3']);
+});
+
+test('on a phone and a TV, too, tags do not go back where they would be wrong', async t => {
+  /** Home was gone back to once, with the tags it had, and is left again. */
+  const twice = async t => {
+    const page = await visited(t, { cards: TOUCH });
+    await page.show(HOME, TOUCH);
+    assert.deepEqual([page.hosts()[0] === page.first[0], page.drawn.length], [true, 0], 'they do go back');
+    await page.show(FILMS, '');
+    return page;
+  };
+  await t.test('another user', async t => {
+    const page = await twice(t);
+    await page.switchUser('user-b');
+    await page.show(HOME, TOUCH);
+    assert.deepEqual(page.texts(), [null, null, null, null]);
+  });
+  await t.test('Spoiler Guard changed here', async t => {
+    const page = await twice(t);
+    await page.pipeline.invalidateServerCache();
+    await page.show(HOME, TOUCH);
+    assert.deepEqual(page.texts(), [null, null, null, null]);
+  });
+  await t.test('another answer for one title', async t => {
+    const page = await twice(t);
+    page.clock.now += 60_000;
+    page.library.ac1.Name = 'edited';
+    await page.show(FILMS, card('ac1'));
+    await page.answer();
+    page.drawn.length = 0;
+    await page.show(HOME, TOUCH);
+    assert.deepEqual([page.texts(), page.drawn], [['ac0 tags', 'edited', 'ac2 tags', 'ac3 tags'], ['ac1']]);
+  });
+  await t.test('a changed setting', async t => {
+    const page = await twice(t);
+    Object.assign(page.JE.currentSettings, { tagLayoutSettingsVersion: 1, tagDensity: 'compact' });
+    page.layout.invalidateSettings();
+    await page.show(HOME, TOUCH);
+    assert.equal(page.drawn.length, 4);
+  });
+  await t.test('Jellyfin was switched from its layout for phones to the one for TVs', async t => {
+    const page = await twice(t), root = page.document.documentElement;
+    root.className = 'layout-mobile';
+    await page.show(HOME, TOUCH);
+    await page.rest(); await page.show(FILMS, '');
+    page.drawn.length = 0;
+    root.className = 'layout-tv';
+    await page.show(HOME, TOUCH);
+    assert.equal(page.drawn.length, 4);
+  });
+  await t.test('the card was used again for another title', async t => {
+    const page = await twice(t);
+    page.library.b = { Name: 'b tags' };
+    await page.show(HOME, TOUCH);
+    page.document.querySelector('.card').dataset.id = idOf('b');
+    await page.add(''); await page.rest(); await page.answerAll(); await page.rest();
+    assert.deepEqual(page.texts(), ['b tags', 'ac1 tags', 'ac2 tags', 'ac3 tags']);
+    await page.show(FILMS, '');
+    await page.show(HOME, TOUCH);
+    assert.deepEqual(page.texts(), ['ac0 tags', 'ac1 tags', 'ac2 tags', 'ac3 tags']);
+    assert.equal(page.document.querySelectorAll('.je-tag-host').length, 4);
+  });
+  await t.test('a list row', async t => {
+    const page = await twice(t), list = `<div class="listItem listItem-largeImage" data-id="${idOf('ac0')}" data-type="Movie"><div class="listItemImage listItemImage-large" data-rect="0,0,180,200"></div></div>`;
+    const tags = () => [...page.document.querySelectorAll('.listItem .je-tag-slot .quality-overlay-label')].map(el => el.textContent);
+    for (let visit = 0; visit < 2; visit++) {
+      page.drawn.length = 0;
+      await page.show(HOME, list);
+      assert.deepEqual([tags(), page.drawn], [['ac0 tags'], ['ac0']]);
+      await page.show(FILMS, '');
+    }
+  });
 });
 
 test('the tags of a card that came back are asked for again when they are due, and drawn anew when the answer is another', async t => {
@@ -208,9 +292,9 @@ test('no more than two hundred cards\' tags are kept, the last ones that left', 
   assert.deepEqual(page.drawn, labels.slice(0, 30));
 });
 
-test('nothing of a page stays in memory with the tags kept from it: no state of the pointer, no wait, no size', async t => {
+for (const [where, cards] of [['', row('a', 0, 4)], [', on a phone and a TV', TOUCH]]) test(`nothing of a page stays in memory with the tags kept from it: no state of the pointer, no wait, no size${where}`, async t => {
   const page = await open(t);
-  await page.show(HOME, row('a', 0, 4));
+  await page.show(HOME, cards);
   await page.answerAll();
   await page.rest();
   const [host] = page.hosts();

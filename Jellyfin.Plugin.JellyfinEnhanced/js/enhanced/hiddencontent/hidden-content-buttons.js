@@ -38,7 +38,9 @@
   function runtime(JE) {
     const internals = JE.internals ?? (JE.internals = {});
     if (internals.hiddenContentRuntime) return internals.hiddenContentRuntime;
-    const state = { modules: /* @__PURE__ */ new Set(), view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
+    const state = { modules: /* @__PURE__ */ new Set(), arrived() {
+      counted = location.href;
+    }, view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
     internals.hiddenContentRuntime = state;
     let counted = location.href;
     const invalidate = () => {
@@ -96,8 +98,8 @@
   // client/generated-shared/stub/client/src/features/hidden-content/model.ts
   var shared = /* @__PURE__ */ sharedModule("features/hidden-content/model");
   var export3 = /* @__PURE__ */ sharedExport(shared, "decodeLibraryItem");
-  var export14 = /* @__PURE__ */ sharedExport(shared, "normalizeId");
-  var export20 = /* @__PURE__ */ sharedExport(shared, "tmdbKinds");
+  var export15 = /* @__PURE__ */ sharedExport(shared, "normalizeId");
+  var export21 = /* @__PURE__ */ sharedExport(shared, "tmdbKinds");
 
   // client/src/core/ui/escape-html.ts
   function escapeHtml(value) {
@@ -218,7 +220,7 @@
   }
 
   // client/src/features/hidden-content/home-model.ts
-  var hidingKey = (surface, itemId) => `home-hide:${surface}:${export14(itemId)}`;
+  var hidingKey = (surface, itemId) => `home-hide:${surface}:${export15(itemId)}`;
 
   // client/src/features/shared/unseen-tap.ts
   function isUnseenTap(event, button) {
@@ -423,7 +425,7 @@
         seasonNumber: read.ParentIndexNumber ?? null,
         episodeNumber: read.IndexNumber ?? null,
         // (A number that could be a film's or a show's would hide both in Discover: a collection has one of its own.)
-        tmdbId: export20(read.Type).length > 1 ? "" : read.ProviderIds?.Tmdb || ""
+        tmdbId: export21(read.Type).length > 1 ? "" : read.ProviderIds?.Tmdb || ""
       }), (err) => {
         console.warn("🪼 Jellyfin Enhanced: Failed to fetch item data for a hide", err);
         const names = ofShow ? { seriesName: cardName, name: card.querySelectorAll(".cardText")[1]?.textContent || "" } : { name: cardName };

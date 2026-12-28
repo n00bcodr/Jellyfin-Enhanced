@@ -247,3 +247,64 @@ test('guard invalidation releases a drain waiting for an old first episode and r
  assert.equal(seen.length,3,'obsolete first-episode completion cannot render or stamp anything');
  assert.equal(h.JE.tagPipeline.tagStripRevision(),'g2:guarded');
 });
+
+/** A page whose requests are answered one by one, `calls[n]` being the ids and the answer of the n-th. `wait` lets the time pass that a batch is waited for. */
+function oneByOne(t){
+ const calls=[],idle=[],timers=new Map(),drawn=[];let seq=0,navigated;
+ const h=createHarness({html:'',globals:{requestIdleCallback:fn=>idle.push(fn),setTimeout:(fn,ms)=>{timers.set(++seq,{fn,ms});return seq;},clearTimeout:id=>timers.delete(id)},
+  apiClient:{ajax:options=>{const answer=deferred();calls.push({ids:JSON.parse(options.data),...answer});return answer.promise;}},
+  JE:{pluginConfig:{TagCacheServerMode:false},currentSettings:{},helpers:{onBodyMutation(){},onNavigate(fn){navigated=fn;},addCSS(){}},core:{tagRenderer:{applyCornerStacking(){},scheduleCornerStacking(){}}}}});
+ t.after(()=>h.close());h.load('tags/tag-pipeline.js');
+ h.JE.tagPipeline.registerRenderer('probe',{isEnabled:()=>true,render:(host,item)=>drawn.push(item.Id)});h.JE.tagPipeline.initialize();
+ const run=async longest=>{for(let n=0;n<4;n++){while(idle.length)idle.shift()({timeRemaining:()=>50});for(const[id,timer]of[...timers])if(timer.ms<=longest){timers.delete(id);timer.fn();}await settle();}};
+ return Object.assign(h,{calls,drawn,rest:()=>run(50),wait:()=>run(20_000),
+  /** The timers of just this length are over. */
+  async pause(length){for(const[id,timer]of[...timers])if(timer.ms===length){timers.delete(id);timer.fn();}await run(50);},
+  async open(page){h.document.body.innerHTML='';h.window.location.hash=page;navigated();await run(50);},
+  async fail(n){calls[n].reject({status:503});await run(50);},
+  async show(id){h.document.body.insertAdjacentHTML('beforeend',card.replace('AA-BB',id));h.JE.tagPipeline.scheduleScan();await run(50);},
+  async answer(n){calls[n].resolve({StripRevision:'none',Items:calls[n].ids.map(Id=>({Id,Type:'Movie'}))});await run(50);}});
+}
+test('a request for tag data that is never answered holds the cards after it up for twenty seconds only, and is drawn if it is answered after all',async t=>{
+ const h=oneByOne(t);await h.show('aa');await h.show('bb');
+ assert.deepEqual(h.calls.map(({ids})=>ids),[['aa']],'one at a time');
+ await h.wait();
+ assert.deepEqual(h.calls.map(({ids})=>ids).slice(1),[['bb']]);
+ await h.answer(1);await h.answer(0);
+ assert.deepEqual(h.drawn,['bb','aa']);
+ await h.show('cc');await h.answer(2);
+ assert.deepEqual([h.calls.length,h.drawn],[3,['bb','aa','cc']],'drawn ones are not asked for again');
+});
+test('cards whose tag data never came are asked for again when the page is looked through',async t=>{
+ const h=oneByOne(t);await h.show('aa');await h.wait();
+ await h.show('bb');
+ assert.deepEqual(h.calls.map(({ids})=>ids),[['aa'],['aa','bb']]);
+ await h.answer(1);
+ assert.deepEqual(h.drawn,['aa','bb']);
+});
+test('a server that answers nothing has two requests for tag data at most',async t=>{
+ const h=oneByOne(t);for(const id of ['aa','bb'])await h.show(id);
+ await h.wait();await h.show('cc');await h.wait();await h.wait();
+ assert.equal(h.calls.length,2);
+ await h.answer(0);await h.wait();
+ assert.deepEqual(h.calls.slice(2).map(({ids})=>ids),[['aa','cc']],'the first one was looked at again meanwhile');
+});
+test('a request that is never answered on one page does not hold up the next page for longer than its own',async t=>{
+ const h=oneByOne(t);await h.show('aa');await h.wait();
+ await h.open('#/movies');
+ await h.show('bb');await h.show('cc');await h.wait();
+ assert.deepEqual(h.calls.map(({ids})=>ids),[['aa'],['bb'],['cc']]);
+});
+test('tag data that could not be had is asked for again after a pause that grows, without anybody scrolling',async t=>{
+ const h=oneByOne(t),asked=()=>h.calls.map(({ids})=>ids.join());
+ await h.show('aa');await h.fail(0);await h.show('bb');await h.fail(1);
+ assert.deepEqual(asked(),['aa','bb'],'not at every look');
+ await h.pause(30_000);
+ assert.deepEqual(asked().slice(2),['aa,bb']);
+ await h.fail(2);await h.pause(30_000);
+ assert.equal(h.calls.length,3,'the server is still gone: a longer pause');
+ await h.pause(60_000);await h.answer(3);
+ assert.deepEqual([asked().slice(3),h.drawn],[['aa,bb'],['aa','bb']]);
+ await h.show('cc');await h.fail(4);await h.pause(30_000);
+ assert.deepEqual(asked().slice(4),['cc','cc'],'it had answered: the first pause again');
+});

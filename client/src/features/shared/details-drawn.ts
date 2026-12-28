@@ -88,6 +88,21 @@ export function onDetailsRedrawn(helpers: ChangeHelpers, name: string, redrawn: 
 }
 
 /**
+ * Makes a part the unseen room for one that is yet to come. Other code reads it all the same, so it has no links, which
+ * would lead to a title nobody has, and nothing Jellyfin's TV remote stops at: that asks for a size only, and does not get
+ * past what cannot take the focus.
+ */
+export function asRoom<T extends HTMLElement>(part: T): T {
+    part.style.visibility = 'hidden';
+    for (const stop of [part, ...part.querySelectorAll<HTMLElement>('a, button, input, select, .focusable')]) {
+        stop.removeAttribute('href');
+        stop.classList.remove('focusable');
+        stop.tabIndex = -1;
+    }
+    return part;
+}
+
+/**
  * Keeps room for a part while an outside service is asked about it, so that nothing below moves when the answer comes:
  * `build` makes the part without its answer, which stays unseen. Nothing to do when the page already has the part, or has
  * been open without it (`opening`). Returns what to call when there turns out to be nothing to show; once the room has been
@@ -99,8 +114,7 @@ export function holdPlace(page: Element, selector: string, build: () => HTMLElem
     const shown = page.querySelector<HTMLElement>(selector);
     if (shown) return () => { nothing(shown); };
     if (!opening) return () => {};
-    const place = build();
-    place.style.visibility = 'hidden';
+    const place = asRoom(build());
     place.dataset.unpainted = 'true';
     insert(place);
     requestAnimationFrame(() => { delete place.dataset.unpainted; });

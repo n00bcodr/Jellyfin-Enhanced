@@ -196,7 +196,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Tasks
                 if (quotaUnknown) break;
             }
 
-            logger.Info($"MDBList Ratings Fetch complete: fetched {fetchedCount}/{totalCandidates} candidates.");
+            logger.Info($"MDBList Ratings Fetch {(answered ? "complete" : "not complete")}: fetched {fetchedCount}/{totalCandidates} candidates.");
             progress?.Report(100);
             return answered;
         }

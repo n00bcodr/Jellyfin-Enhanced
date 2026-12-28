@@ -6,10 +6,10 @@ import { bindStarPicker } from './review-stars';
 export interface ReviewDraft { readonly content: string; readonly rating: number | null }
 
 /**
- * The inline form. `start`: what it begins with; `adding`: there is no review yet; `unsaved`: this was sent before and was not saved.
+ * The inline form. `start`: what it begins with; `adding`: there is no review yet; `unsaved`: this was sent before and was not saved; `above`: stands over it.
  */
 export function createReviewForm({ t, escapeHtml }: { t(key: string, params?: Record<string, number>): string; escapeHtml(value: string): string },
-    { start, adding, unsaved }: { start: Readonly<{ content: string | undefined; rating: number | null }> | null; adding: boolean; unsaved: boolean },
+    { start, adding, unsaved, above }: { start: Readonly<{ content: string | undefined; rating: number | null }> | null; adding: boolean; unsaved: boolean; above: HTMLElement | null },
     onSave: (draft: ReviewDraft) => void, onCancel: () => void): HTMLDivElement {
     const form = document.createElement('div');
     form.className = 'je-review-form';
@@ -21,7 +21,7 @@ export function createReviewForm({ t, escapeHtml }: { t(key: string, params?: Re
                 <button class="je-star-clear-btn" type="button" aria-label="${escapeHtml(t('reviews_stars', { count: 0 }))}"><span class="material-icons" aria-hidden="true">close</span></button>
                 <span class="je-star-label" aria-live="polite"></span>
             </div>
-            <textarea class="je-review-textarea" maxlength="2000">${escapeHtml(start?.content || '')}</textarea>
+            <textarea class="je-review-textarea" maxlength="2000" aria-label="${escapeHtml(t('reviews_add'))}">${escapeHtml(start?.content || '')}</textarea>
             <div class="je-review-char-counter"><span class="je-review-char-count">${start?.content?.length || 0}</span>/2000</div>
             <div class="je-review-form-btns">
                 <button class="je-review-btn je-review-submit-btn" type="button" title="${escapeHtml(t('elsewhere_settings_save'))}"><span class="material-icons" aria-hidden="true">save</span></button>
@@ -52,5 +52,6 @@ export function createReviewForm({ t, escapeHtml }: { t(key: string, params?: Re
         onSave({ content, rating: currentRating || null });
     });
     cancelBtn.addEventListener('click', onCancel);
+    if (above) form.prepend(above);
     return form;
 }

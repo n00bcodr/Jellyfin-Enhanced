@@ -29,8 +29,13 @@ export function createLayoutStyles(JE: TagRuntimeBridge) {
         the INDICATORS rules are restated for every card there, so top-right tags always leave the indicator room. */
     const NO_HAS = '@supports not selector(:has(*))';
     const ANY_CARD = '.cardScalable > .je-tag-host';
-    const LEGACY_INDICATOR_OFFSET = 'clamp(20px, 3vw, 30px)';
-    const INDICATOR_OFFSET = 'calc(clamp(20px, 3vw, 30px) * var(--je-tag-scale, 1))';
+    /**
+     * How far from the card's edge tags stay clear of Jellyfin's count or watched mark. The mark ends 1.985em from the
+     * edge (.225em, and 2em at 88%): it goes by the page's text, whatever size and edge spacing the tags have.
+     */
+    const clearOfIndicator = (edge: string) => `max(${edge} + clamp(20px, 3vw, 30px) * var(--je-tag-scale, 1), 2em + 2px)`;
+    /** The same as the margin of a container whose slot begins 6px down. */
+    const LEGACY_INDICATOR_OFFSET = 'max(clamp(20px, 3vw, 30px), 2em - 2px)';
     const CORNER = `${SLOT}:is([data-je-slot="tl"], [data-je-slot="tr"], [data-je-slot="bl"], [data-je-slot="br"])`;
     /** Groups whose containers had 4px phone edge offsets before layouts existed. */
     const LEGACY_MOBILE_GROUPS = `:is([data-je-group="rating"], [data-je-group="ageRating"], [data-je-group="status"])${GROUP}`;
@@ -193,12 +198,12 @@ export function createLayoutStyles(JE: TagRuntimeBridge) {
             }
             .cardScalable:has(.countIndicator, .playedIndicator) > ${FLOW}[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"],
             .cardIndicators ~ ${FLOW}[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"] {
-                margin-top: calc(var(--je-edge, 6px) + ${INDICATOR_OFFSET});
+                margin-top: ${clearOfIndicator('var(--je-edge, 6px)')};
             }
             ${NO_HAS} {
                 ${ANY_CARD}[data-je-flow]:not([data-je-live])[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"],
                 .cardIndicators ~ ${FLOW}[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"] {
-                    margin-top: calc(var(--je-edge, 6px) + ${INDICATOR_OFFSET});
+                    margin-top: ${clearOfIndicator('var(--je-edge, 6px)')};
                 }
             }
             ${FLOW_RISING} {
@@ -304,7 +309,7 @@ export function createLayoutStyles(JE: TagRuntimeBridge) {
             ${host('corners')}[data-je-slot="c"] { top: 50%; transform: translate(-50%, -50%); max-width: calc(100% - 12px); }
             ${host('corners')}:is([data-je-slot="tc"], [data-je-slot="bc"], [data-je-slot="c"]) > [data-je-group] { display: contents; }
             ${host('corners')}:is([data-je-slot="ml"], [data-je-slot="mr"]) {
-                top: 50%; transform: translateY(-50%);
+                top: calc(50% + var(--je-anchor-shift, 0px)); transform: translateY(-50%);
                 max-height: max(0px, calc(100% - 2 * var(--je-anchor-reserve, 6px)));
                 max-width: var(--je-anchor-width, calc(100% - 12px));
                 /* Fitting hides excess chips explicitly; hover names must be
@@ -367,12 +372,12 @@ export function createLayoutStyles(JE: TagRuntimeBridge) {
                with a group set to top-right moves that stack below it. */
             ${INDICATORS}[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"],
             .cardIndicators ~ .je-tag-host[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"] {
-                top: calc(6px + ${INDICATOR_OFFSET});
+                top: ${clearOfIndicator('6px')};
             }
             ${NO_HAS} {
                 ${ANY_CARD}[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"],
                 .cardIndicators ~ .je-tag-host[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"] {
-                    top: calc(6px + ${INDICATOR_OFFSET});
+                    top: ${clearOfIndicator('6px')};
                 }
             }
             /* Settings saved before layouts (data-je-legacy) keep the original
@@ -451,12 +456,12 @@ export function createLayoutStyles(JE: TagRuntimeBridge) {
             ${EDGE}[data-je-slot="mr"] { right: var(--je-edge); }
             ${INDICATORS}[data-je-indicator-gap][data-je-edge] > .je-tag-slot[data-je-slot="tr"],
             .cardIndicators ~ .je-tag-host[data-je-indicator-gap][data-je-edge] > .je-tag-slot[data-je-slot="tr"] {
-                top: calc(var(--je-edge) + ${INDICATOR_OFFSET});
+                top: ${clearOfIndicator('var(--je-edge)')};
             }
             ${NO_HAS} {
                 ${ANY_CARD}[data-je-indicator-gap][data-je-edge] > .je-tag-slot[data-je-slot="tr"],
                 .cardIndicators ~ .je-tag-host[data-je-indicator-gap][data-je-edge] > .je-tag-slot[data-je-slot="tr"] {
-                    top: calc(var(--je-edge) + ${INDICATOR_OFFSET});
+                    top: ${clearOfIndicator('var(--je-edge)')};
                 }
             }
             ${buildFlushStyles()}
@@ -510,11 +515,11 @@ export function createLayoutStyles(JE: TagRuntimeBridge) {
                 margin-right: auto;
             }
             ${INDICATORS}[data-je-layout="bands"] > .je-tag-slot[data-je-slot="top"] {
-                padding-right: calc(10px + ${INDICATOR_OFFSET});
+                padding-right: ${clearOfIndicator('10px')};
             }
             ${NO_HAS} {
                 ${ANY_CARD}[data-je-layout="bands"] > .je-tag-slot[data-je-slot="top"] {
-                    padding-right: calc(10px + ${INDICATOR_OFFSET});
+                    padding-right: ${clearOfIndicator('10px')};
                 }
             }
             /* At most two rows; the fitting pass hides the rest behind "+N", and

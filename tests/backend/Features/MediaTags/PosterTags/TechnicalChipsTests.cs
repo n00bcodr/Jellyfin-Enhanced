@@ -6,6 +6,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolution;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Rendering;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
+using SkiaSharp;
 
 namespace JE.Tests.Features.MediaTags;
 
@@ -71,6 +72,39 @@ public class TechnicalChipsTests
         Assert.Equal(expected == null ? [] : new[] { expected }, Chips("Movie", true));
         Assert.Empty(Chips("Movie", false));
         Assert.Empty(Chips("Series", true));
+    }
+
+    // On the web every technical chip is white on dark grey (quality-data.ts, [data-je-quality-category]).
+    [Fact]
+    public void EveryTechnicalChipCanBeReadOnAWhitePoster()
+    {
+        var entry = new TagCacheEntry { Type = "Movie", StreamData = new()
+        {
+            RunTimeTicks = TimeSpan.FromMinutes(100).Ticks,
+            Streams = [new() { Type = "Video", SourceId = "first", Codec = "h264", Width = 1920, Height = 1080, AspectRatio = "16:9", RealFrameRate = 24, AverageFrameRate = 24 }],
+            Sources = [new() { Id = "first", Bitrate = 12345678 }, new() { Id = "second", Bitrate = 78000000 }],
+        } };
+        var settings = PosterTagSettings.FromSettingsJson(JsonSerializer.Serialize(new {
+            QualityTagsEnabled = true, ShowRuntimeTag = true, ShowAspectRatioTag = true, ShowFrameRateTag = true, ShowVersionsTag = true, ShowBitrateTag = true,
+            ShowResolutionTag = false, ShowVideoCodecTag = false, TagLayoutSettingsVersion = 1, TagGroupCaps = new { Quality = 0 },
+        }), new PluginConfiguration());
+        var layout = PosterTagResolver.Resolve(entry, settings, new("Movie", false, null, null, null), false)!;
+        using var white = new SKBitmap(360, 540);
+        white.Erase(SKColors.White);
+        using var renderer = new PosterTagRenderer();
+        using var poster = renderer.Render(white, layout)!;
+        var plan = renderer.Plan(360, 540, layout);
+        var group = Assert.Single(plan.Groups);
+        var bare = new List<string>();
+        foreach (var chip in group.Items)
+        {
+            // Above the letters, in the middle: rgba(55, 71, 79, 0.95) on white.
+            var pixel = poster.GetPixel((int)((chip.X + (chip.Width / 2)) * plan.Scale), (int)((chip.Y + 2) * plan.Scale));
+            if (Math.Abs(pixel.Red - 65) > 6 || Math.Abs(pixel.Green - 80) > 6 || Math.Abs(pixel.Blue - 88) > 6) bare.Add($"{chip.Text}: {pixel}");
+        }
+
+        Assert.Equal(["aspectRatio", "bitrate", "frameRate", "runtime", "versions"], group.Items.Select(i => ((QualityTag)i.Tag).Category).Order());
+        Assert.Empty(bare);
     }
 
     [Theory]

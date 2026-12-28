@@ -29,7 +29,10 @@ function copyValue({ source, mirror }: Pair<Field>): void {
 }
 
 function copyLeaf({ source, mirror }: Pair<HTMLElement>): void {
-    if (mirror.children.length) return;
+    // Parts of its own have copies of their own; those of a button (its icon, its label) belong to it.
+    const button = mirror instanceof HTMLButtonElement && source instanceof HTMLButtonElement;
+    if (mirror.children.length && !button) return;
+    if (button && mirror.disabled !== source.disabled) mirror.disabled = source.disabled;
     if (mirror.className !== source.className) mirror.className = source.className;
     if (mirror.style.cssText !== source.style.cssText) mirror.style.cssText = source.style.cssText;
     const html = source.innerHTML.replace(/\sid="[^"]*"/g, '');
@@ -75,9 +78,8 @@ export function wireMirrors(lifecycle: MountLifecycle): void {
                 lifecycle.track(new MutationObserver(follow)).observe(source, { childList: true, characterData: true, subtree: true });
                 follow();
             }
-        } else if (mirror.tagName === 'BUTTON') {
-            mirror.addEventListener('click', () => source.click(), { signal });
         } else {
+            if (mirror.tagName === 'BUTTON') mirror.addEventListener('click', () => source.click(), { signal });
             const pair = { source, mirror };
             lifecycle.track(new MutationObserver(() => copyLeaf(pair))).observe(source, { attributes: true, childList: true, characterData: true, subtree: true });
             copyLeaf(pair);

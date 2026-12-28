@@ -1,3 +1,4 @@
+// je-test: with admin-cfg-1
 // Saving as settings are changed: what is sent, and what is left alone or reported.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

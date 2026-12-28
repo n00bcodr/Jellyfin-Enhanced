@@ -30,6 +30,13 @@ administrator changed it count at once, without a reload. Jellyfin's own cards a
 `page-follow.ts` has the details page of a title concerned drawn again and asks for the pictures concerned under a new
 address.
 
+## Seek previews
+
+Jellyfin's address of a sheet of seek previews is the same with and without a guard, and a browser keeps a sheet for about a
+tenth of its age. `seek-previews.ts` adds `jeGuarded=` with a name of the list to it while something is guarded, so a sheet kept
+from before a change of the list is not shown. It asks nothing more of the server: whoever guards nothing keeps Jellyfin's
+address and every copy; whoever does loads the sheets of a film once more after a change of the list.
+
 ## A damaged list
 
 The server refuses a damaged file with `damaged: true` and guards everything meanwhile. `state.ts` says so once; the settings show it above the switches, which are off, with **Start anew** (`shared/damaged-list.ts`).

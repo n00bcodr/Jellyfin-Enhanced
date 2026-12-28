@@ -278,6 +278,20 @@ test('a user with presets allowed gets Colours with eight tiles painted from eac
   assert.equal(h.saved().tagStylePreset, 'glass');
 });
 
+test('the tile of Poster shows a group that the administrator set back to Default in its own colours', async t => {
+  const h = setup(t, { plugin: { TagStylesAllowUserPreset: true } });
+  h.JE.tagPosterColours = { track() {}, release() {}, normalise: rgb => ({ background: rgb, text: [255, 255, 255], border: rgb }), css: rgb => `rgb(${rgb.join(', ')})` };
+  t.after(() => { delete h.JE.tagPosterColours; });
+  const ajax = h.window.ApiClient.ajax;
+  h.window.ApiClient.ajax = async request => (request.url.includes('/tag-styles') ? { preset: 'poster', posterGroups: ['status', 'rating', 'genre'] } : ajax(request));
+  await h.open();
+  h.click(h.tab('colours'));
+  await h.settle();
+  const chip = kind => h.$(`.je-mth-preset-chips[data-preset="poster"] [data-chip="${kind}"]`).style.getPropertyValue('background');
+  assert.equal(chip('status'), 'rgb(30, 60, 140)', 'the colour of the sample artwork');
+  assert.equal(chip('quality'), 'rgba(189, 5, 232, 0.95)', 'Quality\'s own colour');
+});
+
 test('the preset tiles are asked for when somebody goes for Colours, painted together, and kept for the next time', async t => {
   const h = setup(t, { plugin: { TagStylesAllowUserPreset: true } });
   const ajax = h.window.ApiClient.ajax, waiting = [];

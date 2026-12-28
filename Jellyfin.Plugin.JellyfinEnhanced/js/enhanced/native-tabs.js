@@ -102,7 +102,7 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
   }
 
   // client/src/features/chrome/native-tabs.ts
@@ -660,7 +660,7 @@
     function backWithinJe() {
       const router = host.Emby?.Page;
       if (typeof router?.canGoBack === "function" && router.canGoBack()) return false;
-      if (document.querySelector(ON_POPSTATE)) {
+      if (JE2.core.ui?.onWindowStep?.() || document.querySelector(ON_POPSTATE)) {
         history.back();
         return true;
       }

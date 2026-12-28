@@ -113,19 +113,20 @@ const TRANSLATIONS_CLEARED_KEY = 'JE_translations_cleared_ts';
  */
 async function applyTranslationCacheClear(JE: LoaderNamespace): Promise<void> {
     const serverClear = Number(JE.pluginConfig.ClearTranslationCacheTimestamp) || 0;
-    const localClear = parseInt(localStorage.getItem(TRANSLATIONS_CLEARED_KEY) || '0', 10);
-    if (serverClear <= localClear) return;
-    console.log(`🪼 Jellyfin Enhanced: Server-triggered translation cache clear (${new Date(serverClear).toISOString()})`);
     let removedAny = false;
-    for (let index = localStorage.length - 1; index >= 0; index--) {
-        const key = localStorage.key(index);
-        if (!key || !key.startsWith('JE_translation_')) continue;
-        const timestampKey = key.startsWith('JE_translation_ts_') ? key : `JE_translation_ts_${key.slice('JE_translation_'.length)}`;
-        if (parseInt(localStorage.getItem(timestampKey) || '0', 10) > serverClear) continue;
-        localStorage.removeItem(key);
-        removedAny = true;
-    }
-    localStorage.setItem(TRANSLATIONS_CLEARED_KEY, serverClear.toString());
+    try {
+        if (serverClear <= parseInt(localStorage.getItem(TRANSLATIONS_CLEARED_KEY) || '0', 10)) return;
+        console.log(`🪼 Jellyfin Enhanced: Server-triggered translation cache clear (${new Date(serverClear).toISOString()})`);
+        for (let index = localStorage.length - 1; index >= 0; index--) {
+            const key = localStorage.key(index);
+            if (!key || !key.startsWith('JE_translation_')) continue;
+            const timestampKey = key.startsWith('JE_translation_ts_') ? key : `JE_translation_ts_${key.slice('JE_translation_'.length)}`;
+            if (parseInt(localStorage.getItem(timestampKey) || '0', 10) > serverClear) continue;
+            localStorage.removeItem(key);
+            removedAny = true;
+        }
+        localStorage.setItem(TRANSLATIONS_CLEARED_KEY, serverClear.toString());
+    } catch { /* The store is full or not allowed: JE starts all the same, and the next page looks again. */ }
     if (removedAny) JE.translations = await loadTranslations(JE) || {};
 }
 

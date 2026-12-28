@@ -33,6 +33,8 @@ public class TagCacheJournalTests
         public List<MediaStream> Tracks = [];
         /// <summary>What a build waits for before it learns which films there are.</summary>
         public Task Library = Task.CompletedTask;
+        /// <summary>The oldest version whose entries a start shows.</summary>
+        public int Oldest = TagCacheService.OldestServableSchemaVersion;
 
         public Server(int films)
         {
@@ -73,7 +75,7 @@ public class TagCacheJournalTests
 
         public TagCacheService Start(bool load = true)
         {
-            var cache = new TagCacheService(_library.Object, _fixture.Core.Paths.Object, Mock.Of<ILocalizationManager>(), _fixture.Core.Logger, new MatroskaLanguageCache(_fixture.Core.Paths.Object, _fixture.Core.Logger));
+            var cache = new TagCacheService(_library.Object, _fixture.Core.Paths.Object, Mock.Of<ILocalizationManager>(), _fixture.Core.Logger, new MatroskaLanguageCache(_fixture.Core.Paths.Object, _fixture.Core.Logger)) { OldestServable = Oldest };
             if (load) cache.LoadFromDisk();
             return cache;
         }
@@ -90,11 +92,11 @@ public class TagCacheJournalTests
         public void DuringASave(int n, Action act)
         {
             var root = _fixture.Core.Root;
-            _fixture.Core.Paths.SetupGet(p => p.PluginsPath).Returns(() =>
+            _fixture.Core.Paths.PluginsPathProvider = () =>
             {
                 if (--n == 0) act();
                 return root;
-            });
+            };
         }
 
         /// <summary>Jellyfin saved or removed these films: they are applied, then saved to disk.</summary>
@@ -303,11 +305,12 @@ public class TagCacheJournalTests
     [InlineData(false)]
     public void ASnapshotOfTheVersionBeforeIsShownUntilTheBuildReplacesIt(bool servable)
     {
-        using var server = new Server(films: 50);
+        // As after an update that only adds to the entries, whether or not the last one was.
+        using var server = new Server(films: 50) { Oldest = TagCacheService.CurrentCacheSchemaVersion - 1 };
         string whole;
         using (var cache = server.Built()) whole = Contents(cache);
         var node = JsonNode.Parse(File.ReadAllText(server.Snapshot))!;
-        var schema = TagCacheService.SnapshotSchemaVersion - TagCacheService.CurrentCacheSchemaVersion + TagCacheService.OldestServableSchemaVersion - (servable ? 0 : 1);
+        var schema = TagCacheService.SnapshotSchemaVersion - (servable ? 1 : 2);
         node["SchemaVersion"] = schema;
         File.WriteAllText(server.Snapshot, node.ToJsonString());
 

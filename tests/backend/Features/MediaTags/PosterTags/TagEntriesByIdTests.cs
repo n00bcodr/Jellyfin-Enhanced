@@ -359,6 +359,35 @@ public class TagEntriesByIdTests
         }
     }
 
+    // Jellyfin hides an episode with a stricter rating or a blocked tag of its own from a child, and leaves its series open.
+    [Fact]
+    public async Task ReviewAveragesNameNoEpisodeHiddenFromTheViewer()
+    {
+        using var endpoint = new Endpoint();
+        var config = endpoint.Fixture.Plugin.Configuration;
+        (config.ShowUserReviews, config.ShowUserRatingOnPosters) = (true, true);
+        var series = endpoint.Store<MediaBrowser.Controller.Entities.TV.Series>("1399");
+        endpoint.AliceAccess = [endpoint.First, series];
+        LimitToLibraries(endpoint);
+        var episodes = new[] { 1, 2 }.Select(number => new MediaBrowser.Controller.Entities.TV.Episode { Id = Guid.NewGuid(), SeriesId = series, ParentIndexNumber = 1, IndexNumber = number }).ToArray();
+        using (var db = endpoint.Database.CreateDbContext())
+        {
+            db.BaseItems.AddRange(episodes.Select(episode => new BaseItemEntity { Id = episode.Id, Type = typeof(MediaBrowser.Controller.Entities.TV.Episode).FullName!, SeriesId = series, ParentIndexNumber = 1, IndexNumber = episode.IndexNumber }));
+            db.SaveChanges();
+        }
+
+        endpoint.Library.Setup(l => l.GetItemById<BaseItem>(episodes[0].Id, endpoint.Alice)).Returns(episodes[0]);
+        foreach (var key in new[] { "1399", "1399:s1:e1", "1399:s1:e2", "1399:s1:e3" }) Review(endpoint, 2, key, "tv", endpoint.Bob); // no third one is here
+        Assert.Equal(["tv:1399 2 of 1", "tv:1399:s1:e1 2 of 1", "tv:1399:s1:e3 2 of 1"], await Averages());
+
+        // Her own rating stays, and at its place, as that of an episode that is not here does: otherwise she would know that this one is.
+        foreach (var key in new[] { "1399:s1:e4", "1399:s1:e2", "1399:s1:e5" }) Review(endpoint, 4, key, "tv");
+        Assert.Equal(["tv:1399 2 of 1", "tv:1399:s1:e1 2 of 1", "tv:1399:s1:e3 2 of 1", "tv:1399:s1:e4 4 of 1", "tv:1399:s1:e2 4 of 1", "tv:1399:s1:e5 4 of 1"], await Averages());
+
+        async Task<string[]> Averages() => [.. (await AskOnceTheTitlesAreRead(endpoint, endpoint.Alice)).Root.GetProperty("reviewRatings").EnumerateObject()
+            .Select(average => $"{average.Name} {average.Value.GetProperty("average")} of {average.Value.GetProperty("count")}")];
+    }
+
     // The tag cache can lack a title: its library is left out or only just back, or its file could not be read. The chip stays.
     [Theory]
     [InlineData(true)]
@@ -402,9 +431,9 @@ public class TagEntriesByIdTests
 
         async Task<IReadOnlySet<string>> Visible(User user, string title)
         {
-            if (endpoint.Cache.VisibleReviewedTitles(user, [title]) is { } known) return known;
+            if (endpoint.Cache.VisibleReviewedTitles(user, [title])?.Visible is { } known) return known;
             await endpoint.Cache.ReviewedItemsRead;
-            return endpoint.Cache.VisibleReviewedTitles(user, [title])!;
+            return endpoint.Cache.VisibleReviewedTitles(user, [title])!.Value.Visible;
         }
     }
 
@@ -413,7 +442,7 @@ public class TagEntriesByIdTests
     public async Task WhatADeletedAccountWasFoundToHaveIsForgotten()
     {
         using var endpoint = Reviewed(out _);
-        IReadOnlySet<string>? Visible() => endpoint.Cache.VisibleReviewedTitles(endpoint.Alice, ["movie:603"]);
+        IReadOnlySet<string>? Visible() => endpoint.Cache.VisibleReviewedTitles(endpoint.Alice, ["movie:603"])?.Visible;
         Visible();
         await endpoint.Cache.ReviewedItemsRead;
         Assert.Equal(["movie:603"], Visible()!);
@@ -518,10 +547,7 @@ public class TagEntriesByIdTests
         Assert.Contains("movie:603", (await AskOnceTheTitlesAreRead(endpoint, endpoint.Alice)).Text("reviewRatings"));
     }
 
-    private static void Review(Endpoint endpoint, int rating, string tmdbKey = "603", string mediaType = "movie")
-    {
-        endpoint.SignIn(endpoint.Alice);
-        var answer = ApiAssetTests.SiblingOf<Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.JeDetailsProvidersController>(endpoint.Controller).UpsertReview(mediaType, tmdbKey, new() { Content = "Fine", Rating = rating });
-        Assert.IsNotType<ObjectResult>(answer is ObjectResult { StatusCode: >= 400 } ? answer : null);
-    }
+    // Put on record by hand: the route asks Jellyfin's library whether Alice's limit leaves her the title, and there is none here.
+    private static void Review(Endpoint endpoint, int rating, string tmdbKey = "603", string mediaType = "movie", User? by = null)
+        => endpoint.Fixture.Core.Manager.UpsertReview((by ?? endpoint.Alice).Id.ToString("N"), mediaType, tmdbKey, "Fine", rating, DateTime.UtcNow.ToString("o"));
 }

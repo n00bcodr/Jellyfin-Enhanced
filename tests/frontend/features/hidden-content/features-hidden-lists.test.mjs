@@ -50,6 +50,16 @@ test('the Manage dialog does not bring an unhidden item back when its search is 
   assert.deepEqual([names(root), title(), empty()], [[], 'hidden_content_manage_title (0)', 'hidden_content_manage_empty']);
 });
 
+// The page has them under their show; here "Season 2" alone could be anybody's.
+test('the Manage dialog says which show a season or an episode is of, and finds it by that', t => {
+  const of = (id, name, type, seriesName) => ({ itemId: id, name, type, seriesName, hideScope: 'global' });
+  const h = setup(t, { a: of('a', 'Season 2', 'Season', 'Dark'), b: of('b', 'Pilot', 'Episode', 'Lost'), c: film('c', 'Gamma') });
+  const { root, search } = dialog(h), said = () => [...root.querySelectorAll('.je-hidden-item-card')].map(card => ['.je-hidden-item-name', '.je-hidden-item-meta'].map(part => card.querySelector(part).textContent)).sort();
+  assert.deepEqual(said(), [['Gamma', 'jellyseerr_card_badge_movie'], ['Pilot', 'Lost · calendar_episode'], ['Season 2', 'Dark · requests_season']]);
+  h.type(search, 'dark');
+  assert.deepEqual(names(root), ['Season 2']);
+});
+
 test('unhiding the only match of a search leaves the count of everything still hidden', t => {
   const h = setup(t, { a: film('a', 'Alpha'), b: film('b', 'Beta'), c: film('c', 'Gamma') });
   const { root, search, title, empty } = dialog(h);

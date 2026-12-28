@@ -1,6 +1,6 @@
 /** @file What Jellyfin says about bookmarked items: many are asked for in one request. */
 import { isMissingItem } from '../shared/item-domain';
-import { lease, readItem, readItems, type BookmarkApiClient, type BookmarkHost } from './host';
+import { inTime, lease, readItem, readItems, type BookmarkApiClient, type BookmarkHost } from './host';
 import type { Item } from './types';
 
 /** `orphaned`: the server says it is gone; `loadFailed`: it could not be asked (`error`: why). */
@@ -35,9 +35,9 @@ export async function askForItems(JE: BookmarkHost, api: BookmarkApiClient, item
   await forEach(batches, async batch => {
     if (!isCurrent()) { for (const id of batch) answers.set(id, FAILED); return; }
     try {
-      const found = new Map(readItems(await api.ajax({
+      const found = new Map(readItems(await inTime(api.ajax({
         type: 'GET', url: api.getUrl('/Items', { userId, Ids: batch.join(',') }), dataType: 'json'
-      })).map(item => [plainId(item.Id), item]));
+      }))).map(item => [plainId(item.Id), item]));
       for (const id of batch) {
         const item = found.get(plainId(id));
         if (item) answers.set(id, { item, orphaned: false, loadFailed: false });
@@ -52,7 +52,7 @@ export async function askForItems(JE: BookmarkHost, api: BookmarkApiClient, item
   await forEach(unlisted, async id => {
     if (!isCurrent()) { answers.set(id, FAILED); return; }
     try {
-      answers.set(id, { item: readItem(await (JE.helpers?.getItemCached ? JE.helpers.getItemCached(id, { userId }) : api.getItem(userId, id))), orphaned: false, loadFailed: false });
+      answers.set(id, { item: readItem(await inTime(JE.helpers?.getItemCached ? JE.helpers.getItemCached(id, { userId }) : api.getItem(userId, id))), orphaned: false, loadFailed: false });
     } catch (error) {
       console.warn(`Failed to fetch item ${id}:`, error);
       answers.set(id, isMissingItem(error) ? { item: null, orphaned: true, loadFailed: false } : { ...FAILED, error });

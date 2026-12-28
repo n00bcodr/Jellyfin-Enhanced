@@ -106,3 +106,21 @@ test('forced colours: the chosen view, look and filters of the calendar show',{ 
  await page.locator('.je-calendar-filter-invert').click();
  await expectChosenShows(page,'.je-calendar-filter-invert.active','.je-calendar-filter-btn:not(.active)');
 });
+test('the filters of a closed filter bar are out of reach of the keys and the remote, and the bar opens with a movement',async({page})=>{
+ await page.setViewportSize({width:375,height:667});
+ await setup(page);
+ const bar=page.locator('.je-calendar-sidebar'),toggle=page.locator('.je-calendar-sidebar-toggle');
+ // Jellyfin's remote goes to whatever has a size, seen or not (focusManager.js, nav).
+ const reached=()=>page.locator('.je-calendar-sidebar-content button').evaluateAll(all=>all.filter(button=>button.getBoundingClientRect().height>0).length);
+ await expect(bar).toHaveClass(/is-collapsed/);
+ await expect.poll(reached).toBe(0);
+ await toggle.focus();await page.keyboard.press('Tab');
+ expect(await page.evaluate(()=>!!document.activeElement.closest('.je-calendar-sidebar-content'))).toBe(false);
+ // Asked in the same moment as the press: a movement of a quarter of a second is over when a test comes back to look.
+ const moving=await toggle.evaluate(button=>{button.click();return document.querySelector('.je-calendar-sidebar-content').getAnimations().map(({transitionProperty})=>transitionProperty);});
+ expect(moving).toContain('max-height');
+ await expect.poll(reached).toBeGreaterThan(5);
+ await toggle.focus();await page.keyboard.press('Tab');
+ expect(await page.evaluate(()=>!!document.activeElement.closest('.je-calendar-sidebar-content'))).toBe(true);
+ await toggle.click();await expect.poll(reached).toBe(0);
+});

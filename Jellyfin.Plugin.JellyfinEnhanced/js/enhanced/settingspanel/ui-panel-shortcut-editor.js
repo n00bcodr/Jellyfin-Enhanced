@@ -16,6 +16,18 @@
     if (!host.JellyfinEnhanced) throw new TypeError("Jellyfin Enhanced must load before the settings panel");
     return host.JellyfinEnhanced;
   }
+  function apiClient() {
+    const client = optionalApiClient();
+    if (!client) throw new ReferenceError("ApiClient is not defined");
+    return client;
+  }
+  function optionalApiClient() {
+    const host = window;
+    return host.ApiClient;
+  }
+  function currentUserKey() {
+    return optionalApiClient()?.getCurrentUserId?.() || "";
+  }
 
   // client/src/features/settings-panel/host.ts
   function settingsPanelContext(JE) {
@@ -45,7 +57,7 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
   }
 
   // client/src/features/settings-panel/shortcut-rules.ts
@@ -103,6 +115,184 @@
   function overrideFor(action, key, defaults) {
     const defaultConfig = defaults.find((s) => s.Name === action);
     return { ...defaultConfig, Name: defaultConfig?.Name ?? action, Key: key };
+  }
+
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
+  // client/src/core/answer-first.ts
+  var FAILURE_MS = 6e3;
+  function createAnswerFirst(say, report, stillSaving = () => void 0) {
+    const lines = /* @__PURE__ */ new Map();
+    let told = 0;
+    function attempt(step) {
+      try {
+        step();
+      } catch (error) {
+        report(error);
+      }
+    }
+    const givesState = ({ press }) => press.state !== void 0;
+    function both({ takeBack: later }, { takeBack: earlier }) {
+      return () => {
+        attempt(later);
+        attempt(earlier);
+      };
+    }
+    function forget() {
+      lines.clear();
+      told = 0;
+    }
+    async function send(key, line) {
+      while (lines.get(key) === line) {
+        const [entry] = line;
+        if (!entry) {
+          lines.delete(key);
+          return;
+        }
+        const { press } = entry, saved = press.own ? stillSaving(forget) : void 0;
+        try {
+          const answer = await press.send();
+          if (lines.get(key) !== line) return;
+          line.shift();
+          attempt(() => {
+            press.done?.(answer);
+          });
+          saved?.();
+        } catch (error) {
+          if (lines.get(key) !== line) return;
+          line.shift();
+          const next = givesState(entry) && line.find(givesState);
+          if (next) {
+            next.takeBack = both(next, entry);
+            saved?.();
+            continue;
+          }
+          told = Date.now() + FAILURE_MS;
+          attempt(entry.takeBack);
+          attempt(() => {
+            const text = press.failed(error);
+            if (text !== "") saved?.(Object(error));
+            if (text) say(text);
+          });
+          saved?.();
+        }
+      }
+    }
+    return {
+      press(press) {
+        const running = lines.get(press.key), line = running ?? [];
+        const before = line.filter(givesState).pop();
+        if (before && before.press.state === press.state) return;
+        const entry = { press, takeBack() {
+        } };
+        line.push(entry);
+        lines.set(press.key, line);
+        try {
+          entry.takeBack = press.show();
+        } catch (error) {
+          line.pop();
+          if (!running) lines.delete(press.key);
+          throw error;
+        }
+        if (givesState(entry) && before && before !== line[0] && before === line[line.length - 2]) {
+          line.splice(-2, 1);
+          entry.takeBack = both(entry, before);
+          const sent = line.slice(0, -1).filter(givesState).pop();
+          if (sent && sent.press.state === press.state) {
+            line.pop();
+            sent.takeBack = both(entry, sent);
+          }
+        }
+        if (!running) void send(press.key, line);
+      },
+      unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
+      busy: () => lines.size > 0 || Date.now() < told,
+      forget
+    };
+  }
+  function answerFirst(JE) {
+    const core = JE.core ?? (JE.core = {});
+    if (core.answerFirst) return core.answerFirst;
+    const { press, forget, ...rest } = createAnswerFirst(
+      (text) => {
+        JE.toast?.(escapeHtml(text), FAILURE_MS, { failed: true });
+      },
+      (error) => {
+        console.error("🪼 Jellyfin Enhanced: after a press:", error);
+      },
+      (callOff) => JE.stillSaving?.(callOff)
+    );
+    JE.session?.onUserChange?.("answer-first", forget);
+    return core.answerFirst = {
+      ...rest,
+      press(what) {
+        JE.session?.checkNow?.("answer-first");
+        press(what);
+      }
+    };
+  }
+
+  // client/src/features/shared/saved-answer.ts
+  var isWhole = (answer) => !!answer && typeof answer === "object" && "headers" in answer && "json" in answer && typeof answer.json === "function";
+  async function readSaved(answer) {
+    return isWhole(answer) ? { body: await answer.json(), stamp: answer.headers.get("X-JE-Live") } : { body: answer, stamp: null };
+  }
+  var CONFLICT_LIMIT = 4;
+  async function saveOnStored(save) {
+    for (let refused = 0; ; refused++) {
+      try {
+        return await save(refused);
+      } catch (error) {
+        if (Object(error).status !== 409 || refused === CONFLICT_LIMIT) throw error;
+      }
+    }
+  }
+
+  // client/src/features/settings-panel/shortcut-save.ts
+  var notStored = /* @__PURE__ */ new WeakMap();
+  async function readStored() {
+    const client = apiClient();
+    const { body, stamp } = await readSaved(await client.ajax({ type: "GET", url: client.getUrl(`/JellyfinEnhanced/user-settings/${client.getCurrentUserId()}/shortcuts.json?_=${Date.now()}`) }));
+    const stored = Object(body).Shortcuts;
+    if (!Array.isArray(stored)) throw new Error("Invalid shortcuts document");
+    return { stored, stamp };
+  }
+  function saveShortcuts(JE, { Shortcuts: list }, action) {
+    const user = currentUserKey(), isCurrent = () => currentUserKey() === user;
+    const keyOf = (name) => list.find(({ Name }) => Name === name)?.Key;
+    const changed = notStored.get(list) ?? /* @__PURE__ */ new Map();
+    notStored.set(list, changed.set(action, keyOf(action)));
+    answerFirst(JE).press({
+      key: "shortcuts",
+      own: true,
+      state: JSON.stringify(list),
+      // It is on the page already, and stays when the server does not take it: then it goes along with the next one.
+      show: () => () => {
+      },
+      send() {
+        const save = saveOnStored(async (refused) => {
+          let Shortcuts = list, madeFrom = JE.live?.stamp() ?? null;
+          if (refused) {
+            const { stored, stamp } = await readStored();
+            if (!isCurrent()) throw new Error("Another user has signed in");
+            Shortcuts = [...stored.filter(({ Name }) => !changed.has(Name)), ...list.filter(({ Name }) => changed.has(Name))];
+            madeFrom = stamp;
+          }
+          const sent = [...changed.keys()].map((name) => [name, keyOf(name)]), options = { throwOnError: true, isCurrent, madeFrom };
+          await JE.saveUserSettings("shortcuts.json", { Shortcuts }, options);
+          for (const [name, key] of sent) if (keyOf(name) === key) changed.delete(name);
+        });
+        return JE.live?.wrote(save) ?? save;
+      },
+      failed(error) {
+        console.error("🪼 Jellyfin Enhanced: Failed to save shortcuts.json:", error);
+        const key = Object(error).status === 413 ? "save_too_large" : "toast_settings_save_failed", text = JE.t(key);
+        return text && text !== key ? text : "Your settings could not be saved. Please try again.";
+      }
+    });
   }
 
   // client/src/features/settings-panel/ui-panel-shortcut-editor.ts
@@ -165,7 +355,7 @@
           }
           JE.state.activeShortcuts[action] = defaultKey;
         }
-        JE.saveUserSettings("shortcuts.json", shortcuts);
+        saveShortcuts(JE, shortcuts, action);
         const keyElement = keyElementFor(action);
         if (keyElement && document.activeElement !== keyElement) {
           keyElement.textContent = displayKey(JE.state.activeShortcuts[action]);
@@ -232,7 +422,7 @@
           } else {
             shortcuts.Shortcuts.push(overrideFor(action, combo, pluginShortcuts));
           }
-          JE.saveUserSettings("shortcuts.json", shortcuts);
+          saveShortcuts(JE, shortcuts, action);
           JE.state.activeShortcuts[action] = combo;
           keyElement.textContent = combo;
           if (labelWrapper && !labelWrapper.querySelector(".modified-indicator")) addIndicator(labelWrapper);

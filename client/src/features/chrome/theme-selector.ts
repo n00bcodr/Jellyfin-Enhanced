@@ -204,7 +204,7 @@ export function createThemeSelector(JE: ThemeSelectorBridge, readClient: () => T
             const list = document.querySelector<HTMLSelectElement>('#theme-selector-select');
             if (list) list.value = theme;
         };
-        if (css === null) { select(themeIn(before)); return; }
+        if (css === null) { select(themeIn(before)); takenBack?.(); return; }
         if (!customCss.available()) {
             rememberApplied(label);
             console.log(`${LOG} Reloading to apply theme: ${name}`);

@@ -5,13 +5,21 @@ import { decodeState, decodeMutation, decodePrefs, record } from './wire';
 import { own } from './ownership';
 import { doubtKept } from '../../core/live';
 import { saysDamaged } from '../shared/damaged-list';
+import { readSaved, saveOnStored } from '../shared/saved-answer';
 import { spoilerHost } from './host';
 const { JE, internal, ctx, ApiClient } = spoilerHost();
 const owner = own(JE, 'state', false);
     const logPrefix = '🪼 Jellyfin Enhanced [SpoilerGuard]:';
 
-    const enabledSeries = new Set<string>();
-    const enabledMovies = new Set<string>();
+    /** The name of the list as it is (listName), until a title is added or goes. */
+    let nameOfList: string | null = null;
+    class Listed extends Set<string> {
+        override add(id: string) { nameOfList = null; return super.add(id); }
+        override delete(id: string) { nameOfList = null; return super.delete(id); }
+        override clear() { nameOfList = null; super.clear(); }
+    }
+    const enabledSeries = new Listed();
+    const enabledMovies = new Listed();
     // Every version of a film (1080p, 4K) is a movie of its own, and the guard is on the film: the versions met so
     // far, each id with all of its film's.
     const movieVersions = new Map<string, readonly string[]>();
@@ -20,7 +28,7 @@ const owner = own(JE, 'state', false);
     // cannot tell which of them this user may know of, it names none, and the list is read again.
     const forgetMovie = (id: unknown, removed: readonly string[] = []) =>
         [...versionsOf(id), ...removed.map(normalizeId)].forEach(version => enabledMovies.delete(version));
-    const enabledCollections = new Set<string>();
+    const enabledCollections = new Listed();
     const enabledPendingTmdb = new Set<string>();
     // A pending enable can be promoted immediately. Keep the returned Jellyfin
     // id so a Seerr payload without jellyfinMediaId still renders the live state.
@@ -108,6 +116,21 @@ const owner = own(JE, 'state', false);
 
     const titles = (): ReadonlySet<string> => new Set([...enabledSeries].map(id => `s:${id}`)
         .concat([...enabledMovies].map(id => `m:${id}`), [...enabledCollections].map(id => `c:${id}`)));
+    /** Known to no copy a browser has. */
+    const unknownList = `new-${Date.now().toString(36)}`;
+    internal.listName = function() {
+        if (!loadOk) return unknownList;
+        if (nameOfList !== null) return nameOfList;
+        const listed = titles();
+        let name = 0;
+        // Added up, as their order says nothing.
+        for (const title of listed) {
+            let hash = 0x811c9dc5;
+            for (let at = 0; at < title.length; at++) hash = Math.imul(hash ^ title.charCodeAt(at), 0x01000193);
+            name = (name + hash) >>> 0;
+        }
+        return nameOfList = listed.size ? name.toString(36) : '';
+    };
     /** What the user wants shown of guarded titles; whether they are asked before a guard ends shows nowhere. */
     const wishes = (): string => JSON.stringify(Object.entries(userPrefs).filter(([key]) => key !== 'SkipDisableConfirm').map(String).sort());
     /** What the page shows. What is different from it is brought in line, once. */
@@ -145,7 +168,9 @@ const owner = own(JE, 'state', false);
         loadOk = true;
         damaged = false;
         retryDelay = 0;
-        return known() !== had;
+        if (known() === had) return false;
+        ctx.own.spoilerGuard?.paintPrefs?.();
+        return true;
     }
 
     internal.takeState = function(stored) {
@@ -299,6 +324,9 @@ const owner = own(JE, 'state', false);
     };
     internal.isCollectionEnabledFor = function(id) { return enabledCollections.has(normalizeId(id)) || goesOn('collection', id); };
 
+    const askScope = (id: unknown) => request(`/spoiler-blur/movies/${encodeURIComponent(normalizeId(id))}/in-scope`);
+    /** Whether a guarded film was watched in any of its versions, as the server has it. */
+    internal.isMovieWatched = async id => record(await askScope(id)).watched === true;
     internal.isMovieInScope = async function(id) {
         const scopeToken = owner.lease();
         await internal.whenLoaded();
@@ -308,7 +336,7 @@ const owner = own(JE, 'state', false);
         // Only the server knows which films a collection holds, and the versions of a film whose page was not seen.
         if (enabledCollections.size === 0 && (enabledMovies.size === 0 || movieVersions.has(normalizeId(id)))) return false;
         const token = owner.lease();
-        const result = await request(`/spoiler-blur/movies/${encodeURIComponent(normalizeId(id))}/in-scope`);
+        const result = await askScope(id);
         token.check();
         const value = record(result);
         if (typeof value.inScope !== 'boolean') throw new Error('Invalid scope verdict');
@@ -453,18 +481,24 @@ const owner = own(JE, 'state', false);
     internal.getUserPrefs = function() { return Object.assign({}, userPrefs); };
     internal.setUserPrefs = function(next) {
         const requestToken = owner.lease();
-        const payload = decodePrefs(next || {});
-        return request('/spoiler-blur/user-prefs', { method: 'POST', body: payload, skipRetry: true })
-            .then(function(raw) {
-                const response = decodeMutation(raw);
-                if (!requestToken.current()) return {};
-                userPrefs = Object.assign({}, response.prefs || payload);
-                return response?.prefs || userPrefs;
-            })
-            .catch(function(err) {
-                if (requestToken.current()) console.error(`${logPrefix} setUserPrefs failed:`, err);
-                throw err;
-            });
+        const payload = decodePrefs(next || {}), before = userPrefs;
+        // They are saved whole: where another tab or device saved since, what was changed here goes on top of that.
+        return saveOnStored(async refused => {
+            let prefs = payload, madeFrom = JE.live?.stamp();
+            if (refused) {
+                const { body, stamp } = await readSaved(await ApiClient.read('/JellyfinEnhanced/spoiler-blur/user-prefs'));
+                requestToken.check();
+                prefs = { ...decodePrefs(body), ...Object.fromEntries(Object.entries(payload).filter(([key, value]) => value !== before[key])) };
+                madeFrom = stamp;
+            }
+            const response = decodeMutation(await request('/spoiler-blur/user-prefs', { method: 'POST', body: prefs, skipRetry: true, ...madeFrom && { headers: { 'X-JE-Live': madeFrom } } }));
+            if (!requestToken.current()) return {};
+            userPrefs = Object.assign({}, response.prefs || prefs);
+            return response.prefs || userPrefs;
+        }).catch(function(err) {
+            if (requestToken.current()) console.error(`${logPrefix} setUserPrefs failed:`, err);
+            throw err;
+        });
     };
 
     // Spoiler Guard state (enabled series/movies/collections, prefs) is

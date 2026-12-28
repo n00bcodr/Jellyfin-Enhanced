@@ -90,7 +90,7 @@ export function openEditorDialog({ uid, title, words, badge, shape, image, host,
     window.addEventListener('hashchange', close);
     cleaners.push(() => { window.removeEventListener('hashchange', close); });
     host.appendChild(backdrop);
-    cleaners.push(holdFocus(backdrop, dialog, reachable(dialog), ui));
+    cleaners.push(holdFocus(backdrop, dialog, reachable(dialog), ui, close));
     dialog.focus({ preventScroll: true });
 
     return {

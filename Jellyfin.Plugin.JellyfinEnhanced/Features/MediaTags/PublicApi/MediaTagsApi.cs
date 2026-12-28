@@ -3,7 +3,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services;
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PublicApi
 {
     /// <summary>
-    /// The Media Tags feature's surface for other features (artifacts/restructure-plan/backend.md §7.7). Another
+    /// The Media Tags feature's surface for other features. Another
     /// feature may reference this namespace and nothing else in Features.MediaTags (FeatureBoundaryTests). Forwarding
     /// only: each member calls the existing implementation, with no logic of its own.
     /// </summary>

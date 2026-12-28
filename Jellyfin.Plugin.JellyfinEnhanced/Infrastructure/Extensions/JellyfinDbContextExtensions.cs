@@ -15,6 +15,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions
 
     public static class JellyfinDbExtension
     {
+        // Jellyfin's stand-in for every title that was deleted.
+        private static readonly Guid Deleted = new("00000000-0000-0000-0000-000000000001");
+
         /// <summary>
         /// Every library item that carries one of the provider ids, with its kind: a number alone does not name a
         /// title (TMDB numbers movies and series separately), and one title can be in several libraries.
@@ -72,6 +75,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Extensions
                 .AsEnumerable()
                 .GroupBy(state => state.UserId, state => state.ItemId)
                 .ToDictionary(user => user.Key, user => user.ToHashSet());
+        }
+
+        /// <summary>
+        /// The keys (<see cref="BaseItem.GetUserDataKeys"/>) of what a user had of titles that were deleted, by the moment of that:
+        /// the keys of one title have the same one. Jellyfin keeps it aside and gives it to the next copy with such a key, at the
+        /// end of its first read-in: from then on it is no longer here. With each key, whether they liked the title.
+        /// </summary>
+        public static ILookup<DateTime?, (string Key, bool IsLiked)> GetKeptAside(this IDbContextFactory<JellyfinDbContext> dbContextFactory, Guid user)
+        {
+            using var db = dbContextFactory.CreateDbContext();
+            return db.UserData
+                .Where(state => state.ItemId == Deleted && state.UserId == user)
+                .Select(state => new { state.RetentionDate, state.CustomDataKey, IsLiked = state.Likes == true || state.Rating >= UserItemData.MinLikeValue })
+                .AsEnumerable()
+                .ToLookup(state => state.RetentionDate, state => (state.CustomDataKey, state.IsLiked));
         }
 
         // The stored type is the full class name, and Jellyfin names the kinds after its classes.

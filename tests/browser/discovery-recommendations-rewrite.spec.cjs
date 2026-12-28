@@ -365,6 +365,19 @@ test('the first picture of a row stands under its heading, also when Jellyfin\'s
 });
 
 // Plain CSS, the same in every engine; the page itself runs in all three above.
+test('the tabs of Recommendations and the sort of its list pages have no ground of the browser\'s own, also when Jellyfin\'s Home was not opened before', { tag: '@chromium-only' }, async ({ page }) => {
+  // Jellyfin's rule for that comes with the tabs of its Home. Its colour for the words, a light one, is there from the start.
+  await boot(page);
+  await page.evaluate(() => { window.JellyfinEnhanced.recommendationsPage.showPage(); });
+  const NONE = 'rgba(0, 0, 0, 0)', others = page.locator('.je-reco-tools .jellyseerr-filter-btn:not(.emby-tab-button-active)');
+  await expect(others).toHaveCount(2);
+  for (const other of await others.all()) await expect(other).toHaveCSS('background-color', NONE);
+  await expect(page.locator('.je-reco-tools .jellyseerr-filter-btn.emby-tab-button-active')).not.toHaveCSS('background-color', NONE);
+  await expect(page.locator('.je-reco-tools .jellyseerr-filters-btn')).not.toHaveCSS('background-color', NONE);
+  await page.locator('#je-recommendations-page a.sectionTitleTextButton').first().click();
+  await expect(page.locator('#je-recommendations-category-page .jellyseerr-sort-btn').first()).toHaveCSS('background-color', NONE);
+});
+
 test('on a TV the posters, the tiles and their empty places are as wide as Jellyfin\'s there, also when its Home was not opened before', { tag: '@chromium-only' }, async ({ page }) => {
   await boot(page);
   // Jellyfin's own widths (components/cardbuilder/card.scss), there from the start. Its list element, which names a list on a TV, comes with Home.

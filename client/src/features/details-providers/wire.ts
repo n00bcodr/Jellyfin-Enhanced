@@ -54,7 +54,7 @@ export interface DetailsItem {
     ProviderIds: ProviderIds; SeriesProviderIds: ProviderIds;
     MediaSources?: MediaSource[]; MediaStreams?: MediaStream[]; FirstEpisodeId?: string;
     Tags?: string[];
-    Played?: boolean; UnplayedItemCount?: number;
+    Played?: boolean; PlayedPercentage?: number; UnplayedItemCount?: number;
 }
 function decodeProviderIds(value: unknown): ProviderIds {
     const ids: ProviderIds = {};
@@ -113,6 +113,7 @@ export function decodeDetailsItem(value: unknown): DetailsItem | null {
     if (Array.isArray(value.Tags)) item.Tags = stringList(value.Tags);
     const userData = value.UserData;
     set(item, 'Played', bool(field(userData, 'Played')));
+    set(item, 'PlayedPercentage', num(field(userData, 'PlayedPercentage')));
     set(item, 'UnplayedItemCount', num(field(userData, 'UnplayedItemCount')));
     return item;
 }

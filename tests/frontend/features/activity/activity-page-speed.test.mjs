@@ -268,7 +268,7 @@ test('Activity: the names of the months are looked up once, however many days th
   assert.ok(made <= 1, `${made} date formats were made`);
 });
 test('Activity: whether reviews are cut off is read for all new ones before one of them is changed', async t => {
-  const h = await onPhone(t, 0, {}, { ActivityFeedShowReviewed: true }), seen = [];
+  const h = await onPhone(t, 0, {}, { ActivityFeedShowReviewed: true, ShowUserReviews: true }), seen = [];
   Object.defineProperty(h.window.HTMLElement.prototype, 'scrollHeight', { configurable: true, get() { seen.push(h.host.querySelectorAll('.je-activity-toggle').length); return 100; } });
   h.serve(Array.from({ length: 6 }, (_, at) => play(`r${at}`, { ActivityType: 'Reviewed', Content: 'A long text' })));
   await h.page.renderForCustomTab(h.host, true); await advance(100);

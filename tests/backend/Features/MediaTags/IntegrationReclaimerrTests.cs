@@ -35,6 +35,9 @@ public sealed class IntegrationReclaimerrTests : IDisposable
         BaseItem.LibraryManager = _library.Object;
         _library.Setup(l => l.GetItemById(It.IsAny<Guid>())).Returns((Guid id) => _items.SingleOrDefault(i => i.Id == id));
         _library.Setup(l => l.GetItemById<BaseItem>(It.IsAny<Guid>())).Returns((Guid id) => _items.SingleOrDefault(i => i.Id == id));
+        _library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => _items
+            .Where(i => q.IncludeItemTypes.Contains(i.GetBaseItemKind()) && q.HasAnyProviderIds?.Any(ids => ids.Value.Contains(i.GetProviderId(ids.Key))) != false
+                && (q.AncestorIds.Length == 0 || (i is Episode e && q.AncestorIds.Contains(e.SeriesId)))).ToList());
     }
 
     public void Dispose()
@@ -351,9 +354,396 @@ public sealed class IntegrationReclaimerrTests : IDisposable
         var tied = new Series { Id = Guid.NewGuid(), Name = "FROM", Path = "/x/tv/FROM (2022)" };
         Assert.Null(ReclaimerrActions.GuessCopy(tied, new[] { hd, new SeriesCopy(3, "Sonarr 2", "/other/tv/FROM (2022)") }));
 
+        // A copy that was chosen is sent as that copy, also when it is the only one left.
+        Assert.Equal(new[] { 1 }, ReclaimerrActions.ChosenCopies(folder, new[] { hd }, new[] { 1 }, false));
         // One copy, or a Reclaimerr that lists none, is whole as before.
         Assert.Null(ReclaimerrActions.ChosenCopies(other, new[] { hd }, null, false));
         Assert.Null(ReclaimerrActions.ChosenCopies(other, Array.Empty<SeriesCopy>(), null, false));
+    }
+
+    private static string Shows(params string[] copies)
+        => "{\"items\":[{\"id\":42,\"media_type\":\"series\",\"title\":\"T\",\"tmdb_id\":77,\"copies\":[" + string.Join(",", copies) + "]}],\"total\":1,\"page\":1,\"per_page\":5,\"total_pages\":1}";
+
+    /// <summary>
+    /// A show in an HD and a 4K library, each an entry of its own, whose files have the same names; the Sonarr of each of them, set up in JE
+    /// too; and a Reclaimerr that has the HD Sonarr as 1 and the 4K one as 2. Its token API tells of a copy the Sonarr's folder and the
+    /// Sonarr's number of the show, not the files.
+    /// </summary>
+    private sealed class TwoShows : IDisposable
+    {
+        private readonly IntegrationReclaimerrTests _test;
+        private readonly string[] _folders;
+        private readonly bool _oneNumber;
+        public Series Hd { get; }
+        public Series Uhd { get; }
+        public Reclaimerr Server { get; } = new() { Version = "0.6.25" };
+        public Reclaimerr[] Sonarrs { get; } = [new(), new()];
+        public ReclaimerrActions Actions { get; }
+
+        /// <param name="test">The test.</param>
+        /// <param name="folders">What the Sonarrs call the folders: same as Jellyfin, other, crossed (each as Jellyfin calls the other one's), alike or alike and numbered (one name for both).</param>
+        /// <param name="sonarrs">Which Sonarrs JE knows: both, hd, none or down.</param>
+        /// <param name="hd">Where Jellyfin has the HD copy.</param>
+        /// <param name="uhd">Where it has the 4K one.</param>
+        public TwoShows(IntegrationReclaimerrTests test, string folders, string sonarrs, string hd = "/media/tv/Show (2022)", string uhd = "/media/tv4k/Show (2022)")
+        {
+            _test = test;
+            (Hd, Uhd) = (Show(hd, 1000), Show(uhd, 5000));
+            // One of them has the TVDB number only: they are one show all the same.
+            Uhd.SetProviderId(MetadataProvider.Tmdb, "77");
+            _folders = folders switch { "same" => [hd, uhd], "crossed" => [uhd, hd], "other" => ["/data/a/Show (2022)", "/data/b/Show (2022)"], _ => ["/tv/Show (2022)", "/tv/Show (2022)"] };
+            _oneNumber = folders == "alike, one number";
+            for (var i = 0; i < 2; i++)
+            {
+                Sonarrs[i].Answer("GET /api/v3/series?tvdbId=770", $"[{{\"id\":{Number(i)},\"path\":\"{_folders[i]}\"}}]", sonarrs == "down" ? 500 : 200);
+                Sonarrs[i].Answer($"GET /api/v3/episodefile?seriesId={Number(i)}", $"[{{\"path\":\"{_folders[i]}/Show - 1.mkv\",\"size\":{(i == 0 ? 1000 : 5000)}}},{{\"path\":\"{_folders[i]}/Show - 2.mkv\",\"size\":{(i == 0 ? 1001 : 5001)}}}]");
+            }
+
+            (Actions, _) = test.Setup(Server);
+            test.Config.SonarrInstances = JsonSerializer.Serialize(Sonarrs.Take(sonarrs switch { "none" => 0, "hd" => 1, _ => 2 }).Select((s, i) => new { Name = "JE " + i, s.Url, ApiKey = "k" }));
+            Server.Answer("GET /api/v1/leaving-soon?per_page=200&page=1", Page());
+            Server.Answer("GET /api/v1", Scopes("media:read", "delete_requests:read", "delete_requests:create"));
+            Server.Answer("GET /api/v1/delete-requests?status=pending&per_page=200&page=1", Page());
+            Server.Answer("POST /api/v1/delete-requests", "{\"id\":9,\"status\":\"pending\"}", 201);
+        }
+
+        private int Number(int sonarr) => _oneNumber ? 11 : 11 + sonarr;
+
+        private Series Show(string folder, long size)
+        {
+            var show = _test.Add(new Series { Name = "Show", Path = folder });
+            show.SetProviderId(MetadataProvider.Tvdb, "770");
+            if (size == 1000) show.SetProviderId(MetadataProvider.Tmdb, "77");
+            for (var i = 0; i < 2; i++) _test.Add(new Episode { Name = "Show - " + (i + 1), SeriesId = show.Id, Path = $"{folder}/Show - {i + 1}.mkv", Size = size + i });
+            return show;
+        }
+
+        /// <summary>The second HD episode lies in another folder, and Jellyfin has an entry for that one too.</summary>
+        public Series Split()
+        {
+            var part = _test.Add(new Series { Name = "Show", Path = "/media/disk2/tv/Show (2022)" });
+            part.ProviderIds = new(Hd.ProviderIds);
+            _test._items.OfType<Episode>().Last(episode => episode.SeriesId == Hd.Id).SeriesId = part.Id;
+            return part;
+        }
+
+        public string Copy(int id) => $"{{\"arr_config_id\":{id},\"name\":\"{(id == 1 ? "Sonarr" : "Sonarr 4K")}\",\"path\":\"{_folders[id - 1]}\",\"arr_series_id\":{Number(id - 1)}}}";
+
+        /// <summary>Reclaimerr lists these copies: hd, uhd, both, none, or "unnamed" (both, the 4K one without its number).</summary>
+        public void Lists(string listed) => Server.Answer("GET /api/v1/series?tmdb_id=77&per_page=5", Shows(listed switch
+        {
+            "hd" => [Copy(1)], "uhd" => [Copy(2)], "both" => [Copy(1), Copy(2)], "unnamed" => [Copy(1), Copy(2).Replace("\"arr_config_id\":2", "\"arr_config_id\":null", StringComparison.Ordinal)], _ => [],
+        }));
+
+        /// <summary>Schedules a show without a copy chosen: the copies it is limited to, "all", or why not. A refusal sends nothing, and no Sonarr is asked the same thing twice.</summary>
+        public async Task<string> Mark(Series show)
+        {
+            int posted = Server.Calls("POST").Count, asked = Sonarrs.Sum(s => s.Seen.Count);
+            try { await Actions.MarkAsync(show, _test.Config, null, null, "admin", CancellationToken.None); }
+            catch (MaintainerrActions.ActionException refused)
+            {
+                Assert.Equal(posted, Server.Calls("POST").Count);
+                return refused.Message;
+            }
+            finally
+            {
+                Asked = Sonarrs.Sum(s => s.Seen.Count) - asked;
+                Assert.InRange(Asked, 0, 4);
+            }
+
+            return JsonDocument.Parse(Server.Calls("POST").Skip(posted).Single().Body).RootElement.TryGetProperty("arr_config_ids", out var ids) ? ids.GetRawText() : "all";
+        }
+
+        /// <summary>How often the last press asked a Sonarr: for the show, and for its files.</summary>
+        public int Asked { get; private set; }
+
+        public void Dispose()
+        {
+            Server.Dispose();
+            foreach (var sonarr in Sonarrs) sonarr.Dispose();
+        }
+    }
+
+    private const string Unsure = "Could not tell which copy of this series Reclaimerr holds, so nothing was scheduled. You can schedule it in Reclaimerr.",
+        Choose = "This is kept in Sonarr and Sonarr 4K, and this item could not be matched to one of them. Choose which copy to remove, or all of them.";
+
+    /// <summary>
+    /// Which copy leaves when nobody chose one: the one whose files the Sonarr has, whatever its folder is called; without the files only
+    /// when each entry in Jellyfin has its very own folder in Reclaimerr's list. Anything else is refused, or asked.
+    /// </summary>
+    [Theory]
+    // The Sonarrs that JE knows have the files of both.
+    [InlineData("hd", "same", "both", "[1]", Unsure)]
+    [InlineData("hd", "other", "both", "[1]", Unsure)]
+    [InlineData("hd", "crossed", "both", "[1]", Unsure)]
+    [InlineData("uhd", "crossed", "both", Unsure, "[2]")]
+    [InlineData("uhd", "alike", "both", Unsure, "[2]")]
+    [InlineData("both", "same", "both", "[1]", "[2]")]
+    [InlineData("both", "other", "both", "[1]", "[2]")]
+    [InlineData("both", "crossed", "both", "[1]", "[2]")]
+    [InlineData("both", "alike", "both", "[1]", "[2]")]
+    // Nothing says which of the two Sonarrs is the one Reclaimerr has.
+    [InlineData("uhd", "alike, one number", "both", Unsure, Unsure)]
+    // They do not say, or JE does not know them (all).
+    [InlineData("both", "same", "none", "[1]", "[2]")]
+    [InlineData("both", "same", "down", "[1]", "[2]")]
+    [InlineData("both", "other", "none", Choose, Choose)]
+    [InlineData("both", "other", "down", Choose, Choose)]
+    [InlineData("both", "alike", "hd", Choose, Choose)]
+    [InlineData("hd", "same", "none", Unsure, Unsure)]
+    [InlineData("hd", "other", "down", Unsure, Unsure)]
+    [InlineData("uhd", "alike", "hd", Unsure, Unsure)]
+    // It lists no copies.
+    [InlineData("none", "same", "both", Unsure, Unsure)]
+    public async Task A_show_that_Jellyfin_has_twice_leaves_only_as_the_copy_that_is_surely_this_one(string listed, string folders, string sonarrs, string hd, string uhd)
+    {
+        using var two = new TwoShows(this, folders, sonarrs);
+        two.Lists(listed);
+        Assert.Equal((hd, uhd), (await two.Mark(two.Hd), await two.Mark(two.Uhd)));
+
+        // The window offers what a mark would send, also for a season.
+        var season = Add(new Season { Name = "Season 1", SeriesId = two.Uhd.Id });
+        foreach (var (item, sent) in new BaseItem[] { two.Hd, two.Uhd, season }.Zip([hd, uhd, uhd]))
+            Assert.Equal(listed == "both" && sent.StartsWith('[') ? sent : "[]", $"[{(await two.Actions.CopiesAsync(item, Config, CancellationToken.None)).Guess}]");
+
+        // Somebody without the right to choose asks for it: only where one copy is listed, and it is this one.
+        foreach (var (show, sent) in new[] { (two.Hd, hd), (two.Uhd, uhd) })
+        {
+            var posted = two.Server.Calls("POST").Count;
+            var request = await Record.ExceptionAsync(() => two.Actions.RequestRemovalAsync(show, Guid.NewGuid(), "Sam", null, Config, CancellationToken.None));
+            var allowed = listed != "both" && sent.StartsWith('[');
+            Assert.Equal(allowed ? null : "This show cannot be requested for removal from here. Ask an administrator to remove it.", request?.Message);
+            Assert.Equal(allowed ? 1 : 0, two.Server.Calls("POST").Count - posted);
+        }
+    }
+
+    /// <summary>
+    /// The second season lies in another folder of the same library: Jellyfin shows one show, and it is scheduled as one from either entry,
+    /// without asking a Sonarr. Which of two Sonarrs is meant no entry of it can say: that is asked. In two libraries they stay two, and
+    /// beside a copy in another library the parts count together.
+    /// </summary>
+    [Fact]
+    public async Task A_show_that_Jellyfin_shows_as_one_is_one_copy_however_many_folders_it_lies_in()
+    {
+        using var two = new TwoShows(this, "other", "both");
+        var part = two.Split();
+        using var merging = new SeriesMerging(_library, Guid.NewGuid().ToString("N"), two.Hd, part);
+        _items.Remove(two.Uhd);
+        foreach (var (listed, sent) in new[] { ("hd", "all"), ("none", "all"), ("both", Choose) })
+        {
+            two.Lists(listed);
+            foreach (var entry in new[] { two.Hd, part })
+            {
+                Assert.Equal((listed, sent), (listed, await two.Mark(entry)));
+                Assert.Equal(0, two.Asked);
+                Assert.Null(two.Actions.State(entry, Config).Copy);
+                Assert.Null((await two.Actions.CopiesAsync(entry, Config, CancellationToken.None)).Guess);
+            }
+
+            if (listed != "hd") continue;
+            var posted = two.Server.Calls("POST").Count;
+            await two.Actions.RequestRemovalAsync(part, Guid.NewGuid(), "Sam", null, Config, CancellationToken.None);
+            Assert.Equal(posted + 1, two.Server.Calls("POST").Count);
+        }
+
+        two.Lists("hd");
+        foreach (var apart in new Action[] { () => merging.Library(part, Guid.NewGuid()), () => merging.Merges = false })
+        {
+            merging.Reset();
+            apart();
+            merging.Scan();
+            Assert.Equal(Unsure, await two.Mark(two.Hd));
+        }
+
+        merging.Reset();
+        _items.Add(two.Uhd);
+        merging.Add(two.Uhd, Guid.NewGuid());
+        merging.Scan();
+        two.Lists("both");
+        Assert.Equal(("[1]", "[1]", "[2]"), (await two.Mark(two.Hd), await two.Mark(part), await two.Mark(two.Uhd)));
+        two.Lists("hd");
+        Assert.Equal(("[1]", "[1]", Unsure), (await two.Mark(two.Hd), await two.Mark(part), await two.Mark(two.Uhd)));
+    }
+
+    /// <summary>
+    /// Reclaimerr names one of Jellyfin's entries of a show for a plan, which can be the other one. Undo takes back the plan that the
+    /// mark made, by its number, and only where it was made.
+    /// </summary>
+    [Fact]
+    public async Task Undo_takes_back_the_plan_that_was_made_also_when_the_list_names_the_other_entry_of_the_show()
+    {
+        using var two = new TwoShows(this, "same", "both");
+        two.Lists("both");
+        two.Server.Answer("POST /api/v1/scheduled-deletions", "{\"id\":31,\"state\":\"pending\"}", 201);
+        Assert.Equal("[2]", await two.Mark(two.Uhd));
+        two.Server.Answer("GET /api/v1/leaving-soon?per_page=200&page=1", Page(Entry("manual_schedule", "series", "scheduled", "2027-01-01T00:00:00Z", Jf(two.Hd.Id), schedule: 31, type: "series")));
+
+        // Another Reclaimerr has another plan of that number.
+        using var elsewhere = new Reclaimerr { Version = "0.6.25" };
+        elsewhere.Answer("GET /api/v1/leaving-soon?per_page=200&page=1", Page());
+        Config.ReclaimerrUrl = elsewhere.Url;
+        await Assert.ThrowsAsync<MaintainerrActions.ActionException>(() => two.Actions.UnmarkAsync(two.Uhd, Config, "admin", CancellationToken.None));
+        Assert.Empty(elsewhere.Calls("POST"));
+
+        Config.ReclaimerrUrl = two.Server.Url;
+        await two.Actions.UnmarkAsync(two.Uhd, Config, "admin", CancellationToken.None);
+        Assert.Equal("/api/v1/scheduled-deletions/31/cancel", two.Server.Calls("POST").Last().Path);
+        // Once: it is not there any more.
+        two.Server.Answer("GET /api/v1/leaving-soon?per_page=200&page=1", Page());
+        Assert.Equal("This item is not marked for removal.", (await Assert.ThrowsAsync<MaintainerrActions.ActionException>(() => two.Actions.UnmarkAsync(two.Uhd, Config, "admin", CancellationToken.None))).Message);
+    }
+
+    /// <summary>The last two names of a folder are the same in both libraries, and Reclaimerr has only the HD Sonarr.</summary>
+    [Fact]
+    public async Task A_folder_that_ends_like_the_listed_one_does_not_make_a_show_that_copy()
+    {
+        using var two = new TwoShows(this, "alike", "none", "/media/hd/tv/Show (2022)", "/media/4k/tv/Show (2022)");
+        two.Lists("hd");
+        Assert.Equal(Unsure, await two.Mark(two.Uhd));
+        Assert.Equal(Unsure, await two.Mark(two.Hd));
+        // A copy that somebody chose is sent as that one, and nothing is asked for it.
+        two.Lists("both");
+        await two.Actions.MarkAsync(two.Uhd, Config, null, null, "admin", CancellationToken.None, copyIds: [2]);
+        Assert.Equal("[2]", JsonDocument.Parse(two.Server.Calls("POST").Single().Body).RootElement.GetProperty("arr_config_ids").GetRawText());
+    }
+
+    /// <summary>A show that Jellyfin has once is scheduled as ever, and no Sonarr is asked for it.</summary>
+    [Fact]
+    public async Task A_show_that_Jellyfin_has_once_is_scheduled_as_before()
+    {
+        using var two = new TwoShows(this, "other", "both", "/media/tv/Show (2022)");
+        _items.Remove(two.Uhd);
+        foreach (var (listed, sent) in new[] { ("hd", "all"), ("uhd", "all"), ("none", "all"), ("both", Choose) })
+        {
+            two.Lists(listed);
+            Assert.Equal((listed, sent), (listed, await two.Mark(two.Hd)));
+            Assert.Equal(0, two.Asked);
+        }
+
+        // Two copies in Sonarr under folders that end like Jellyfin's; and one of them without its number.
+        using var same = new TwoShows(this, "same", "both");
+        _items.Remove(same.Uhd);
+        _items.Remove(two.Hd);
+        foreach (var listed in new[] { "both", "unnamed" })
+        {
+            same.Lists(listed);
+            Assert.Equal((listed, "[1]"), (listed, await same.Mark(same.Hd)));
+            Assert.Equal(0, same.Asked);
+        }
+    }
+
+    /// <summary>
+    /// Reclaimerr tells the path and the size of each file of a film. With its ids from another server than this Jellyfin, a film in an HD and
+    /// a 4K library leaves as the file that is this one's, whatever the folders are called.
+    /// </summary>
+    [Theory]
+    [InlineData("same", true, true)]
+    [InlineData("other", true, true)]
+    [InlineData("crossed", true, true)]
+    // Without a size only the exact path is as good.
+    [InlineData("same", false, true)]
+    [InlineData("other", false, false)]
+    // Or a name that the other copy's file does not have.
+    [InlineData("other, own names", false, true)]
+    public async Task A_film_that_Jellyfin_has_twice_leaves_only_as_its_own_file(string folders, bool sizes, bool told)
+    {
+        const string HdFolder = "/media/movies/Film", UhdFolder = "/media/movies4k/Film";
+        string Named(long size) => folders.EndsWith("own names", StringComparison.Ordinal) ? $"Film.{size}.mkv" : "Film.mkv";
+        var hd = Add(new Movie { Name = "Film", Path = $"{HdFolder}/{Named(1000)}", Size = 1000 }, tmdb: "550");
+        var uhd = Add(new Movie { Name = "Film", Path = $"{UhdFolder}/{Named(5000)}", Size = 5000 }, tmdb: "550");
+        var at = folders switch { "same" => (HdFolder, UhdFolder), "crossed" => (UhdFolder, HdFolder), _ => ("/data/a", "/data/b") };
+        string File(int id, string folder, long size) => $"{{\"id\":{id},\"path\":\"{folder}/{Named(size)}\",\"service_item_id\":\"9\",\"service_media_id\":\"{id}\",\"size_bytes\":{(sizes ? size.ToString() : "null")}}}";
+        string One = File(70, at.Item1, 1000), Two = File(71, at.Item2, 5000);
+        using var server = new Reclaimerr { Version = "0.6.25" };
+        server.Answer("GET /api/v1", Scopes("media:read", "delete_requests:read", "delete_requests:create"));
+        server.Answer("GET /api/v1/delete-requests?status=pending&per_page=200&page=1", Page());
+        server.Answer("POST /api/v1/delete-requests", "{\"id\":9,\"status\":\"pending\"}", 201);
+        server.Answer("GET /api/v1/leaving-soon?per_page=200&page=1", Page());
+        var (actions, _) = Setup(server);
+        async Task<string> Mark(Movie film, params string[] files)
+        {
+            server.Answer("GET /api/v1/movies?tmdb_id=550&per_page=5", "{\"items\":[{\"id\":42,\"tmdb_id\":550,\"versions\":[" + string.Join(",", files) + "]}]}");
+            var posted = server.Calls("POST").Count;
+            try { await actions.MarkAsync(film, Config, null, null, "admin", CancellationToken.None); }
+            catch (MaintainerrActions.ActionException refused) { Assert.Equal(posted, server.Calls("POST").Count); return refused.Message; }
+            return JsonDocument.Parse(server.Calls("POST").Skip(posted).Single().Body).RootElement.GetProperty("movie_version_id").GetRawText();
+        }
+
+        const string NotTold = "Could not tell which version of this movie Reclaimerr holds, so nothing was scheduled. You can schedule it in Reclaimerr.";
+        Assert.Equal((told ? "70" : NotTold, told ? "71" : NotTold), (await Mark(hd, One, Two), await Mark(uhd, One, Two)));
+        // It has one of the two libraries.
+        Assert.Equal((told ? "70" : NotTold, NotTold), (await Mark(hd, One), await Mark(uhd, One)));
+
+        // Somebody who asks for its removal asks for the file of the entry they see, which may be the only one they know of.
+        async Task<string> Ask(Movie film)
+        {
+            var posted = server.Calls("POST").Count;
+            try { await actions.RequestRemovalAsync(film, Guid.NewGuid(), "Sam", null, Config, CancellationToken.None); }
+            catch (MaintainerrActions.ActionException refused) { Assert.Equal(posted, server.Calls("POST").Count); return refused.Message; }
+            return JsonDocument.Parse(server.Calls("POST").Skip(posted).Single().Body).RootElement.TryGetProperty("movie_version_id", out var file) ? file.GetRawText() : "whole";
+        }
+
+        const string AskThem = "This movie cannot be requested for removal from here. Ask an administrator to remove it.";
+        Assert.Equal((told ? "70" : AskThem, AskThem), (await Ask(hd), await Ask(uhd)));
+
+        // Once in Jellyfin: the whole film, as ever.
+        _items.Remove(uhd);
+        Assert.Equal(("null", "whole"), (await Mark(hd, One), await Ask(hd)));
+    }
+
+    /// <summary>A film in versions leaves as one file: the window and the messages can name it, and a refusal says whether it is there no more.</summary>
+    [Fact]
+    public async Task The_state_of_a_film_in_versions_says_which_of_them_it_is_about()
+    {
+        var film = Add(new FilmInVersions { Name = "Film", Path = "/m/Film.mkv" }, tmdb: "550");
+        var other = Guid.NewGuid();
+        AlternateOf(Add(new Movie { Id = other, Name = "Film", Path = "/m/Film 4K.mkv" }), film);
+        film.Sources = [new() { Id = film.Id.ToString("N"), Name = "1080p", Path = "/m/Film.mkv", Size = 1000 }, new() { Id = other.ToString("N"), Name = "2160p", Path = "/m/Film 4K.mkv", Size = 5000 }];
+        using var server = new Reclaimerr();
+        server.Answer("GET /api/v1/leaving-soon?per_page=200&page=1", Page());
+        server.Answer("GET /api/v1/movies?tmdb_id=550&per_page=5", Movies(42, (70, film.Id)));
+        var (actions, leaving) = Setup(server);
+        string? Version(BaseItem item) => JsonSerializer.SerializeToElement(actions.State(item, Config)).TryGetProperty("Version", out var version) ? version.GetString() : null;
+        // Without one picked, a mark takes the film's own file.
+        Assert.Equal("1080p", Version(film));
+        server.Answer("GET /api/v1/leaving-soon?per_page=200&page=1", Page(Entry("manual", "version", "scheduled", "2026-12-01T00:00:00Z", Jf(film.Id, other), schedule: 3).Replace("\"scope\"", "\"movie_version_id\":71,\"scope\"", StringComparison.Ordinal)));
+        await leaving.RefreshAsync(Config, true, CancellationToken.None);
+        Assert.Equal("2160p", Version(film));
+
+        server.Answer("GET /api/v1/leaving-soon?per_page=200&page=1", Page());
+        await leaving.RefreshAsync(Config, true, CancellationToken.None);
+        async Task<string> Refused(Guid version) => (await Assert.ThrowsAsync<MaintainerrActions.ActionException>(() => actions.MarkAsync(film, Config, null, version.ToString("N"), "admin", CancellationToken.None))).Message;
+        Assert.Equal("Could not tell which version of this movie Reclaimerr holds, so nothing was scheduled. You can schedule it in Reclaimerr.", await Refused(other));
+        Assert.Equal("This version is not there any more, so nothing was scheduled. Open the movie again and choose another one.", await Refused(Guid.NewGuid()));
+        // One file: there is nothing to tell apart.
+        film.Sources.RemoveAt(1);
+        Assert.Null(Version(film));
+    }
+
+    private sealed class FilmInVersions : Movie
+    {
+        public List<MediaBrowser.Model.Dto.MediaSourceInfo> Sources { get; set; } = [];
+
+        public override List<MediaBrowser.Model.Dto.MediaSourceInfo> GetMediaSources(bool enablePathSubstitution) => Sources;
+
+        /// <summary>Jellyfin reads the kind from the name of the class.</summary>
+        public override string GetClientTypeName() => nameof(Movie);
+    }
+
+    [Fact]
+    public async Task A_film_that_Jellyfin_has_twice_is_never_scheduled_through_the_other_ones_file()
+    {
+        var hd = Add(new Movie { Name = "Film", Path = "/media/movies/Film/Film.mkv" }, tmdb: "550");
+        var uhd = Add(new Movie { Name = "Film", Path = "/media/movies4k/Film/Film.mkv" }, tmdb: "550");
+        using var server = new Reclaimerr();
+        // Reclaimerr has synced only the HD library.
+        server.Answer("GET /api/v1/movies?tmdb_id=550&per_page=5", Movies(42, (70, hd.Id)));
+        server.Answer("GET /api/v1/leaving-soon?per_page=200&page=1", Page());
+        var (actions, _) = Setup(server);
+        await Assert.ThrowsAsync<MaintainerrActions.ActionException>(() => actions.MarkAsync(uhd, Config, null, null, "admin", CancellationToken.None));
+        Assert.Empty(server.Calls("POST"));
+        await actions.MarkAsync(hd, Config, null, null, "admin", CancellationToken.None);
+        Assert.Equal(70, JsonDocument.Parse(Assert.Single(server.Calls("POST")).Body).RootElement.GetProperty("movie_version_id").GetInt32());
     }
 
     private static string Movies(int id, params (int Version, Guid Media)[] versions)

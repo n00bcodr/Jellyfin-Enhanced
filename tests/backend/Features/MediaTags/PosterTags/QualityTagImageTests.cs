@@ -358,4 +358,34 @@ public class QualityTagImageTests
         Assert.IsType<ForbidResult>(tags.UploadQualityTagImage("4k").GetAwaiter().GetResult());
         Assert.IsType<ForbidResult>(tags.RemoveQualityTagImage("4k"));
     }
+
+    [Fact]
+    public void AnUndoThatNamesItsImageLeavesAnotherOneAndARequestWithoutOneTakesWhateverIsThere()
+    {
+        WithStore(_ =>
+        {
+            byte[] Png(SKColor color) => Encoded(120, 40, color, SKEncodedImageFormat.Png);
+            var first = QualityTagImageStore.Store("4K", Png(SKColors.Red), out var error, QualityTagImageStore.NoImage)!;
+            Assert.Equal((null, first), (error, QualityTagImageStore.Current.Of("4K")));
+            var second = QualityTagImageStore.Store("4K", Png(SKColors.Lime), out _, first.Version)!;
+
+            Assert.Null(QualityTagImageStore.Store("4K", Png(SKColors.Blue), out error, first.Version));
+            Assert.Null(error);
+            Assert.Null(QualityTagImageStore.Store("4K", Png(SKColors.Blue), out error, QualityTagImageStore.NoImage));
+            using var f = new ApiPluginFixture();
+            using var cache = new TagCacheService(Mock.Of<ILibraryManager>(), f.Core.Paths.Object, Mock.Of<ILocalizationManager>(), f.Core.Logger, new MatroskaLanguageCache(f.Core.Paths.Object, f.Core.Logger));
+            var controller = ApiAssetTests.Controller(f.Core, cache);
+            controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = global::JE.Tests.Features.SpoilerGuard.PrivacyPolicyTests.Principal(Guid.NewGuid(), true) } };
+            var tags = ApiAssetTests.SiblingOf<JeMediaTagsController>(controller);
+            var there = System.Text.Json.JsonSerializer.SerializeToElement(Assert.IsType<ConflictObjectResult>(tags.RemoveQualityTagImage("4k", first.Version)).Value);
+            Assert.Equal(("4K", second.Version), (there.GetProperty("Label").GetString(), there.GetProperty("Version").GetString()));
+            Assert.Equal(second, QualityTagImageStore.Current.Of("4K"));
+
+            Assert.IsType<NoContentResult>(tags.RemoveQualityTagImage("4k", second.Version));
+            QualityTagImageStore.Store("4K", Png(SKColors.Red), out _);
+            Assert.NotNull(QualityTagImageStore.Store("4K", Png(SKColors.Lime), out _));
+            Assert.IsType<NoContentResult>(tags.RemoveQualityTagImage("4k"));
+            Assert.False(QualityTagImageStore.Current.Any);
+        });
+    }
 }

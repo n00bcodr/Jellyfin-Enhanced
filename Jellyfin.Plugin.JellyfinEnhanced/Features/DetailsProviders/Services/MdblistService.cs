@@ -962,6 +962,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                     : new MdblistCacheEntry { Found = false, Confirmed = true, FetchedAtUnixMs = now };
             }
 
+            ProviderCache.Trim(_cache, MaxCacheEntries, IsExpired, e => (e.Found, e.Confirmed, e.FetchedAtUnixMs));
             _save.Schedule();
         }
 
@@ -1124,7 +1125,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
 
                 foreach (var kvp in data.Items)
                 {
-                    _cache[kvp.Key] = kvp.Value;
+                    if (ProviderCache.IsUsable(kvp.Value?.FetchedAtUnixMs)) _cache[kvp.Key] = kvp.Value!;
                 }
                 _logger.Info($"[MDBList] Loaded {_cache.Count} entries from disk");
             }

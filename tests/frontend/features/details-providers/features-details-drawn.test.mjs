@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { deferred } from '../../helpers/harness.mjs';
+import { deferred, jsonResponse } from '../../helpers/harness.mjs';
 import { CHIPS, ITEMS, PARTS, answerTo, detailsPage as setup, everything } from '../../helpers/details-page.mjs';
 import { nameless } from '../../helpers/names.mjs';
 import { advance, settle } from '../../helpers/runtime/clock.mjs';
@@ -92,6 +92,19 @@ test('the room for the ratings has a link wherever the answer has one: a link is
   slow.resolve(); await settle();
   assert.deepEqual(room, ['a', 'a', 'a', 'a', 'span']); assert.deepEqual(badges(), room);
 });
+test('the room for what has yet to come has no link: on a TV, where Jellyfin has none, Elsewhere took the ratings\' for the title\'s', async t => {
+  const slow = deferred(), OUTSIDE = /^\/(awards|mdblist-ratings|ddd)\//, ratings = { Found: true, Confirmed: true, Ids: { tmdb: '42' }, Ratings: [{ Source: 'tmdb', Score: 72 }] };
+  const h = setup(t, { ...everything, answer: path => OUTSIDE.test(path) ? slow.promise.then(() => path.startsWith('/mdblist-ratings/') ? ratings : answerTo(path)) : Promise.resolve(answerTo(path)) });
+  const panel = () => h.page.querySelector('.streaming-lookup-container'), rooms = () => ['.je-awards-section', '.je-mdblist-ratings-section', '.je-ddd-section'].map(part => h.page.querySelector(part));
+  h.draw(); h.page.querySelector('.itemExternalLinks').replaceChildren(); await settle(); h.show(); await settle();
+  assert.deepEqual(rooms().map(room => room.style.visibility), ['hidden', 'hidden', 'hidden']);
+  assert.deepEqual(h.asked.filter(path => /\/(movie|tv)\/0\b/.test(path)), [], 'what is asked about a title nobody has');
+  assert.equal(panel(), null, 'no panel about another title');
+  assert.deepEqual(rooms().flatMap(room => [...room.querySelectorAll('a[href]')].map(link => link.href)), []);
+  slow.resolve(); await settle(); h.show(); await settle();
+  assert.equal(h.page.querySelector('.je-mdblist-ratings-section a').href, 'https://www.themoviedb.org/movie/42');
+  assert.match(panel().textContent, /Netflix/); assert.ok(h.asked.some(path => path.endsWith('/tmdb/movie/42/watch/providers')));
+});
 test('an episode\'s parts do not wait for its series when the page\'s one answer names it', async t => {
   const h = setup(t, { ...everything, id: 'episode' }); // the series itself never comes
   h.JE.internals.features.knownAhead = async (itemId, name) => itemId === 'episode' && name === 'seriesTmdb' ? '77' : null;
@@ -169,4 +182,30 @@ test('the Spoiler Guard button learns the ids of every version of the film', asy
     h.draw(); await settle();
     assert.deepEqual(calls.map(([itemId, , type, ids]) => [itemId, type, [...ids]]).at(-1), [id, ITEMS[id].Type, versions]);
   }
+});
+test('a show opened again asks for nothing it was told in the last half hour, and later says what its seasons are on by then', async t => {
+  let second = 'Hulu'; const on = name => ({ results: { US: { flatrate: [{ provider_id: name.length, provider_name: name, logo_path: `/${name}.png` }] } } }), asked = [];
+  const h = setup(t, { id: 'series' }), panel = () => h.page.querySelector('.streaming-lookup-container');
+  h.window.fetch = async url => {
+    const path = String(url).replace(/^.*?JellyfinEnhanced/, ''), season = /\/season\/(\d)\//.exec(path)?.[1];
+    if (!path.startsWith('/tmdb/')) return path.startsWith('/cdn/') ? new Response('US\tUnited States') : jsonResponse(path.includes('/Seasons') ? { Items: [{ IndexNumber: 1 }, { IndexNumber: 2 }] } : answerTo(path));
+    asked.push(path);
+    return jsonResponse(path === '/tmdb/tv/7' ? { seasons: [{ season_number: 1 }, { season_number: 2 }] } : on(season === '2' ? second : 'Netflix'));
+  };
+  // The real ones: what is kept, and for how long, is theirs.
+  delete h.JE.session; delete h.JE.core.api;
+  for (const file of ['core/session.js', 'core/api-client.js', 'elsewhere/elsewhere.js']) h.load(file);
+  Object.assign(h.JE.pluginConfig, PARTS[0][3]); h.JE.initializeElsewhereScript();
+  const visit = async () => {
+    // Jellyfin draws the page anew each time.
+    h.navigate('#/home'); panel()?.remove(); h.page.querySelector('.itemMiscInfo-primary').replaceChildren();
+    h.navigate('#/details?id=series'); h.draw(); h.page.querySelector('.itemExternalLinks a').href = 'https://www.themoviedb.org/tv/7'; h.show(); await settle(3000);
+    return [...panel().querySelectorAll('img')].map(logo => logo.alt);
+  };
+  const all = ['/tmdb/tv/7', '/tmdb/tv/7/season/1/watch/providers', '/tmdb/tv/7/season/2/watch/providers', '/tmdb/tv/7/watch/providers'];
+  assert.deepEqual(await visit(), ['Netflix', 'Hulu']); assert.deepEqual(asked.splice(0).sort(), all);
+  second = 'Disney Plus'; await advance(20 * 60_000);
+  assert.deepEqual(await visit(), ['Netflix', 'Hulu']); assert.deepEqual(asked, []);
+  await advance(12 * 3600_000);
+  assert.deepEqual(await visit(), ['Netflix', 'Disney Plus']); assert.deepEqual(asked.sort(), all);
 });

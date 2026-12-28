@@ -358,7 +358,9 @@
       }
     }
   }
+  var backfills = 0;
   async function backfillSeasonMetadata(tmdbId, details) {
+    const mine = ++backfills;
     try {
       const modal = state.currentModal;
       if (!modal || !isRecord(details) || !Array.isArray(details.seasons)) return;
@@ -370,7 +372,7 @@
       const tmdbLookup = JE.pluginConfig?.TmdbEnabled && api?.fetchTmdbTvDetails ? api.fetchTmdbTvDetails(tmdbId, followUp).catch(() => null) : Promise.resolve(null);
       const episodeLookups = api?.fetchTvSeasonDetails ? missing.map((season) => lookupSeason(tmdbId, seasonNumberOf(season) ?? 0, followUp)) : [];
       const [tmdbData, episodes] = await Promise.all([tmdbLookup, Promise.all(episodeLookups)]);
-      if (state.currentModal !== modal || modal._isClosing || String(modal.dataset?.tmdbId) !== String(tmdbId)) return;
+      if (mine !== backfills || state.currentModal !== modal || modal._isClosing || String(modal.dataset?.tmdbId) !== String(tmdbId)) return;
       const tmdbSeasons = /* @__PURE__ */ new Map();
       for (const season of records(record(tmdbData)?.seasons)) {
         const number = num(season.season_number);
@@ -446,8 +448,9 @@
     const expectedId = idText(data.id);
     const sameTitle = () => target.dataset?.tmdbId === titleId && (expectedId === null || titleId === void 0 || titleId === expectedId) && (target.dataset?.mediaType === void 0 || target.dataset.mediaType === "tv");
     if (!isLive(state, target) || !sameTitle()) return;
-    if (options.refresh) seasonMaps.delete(data);
-    const cached = seasonMaps.get(data);
+    const seasons = Array.isArray(data.seasons) ? data.seasons : data;
+    if (options.refresh) seasonMaps.delete(seasons);
+    const cached = seasonMaps.get(seasons);
     if (cached && cached.seriesId === seriesId) {
       applySeasonLinks(target, data, cached.map);
       return;
@@ -466,7 +469,7 @@
       try {
         const map = await fetchJellyfinSeasonMap(seriesId);
         if (!current()) return;
-        seasonMaps.set(data, { seriesId, map });
+        seasonMaps.set(seasons, { seriesId, map });
         applySeasonLinks(target, data, map);
       } catch (error) {
         if (!current()) return;
@@ -476,7 +479,7 @@
             void load(times + 1);
           }, ASK_AGAIN[times]);
         } else if (!isAway(error)) {
-          seasonMaps.delete(data);
+          seasonMaps.delete(seasons);
           applySeasonLinks(target, data, {});
         }
       }

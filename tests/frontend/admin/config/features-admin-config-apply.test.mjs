@@ -1,3 +1,4 @@
+// je-test: with admin-cfg-3
 // What waits for Apply: applying and discarding it, and leaving the page while something is not saved.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -139,15 +140,16 @@ test('maintenance mode can be switched on again after the server switched it off
     assert.equal(page.document.getElementById('jeHeld').hidden, false, 'it waits for Apply');
 });
 
-test('resetting an unreadable instance list waits for Apply, which stores an empty one', async (t) => {
-    const page = await openPage(t, { ...filled, SonarrInstances: '{broken' });
+for (const damaged of ['{broken', '[null]', '[{"Name":"TV","Url":8989}]']) test(`resetting an unreadable instance list waits for Apply, which stores an empty one: ${damaged}`, async (t) => {
+    const page = await openPage(t, { ...filled, SonarrInstances: damaged });
     const { document } = page;
     const banner = () => document.querySelector('[data-arr-corrupt="sonarr"]');
     const reset = async () => { banner().querySelector('button').click(); await saved(page); };
+    assert.ok(banner(), `the list can be reset; the page says: ${document.getElementById('jeChangesText').textContent}`);
     await reset();
     assert.equal(banner(), null);
     assert.equal(document.getElementById('jeHeld').hidden, false, 'it waits for Apply');
-    assert.equal(page.server.config.SonarrInstances, '{broken');
+    assert.equal(page.server.config.SonarrInstances, damaged);
     await click(page, document.getElementById('jeDiscardBtn'));
     assert.ok(banner(), 'Discard keeps the stored value');
     await reset();

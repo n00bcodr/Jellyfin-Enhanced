@@ -1,3 +1,4 @@
+// je-test: with admin-bare-1
 // Upstream c6cb1fda (#1121): auto-skip reads Jellyfin's media segments, so TheIntroDB is as good a provider as Intro
 // Skipper. Either plugin unlocks the Auto-Skip toggles; with neither, they stay locked and the hint names both.
 import test from 'node:test';

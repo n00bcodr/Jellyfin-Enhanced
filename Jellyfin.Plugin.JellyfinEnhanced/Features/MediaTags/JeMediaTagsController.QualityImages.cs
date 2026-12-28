@@ -39,12 +39,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
 
         /// <summary>Stores the uploaded image (form field "file") for a quality tag, replacing any it had.</summary>
         /// <param name="slug">The tag's slug, from <see cref="ListQualityTagImages"/>.</param>
-        /// <returns>The stored image, or why it was refused.</returns>
+        /// <param name="expected">The version an Undo replaces ("none" for no image); left out, whatever is there is replaced.</param>
+        /// <returns>The stored image, why it was refused, or 409 with the image that is there instead of the expected one.</returns>
         [HttpPost("quality-tag-images/{slug}")]
         [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [RequestSizeLimit(QualityTagImageStore.MaxFileBytes + (64 * 1024))]
         [RequestFormLimits(MultipartBodyLengthLimit = QualityTagImageStore.MaxFileBytes + (64 * 1024))]
-        public async Task<IActionResult> UploadQualityTagImage([FromRoute] string slug)
+        public async Task<IActionResult> UploadQualityTagImage([FromRoute] string slug, [FromQuery] string? expected = null)
         {
             if (!IsAdminUser()) return Forbid();
             var label = QualityTagImageStore.LabelOf(slug);
@@ -73,7 +74,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
 
             try
             {
-                var stored = QualityTagImageStore.Store(label, data, out var error);
+                var stored = QualityTagImageStore.Store(label, data, out var error, expected);
+                if (stored is null && error is null && expected is not null) return Conflict(DescribeQualityTagImage(label, slug, QualityTagImageStore.Current.Of(label)));
                 if (stored is null) return BadRequest(new { Error = error ?? "The image was refused." });
                 _logger.Info($"Quality tag image for {label} stored ({stored.Width}x{stored.Height})");
                 LiveState.Current.EverybodyChanged();
@@ -88,17 +90,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
 
         /// <summary>Removes a quality tag's image; the tag shows its text again.</summary>
         /// <param name="slug">The tag's slug.</param>
-        /// <returns>204, or 404 for an unknown tag.</returns>
+        /// <param name="expected">The version an Undo removes; left out, whatever is there is removed.</param>
+        /// <returns>204, 404 for an unknown tag, or 409 with the image that is there instead of the expected one.</returns>
         [HttpDelete("quality-tag-images/{slug}")]
         [Authorize, Authorize(Policy = Policies.RequiresElevation)]
-        public IActionResult RemoveQualityTagImage([FromRoute] string slug)
+        public IActionResult RemoveQualityTagImage([FromRoute] string slug, [FromQuery] string? expected = null)
         {
             if (!IsAdminUser()) return Forbid();
             var label = QualityTagImageStore.LabelOf(slug);
             if (label is null) return NotFound(new { Error = "Unknown quality tag." });
             try
             {
-                if (QualityTagImageStore.Remove(label))
+                if (QualityTagImageStore.Remove(label, expected) is not { } removed) return Conflict(DescribeQualityTagImage(label, slug, QualityTagImageStore.Current.Of(label)));
+                if (removed)
                 {
                     _logger.Info($"Quality tag image for {label} removed");
                     LiveState.Current.EverybodyChanged();

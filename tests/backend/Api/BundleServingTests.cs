@@ -3,7 +3,10 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Reflection;
 using System.Text;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
+using Microsoft.AspNetCore.Mvc;
 
 namespace JE.Tests;
 
@@ -232,6 +235,64 @@ public class BundleServingTests(BundleServingTests.FirstLoads first) : IClassFix
         Assert.NotEqual(tag, identity.Headers.ETag!.Tag);
     }
 
+    // Anybody may ask for the two files of the settings page, too. They are put together once, packed once, and not sent again
+    // to a browser that has them. Behind the first answer they are packed smaller for the next browser, as the scripts of the pages are.
+    [Theory]
+    [InlineData("/JellyfinEnhanced/Configuration/jeAdmin.js", "_adminScript")]
+    [InlineData("/JellyfinEnhanced/Configuration/jeAdmin.css", "_adminStylesheet")]
+    public async Task TheSettingsPagesFilesArePackedAndNotSentAgain(string path, string keptIn)
+    {
+        using var fixture = new ApiPluginFixture();
+        using var server = BundleServer.Create(fixture);
+        using var client = server.CreateClient();
+        var kept = typeof(JePlatformController).GetField(keptIn, BindingFlags.Static | BindingFlags.NonPublic)!;
+        kept.SetValue(null, null);
+        LimitsGoBy(TimeProvider.System);
+        await _upgrades.WaitAsync();
+        try
+        {
+            using var identity = await Get(client, path);
+            var plain = await identity.Content.ReadAsByteArrayAsync();
+            foreach (var encoding in new[] { "br", "gzip" })
+            {
+                using var packed = await Get(client, path, encoding);
+                Assert.Equal(encoding, packed.Content.Headers.ContentEncoding.SingleOrDefault());
+                Assert.Contains("Accept-Encoding", packed.Headers.Vary);
+                Assert.Equal(plain, Decode(await packed.Content.ReadAsByteArrayAsync(), encoding));
+                using var again = await Get(client, path, encoding, packed.Headers.ETag!.Tag);
+                Assert.Equal(HttpStatusCode.NotModified, again.StatusCode);
+                Assert.Empty(await again.Content.ReadAsByteArrayAsync());
+            }
+        }
+        finally
+        {
+            _upgrades.Release();
+        }
+
+        var file = (ServedFile)kept.GetValue(null)!;
+        var first = file.Brotli.Bytes;
+        await file.BrotliUpgrade;
+        Assert.InRange(file.Brotli.Bytes.Length, 1, first.Length - 1);
+        Assert.Equal(file.Identity.Bytes, Decode(file.Brotli.Bytes, "br"));
+    }
+
+    [Fact]
+    public void TheSettingsPagesFilesArePutTogetherOnceAndAnewInDevMode()
+    {
+        using var fixture = new ApiPluginFixture();
+        // The answer holds the kept file itself, not one made for this request.
+        byte[] Body(Func<JePlatformController, ActionResult> action) => Assert.IsType<FileContentResult>(action(ApiAssetTests.Controller(fixture.Core))).FileContents;
+
+        foreach (var action in new Func<JePlatformController, ActionResult>[] { c => c.GetAdminScript(), c => c.GetAdminStylesheet() })
+        {
+            var kept = Body(action);
+            Assert.Same(kept, Body(action));
+            fixture.Plugin.Configuration.DevMode = true;
+            Assert.NotSame(kept, Body(action));
+            fixture.Plugin.Configuration.DevMode = false;
+        }
+    }
+
     // perf-runtime: bundle.js.map (about 11 MB, built by parsing two embedded maps per module) is built when it is first
     // requested. Serving bundle.js must not build it: the first page load after every server start waited for that
     // build (385 ms against upstream's 71 ms for the first bundle.js), and every server then kept the map in memory
@@ -252,6 +313,149 @@ public class BundleServingTests(BundleServingTests.FirstLoads first) : IClassFix
         Assert.True(bundle.Map.IsValueCreated);
         Assert.Same(bundle, ClientScriptBundle.GetServedBundle(key, rebuild: false, fixture.Core.Logger));
         Assert.Same(bundle.SourceMap, bundle.SourceMap);
+    }
+
+    /// <summary>Gives the limits, which the tests share with everything else in this process, a clock, and forgets who asked: on one that a test moves, a slow machine cannot start a new minute in the middle.</summary>
+    private static T LimitsGoBy<T>(T clock) where T : TimeProvider
+    {
+        foreach (var limit in new[] { typeof(ClientScriptBundle), typeof(ServedFile) }.SelectMany(type => type.GetFields(BindingFlags.Static | BindingFlags.NonPublic))
+            .Where(field => field.FieldType == typeof(CallerBudget))) ((CallerBudget)limit.GetValue(null)!).Clock = clock;
+        return clock;
+    }
+
+    /// <summary>Held, no slow recompression starts: as if one ran already.</summary>
+    private static readonly SemaphoreSlim _upgrades = (SemaphoreSlim)typeof(ServedFile).GetField("ProcessUpgradeGate", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+
+    // A browser's developer tools ask for the maps without a sign-in, so anybody can. All of them are 17 MB, read out of 380 files in a second.
+    // The last two stay ready; there is an end to making others, and a page with every script of JE does not come near it.
+    [Fact]
+    public async Task MapsAreNotMadeOverAndOverForWhoeverAsks()
+    {
+        using var fixture = new ApiPluginFixture();
+        using var server = BundleServer.Create(fixture, "192.0.2.1");
+        using var client = server.CreateClient();
+        var made = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        var kept = (BoundedMap<string, Lazy<ServedFile>>)typeof(ClientScriptBundle).GetField("_groupMaps", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        var groups = ClientScriptBundle.GetComponentGroups().Where(group => group.Scripts.Count is > 0 and < 8).TakeLast(3).ToArray();
+        int asked = 0, scripts = 0;
+        var clock = LimitsGoBy(new VirtualClock(DateTimeOffset.UnixEpoch));
+        try
+        {
+            for (; asked < 600; asked++)
+            {
+                using var map = await Get(client, $"/JellyfinEnhanced/bundle.js.map?g={groups[asked % 3].Id}", "br");
+                if (map.StatusCode != HttpStatusCode.OK)
+                {
+                    Assert.Equal((HttpStatusCode.TooManyRequests, "60"), (map.StatusCode, map.Headers.RetryAfter?.ToString()));
+                    break;
+                }
+
+                if (made.Add(kept.ToList()[0].Value)) scripts += groups[asked % 3].Scripts.Count;
+            }
+
+            Assert.True(asked < 600, $"{asked} questions of one visitor, {made.Count} maps made");
+            // Room for the maps of every script twice over.
+            Assert.InRange(scripts, 2 * ClientScriptBundle.GetComponentScripts().Count, 500);
+            // The two that are kept go out as before, and so does every script.
+            foreach (var group in new[] { groups[(asked + 1) % 3], groups[(asked + 2) % 3] })
+            {
+                using var map = await Get(client, $"/JellyfinEnhanced/bundle.js.map?g={group.Id}");
+                Assert.Equal(HttpStatusCode.OK, map.StatusCode);
+            }
+
+            foreach (var group in groups)
+            {
+                using var script = await Get(client, $"/JellyfinEnhanced/bundle.js?g={group.Id}", "br");
+                Assert.Equal(HttpStatusCode.OK, script.StatusCode);
+            }
+
+            // Somebody else has a share of their own.
+            using var elsewhere = BundleServer.Create(fixture, "192.0.2.2");
+            using var other = elsewhere.CreateClient();
+            using var theirs = await Get(other, $"/JellyfinEnhanced/bundle.js.map?g={groups[asked % 3].Id}");
+            Assert.Equal(HttpStatusCode.OK, theirs.StatusCode);
+            // Dev mode keeps nothing, the map of all scripts included.
+            fixture.Plugin.Configuration.DevMode = true;
+            using (var whole = await Get(client, "/JellyfinEnhanced/bundle.js.map")) Assert.Equal(HttpStatusCode.TooManyRequests, whole.StatusCode);
+            fixture.Plugin.Configuration.DevMode = false;
+            // The other visitor's pushed one of the two out. A minute later it comes again.
+            foreach (var expected in new[] { HttpStatusCode.TooManyRequests, HttpStatusCode.OK })
+            {
+                using var again = await Get(client, $"/JellyfinEnhanced/bundle.js.map?g={groups[(asked + 1) % 3].Id}");
+                Assert.Equal(expected, again.StatusCode);
+                clock.Advance(TimeSpan.FromMinutes(1));
+            }
+        }
+        finally
+        {
+            LimitsGoBy(TimeProvider.System);
+        }
+    }
+
+    // Any set of groups is a script of its own, and anybody can ask for sets that no page has. A few are packed as small as a page can wait for: a visit
+    // to every page needs twelve. The rest is packed in a tenth of the time, so nobody behind the same address goes without a script.
+    [Fact]
+    public async Task MadeUpMixesArePackedQuicklyAndEveryPageStillGetsItsScripts()
+    {
+        using var fixture = new ApiPluginFixture();
+        using var server = BundleServer.Create(fixture, "192.0.2.1");
+        using var client = server.CreateClient();
+        // Six middling groups are 63 mixes, with "tags" in front another 63.
+        var groups = ClientScriptBundle.GetComponentGroups();
+        var some = groups.Where(group => group.Id != "tags" && group.Scripts.Count is > 4 and < 9).Take(6).Select(group => group.Id).ToArray();
+        string Mix(int number) => string.Join(',', some.Where((_, bit) => (number >> bit & 1) == 1).Append(number > 63 ? "tags" : null).OfType<string>());
+        async Task<bool> Small(HttpClient visitor, string mix)
+        {
+            using var response = await Get(visitor, $"/JellyfinEnhanced/bundle.js?g={mix}", "br");
+            Assert.Equal((HttpStatusCode.OK, "br"), (response.StatusCode, response.Content.Headers.ContentEncoding.Single()));
+            var body = await response.Content.ReadAsByteArrayAsync();
+            var script = Decode(body, "br");
+            foreach (var id in mix.Split(',')) Assert.Contains($"[\"{id}\"] = {{ total: {groups.Single(group => group.Id == id).Scripts.Count},", Encoding.UTF8.GetString(script));
+            // The levels up to 4 leave a script a tenth larger.
+            var quick = new byte[BrotliEncoder.GetMaxCompressedLength(script.Length)];
+            Assert.True(BrotliEncoder.TryCompress(script, quick, out var written, 4, 22));
+            return body.Length < written;
+        }
+
+        // The slow recompression is for another test.
+        await _upgrades.WaitAsync();
+        var clock = LimitsGoBy(new VirtualClock(DateTimeOffset.UnixEpoch));
+        try
+        {
+            var small = new List<bool>();
+            for (var number = 1; number < 127; number++) small.Add(await Small(client, Mix(number)));
+            Assert.True(small.Take(25).All(packed => packed), "a visit to every page is packed small");
+            Assert.InRange(small.Count(packed => packed), 25, 60);
+            // Somebody at another address has a share of their own.
+            using var elsewhere = BundleServer.Create(fixture, "192.0.2.2");
+            using var other = elsewhere.CreateClient();
+            Assert.True(await Small(other, Mix(126)));
+
+            // There is an end to those as well. A page then takes its scripts one by one (bootstrap-loader-groups.test.mjs): they, what is known and the script of everything still come.
+            while (ClientScriptBundle.NewCombinations.TryUse("192.0.2.1", out _))
+            {
+            }
+
+            using (var refused = await Get(client, $"/JellyfinEnhanced/bundle.js?g={Mix(125)}", "br")) Assert.Equal((HttpStatusCode.TooManyRequests, "60"), (refused.StatusCode, refused.Headers.RetryAfter?.ToString()));
+            foreach (var path in new[] { "bundle.js?g=" + Mix(126), "bundle.js", "js/" + groups[0].Scripts[0] })
+            {
+                using var script = await Get(client, "/JellyfinEnhanced/" + path, "gzip");
+                Assert.Equal(HttpStatusCode.OK, script.StatusCode);
+            }
+
+            // In dev mode, where no page asks for it, the script of everything is made each time.
+            fixture.Plugin.Configuration.DevMode = true;
+            using (var whole = await Get(client, "/JellyfinEnhanced/bundle.js")) Assert.Equal(HttpStatusCode.TooManyRequests, whole.StatusCode);
+            fixture.Plugin.Configuration.DevMode = false;
+            // A minute later the page has its share again.
+            clock.Advance(TimeSpan.FromMinutes(1));
+            Assert.True(await Small(client, Mix(125)));
+        }
+        finally
+        {
+            _upgrades.Release();
+            LimitsGoBy(TimeProvider.System);
+        }
     }
 
     // perf-runtime: every module function runs exactly once, at boot. Parenthesized, V8 compiles it with the script
@@ -351,5 +555,37 @@ public class BundleServingTests(BundleServingTests.FirstLoads first) : IClassFix
         Assert.Equal(1, gate.CurrentCount);
         Assert.Same(upgraded, file.Brotli);
         Assert.Equal(1, gate.CurrentCount);
+    }
+
+    // Seconds of work each, for a script a tenth smaller: an update needs one for each script that pages ask for, a loop would keep a processor busy for good.
+    [Fact]
+    public async Task SoManyBrotliUpgradesRunInAnHourAndNoMore()
+    {
+        using var fixture = new CoreFixture();
+        using var gate = new SemaphoreSlim(1, 1);
+        var script = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(0, 200).Select(i => $"function f{i % 97}() {{ return '{i % 31}'; }}\n")));
+        var clock = LimitsGoBy(new VirtualClock(DateTimeOffset.UnixEpoch));
+        try
+        {
+            async Task<bool> Upgraded()
+            {
+                var file = new ServedFile(script, ServedFile.ScriptLevels, upgradeBrotli: true, fixture.Logger, gate);
+                Assert.Equal(script, Decode(file.Brotli.Bytes, "br"));
+                await file.BrotliUpgrade;
+                Assert.Equal(1, gate.CurrentCount);
+                Assert.Equal(script, Decode(file.Brotli.Bytes, "br"));
+                return file.BrotliUpgrade != Task.CompletedTask;
+            }
+
+            var upgraded = 0;
+            for (var n = 0; n < 60; n++) if (await Upgraded()) upgraded++;
+            Assert.InRange(upgraded, 20, 40);
+            clock.Advance(TimeSpan.FromHours(1));
+            Assert.True(await Upgraded());
+        }
+        finally
+        {
+            LimitsGoBy(TimeProvider.System);
+        }
     }
 }

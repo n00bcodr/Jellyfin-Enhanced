@@ -38,14 +38,14 @@
 
   // client/generated-shared/stub/client/src/features/shared/details-drawn.ts
   var shared3 = /* @__PURE__ */ sharedModule("features/shared/details-drawn");
-  var export22 = /* @__PURE__ */ sharedExport(shared3, "onDetailsDrawn");
-  var export3 = /* @__PURE__ */ sharedExport(shared3, "onDetailsRedrawn");
+  var export3 = /* @__PURE__ */ sharedExport(shared3, "onDetailsDrawn");
+  var export4 = /* @__PURE__ */ sharedExport(shared3, "onDetailsRedrawn");
 
   // client/generated-shared/stub/client/src/features/details-providers/links.ts
   var shared4 = /* @__PURE__ */ sharedModule("features/details-providers/links");
   var export13 = /* @__PURE__ */ sharedExport(shared4, "navigateRoute");
   var export32 = /* @__PURE__ */ sharedExport(shared4, "placeLinks");
-  var export4 = /* @__PURE__ */ sharedExport(shared4, "removeLinks");
+  var export42 = /* @__PURE__ */ sharedExport(shared4, "removeLinks");
   var export62 = /* @__PURE__ */ sharedExport(shared4, "tagListRoute");
 
   // client/src/features/details-providers/arr-domain.ts
@@ -96,7 +96,7 @@
       }
       const existing = externalLinksContainer.querySelector(LINKS);
       if (existing && existing.dataset.itemId === itemId && !outdated) return;
-      if (existing?.dataset.itemId !== itemId) export4(LINKS, externalLinksContainer);
+      if (existing?.dataset.itemId !== itemId) export42(LINKS, externalLinksContainer);
       if (withoutTags.has(itemId)) return;
       isAddingLinks = true;
       const session = export5(JE.session);
@@ -165,17 +165,17 @@
       if (itemId) void addTagLinks(itemId, externalLinksContainer);
     }
     const scheduleCheck = JE.helpers.debounce(checkAndAddLinks, 100);
-    undo(export3(JE.helpers, "arr-tag-links", scheduleCheck));
+    undo(export4(JE.helpers, "arr-tag-links", scheduleCheck));
     undo(JE.core.navigation.onNavigate(scheduleCheck));
-    undo(export22(JE.core.navigation, checkAndAddLinks));
+    undo(export3(JE.core.navigation, checkAndAddLinks));
     undo(() => {
       stopped = true;
-      export4(LINKS);
+      export42(LINKS);
     });
     return () => {
       withoutTags.clear();
       outdated = true;
-      export4(`#itemDetailPage.hide ${LINKS}`);
+      export42(`#itemDetailPage.hide ${LINKS}`);
       checkAndAddLinks();
     };
   }

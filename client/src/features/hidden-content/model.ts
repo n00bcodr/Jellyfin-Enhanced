@@ -38,6 +38,18 @@ export function tmdbKinds(type: unknown): readonly TmdbKind[] {
   default: return ['movie','tv'];
  }
 }
+/** The kind of a hidden title in the user's language; Jellyfin's own name for one that has no text. */
+export function kindText(t: (key: string) => string, type: string | undefined): string {
+ switch (type?.toLowerCase()) {
+  case 'movie': return t('jellyseerr_card_badge_movie');
+  case 'series': case 'tv': return t('jellyseerr_card_badge_series');
+  case 'season': return t('requests_season');
+  case 'episode': return t('calendar_episode');
+  case 'person': return t('hidden_content_group_cast');
+  case 'collection': case 'boxset': return t('jellyseerr_card_badge_collection');
+  default: return type || '';
+ }
+}
 /**
  * Where a title known by its TMDB number alone is stored: `tmdb-<id>`, or `tmdb-<kind>-<id>` when that key already holds
  * a title of the other kind. HiddenContentTitles.Key is the server's copy of this rule.
@@ -49,8 +61,12 @@ export function tmdbKey(items: Record<string, HiddenItem>, tmdbId: string | numb
  return items[typed] || held && !tmdbKinds(held.type).some(kind=>kinds.includes(kind)) ? typed : plain;
 }
 /** Hidden everywhere, not in a home row only. */
-/** Whether the server names it as the reader's Spoiler Guard allows: an episode, or a part of a film or an episode. */
-export const isNamedByGuard = ({ type }: { type?: string | null | undefined }): boolean => /^(?:episode|video)$/i.test(type ?? '');
+/**
+ * Whether the server names it, or gives it a poster, as the reader's Spoiler Guard allows: an episode, a season, a part of a film
+ * or an episode, and a film whose poster comes with the list. (A film of the library has its picture from Jellyfin.)
+ */
+export const isNamedByGuard = ({ type, itemId, posterPath }: HiddenItem): boolean =>
+ /^(?:episode|season|video)$/i.test(type ?? '') || tmdbKinds(type).includes('movie') && (!!posterPath || !itemId);
 export const isGlobalHide = (item: HiddenItem): boolean => (item.hideScope || 'global').toLowerCase()==='global';
 export function isSameItem(item: { itemId?: string }, itemId: unknown): boolean {
  const wanted=normalizeId(itemId);

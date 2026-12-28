@@ -90,19 +90,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         // The last reading of everybody's files. It can outlive its report: see CountOnDiskAsync.
         private Task _counting = Task.CompletedTask;
 
-        private volatile bool _switchOnUnwritten;
-
-        /// <summary>
-        /// Whether reports are on in memory only, because no save has worked since they were switched on. Nothing is sent
-        /// then: a restart finds them off, with an unsent opt-out that has to be there still, and nobody could opt out an
-        /// installation that was registered meanwhile.
-        /// </summary>
-        internal bool SwitchOnUnwritten
-        {
-            get => _switchOnUnwritten;
-            set => _switchOnUnwritten = value;
-        }
-
         /// <summary>The clock an unsent opt-out is retried on (tests have their own).</summary>
         internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
@@ -662,7 +649,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 ? DateTimeOffset.FromUnixTimeMilliseconds(config.AnalyticsLastReportedAt)
                 : (DateTimeOffset?)null;
 
-            var intervalElapsed = !lastSent.HasValue || DateTimeOffset.UtcNow - lastSent.Value >= TimeSpan.FromDays(intervalDays);
+            // As far ahead, it was sent while the server's clock was wrong.
+            var intervalElapsed = !lastSent.HasValue || (DateTimeOffset.UtcNow - lastSent.Value).Duration() >= TimeSpan.FromDays(intervalDays);
 
             if (!intervalElapsed && !environmentChanged)
             {
@@ -697,12 +685,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 // must not happen: it would undo the opt-out on the backend.
                 var config = JellyfinEnhanced.Instance?.Configuration;
                 if (config == null || !config.AnalyticsEnabled) return;
-                if (SwitchOnUnwritten)
-                {
-                    _logger.Warning("[Analytics] Reports were switched on, but that could not be saved. Nothing is sent until a save works.");
-                    return;
-                }
-
                 await SendCoreAsync(config, switchedOff, cancellationToken).ConfigureAwait(false);
             }
             finally
@@ -923,7 +905,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
 
         private async Task SendPendingOptOutAsync(CancellationToken cancellationToken)
         {
-            if (JellyfinEnhanced.Instance?.Configuration is not { AnalyticsEnabled: false } config) return;
+            // While the settings cannot be read, the missing key of this install does not say that there is nothing to flag.
+            if (JellyfinEnhanced.Instance?.Configuration is not { AnalyticsEnabled: false, IsStandIn: false } config) return;
             bool? pending;
             lock (_optOutLock) pending = _optOutPending;
             if (pending == null)

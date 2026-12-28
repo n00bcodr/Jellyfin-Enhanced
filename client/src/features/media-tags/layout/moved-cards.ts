@@ -53,9 +53,10 @@ export function createMovedCards(s: LayoutState, JE: LayoutHost, deps: LayoutFns
      */
     function land({ host, settings, css }: LiftedHost, scalable: HTMLElement): boolean {
         const ctrl = s.controllers.get(host);
-        const overlay = childrenOf(scalable).find((child) => child.classList.contains('cardOverlayContainer'));
+        // (A phone's and a TV's cards have none.)
+        const overlay = childrenOf(scalable).find((child) => child.classList.contains('cardOverlayContainer')) ?? null;
         deps.currentSettings();
-        if (!ctrl || !overlay || host.isConnected || settings !== s.settingsRevision || deps.findHost(scalable) || deps.cardIdentity(scalable) !== ctrl.itemId) return false;
+        if (!ctrl || host.isConnected || settings !== s.settingsRevision || deps.findHost(scalable) || deps.cardIdentity(scalable) !== ctrl.itemId) return false;
         scalable.insertBefore(host, overlay);
         const conf = deps.resolveLayout(ctrl);
         if (conf.layout !== ctrl.layout || conf.lookKey !== ctrl.lookKey) deps.presentAll(ctrl);

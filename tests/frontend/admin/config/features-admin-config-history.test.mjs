@@ -1,3 +1,4 @@
+// je-test: with admin-cfg-3
 // Undo and the history panel.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

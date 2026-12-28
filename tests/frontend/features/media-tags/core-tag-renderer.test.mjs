@@ -35,6 +35,12 @@ test('tag cache honors TTL pruning, legacy cleanup and server clear timestamp',t
  h.JE.pluginConfig.ClearLocalStorageTimestamp=Date.now();h.register();assert.equal(ctx.getPersistent('fresh'),undefined);assert.equal(ctx.hot.size,0);
  assert.equal(store.getItem('test-v2'),null);assert.equal(store.getItem('test-v2Timestamp'),String(h.JE.pluginConfig.ClearLocalStorageTimestamp));
 });
+test('a full store does not keep a tag type off the posters once an administrator had the caches cleared',t=>{
+ const h=setup(t,{TagCacheServerMode:false});const ctx=h.register();h.renderers.get('test').render(h.host,{Id:'old',timestamp:Date.now()},{stripRevision:'none'});h.renderers.clear();
+ h.window.Storage.prototype.setItem=()=>{throw new h.window.DOMException('full','QuotaExceededError');};
+ h.JE.pluginConfig.ClearLocalStorageTimestamp=Date.now();h.register();
+ assert.ok(h.renderers.has('test'));assert.equal(ctx.getPersistent('old'),undefined);assert.equal(ctx.hot.size,0,'nothing of before the clear is shown');
+});
 test('legacy sweep keeps the current cache, timestamp and owner keys when they share the legacy stem',t=>{
  // Language tags: current "…languageTagsCache-v2" starts with the legacy "…languageTagsCache-" stem.
  // A past server clear (timestamp 1000) is already applied; sweeping its "…-v2Timestamp" key would re-apply it on every reload.

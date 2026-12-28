@@ -212,6 +212,27 @@ public class ScriptInjectionCacheTests
         Assert.Contains(f.Plugin.BuildScriptTag(), Decoded(changed));
     }
 
+    /// <summary>On Windows and macOS Jellyfin finds the file in any letters too. An updated jellyfin-web counts for every way to write it.</summary>
+    [Fact]
+    public async Task OnePageIsMadeForEveryWayToWriteItsAddress()
+    {
+        using var f = new ApiPluginFixture();
+        var shell = new StaticShell();
+        var filter = new ScriptInjectionStartupFilter(f.Core.Logger);
+        string[] ways = ["/web/index.html", "/Web/index.html", "/web/INDEX.HTML", "/WEB/Index.html", "/wEb/index.HTML", "/WEB/INDEX.HTML", "/weB/iNDEX.html"];
+        foreach (var title in new[] { "Jellyfin", "Jellyfin 12.5" })
+        {
+            (shell.Content, shell.ETag) = (Shell.Replace("Jellyfin</title>", title + "</title>"), $"\"{title.Length}\"");
+            shell.BodiesSent = 0;
+            foreach (var way in ways.Concat(ways))
+            {
+                Assert.Equal(Expected(shell.Content, f.Plugin.BuildScriptTag()), Decoded(await Get(filter, shell.Handle, way, acceptEncoding: "br")));
+            }
+
+            Assert.Equal(1, shell.BodiesSent);
+        }
+    }
+
     [Fact]
     public async Task ANewScriptTagIsNotServedFromAnEntryBuiltForTheOldOne()
     {

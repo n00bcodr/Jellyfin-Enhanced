@@ -398,6 +398,11 @@ test('the sort menu closes without a change on Escape, on a press outside it, on
     closedUnchanged(JSON.stringify(back));
     assert.deepEqual([event.defaultPrevented, passedOn], [true, 0], JSON.stringify(back));
   }
+  // Escape that gives up the word an input method is writing, in one of a menu's fields, is not the menu's.
+  button.click();
+  h.document.activeElement.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, isComposing: true, bubbles: true, cancelable: true }));
+  assert.ok(menuOf(h), 'the menu stays open');
+  key(h, 'Escape');
   // Leaving the page takes the menu with it, and the menu adds no history entry of its own.
   const entries = h.window.history.length;
   button.click();

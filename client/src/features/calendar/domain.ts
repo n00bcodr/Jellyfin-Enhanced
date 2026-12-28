@@ -12,15 +12,21 @@ function boolean(row: Record<string, unknown>, key: string): boolean | undefined
  const value = row[key]; if (value == null) return undefined;
  if (typeof value !== 'boolean') throw new TypeError(`Invalid calendar ${key}`); return value;
 }
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** Date-only releases are civil dates, never UTC midnight instants. */
 export function releaseDate(value: string): Date {
- if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+ if (DAY.test(value)) {
   const [y = 0,m = 0,d = 0] = value.split('-').map(Number);
   const result = new Date(y,m-1,d);
   if (result.getFullYear() !== y || result.getMonth() !== m-1 || result.getDate() !== d) return new Date(NaN);
   return result;
  }
  return new Date(value);
+}
+/** Whether a release has a time of day to show. A day has none, also where the clocks go forward at midnight and it begins at 1:00. */
+export function hasTime(value: string): boolean {
+ const date = releaseDate(value);
+ return !DAY.test(value) && !Number.isNaN(date.getTime()) && (date.getHours() !== 0 || date.getMinutes() !== 0);
 }
 export function dateKey(value: string): string {
  const date = releaseDate(value);

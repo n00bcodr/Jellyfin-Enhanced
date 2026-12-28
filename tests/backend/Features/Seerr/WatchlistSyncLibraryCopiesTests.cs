@@ -71,7 +71,7 @@ public class WatchlistSyncLibraryCopiesTests
                     _ => "{\"page\":1,\"totalPages\":1,\"totalResults\":1,\"results\":[{\"tmdbId\":603,\"mediaType\":\"movie\"}]}"
                 }));
             });
-            task = new JellyseerrWatchlistSyncTask(library.Object, users.Object, userData.Object, seerr, plugin.Core.Manager, plugin.Core.Logger);
+            task = new JellyseerrWatchlistSyncTask(library.Object, users.Object, userData.Object, new UserTable(), seerr, plugin.Core.Manager, plugin.Core.Logger);
             removals = new WatchlistRemovalSyncTask(library.Object, users.Object, userData.Object, new UserTable(user).Likes([user], movies.Select(movie => movie.Id)), seerr, plugin.Core.Manager, plugin.Core.Logger);
         }
 
@@ -89,7 +89,7 @@ public class WatchlistSyncLibraryCopiesTests
             plugin.Plugin.Configuration.AddRequestedMediaToWatchlist = true;
             foreach (var copy in copies)
             {
-                using var monitor = new WatchlistMonitor(library.Object, users.Object, userData.Object, seerr, plugin.Core.Manager, plugin.Core.Logger);
+                using var monitor = new WatchlistMonitor(library.Object, users.Object, userData.Object, new UserTable(), seerr, plugin.Core.Manager, plugin.Core.Logger);
                 await (Task)typeof(WatchlistMonitor).GetMethod("ProcessItemForWatchlist", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                     .Invoke(monitor, [new ItemChangeEventArgs { Item = movies[copy] }, "ItemAdded"])!;
             }

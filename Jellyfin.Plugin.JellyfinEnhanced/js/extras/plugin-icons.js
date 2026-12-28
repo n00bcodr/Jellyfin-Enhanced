@@ -125,6 +125,7 @@
     const replaced = /* @__PURE__ */ new WeakMap();
     let renderedOwner = null;
     let cache = null;
+    let refreshes = 0;
     function injectCSS() {
       if (document.getElementById(STYLE_ID)) return;
       const style = document.createElement("style");
@@ -149,7 +150,7 @@
       const preview = testPlugins(host.testCustomPluginLinks);
       if (preview) return preview;
       const client = host.ApiClient;
-      const owner = captureIdentity(JE2.session, client);
+      const owner = captureIdentity(JE2.session, client), asked2 = refreshes;
       if (cache && isSameOwner(cache.owner, owner)) return cache.plugins;
       try {
         if (!client) return void 0;
@@ -157,7 +158,7 @@
         const links = typeof config === "object" && config !== null && "CustomPluginLinks" in config ? config.CustomPluginLinks : "";
         const plugins = parseCustomPluginLinks(links || "");
         if (!isSameOwner(owner, captureIdentity(JE2.session, host.ApiClient))) return null;
-        cache = { owner, plugins };
+        if (asked2 === refreshes) cache = { owner, plugins };
         return plugins;
       } catch (error) {
         console.warn("Failed to load custom plugins from server:", error);
@@ -357,6 +358,7 @@
       return refresh;
     }
     function refresh() {
+      refreshes++;
       cache = null;
       void processPluginIcons();
     }
@@ -375,9 +377,15 @@
   var customTabs = () => window.customTabsPlugin;
 
   // client/src/features/chrome/plugin-menus.ts
-  async function read(path) {
-    const api = hostClient();
-    return api?.ajax({ type: "GET", url: api.getUrl(path), dataType: "json" });
+  var asked = 0;
+  var TABS = { path: "CustomTabs/Config", answered: 0 };
+  var LINKS = { path: "PluginPages/User", answered: 0 };
+  async function read(list) {
+    const api = hostClient(), question = ++asked;
+    const answer = await api?.ajax({ type: "GET", url: api.getUrl(list.path), dataType: "json" });
+    if (question < list.answered) return void 0;
+    list.answered = question;
+    return answer;
   }
   function openTab(plugin) {
     if (plugin.isModernLayout()) return plugin.getModernTabIndex() ?? -1;
@@ -420,7 +428,7 @@
   }
   async function drawLinks() {
     if (!document.querySelector(".pluginMenuOptions")) return;
-    const list = await read("PluginPages/User");
+    const list = await read(LINKS);
     const { Items: items } = Object(list);
     if (!Array.isArray(items)) return;
     const listed = new Set(items.map((item) => String(Object(item).Url))), drawn = [...document.querySelectorAll("a[data-plugin-pages]")];
@@ -432,8 +440,11 @@
     const plugin = customTabs();
     if (!plugin) return;
     const drawn = () => plugin.configs ?? Object.values(plugin.tabConfigs);
-    if (!drawn().length && !placed) return;
-    const list = await read("CustomTabs/Config");
+    if (!drawn().length && !placed) {
+      TABS.answered = ++asked;
+      return;
+    }
+    const list = await read(TABS);
     if (!Array.isArray(list)) return;
     const tabs = list, before = drawn();
     const changed = (index) => JSON.stringify(before[index]) !== JSON.stringify(tabs[index]);

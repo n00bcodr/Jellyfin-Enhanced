@@ -44,6 +44,37 @@ public class IntegrationDetailsCacheBoundsTests
         Assert.Contains($"movie-{MdblistService.MaxCacheEntries - 1}", saved);
         Assert.DoesNotContain(saved, k => k.StartsWith("tv-", StringComparison.Ordinal));
     }
+
+    // The scheduled task stores whole batches and asks for no single title.
+    [Fact]
+    public void ABatchOfRatingsPushesTheOldestOutPastTheLimit()
+    {
+        using var env = new IntegrationEnvironment();
+        var path = CacheFile(env, "mdblist-ratings.json");
+        var now = DateTimeOffset.UtcNow;
+        ManyEntries.Write(path, (id, fetched) => new MdblistCacheDiskFormat { SchemaVersion = 2, Items = new() { [id] = new() { Found = true, Confirmed = true, FetchedAtUnixMs = fetched } } },
+            Enumerable.Range(0, MdblistService.MaxCacheEntries).Select(i => ($"movie-{i}", now.AddMinutes(-i))));
+        using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response("{}", 500)));
+        using (var service = new MdblistService(transport, env.Paths.Object, env.Logger))
+            service.MergeMediaBatchIntoCache("tv", ["1"], new Dictionary<string, MdblistCacheEntry> { ["1"] = new() { Found = true, Confirmed = true, FetchedAtUnixMs = now.ToUnixTimeMilliseconds() } });
+
+        var saved = ManyEntries.Ids(path);
+        Assert.Equal(MdblistService.MaxCacheEntries, saved.Count);
+        Assert.Contains("tv-1", saved);
+        Assert.DoesNotContain($"movie-{MdblistService.MaxCacheEntries - 1}", saved);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("{\"Found\":true,\"Confirmed\":true,\"FetchedAtUnixMs\":9223372036854775807}")]
+    public void ADamagedEntryOfTheRatingsFileIsAskedForAgain(string entry)
+    {
+        using var env = new IntegrationEnvironment();
+        File.WriteAllText(CacheFile(env, "mdblist-ratings.json"), "{\"SchemaVersion\":2,\"Items\":{\"movie-1\":" + entry + "}}");
+        using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response("{}", 500)));
+        using var service = new MdblistService(transport, env.Paths.Object, env.Logger);
+        Assert.True(service.NeedsFetch("movie", "1"));
+    }
 }
 
 public class ProviderCacheTests

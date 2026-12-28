@@ -36,7 +36,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr {
         public string? Subtitle { get; set; }
 
         /// <summary>
-        /// Release date in UTC
+        /// Release date in UTC; a plain day (yyyy-MM-dd) when Shoko gives no air time.
         /// </summary>
         [JsonPropertyName("releaseDate")]
         public string? ReleaseDate { get; set; }
@@ -193,6 +193,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr {
         [JsonIgnore]
         [Newtonsoft.Json.JsonIgnore]
         internal int InstancePosition { get; set; }
+
+        /// <summary>Every copy of the title in the library (<see cref="ProviderHelper.FindCopies"/>), where <see cref="ItemId"/> is one. Not serialized to clients.</summary>
+        [JsonIgnore]
+        [Newtonsoft.Json.JsonIgnore]
+        internal List<Guid> Copies { get; set; } = [];
+
+        /// <summary>Every copy of the episode in the library, as <see cref="Copies"/>.</summary>
+        [JsonIgnore]
+        [Newtonsoft.Json.JsonIgnore]
+        internal List<Guid> EpisodeCopies { get; set; } = [];
 
         /// <summary>One caller's own item: what is worked out for them must not reach the shared one (<see cref="ArrReads"/>).</summary>
         internal ArrItem Copy() => (ArrItem)MemberwiseClone();

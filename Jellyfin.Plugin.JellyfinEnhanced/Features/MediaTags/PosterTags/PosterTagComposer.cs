@@ -127,7 +127,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             Task<byte[]> Render() => RenderAsync(image, data, settings, itemType, topRightOffset, quality, status);
 
             var bytes = useCache
-                ? await _cache.GetOrCreateAsync(key, Extension(image.ContentType), Render, cancellationToken).ConfigureAwait(false)
+                ? await _cache.GetOrCreateAsync(key, Extension(image.ContentType), Render, cancellationToken, stored => IsStructurallyComplete(stored, image.ContentType)).ConfigureAwait(false)
                 : await Render().ConfigureAwait(false);
 
             return bytes.Length == 0

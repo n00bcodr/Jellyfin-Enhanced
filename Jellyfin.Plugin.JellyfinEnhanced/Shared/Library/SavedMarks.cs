@@ -40,6 +40,12 @@ internal static class SavedMarks
     /// <summary>How long after its save a mark is looked after: Jellyfin's saves wait for the database for a minute at most.</summary>
     private static readonly TimeSpan LooksAfter = TimeSpan.FromSeconds(75);
 
+    /// <summary>
+    /// What Jellyfin saves for a title that was taken off the watchlist ("likes" is false). Half a star is the same number: whoever
+    /// puts a title on the watchlist asks for the person's review first. Where a 1 from another app comes from, nobody can tell.
+    /// </summary>
+    internal const double NotLiked = 1;
+
     private static readonly Lock[] Turns = Enumerable.Range(0, 64).Select(_ => new Lock()).ToArray();
 
     /// <summary>The marks that were saved here a moment ago, to be found by the next save. One that has no room is looked after all the same.</summary>
@@ -59,8 +65,9 @@ internal static class SavedMarks
 
     /// <summary>
     /// Puts a title on a user's watchlist, or takes it off (null). JE does this by itself, so what the person chose meanwhile
-    /// always counts. <paramref name="title"/> is the object Jellyfin keeps, so that what is saved shows on its page, and
-    /// <paramref name="seen"/> the state that was looked at to decide this: when the mark is another one by now, it stays.
+    /// always counts, and so do the stars they had given it: those stay, and the title is not on the watchlist. <paramref name="title"/>
+    /// is the object Jellyfin keeps, so that what is saved shows on its page, and <paramref name="seen"/> the state that was looked
+    /// at to decide this: when the mark is another one by now, it stays.
     /// </summary>
     internal static MarkOutcome SaveLikes(this IUserDataManager userData, ILibraryManager library, User user, BaseItem title, UserItemData seen, bool? likes, Logger? logger = null, TimeProvider? clock = null)
         => userData.Save(library, user, title, seen, new UserItemData { Key = seen.Key, Likes = likes }.Rating, false, logger, clock);
@@ -98,6 +105,9 @@ internal static class SavedMarks
         private UserItemData _from = seen;
         private bool _wasHeard;
 
+        /// <summary>The object in which Jellyfin remembers the state before the first save, when a track is in it.</summary>
+        private UserItemData? _withTrack;
+
         /// <summary>What was saved last, by JE or somebody else.</summary>
         private State _known = State.Of(seen);
 
@@ -119,10 +129,13 @@ internal static class SavedMarks
             userData.UserDataSaved += Note;
             try
             {
-                // Read once more now that others are heard: the caller's look can be from before the saves of other versions.
-                if (!userData.StatesToSave(library, user, title.Id).TryGetValue(title.Id, out var now)) return MarkOutcome.LeftOut;
+                // Read once more now that others are heard: the caller's look can be from before the saves of other versions. First
+                // the object Jellyfin remembers, which says when a track is forgotten, and then the state, which is not always in it.
+                if (!userData.WatchStates(user, library.ReadInPages([title.Id])).TryGetValue(title.Id, out var remembered)) return MarkOutcome.LeftOut;
+                if (HasTrack(remembered)) _withTrack = remembered;
+                var now = userData.StatesToSave(library, user, title.Id).GetValueOrDefault(title.Id) ?? remembered;
                 if (now.Rating == _wanted) return MarkOutcome.Saved;
-                if (!chosenNow && now.Rating != _seen.Rating) return MarkOutcome.ChosenOtherwise;
+                if (!chosenNow && (now.Rating != _seen.Rating || (_wanted > now.Rating && now.Rating > NotLiked))) return MarkOutcome.ChosenOtherwise;
                 lock (_lock)
                 {
                     IsOlder([now.Rating, .. earlier == null ? [] : earlier._older.Prepend(earlier._mark)]);
@@ -188,13 +201,17 @@ internal static class SavedMarks
 
                 (_known, _from, _wasHeard) = (state, saved.UserData, true);
                 if (_isOwed) return; // whoever saves it looks at this next
-                if (isChoice) End();
+                // Jellyfin reads the database once more before it tells of a save. A mark JE made by itself in between is the later save,
+                // and the one Jellyfin remembers: it wrote their choice over.
+                // A click on the heart of a title they never played is none.
+                var isWrittenOver = isChoice && !chosenNow && state is not { Rating: null, IsFavorite: true, LastPlayed: null } && ReferenceEquals(userData.WatchStates(user, [title]).GetValueOrDefault(title.Id), _own);
+                if (isChoice && !isWrittenOver) End();
                 else if (state.Rating != _mark && ++_timesOwed > MostSaves)
                 {
                     LogLeftOut();
                     End();
                 }
-                else if (state.Rating != _mark)
+                else if (isWrittenOver || state.Rating != _mark)
                 {
                     // Not in here: the other one's request would wait for the database once more.
                     _isOwed = true;
@@ -249,8 +266,10 @@ internal static class SavedMarks
                 var isOursLast = left <= 1 && ReferenceEquals(userData.WatchStates(user, [title]).GetValueOrDefault(title.Id), _own);
                 lock (_lock)
                 {
-                    // Jellyfin forgets a remembered track in the object it keeps, without a word: in the one read here, or since the save in ours.
+                    // Jellyfin forgets a remembered track in the object it keeps, without a word: in the one from before the save, or since in ours.
+                    if (!_wasHeard && _withTrack != null && !HasTrack(_withTrack)) _from = (State.Of(_from) with { Audio = null, Subtitle = null }).ToSave(_from.Key);
                     if (!_wasHeard && State.Of(_own) != written) _from = _own;
+                    _withTrack = null;
                     var next = State.Of(_from);
                     // What was heard can be saved after ours, and then the mark is there only when it is in that too.
                     var isThere = left > 0 && next with { Rating = _mark } == written && (!_wasHeard || next.Rating == _mark);
@@ -271,6 +290,8 @@ internal static class SavedMarks
                 }
             }
         }
+
+        private static bool HasTrack(UserItemData state) => state.AudioStreamIndex != null || state.SubtitleStreamIndex != null;
 
         private void LogLeftOut() => logger?.Warning($"[Marks] The mark of '{title.Name}' for {user.Username} was left out: something else saved the title each time it was.");
 

@@ -3,6 +3,7 @@ import type { BodyMutationCallback, ChromeSession } from './host';
 import { parseHttpUrl } from '../../core/http-url';
 import { pressOnce } from '../../core/ui/held-key';
 import { isTvBackKey } from '../../core/ui/tv-back';
+import type { WindowStep } from '../../core/ui/window-step';
 import { createCustomElement } from '../shared/dom';
 import { isIdle } from '../shared/idle-control';
 import { isQuestionMark } from '../shared/latin-combo';
@@ -18,7 +19,7 @@ export interface HeaderActionsBridge {
     t(key: string): string;
     session: ChromeSession;
     live?: Live;
-    core?: { ui?: { swallowTvBack?(): void }; navigation?: { onNavigate(callback: () => void): unknown } };
+    core?: { ui?: { swallowTvBack?(): void; windowStep?: WindowStep }; navigation?: { onNavigate(callback: () => void): unknown } };
     helpers: {
         getHeaderRightContainer(): HTMLElement | null;
         addCSS(id: string, css: string): unknown;
@@ -169,8 +170,8 @@ interface Launcher {
     launcher: HTMLButtonElement; panel: HTMLDialogElement; grid: HTMLElement; pager: HTMLElement;
     heading: HTMLElement; headingBlock: HTMLElement; close: HTMLButtonElement;
     previous: HTMLButtonElement; next: HTMLButtonElement; status: HTMLElement;
-    /** The menu is closed, or about to be: the page behind it is there again. */
-    release(): void;
+    /** The menu is closed, or about to be: the page behind it is there again. (`true` when what was chosen may open a page.) */
+    release(goesOn?: unknown): void;
 }
 
 export function createHeaderActions(JE: HeaderActionsBridge) {
@@ -293,10 +294,11 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
         setAttr(view.next, 'aria-label', label('header_next_page', 'Next page'));
     }
 
-    function closeLauncher(): void {
+    /** @param goesOn What was chosen in it may open a page. */
+    function closeLauncher(goesOn?: unknown): void {
         if (!ui?.panel.open) return;
         const { launcher, panel } = ui, focused = panel.contains(document.activeElement);
-        ui.release();
+        ui.release(goesOn);
         panel.close();
         if (focused) { pressOnce(); launcher.focus({ preventScroll: true }); }
     }
@@ -394,14 +396,15 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
         };
         const html = (element: Element | null): element is HTMLElement => element instanceof HTMLElement;
         const page = createPageHold(panel, 'je-launcher-sheet', closeLauncher);
-        let back: BackWatcher | undefined;
+        let back: BackWatcher | undefined, leaveStep: ReturnType<WindowStep> | undefined;
         const view: Launcher = {
             launcher, panel,
-            release() {
+            release(goesOn) {
                 launcher.setAttribute('aria-expanded', 'false');
                 page.release();
                 back?.destroy();
                 back = undefined;
+                leaveStep?.(goesOn);
             },
             grid: pick('.je-launcher-grid', html), pager: pick('.je-launcher-pager', html),
             heading: pick('h2', html), headingBlock: pick('.je-launcher-heading', html),
@@ -440,6 +443,9 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
             const steps: Record<string, number> = { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1, ArrowDown: 1, ArrowUp: -1 };
             let next: number;
             const step = steps[event.key];
+            // A remote has no Tab key: past the ends of the list Jellyfin's own step leads on, to Close and to the pages.
+            if ((event.key === 'ArrowUp' && index === 0 || event.key === 'ArrowDown' && index === buttons.length - 1)
+                && document.documentElement.classList.contains('layout-tv')) return;
             if (event.key === 'Home') next = 0;
             else if (event.key === 'End') next = buttons.length - 1;
             else if (step !== undefined) next = Math.max(0, Math.min(buttons.length - 1, index + step));
@@ -465,6 +471,7 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
                 back = new window.CloseWatcher();
                 back.onclose = closeLauncher;
             }
+            leaveStep = JE.core?.ui?.windowStep?.(panel, closeLauncher); // (For the others.)
             launcher.setAttribute('aria-expanded', 'true');
             layoutPanel();
         });
@@ -485,7 +492,7 @@ export function createHeaderActions(JE: HeaderActionsBridge) {
                 event.preventDefault();
                 event.stopPropagation();
                 if (isDisabled(source) || !source.isConnected) return;
-                closeLauncher(); // First: the action may open a window of its own.
+                closeLauncher(true); // First: the action may open a window of its own.
                 source.click();
             });
             // What a link prepares when it is approached, it prepares for its button here too.

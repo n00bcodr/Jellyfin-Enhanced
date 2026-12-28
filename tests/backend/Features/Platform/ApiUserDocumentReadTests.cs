@@ -4,6 +4,8 @@ using Jellyfin.Plugin.JellyfinEnhanced.Features.Bookmarks;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Settings;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Live;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Maintenance;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
@@ -250,6 +252,42 @@ public class ApiUserDocumentReadTests
         Assert.True(saver.Join(Until.Hang));
         Assert.IsType<OkObjectResult>(answer);
         Assert.Contains("\"Q\"", File.ReadAllText(Path.Combine(f.Core.ConfigRoot, c.User, "shortcuts.json")), StringComparison.Ordinal);
+    }
+
+    // Two tabs, or two devices: the page saves its keys, or its switches of Spoiler Guard, whole, made from those it read a moment ago.
+    [Theory]
+    [InlineData("shortcuts.json")]
+    [InlineData("spoilerblur.json")]
+    public void WhatWasMadeFromAnOlderListIsRefusedAndTakesNothingBack(string file)
+    {
+        using var f = new ApiPluginFixture();
+        f.Core.Manager.UserConfigurationSaved += LiveState.Current.UserFileSaved; // as LivePushService does on a server
+        var c = Build(f, Guid.NewGuid());
+        var guard = ApiAssetTests.Sibling<JeSpoilerGuardController>(c.Platform, f.Core, f.Core.Manager);
+        var (request, response) = (c.Platform.Request.Headers, c.Platform.Response.Headers);
+        void Read()
+        {
+            Assert.IsType<OkObjectResult>(file == "shortcuts.json" ? c.Settings.GetUserSettingsShortcuts(c.User) : guard.GetSpoilerBlurUserPrefs());
+            request[LiveState.Header] = response[LiveState.Header].ToString();
+        }
+        int? Save(bool on) => ((ObjectResult)(file == "shortcuts.json"
+            ? c.Settings.SaveUserSettingsShortcuts(c.User, new UserShortcuts { Shortcuts = { new Shortcut { Name = "GoToHome", Key = on ? "Q" : "W" } } })
+            : guard.SetSpoilerBlurUserPrefs(new SpoilerBlurUserPrefs { HideCast = on }))).StatusCode;
+        string Stored() => File.ReadAllText(Path.Combine(f.Core.ConfigRoot, c.User, file));
+
+        Read();
+        Assert.Equal(200, Save(on: true));
+        var first = Stored();
+        Assert.Equal(409, Save(on: false));
+        Assert.Equal(first, Stored());
+
+        // Read again it is taken. A page from before an update and an app say nothing of it, and save as they always did.
+        Read();
+        Assert.Equal(200, Save(on: false));
+        Assert.NotEqual(first, Stored());
+        request.Remove(LiveState.Header);
+        Assert.Equal(200, Save(on: true));
+        Assert.Equal(first, Stored());
     }
 
     [Fact]

@@ -64,7 +64,9 @@
   function runtime(JE) {
     const internals = JE.internals ?? (JE.internals = {});
     if (internals.hiddenContentRuntime) return internals.hiddenContentRuntime;
-    const state = { modules: /* @__PURE__ */ new Set(), view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
+    const state = { modules: /* @__PURE__ */ new Set(), arrived() {
+      counted = location.href;
+    }, view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
     internals.hiddenContentRuntime = state;
     let counted = location.href;
     const invalidate = () => {
@@ -128,16 +130,17 @@
     return { current: () => token.current() && state.adminLoadToken === version && state.selectedAdminUserId === uid && (!checkEditing || state.adminEditMode === editing) };
   }
 
+  // client/generated-shared/stub/client/src/features/hidden-content/model.ts
+  var shared = /* @__PURE__ */ sharedModule("features/hidden-content/model");
+  var export4 = /* @__PURE__ */ sharedExport(shared, "decodeSeerrItem");
+  var export5 = /* @__PURE__ */ sharedExport(shared, "decodeSeerrSearch");
+  var export12 = /* @__PURE__ */ sharedExport(shared, "kindText");
+
   // client/src/features/shared/item-domain.ts
   function isMissingItem(error) {
     if (typeof error !== "object" || error === null) return false;
     return "status" in error && error.status === 404 || "statusCode" in error && error.statusCode === 404 || "message" in error && typeof error.message === "string" && /^404(?:\b|$)/.test(error.message);
   }
-
-  // client/generated-shared/stub/client/src/features/hidden-content/model.ts
-  var shared = /* @__PURE__ */ sharedModule("features/hidden-content/model");
-  var export4 = /* @__PURE__ */ sharedExport(shared, "decodeSeerrItem");
-  var export5 = /* @__PURE__ */ sharedExport(shared, "decodeSeerrSearch");
 
   // client/src/core/tmdb-image.ts
   var isSafeTmdbImagePath = (path) => typeof path === "string" && /^\/[\w.-]+\.(?:jpe?g|png|webp|avif|svg)$/i.test(path);
@@ -290,7 +293,7 @@
       meta.className = "je-hidden-group-meta";
       if (totalItems === 1 && !hasEpisodes) {
         const hiddenDate = mainItem.hiddenAt ? new Date(mainItem.hiddenAt).toLocaleDateString(dateLocale()) : "";
-        meta.textContent = ["Series", hiddenDate].filter(Boolean).join(" · ");
+        meta.textContent = [export12(JE.t, "Series"), hiddenDate].filter(Boolean).join(" · ");
       } else if (totalItems === 1) {
         meta.textContent = JE.t("hidden_content_1_hidden_item");
       } else {
@@ -344,6 +347,7 @@
       const fragment = document.createDocumentFragment();
       const expandBtn = document.createElement("button");
       expandBtn.className = "je-hidden-group-expand";
+      expandBtn.setAttribute("aria-expanded", "false");
       const expandLabel = document.createElement("span");
       expandLabel.textContent = totalItems === 1 ? JE.t("hidden_content_1_hidden_item") : JE.t("hidden_content_n_hidden_items", { count: totalItems });
       const expandIcon = document.createElement("span");
@@ -408,6 +412,7 @@
       const setOpen = (open) => {
         if (open && !itemsList.firstChild) fillItemsList();
         for (const element of [itemsList, expandBtn, unhideAllBtn]) element.classList.toggle("expanded", open);
+        expandBtn.setAttribute("aria-expanded", String(open));
       };
       expandBtn.addEventListener("click", () => {
         const open = !itemsList.classList.contains("expanded");

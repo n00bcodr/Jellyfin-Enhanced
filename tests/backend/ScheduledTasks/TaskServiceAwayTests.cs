@@ -153,7 +153,13 @@ public sealed class TaskServiceAwayTests : IDisposable
         Assert.False(_mdblist.NeedsFetch("movie", "1"));
         Assert.True(_mdblist.NeedsFetch("movie", "151"));
         Assert.False(_mdblist.NeedsFetch("movie", "301"));
+        // The log says the same as Scheduled Tasks.
+        Assert.Contains("MDBList Ratings Fetch not complete: fetched 151/301", Log());
+        Assert.Null(await Ratings());
+        Assert.Contains("MDBList Ratings Fetch complete: fetched 150/150", Log());
     }
+
+    private string Log() => string.Concat(Directory.GetFiles(_plugin.Core.Paths.Object.LogDirectoryPath, "JellyfinEnhanced_*.log").Select(File.ReadAllText));
 
     [Fact]
     public async Task StoppingAtTheReserveIsNoFailure()

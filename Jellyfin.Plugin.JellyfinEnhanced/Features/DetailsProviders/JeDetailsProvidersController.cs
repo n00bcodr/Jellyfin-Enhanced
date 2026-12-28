@@ -1,3 +1,4 @@
+using Jellyfin.Database.Implementations;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
@@ -9,6 +10,7 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
 {
@@ -24,6 +26,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard.SpoilerSeerrRedactor _spoilerSeerrRedactor;
         private readonly IUserDataManager _userDataManager;
+        private readonly IDbContextFactory<JellyfinDbContext> _databases;
         private readonly ILibraryManager _libraryManager;
         private readonly WikidataAwardsService _wikidataAwardsService;
         private readonly AnilistReviewsService _anilistReviewsService;
@@ -47,6 +50,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             Logger logger,
             IUserManager userManager,
             IUserDataManager userDataManager,
+            IDbContextFactory<JellyfinDbContext> databases,
             ILibraryManager libraryManager,
             UserConfigurationManager userConfigurationManager,
             WikidataAwardsService wikidataAwardsService,
@@ -64,6 +68,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         {
             _httpClientFactory = httpClientFactory;
             _userDataManager = userDataManager;
+            _databases = databases;
             _libraryManager = libraryManager;
             _wikidataAwardsService = wikidataAwardsService;
             _anilistReviewsService = anilistReviewsService;
@@ -82,8 +87,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         }
 
         /// <summary>
-        /// Browser-cache policy for the awards and MDBList ratings responses: the
-        /// same body for every user a parental limit does not keep it from, backed
+        /// Browser-cache policy for awards, AniList reviews and content warnings: the
+        /// same body for every user a parental limit does not keep it from, with and
+        /// without Spoiler Guard, backed
         /// by server caches that keep it for days, so a revisit or reload within
         /// half an hour reuses the browser's copy instead of asking again. Private
         /// and varied on the auth headers like the TMDB passthrough, so no shared
@@ -343,6 +349,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 return Ok(new { Found = false, Confirmed = false });
             }
 
+            // Nor does the browser keep the ratings: a guard set later hides them under the same address. A page that
+            // is opened again has them from item-page.
+            Response.Headers.CacheControl = "private, no-store";
+
             // A title not cached (or due a refresh) spends the administrator's quota: past the
             // account's share, the answer on record, else "not known yet" (Confirmed false).
             if (_mdblistService.NeedsFetch(mediaType, tmdbId) && !_mdblistService.TryUseUserLookup(userId?.ToString("N") ?? string.Empty))
@@ -352,12 +362,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
 
             try
             {
-                var result = await _mdblistService.GetRatingsAsync(mediaType, tmdbId, cancellationToken).ConfigureAwait(false);
-                if (result.Confirmed)
-                {
-                    SetExternalDataCacheHeaders();
-                }
-                return Ok(result);
+                return Ok(await _mdblistService.GetRatingsAsync(mediaType, tmdbId, cancellationToken).ConfigureAwait(false));
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

@@ -134,17 +134,17 @@ test('quality: a null track inside the first version ends detection', t => {
 const settle = () => new Promise(resolve => setTimeout(resolve, 250));
 
 test('styles: artwork colours follow whether the server listed groups, not what the list holds', async t => {
-  for (const [groups, active] of [[[], false], [['genre'], true], [[null], true]]) {
+  for (const [groups, active, preset = 'dark'] of [[[], false], [['genre'], true], [[null], true], [[], true, 'poster']]) {
     const seen = [];
     const h = createHarness({
       JE: { pluginConfig: { TagStyleWebActive: true }, currentSettings: {}, tagPosterColours: { setActive: value => seen.push(value) }, core: { ui: { injectCss() {}, removeCss() {} } } },
-      apiClient: { getUrl: path => path, ajax: async () => ({ preset: 'dark', posterGroups: groups }) },
+      apiClient: { getUrl: path => path, ajax: async () => ({ preset, posterGroups: groups }) },
     });
     t.after(() => h.close());
     h.load('tags/tag-styles.js');
     h.JE.initializeTagStyles();
     await settle();
-    assert.equal(seen.at(-1), active, JSON.stringify(groups));
+    assert.equal(seen.at(-1), active, preset + JSON.stringify(groups));
   }
 });
 

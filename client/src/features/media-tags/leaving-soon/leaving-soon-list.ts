@@ -1,3 +1,4 @@
+import type { RemovalTool } from '../editor/maintainerr-item-menu';
 import { isRecord } from '../pipeline/dto';
 
 // What the server's leaving-soon/list says.
@@ -52,7 +53,7 @@ export interface LeavingRequest {
 
 /** The answer of leaving-soon/list. */
 export interface LeavingList {
-    provider: string;
+    provider: RemovalTool;
     admin: boolean;
     canRequest?: boolean;
     actions: boolean;
@@ -90,6 +91,17 @@ export function listOf(value: unknown): LeavingList {
         source: typeof data.source === 'string' && data.source ? data.source : null,
         older: data.older === true,
     };
+}
+
+/** Whether Keep and Change date are offered: neither removal tool takes a single episode, the item menu offers it none either. */
+export function canMove(data: LeavingList, item: LeavingItem): boolean {
+    return data.actions && ['Movie', 'Series', 'Season'].includes(item.type);
+}
+
+/** The server's answer; one without a list of titles is a failed read, not "nothing is leaving". */
+export function answeredList(value: unknown): LeavingList {
+    if (!isRecord(value) || !Array.isArray(value.items)) throw new Error('no list of titles');
+    return listOf(value);
 }
 
 /**

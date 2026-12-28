@@ -288,6 +288,16 @@ test('a preset per group: only the groups under Poster get the artwork rules, an
   assert.match(all, /\.je-tag-pill/);
 });
 
+test('a group set back to Default under the Poster design keeps its own colours, and the +N pill follows the design', async t => {
+  const h = setup(t, { respond: () => ({}) });
+  const css = h.JE.tagStyles.buildCss({ preset: 'poster', posterGroups: ['status'], genre: { drama: c('rgba(1, 1, 1, 1)', null, null) } });
+  assert.match(css, /\[data-je-poster-colour\] \.status-overlay-container \.status-tag/, 'Status takes the artwork colours');
+  assert.doesNotMatch(css, /\[data-je-poster-colour\] \.quality-overlay-container/, 'Quality is not in the server\'s list');
+  assert.doesNotMatch(css, /\[data-je-poster-colour\] \.genre-tag/, 'nor is Genre, the genre with a colour of its own included');
+  assert.match(css, /\.je-tag-pill/, 'the whole design is Poster');
+  assert.match(h.JE.tagStyles.buildCss({ preset: 'poster', posterGroups: [] }), /\.je-tag-pill/, 'also when every group has a design of its own');
+});
+
 test('every status badge the server sends is styled, and an id that is not a plain word never reaches the sheet', async t => {
   const h = setup(t, { respond: () => ({}) });
   const css = h.JE.tagStyles.buildCss({ status: { added: c('rgba(1, 2, 3, 1)', null, null), seasonFinale: c('rgba(4, 5, 6, 1)', null, null), 'x"]{}': c('rgba(7, 8, 9, 1)', null, null) } });

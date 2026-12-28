@@ -1067,7 +1067,7 @@ public sealed class LeavingSoonTests : IDisposable
         var episode = new TagCacheSubtitleLanguagesTests.Episode { Id = Guid.NewGuid(), Name = "Pilot", ParentId = season.Id, SeasonId = season.Id, SeriesId = series.Id, IndexNumber = 1, ParentIndexNumber = 2 };
         var member = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Member" };
         var dated = new TagCacheSubtitleLanguagesTests.Movie { Id = Guid.NewGuid(), Name = "Dated" };
-        var hiddenBox = new BoxSet { Id = Guid.NewGuid(), Name = "Leaving Soon", LinkedChildren = [new LinkedChild { ItemId = member.Id }, new LinkedChild { ItemId = series.Id }, new LinkedChild { ItemId = dated.Id }] };
+        var hiddenBox = new PlacedLibrary.BoxSet(shows: true) { Id = Guid.NewGuid(), Name = "Leaving Soon", LinkedChildren = [new LinkedChild { ItemId = member.Id }, new LinkedChild { ItemId = series.Id }, new LinkedChild { ItemId = dated.Id }] };
         var unrelatedBox = new BoxSet { Id = Guid.NewGuid(), Name = "Unrelated" };
         var items = new List<BaseItem> { series, season, episode, member, dated, hiddenBox };
         var admin = new User("admin", "default", "default") { Id = Guid.NewGuid() };
@@ -1597,5 +1597,33 @@ public sealed class LeavingSoonTests : IDisposable
         Assert.True(document.RootElement.GetProperty("LeavingSoonAvailable").GetBoolean());
         Assert.True(document.RootElement.GetProperty("StatusTagsLeaving").GetBoolean());
         Assert.False(document.RootElement.GetProperty("StatusTagsDirectPlay").GetBoolean());
+    }
+
+    /// <summary>A saved file whose lists are null cannot be used: it is read again, and does not make every later read fail.</summary>
+    [Theory]
+    [InlineData("Signature")]
+    [InlineData("Api")]
+    [InlineData("ApiCollections")]
+    [InlineData("ApiSizes")]
+    [InlineData("Named")]
+    [InlineData("NamedCollections")]
+    [InlineData("Shown")]
+    [InlineData("Films")]
+    public async Task A_saved_snapshot_without_one_of_its_lists_is_read_again(string list)
+    {
+        using var server = new MaintainerrFixture();
+        var item = Guid.NewGuid();
+        server.Answer = r => MaintainerrFixture.Json(r, Collections((true, 10, "movie", new Media[] { new(item.ToString(), null, "2026-10-25T10:00:00Z") })));
+        var config = Config(server.Url, key: "k");
+        await Service().RefreshAsync(config, true, CancellationToken.None);
+        var path = Path.Combine(_core.Root, "leaving-soon.json");
+        var disk = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+        disk[list] = list == "Films" ? System.Text.Json.Nodes.JsonNode.Parse("{\"Films\":null,\"Files\":null,\"Named\":null,\"Whole\":null,\"Mains\":null}") : null;
+        File.WriteAllText(path, disk.ToJsonString());
+
+        var again = Service();
+        Assert.Null(again.Get(item, config));
+        await again.RefreshAsync(config, true, CancellationToken.None);
+        Assert.NotNull(again.Get(item, config));
     }
 }

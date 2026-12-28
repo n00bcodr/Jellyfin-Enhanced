@@ -6,7 +6,8 @@ function text(v:unknown):string|undefined {if(v==null)return undefined;if(typeof
 function number(v:unknown):number|undefined {if(v==null)return undefined;if(typeof v!=='number'||!Number.isFinite(v))throw new Error('Invalid number');return v;}
 function id(v:unknown):string|number|undefined {return typeof v==='string'?v:number(v);}
 function boolean(v:unknown):boolean|undefined {if(v==null)return undefined;if(typeof v!=='boolean')throw new Error('Invalid boolean');return v;}
-export function readItems(v:unknown):Item[]{if(v==null)return [];if(!Array.isArray(v))throw new Error('Invalid items');return v.map((x:unknown)=>{const r=response(x);return {
+/** The rows of a list. Without one the answer is a failure, not an empty list. */
+export function readItems(v:unknown):Item[]{if(!Array.isArray(v))throw new Error('Invalid items');return v.map((x:unknown)=>{const r=response(x);return {
 title:text(r.title),
 subtitle:text(r.subtitle),
 source:text(r.source),
@@ -44,9 +45,9 @@ originalTitle:text(r.originalTitle),
 originalName:text(r.originalName),
 posterPath:text(r.posterPath),
 poster_path:text(r.poster_path),
+posterUrl:text(r.posterUrl),
 backdropPath:text(r.backdropPath),
 backdrop_path:text(r.backdrop_path),
-posterUrl:text(r.posterUrl),
 releaseDate:text(r.releaseDate),
 release_date:text(r.release_date),
 firstAirDate:text(r.firstAirDate),

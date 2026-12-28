@@ -314,6 +314,28 @@ test('once Seerr has the request of a show, its mark and its button say what See
   }
 });
 
+test('after a request the mark and the button of a show say the same as on a page loaded again, whatever its seasons add up to', async t => {
+  const rows = status => Object.entries(status).map(([seasonNumber, one]) => ({ seasonNumber: Number(seasonNumber), status: one }));
+  for (const [name, { is4k = false, loaded = 4, now = 4, seasons }, mark, button] of [
+    ['each season there in part, one asked for in 4K', { is4k: true, seasons: rows({ 1: 4, 2: 4 }) }, 'partially-available', 'jellyseerr_btn_request_missing'],
+    ['only the specials there, one season of two asked for', { seasons: rows({ 0: 5, 1: 3, 2: 1 }) }, 'partially-available', 'jellyseerr_btn_request_missing'],
+    ['all there but a season without episodes, which Seerr does not count', { is4k: true, loaded: 5, now: 5, seasons: rows({ 1: 5, 2: 1 }) }, 'available', 'jellyseerr_btn_available'],
+    ['a season came since the page was loaded, the next asked for in 4K', { is4k: true, loaded: 3, seasons: rows({ 1: 5, 2: 1 }) }, 'partially-available', 'jellyseerr_btn_request_missing'],
+  ]) {
+    const h = page(t), show = status => h.card({ id: 42, mediaType: 'tv', name: 'Show', mediaInfo: { status } });
+    const says = card => [card.querySelector('.jellyseerr-status-badge').classList[1], h.button(card).querySelector('span').textContent, h.button(card).disabled];
+    const details = mediaInfo => async () => ({ id: 42, name: 'Show', mediaInfo, externalIds: { tvdbId: 1 }, seasons: [{ seasonNumber: 9, episodeCount: 8, airDate: '2020-01-01' }] });
+    const card = show(loaded);
+    h.api.fetchTvShowDetails = details({ status: loaded, seasons: [] });
+    h.open.season = () => h.ui.showSeasonSelectionModal(42, 'tv', 'Show', null, is4k);
+    (await open(h, 'season')).press(); await settle();
+    h.api.fetchTvShowDetails = details({ status: now, status4k: is4k ? 3 : 1, requests: [], seasons });
+    h.sent[0].resolve({ id: 1, status: 2 }); await settle();
+    // (A search has no seasons, only Seerr's word for the show.)
+    assert.deepEqual([says(card), says(show(now))], Array(2).fill([`status-${mark}`, button, now === 5]), name);
+  }
+});
+
 test('a show that Seerr calls deleted has the bin, and one of which a season is asked for in 4K keeps its mark', async t => {
   const h = page(t), mark = card => card.querySelector('.jellyseerr-status-badge').classList[1];
   const deleted = seasons => h.card({ id: 1, mediaType: 'tv', name: 'Gone', mediaInfo: { status: 7, ...seasons } });
@@ -384,4 +406,20 @@ for (const kind of ['movie', 'season']) test(`${kind}: after a refusal the focus
     assert.deepEqual(h.toasts, limit ? [] : ['jellyseerr_not_requested Seerr says no']);
     assert.deepEqual(atDialog, limit ? [poster] : [], 'Jellyfin\'s dialog gives the focus back to what had it when it opened');
   }
+});
+
+test('of two refused seasons one is ticked again once only one season may be requested at a time', async t => {
+  const h = page(t);
+  h.card({ id: 42, mediaType: 'tv', name: 'Show' }, false);
+  h.api.fetchRequestSettings = async () => ({ partialRequestsEnabled: true, enableSpecialEpisodes: false });
+  h.api.fetchTvShowDetails = async () => ({ id: 42, name: 'Show', externalIds: { tvdbId: 1 }, seasons: [1, 2, 3].map(seasonNumber => ({ seasonNumber, episodeCount: 8, airDate: '2020-01-01' })) });
+  const boxes = ({ dialog }) => [...dialog.querySelectorAll('.jellyseerr-season-item .jellyseerr-season-checkbox')];
+  const first = await open(h, 'season');
+  boxes(first)[0].checked = boxes(first)[1].checked = true;
+  first.press(); await settle();
+  h.sent[0].reject(REFUSED); await settle();
+  h.JE.pluginConfig.JellyseerrSingleSeasonRequestOnly = true;
+  const again = await open(h, 'season');
+  again.press(); await settle();
+  assert.ok((h.sent[1]?.body.seasons ?? []).length <= 1, `sent: ${JSON.stringify(h.sent[1]?.body.seasons)}`);
 });

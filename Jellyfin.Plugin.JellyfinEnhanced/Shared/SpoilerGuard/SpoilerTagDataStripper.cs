@@ -385,6 +385,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             };
         }
 
+        /// <summary>
+        /// Whether what POST /tag-data hides of this item can change without a new <see cref="TagStripRevision"/>: by a
+        /// watched mark, or for a film by joining or leaving a guarded collection. A guarded series is hidden either way.
+        /// </summary>
+        public bool CanChange(SpoilerTagStripPolicy policy, BaseItem item, MovieScopeBatch? movieScope = null)
+        {
+            item = StackedParts.TitleOf(_libraryManager, item);
+            return (item is Movie && policy.State.Collections.Count > 0) || (item is not Series && _spoilerResolver.IsGuarded(policy.State, item, movieScope));
+        }
+
         // A season that shows keeps its poster and its tags. Its rating is only the series' (hidden on the guarded
         // series everywhere else), and its file and track facts are those of one episode, whose names go unless that
         // episode was watched. The entry itself when there is nothing to strip.
@@ -457,6 +467,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 // Age rating: keep the series-level one (not a spoiler) but
                 // drop an Episode/Season's own, which can differ from the
                 // series and Jellyfin never shows. Mirrors GetTagData's stubs.
+                // One Jellyfin has not read in yet names no series to take it from.
+                if (isEpisode || isSeason) stripped.OfficialRating = null;
                 if ((isEpisode || isSeason) && Guid.TryParse(entry.SeriesId, out var ageSeriesGuid))
                 {
                     if (!ageSeriesRatingMemo.TryGetValue(ageSeriesGuid, out var ageSeriesRating))

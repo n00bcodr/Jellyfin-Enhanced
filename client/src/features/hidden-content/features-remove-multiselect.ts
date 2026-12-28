@@ -117,6 +117,7 @@ import { isPressKey, pressOnce } from '../../core/ui/held-key';
                 if (activeConfirmClose === close) activeConfirmClose = null;
                 document.removeEventListener('keydown', onKey, true);
                 window.removeEventListener('popstate', onLeave);
+                leaveStep?.();
                 overlay.remove();
                 release();
                 pressOnce();
@@ -148,6 +149,7 @@ import { isPressKey, pressOnce } from '../../core/ui/held-key';
 
             overlay.appendChild(dialog);
             document.body.appendChild(overlay);
+            const leaveStep = JE.core.ui.windowStep?.(overlay, onLeave);
             ok.focus();
         });
     }

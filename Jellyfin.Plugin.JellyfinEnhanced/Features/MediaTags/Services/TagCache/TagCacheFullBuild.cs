@@ -59,6 +59,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// </summary>
         public bool IsRebuilding => Volatile.Read(ref _fullBuildsRunning) != 0 || Volatile.Read(ref _manualRebuildInProgress) != 0;
 
+        // Set while a full build is under way, cleared when it publishes: a build that failed or was stopped leaves it set.
+        private volatile bool _rebuildUnpublished;
+
+        /// <summary>Whether the last full build ended without a new cache, for the admin page's cache summary.</summary>
+        public bool LastRebuildFailed => _rebuildUnpublished && !IsRebuilding;
+
         /// <summary>
         /// Admin-triggered full rebuild (config page "Rebuild Server Tag Cache"
         /// button). Unlike <see cref="ReconcileCache"/>, this always recomputes
@@ -79,6 +85,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 return false;
             }
 
+            _rebuildUnpublished = true;
             // While idle the rebuild itself brings the cache back (see TagCacheIdle.cs).
             _ = StartRebuildLeavingIdle(() => Task.Run(() =>
             {
@@ -104,6 +111,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         private void BuildFullCacheCore(IProgress<double>? progress, CancellationToken cancellationToken, DateTime reconciliationStartedUtc, bool inPlace = false)
         {
             Interlocked.Increment(ref _fullBuildsRunning);
+            _rebuildUnpublished = true;
             try
             {
                 BuildFullCacheBody(progress, cancellationToken, reconciliationStartedUtc, inPlace);
@@ -156,7 +164,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
             var newCache = new ConcurrentDictionary<string, TagCacheEntry>();
             var processed = 0;
-            var failed = new Dictionary<Guid, Guid[]>();
+            var failed = new Dictionary<Guid, (Guid[] Containers, string[]? Files)>();
 
             // Lives for the whole build because Series/Season come last. Each
             // value only references arrays/objects the episode's cache entry
@@ -201,7 +209,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
 
                     for (var i = 0; i < page.Count; i++)
                     {
-                        if (entries[i] == null || episodeScans.LanguagesUnread.ContainsKey(page[i].Id)) failed[page[i].Id] = ContainersBuiltFrom(page[i]);
+                        var unread = episodeScans.LanguagesUnread.GetValueOrDefault(page[i].Id);
+                        if (entries[i] == null || unread != null) failed[page[i].Id] = (ContainersBuiltFrom(page[i]), entries[i] == null ? null : unread);
                         if ((entries[i] ?? KeepEntryOfFailedBuild(page[i])) is { } entry)
                         {
                             newCache[page[i].Id.ToString("N").ToLowerInvariant()] = entry;
@@ -318,6 +327,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 }
             }
 
+            _rebuildUnpublished = false;
             Interlocked.Exchange(ref _lastReconciledUtcTicks, reconciliationStartedUtc.Ticks);
             // A save that changed the rules while this ran.
             QueueCustomTagRefreshIfStale();

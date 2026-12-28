@@ -10,22 +10,23 @@ const GUARD = ['ids', 'state', 'image-refresh', 'snooze', 'dialog', 'identity', 
 const ITEMS = {
   film: { Id: 'film', Type: 'Movie', ProviderIds: { Tmdb: '7' } },
   show: { Id: 'show', Type: 'Series', ProviderIds: { Tmdb: '9' } },
+  season: { Id: 'season', Type: 'Season', SeriesId: 'show', IndexNumber: 1, ProviderIds: {}, SeriesProviderIds: { Tmdb: '9' } },
   episode: { Id: 'episode', Type: 'Episode', SeriesId: 'show', IndexNumber: 2, ParentIndexNumber: 1, ProviderIds: {}, SeriesProviderIds: { Tmdb: '9' } }
 };
-async function detailsPage(t, id, { script, start, pluginConfig, prefs = {}, answer }) {
-  let hook; const asked = [], { live, change } = liveFixture();
+async function detailsPage(t, id, { script, start, pluginConfig, prefs = {}, answer, items = ITEMS, scope = { inScope: false }, api = {} }) {
+  let hook; const asked = [], scopes = [], { live, change } = liveFixture();
   const h = createHarness({
     html: '<div id="itemDetailPage"><div class="detailButtons"></div><div class="mediaInfoItems"></div><div class="itemExternalLinks"></div><div class="tagline"></div></div>',
     url: `http://jellyfin.test/web/index.html#!/details?id=${id}`,
-    apiClient: { getItem: async (_user, item) => ITEMS[item], getCurrentUser: async () => ({ Id: 'user-a', Policy: { IsAdministrator: false } }) },
+    apiClient: { getItem: async (_user, item) => items[item], getCurrentUser: async () => ({ Id: 'user-a', Policy: { IsAdministrator: false } }) },
     JE: {
       live, escapeHtml: String, t: key => key, toast() {}, icon: () => '<span>star</span>', IconName: { STAR: 'star', BLUR_ON: 'b' }, cdn: { url: (source, file) => `https://cdn.test/${source}/${file}` },
       pluginConfig: { SpoilerBlurEnabled: true, ...pluginConfig },
       helpers: { onViewPage: fn => { hook = fn; return () => {}; }, onBodyMutation: () => ({ unsubscribe() {} }), createExternalLink: (href, options) => { const a = Object.assign(h.document.createElement('a'), { href }); options.setup?.(a); return a; } },
-      core: { ui: { injectCss() {} }, api: { fetch: async () => ({ results: [] }), manager: { clearCacheMatching() {} }, async plugin(path, options = {}) {
+      core: { ui: { injectCss() {} }, api: { fetch: async () => ({ results: [] }), manager: { clearCacheMatching() {} }, ...api, async plugin(path, options = {}) {
         if (path === '/spoiler-blur/series') return spoilerState({ Prefs: prefs });
         if (path === '/spoiler-blur/user-prefs') return { prefs: options.body };
-        if (path.startsWith('/spoiler-blur/')) return path.endsWith('/in-scope') ? { inScope: false } : { success: true };
+        if (path.startsWith('/spoiler-blur/')) { if (path.endsWith('/in-scope')) { scopes.push(path); return scope; } return { success: true }; }
         asked.push(path); return answer(asked.length);
       } } }
     }
@@ -34,7 +35,7 @@ async function detailsPage(t, id, { script, start, pluginConfig, prefs = {}, ans
   for (const file of GUARD) h.load(`enhanced/spoilerguard/${file}.js`);
   h.load(script); h.JE[start]();
   await hook(null, h.document.querySelector('#itemDetailPage'), h.window.location.hash);
-  return { ...h, asked, set(values) { Object.assign(h.JE.pluginConfig, values); change({ config: Object.keys(values) }); }, visit: () => hook(null, h.document.querySelector('#itemDetailPage'), h.window.location.hash), guard: h.JE.spoilerBlur, text: () => h.document.querySelector('.tmdb-reviews-section')?.textContent ?? '', chip: () => h.document.querySelector('.je-avg-user-rating-chip') };
+  return { ...h, asked, scopes, watched: () => h.window.dispatchEvent(new h.window.CustomEvent('je:spoiler-watched-changed')), set(values) { Object.assign(h.JE.pluginConfig, values); change({ config: Object.keys(values) }); }, visit: () => hook(null, h.document.querySelector('#itemDetailPage'), h.window.location.hash), guard: h.JE.spoilerBlur, text: () => h.document.querySelector('.tmdb-reviews-section')?.textContent ?? '', chip: () => h.document.querySelector('.je-avg-user-rating-chip') };
 }
 const REVIEW = { reviews: [{ userId: 'x', userName: 'Reviewer', content: 'the butler did it', rating: 4 }] };
 const reviews = { script: 'elsewhere/reviews.js', start: 'initializeReviewsScript', pluginConfig: { ShowUserReviews: true }, answer: async () => REVIEW };
@@ -57,6 +58,59 @@ for (const id of ['film', 'show', 'episode']) {
     await until(() => h.chip(), 'the reviews are back'); assert.match(h.text(), /butler/);
   });
 }
+// The server opens them by the same rule (ItemPageTests.AGuardedFilmsAndEpisodesReviewsOpenOnceTheyWereWatchedAndCloseWithTheMark).
+for (const [id, seen, unseen] of [['film', { Played: true }, { Played: false }], ['episode', { Played: true }, { Played: false }], ['season', { Played: false, PlayedPercentage: 7.7 }, { Played: false, PlayedPercentage: 0 }]]) {
+  test(`the reviews of a guarded title come once it is watched and go with the mark, on the open page (${id})`, async t => {
+    const item = { ...ITEMS[id], UserData: unseen }, h = await detailsPage(t, id, { ...reviews, items: { ...ITEMS, [id]: item } });
+    await (enable[id] ?? enable.show)(h.guard); await settle();
+    assert.equal(h.text(), ''); const before = h.asked.length;
+    item.UserData = seen; h.watched();
+    await until(() => h.chip(), 'the reviews are shown'); assert.match(h.text(), /butler/); assert.ok(h.asked.length > before);
+    item.UserData = unseen; h.watched(); await settle();
+    assert.equal(h.text(), ''); assert.equal(h.chip(), null);
+    const after = h.asked.length; h.watched(); await h.visit(); await settle();
+    assert.equal(h.text(), ''); assert.equal(h.asked.length, after, 'nor are they asked for in vain');
+  });
+}
+test('the reviews of a guarded series stay hidden, whatever was watched of it', async t => {
+  const h = await detailsPage(t, 'show', { ...reviews, items: { show: { ...ITEMS.show, UserData: { Played: true, PlayedPercentage: 100 } } } });
+  await enable.show(h.guard); await settle(); h.watched(); await h.visit(); await settle();
+  assert.equal(h.text(), ''); assert.equal(h.chip(), null);
+});
+test('guarding a film that was watched leaves its reviews where they are', async t => {
+  const h = await detailsPage(t, 'film', { ...reviews, items: { film: { ...ITEMS.film, UserData: { Played: true } } } });
+  await until(() => h.chip(), 'the reviews are shown'); await enable.film(h.guard); await settle();
+  assert.match(h.text(), /butler/); assert.ok(h.chip());
+});
+test('a film watched in another of its versions shows its reviews, on the word of the server', async t => {
+  const film = { ...ITEMS.film, UserData: { Played: false }, MediaSources: [{ Id: 'film' }, { Id: 'other' }] }, scope = { inScope: true, watched: false };
+  const h = await detailsPage(t, 'film', { ...reviews, items: { film }, scope });
+  await enable.film(h.guard); await settle();
+  assert.equal(h.text(), ''); assert.equal(h.scopes.length > 0, true);
+  scope.watched = true; h.watched();
+  await until(() => h.chip(), 'the reviews are shown'); assert.match(h.text(), /butler/);
+  const one = await detailsPage(t, 'film', { ...reviews, scope });
+  await enable.film(one.guard); await settle();
+  assert.equal(one.text(), ''); assert.deepEqual(one.scopes, [], 'a film with one file has no other version to ask about');
+});
+test('an answer the server left empty before the film was watched is not used after it', async t => {
+  const kept = new Map(), film = { ...ITEMS.film, UserData: { Played: true } }; let results = [];
+  const api = {
+    manager: { clearCacheMatching(part) { for (const key of kept.keys()) if (key.includes(part)) kept.delete(key); } },
+    async fetch(url, { cacheKey }) {
+      if (!kept.has(cacheKey)) kept.set(cacheKey, url.includes('anilist') ? { Reviews: results.map(({ content: Content }) => ({ Content })) } : { results });
+      return kept.get(cacheKey);
+    }
+  };
+  film.ProviderIds = { Tmdb: '7', AniList: '21' };
+  const h = await detailsPage(t, 'film', { ...reviews, pluginConfig: { ShowReviews: true, TmdbEnabled: true, ShowAnilistReviews: true }, items: { film }, api });
+  await enable.film(h.guard); await until(() => kept.size === 2, 'both services are asked'); await settle();
+  assert.doesNotMatch(h.text(), /yeti/);
+  results = [{ author: 'A', content: 'the yeti gets home' }];
+  film.UserData = { Played: false }; h.watched(); await settle();
+  film.UserData = { Played: true }; h.watched();
+  await until(() => /yeti.*yeti/s.test(h.text()), 'the reviews of both services are shown');
+});
 test('a user who asked to see reviews of guarded titles keeps them, and the review being written', async t => {
   const h = await detailsPage(t, 'film', { ...reviews, prefs: { HideReviews: false } });
   await until(() => h.chip(), 'the reviews are shown');

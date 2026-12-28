@@ -93,13 +93,12 @@ export function presetPalettes(JE: Deps): PresetPalettes {
         }
         const stylePreset = field(styles, 'preset');
         const posterGroupsField = field(styles, 'posterGroups');
-        const posterList: unknown[] = Array.isArray(posterGroupsField) ? posterGroupsField : [];
-        const sampled = stylePreset === 'poster' || posterList.length ? JE.tagPosterColours : null;
+        // With a preset per group, only the chips of a group under Poster take the artwork's colours (null: all of them).
+        const posterGroups: unknown[] | null = Array.isArray(posterGroupsField) ? posterGroupsField : stylePreset === 'poster' ? null : [];
+        const sampled = !posterGroups || posterGroups.length ? JE.tagPosterColours : null;
         queryElements(box, '[data-chip]').forEach((chip) => {
             const chipKind = chip.dataset.chip || 'quality';
             const kind: ChipKind = isChipKind(chipKind) ? chipKind : 'quality';
-            // With a preset per group, only the chips of a group under Poster take the artwork's colours.
-            const posterGroups = stylePreset === 'poster' ? null : posterList;
             const art = sampled && (!posterGroups || posterGroups.includes(kind)) ? sampled.normalise(POSTER_SAMPLE_ART[kind]) : null;
             const base = sampled && art ? { background: sampled.css(art.background), color: sampled.css(art.text), border: sampled.css(art.border) } : CHIP_DEFAULTS[kind];
             // Overrides the admin set stay on top, field by field. Inline and important, so that the user's own preset

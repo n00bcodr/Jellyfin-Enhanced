@@ -4,6 +4,7 @@
 // custom elements while neither has been used in this process (state.cjs; Node-impl.js keeps its own code for those).
 const { LINK, following } = require('./symbol-tree.cjs');
 const state = require('./state.cjs');
+const selectors = require('./selectors.cjs');
 
 const ELEMENT = 1, TEXT = 3, CDATA = 4, FRAGMENT = 11;
 /** The elements that do something of their own when they enter or leave a document: these keep jsdom's hooks. */
@@ -133,11 +134,20 @@ exports.within = (ancestor, node) => { const link = node[LINK]; return link === 
 exports.labelsOf = (root, control) => {
   // (An element can become a control when its custom element is defined, which changes no version.)
   if (root._jeLabels === undefined || root._jeLabels.version !== root._version || state.customElementsUsed) {
-    const start = root[LINK] ?? null, of = new Map();
-    for (let link = start; link !== null; link = following(link, start, false)) {
-      if (link.name !== 'label' || !link.html) continue;
-      const labelled = link.object.control;
-      if (of.has(labelled)) of.get(labelled).push(link.object); else of.set(labelled, [link.object]);
+    const of = new Map();
+    const indexed = root._attached && root === root._ownerDocument ? selectors.labels(root) : null;
+    if (indexed !== null) {
+      for (let i = 0; i < indexed.length; i++) {
+        const label = indexed[i], labelled = label.control;
+        if (of.has(labelled)) of.get(labelled).push(label); else of.set(labelled, [label]);
+      }
+    } else {
+      const start = root[LINK] ?? null;
+      for (let link = start; link !== null; link = following(link, start, false)) {
+        if (link.name !== 'label' || !link.html) continue;
+        const labelled = link.object.control;
+        if (of.has(labelled)) of.get(labelled).push(link.object); else of.set(labelled, [link.object]);
+      }
     }
     root._jeLabels = { version: root._version, of };
   }

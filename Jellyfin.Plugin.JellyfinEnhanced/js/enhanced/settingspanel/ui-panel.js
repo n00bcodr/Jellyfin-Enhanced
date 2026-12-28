@@ -68,7 +68,7 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
   }
 
   // client/src/features/shared/dom.ts
@@ -199,12 +199,14 @@
     };
   }
 
+  // client/src/core/ui/player-over.ts
+  var PLAYERS = [["#/video", () => !document.querySelector(".videoPlayerContainer, .youtubePlayerContainer")], ["#/queue", () => !!document.querySelector(".mediaPlayerAudio:not([src]):empty")]];
+  var isOver = () => PLAYERS.some(([page, over]) => window.location.hash.startsWith(page) && over());
+
   // client/src/features/settings-panel/back-step.ts
   var MARK = "jeSettings";
   var STEPS = ["popstate", "je:popstate"];
   var OPENS = ["focusin", "input"];
-  var PLAYERS = [["#/video", () => !document.querySelector(".videoPlayerContainer, .youtubePlayerContainer")], ["#/queue", () => !!document.querySelector(".mediaPlayerAudio:not([src]):empty")]];
-  var isOver = () => PLAYERS.some(([page, over]) => window.location.hash.startsWith(page) && over());
   var stateNow = () => {
     const state = window.history.state;
     return typeof state === "object" && state !== null ? state : {};
@@ -863,8 +865,8 @@
       if (JE.userConfig.shortcuts || !opened) return;
       try {
         const stored = await client.ajax({ type: "GET", url: client.getUrl(`/JellyfinEnhanced/user-settings/${userId}/shortcuts.json?_=${Date.now()}`), dataType: "json" });
-        if (!isCurrent() || JE.userConfig.shortcuts) return;
-        takeShortcuts(stored);
+        if (!isCurrent()) return;
+        if (!JE.userConfig.shortcuts) takeShortcuts(stored);
         dropKept();
         if (shown?.isOpen()) shown.renew();
       } catch (e) {
@@ -1182,6 +1184,7 @@
       const placeholder = ctx.mediaTagsPending;
       const partsNow = (colours = theme) => ({ ...ctx, ...colours, pluginShortcuts: pluginShortcutList(JE.pluginConfig.Shortcuts), mediaTagsPending: placeholder });
       const builtHtml = internal.buildPanelHtml?.(partsNow()) ?? "", builtSettings = JSON.stringify(JE.currentSettings);
+      const savesNow = () => JE.getSettingsSaveState?.().version, builtSaves = savesNow();
       help.innerHTML = builtHtml;
       const coloursNow = () => {
         const { blur: _, ...now } = readTheme();
@@ -1336,7 +1339,7 @@
         },
         dispose,
         inUse: () => open && help.isConnected && (!!JE.getSettingsSaveState?.().pending || use.inUse()),
-        outdated: ({ config, settings, documents, words: words2 }) => words2 || documents.size > 0 || [...settings].some((name) => name !== "lastOpenedTab") && builtSettings !== JSON.stringify(JE.currentSettings) || config.size > 0 && (!ctx.mediaTagsPending || builtHtml !== internal.buildPanelHtml?.(partsNow())),
+        outdated: ({ config, settings, documents, words: words2 }) => words2 || documents.size > 0 || [...settings].some((name) => name !== "lastOpenedTab") && (builtSaves !== savesNow() || builtSettings !== JSON.stringify(JE.currentSettings)) || config.size > 0 && (!ctx.mediaTagsPending || builtHtml !== internal.buildPanelHtml?.(partsNow())),
         again() {
           const place = this.place();
           dispose();

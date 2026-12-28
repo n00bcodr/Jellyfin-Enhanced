@@ -101,7 +101,7 @@ public class SeerrListReadsTests
             data.Setup(d => d.GetUserData(other, film)).Returns(othersState);
             data.AnswersBatches();
             seerr = new IntegrationTransport(Answer);
-            monitor = new WatchlistMonitor(library.Object, users.Object, data.Object, seerr, plugin.Core.Manager, plugin.Core.Logger);
+            monitor = new WatchlistMonitor(library.Object, users.Object, data.Object, new UserTable(), seerr, plugin.Core.Manager, plugin.Core.Logger);
         }
 
         private async Task<HttpResponseMessage> Answer(HttpRequestMessage request, CancellationToken ct)
@@ -169,7 +169,17 @@ public class SeerrListReadsTests
             .Invoke(monitor, [new ItemChangeEventArgs { Item = film }, what])!;
 
         // A like is on record; whether it counts is for the mock of Jellyfin to say.
-        private UserTable Likes => new UserTable(viewer).Likes([viewer], film.Id);
+        private UserTable Likes
+        {
+            get
+            {
+                var table = new UserTable(viewer).Likes([viewer], film.Id);
+                return IsKeptAside ? table.KeepsAside(viewer, new() { Key = "film" }, Film.ToString()) : table;
+            }
+        }
+
+        /// <summary>The film was deleted and is back, and Jellyfin has not given back yet what the viewer had of it.</summary>
+        public bool IsKeptAside { get; set; }
 
         /// <summary>Jellyfin fails when it is asked what the viewer has on their list, as with a database that is locked.</summary>
         public void JellyfinsListCannotBeRead() => data.Setup(d => d.GetUserDataBatch(It.IsAny<IReadOnlyList<BaseItem>>(), viewer)).Throws(new InvalidOperationException("database is locked"));
@@ -215,7 +225,7 @@ public class SeerrListReadsTests
 
         public Task CopyRemovals() => new WatchlistRemovalSyncTask(library.Object, users.Object, data.Object, Likes, seerr, plugin.Core.Manager, plugin.Core.Logger).ExecuteAsync(new Progress<double>(), default);
 
-        public Task FromSeerr() => new JellyseerrWatchlistSyncTask(library.Object, users.Object, data.Object, seerr, plugin.Core.Manager, plugin.Core.Logger).ExecuteAsync(new Progress<double>(), default);
+        public Task FromSeerr() => new JellyseerrWatchlistSyncTask(library.Object, users.Object, data.Object, Likes, seerr, plugin.Core.Manager, plugin.Core.Logger).ExecuteAsync(new Progress<double>(), default);
 
         public Task ToSeerr(CancellationToken ct = default) => new JellyfinToSeerrWatchlistSyncTask(library.Object, users.Object, data.Object, Likes, seerr, plugin.Core.Manager, plugin.Core.Logger).ExecuteAsync(new Progress<double>(), ct);
 
@@ -471,6 +481,27 @@ public class SeerrListReadsTests
         Assert.Equal(wanted, lab.OnJellyfinsList);
         Assert.DoesNotContain(done, firstRun);
         Assert.Contains(done, lab.Log);
+    }
+
+    // Until Jellyfin has given back what the viewer had of a film that was deleted, a save could write that away, or be lost.
+    [Theory]
+    [InlineData("from Seerr")][InlineData("removals")]
+    public async Task AFilmThatIsBackIsLeftToTheNextRunUntilJellyfinHasGivenBackWhatItKept(string what)
+    {
+        var wanted = what != "removals";
+        using var lab = new Lab("http://up.test", liked: !wanted) { OnSeerrsList = true, RemovalsFrom = "seerr", IsKeptAside = true };
+        if (!wanted)
+        {
+            await lab.CopyRemovals(); // the film is noted as being on both lists
+            lab.OnSeerrsList = false;
+        }
+
+        Func<Task> run = wanted ? lab.FromSeerr : lab.CopyRemovals;
+        await run();
+        Assert.Equal(!wanted, lab.OnJellyfinsList);
+        lab.IsKeptAside = false;
+        await run();
+        Assert.Equal(wanted, lab.OnJellyfinsList);
     }
 
     // Jellyfin reports a film that arrives more than once, and a save can wait a minute for the database. Whoever looks meanwhile

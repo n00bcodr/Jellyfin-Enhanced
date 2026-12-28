@@ -16,6 +16,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
     {
         private readonly ILibraryManager _libraryManager;
         private readonly SpoilerUserResolver _spoilerResolver;
+        private readonly IUserDataManager _userDataManager;
         private readonly Services.SpoilerExistingTitlesApplier _spoilerExistingApplier;
         private readonly MediaBrowser.Model.Tasks.ITaskManager _taskManager;
         private readonly UserDisplayResolver _userDisplayResolver;
@@ -29,13 +30,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
             UserConfigurationManager userConfigurationManager,
             SpoilerUserResolver spoilerResolver,
             Services.SpoilerExistingTitlesApplier spoilerExistingApplier,
-            MediaBrowser.Model.Tasks.ITaskManager taskManager)
+            MediaBrowser.Model.Tasks.ITaskManager taskManager,
+            IUserDataManager userDataManager)
             : base(userManager, logger, userConfigurationManager)
         {
             _libraryManager = libraryManager;
             _spoilerResolver = spoilerResolver;
             _spoilerExistingApplier = spoilerExistingApplier;
             _taskManager = taskManager;
+            _userDataManager = userDataManager;
             _userDisplayResolver = new UserDisplayResolver(_requestUsers);
             _libraryItemLookup = new LibraryItemLookup(libraryManager, logger);
             _spoilerPendingService = new SpoilerPendingService(userConfigurationManager, logger, _libraryItemLookup, spoilerResolver);
@@ -247,16 +250,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
             return _taskManager.ScheduledTasks.FirstOrDefault(w => w.ScheduledTask is ScheduledTasks.SpoilerApplyExistingTitlesTask);
         }
 
+        // The titles and libraries to guard are in the settings.
+        private ConflictObjectResult? NothingToApply()
+        {
+            var unknown = JellyfinEnhanced.Instance?.WhySettingsAreUnknown;
+            return unknown == null && JellyfinEnhanced.Instance?.Configuration?.SpoilerBlurEnabled == true
+                ? null
+                : Conflict(new { success = false, message = unknown ?? "Spoiler Guard is disabled." });
+        }
+
         [HttpGet("spoiler-blur/apply-existing/preview")]
         [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public IActionResult PreviewSpoilerApplyExisting([FromQuery] bool skipStarted = false)
         {
             if (!IsAdminUser()) return Forbid();
-            if (JellyfinEnhanced.Instance?.Configuration?.SpoilerBlurEnabled != true)
-            {
-                return Conflict(new { success = false, message = "Spoiler Guard is disabled." });
-            }
+            if (NothingToApply() is { } none) return none;
             var worker = GetSpoilerApplyExistingWorker();
             if (worker != null && worker.State != MediaBrowser.Model.Tasks.TaskState.Idle)
             {
@@ -280,10 +289,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
         public IActionResult StartSpoilerApplyExisting([FromQuery] bool skipStarted = false)
         {
             if (!IsAdminUser()) return Forbid();
-            if (JellyfinEnhanced.Instance?.Configuration?.SpoilerBlurEnabled != true)
-            {
-                return Conflict(new { success = false, message = "Spoiler Guard is disabled." });
-            }
+            if (NothingToApply() is { } none) return none;
             var worker = GetSpoilerApplyExistingWorker();
             if (worker == null) return StatusCode(503, new { success = false, message = "The scheduled task is not registered." });
             if (worker.State != MediaBrowser.Model.Tasks.TaskState.Idle)
@@ -351,7 +357,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                 return StatusCode(503, new { success = false, message = "Could not resolve Spoiler Guard scope." });
             }
 
-            return Ok(new { inScope });
+            // An entry can name a title that is not open to the caller yet: they are told of it as little as in their list.
+            inScope = inScope && NamedVersions(userId.Value, [id.ToString("N")]) is not { Count: 0 };
+            // In any of its versions, as for the film's own answers: the one the page shows can be without a mark of its own.
+            var watched = inScope && _spoilerResolver.KnownWatched("film scope", id, () =>
+                _requestUsers.Get(userId.Value) is { } user && _libraryManager.GetItemById(id) is { } film && _spoilerResolver.HasPlayed(_userDataManager, user, film));
+            return Ok(new { inScope, watched });
         }
 
         [HttpGet("spoiler-blur/series")]
@@ -395,9 +406,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
         {
             var userId = UserHelper.GetCurrentUserId(User);
             if (userId == null || userId == Guid.Empty) return Forbid();
-            var userKey = userId.Value.ToString("N");
+            var userKey = CallersOwn(userId.Value);
             var fileName = Services.SpoilerBlurImageFilter.SpoilerBlurFileName;
 
+            SayStampBeforeRead(userKey);
             if (!_userConfigurationManager.UserConfigurationExists(userKey, fileName))
             {
                 return Ok(new SpoilerBlurUserPrefs());
@@ -426,32 +438,37 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
             if (body == null) return BadRequest(new { success = false, message = "Missing body." });
 
             var fileName = Services.SpoilerBlurImageFilter.SpoilerBlurFileName;
-            var userKey = userId.Value.ToString("N");
+            var userKey = CallersOwn(userId.Value);
 
             try
             {
-                _userConfigurationManager.RmwUserConfiguration<UserSpoilerBlur>(
-                    userKey, fileName, state =>
+                lock (_userConfigurationManager.GetUserFileLock(userKey, fileName))
                 {
-                    state.Prefs = new SpoilerBlurUserPrefs
+                    if (RefuseOlder(userKey) is { } refused) return refused;
+                    _userConfigurationManager.RmwUserConfiguration<UserSpoilerBlur>(
+                        userKey, fileName, state =>
                     {
-                        HideSeriesDescriptions = body.HideSeriesDescriptions,
-                        HideEpisodeDescriptions = body.HideEpisodeDescriptions,
-                        HideTags = body.HideTags,
-                        HideChapterNames = body.HideChapterNames,
-                        HideTaglines = body.HideTaglines,
-                        HideRatings = body.HideRatings,
-                        HideAirDate = body.HideAirDate,
-                        ReplaceEpisodeTitles = body.ReplaceEpisodeTitles,
-                        HideCast = body.HideCast,
-                        HideReviews = body.HideReviews,
-                        HideTrickplay = body.HideTrickplay,
-                        HideSeasonPosters = body.HideSeasonPosters,
-                        UseAdvancedCategories = body.UseAdvancedCategories,
-                        SkipDisableConfirm = body.SkipDisableConfirm,
-                    };
-                    return 1;
-                });
+                        state.Prefs = new SpoilerBlurUserPrefs
+                        {
+                            HideSeriesDescriptions = body.HideSeriesDescriptions,
+                            HideEpisodeDescriptions = body.HideEpisodeDescriptions,
+                            HideTags = body.HideTags,
+                            HideChapterNames = body.HideChapterNames,
+                            HideTaglines = body.HideTaglines,
+                            HideRatings = body.HideRatings,
+                            HideAirDate = body.HideAirDate,
+                            ReplaceEpisodeTitles = body.ReplaceEpisodeTitles,
+                            HideCast = body.HideCast,
+                            HideReviews = body.HideReviews,
+                            HideTrickplay = body.HideTrickplay,
+                            HideSeasonPosters = body.HideSeasonPosters,
+                            UseAdvancedCategories = body.UseAdvancedCategories,
+                            SkipDisableConfirm = body.SkipDisableConfirm,
+                        };
+                        return 1;
+                    });
+                }
+
                 return Ok(new { success = true, prefs = body });
             }
             catch (Exception ex)
@@ -560,7 +577,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                 _userConfigurationManager.RmwUserConfiguration<UserSpoilerBlur>(
                     userKey, fileName, state =>
                 {
-                    removed = state.Series.Remove(key);
+                    removed = state.Series.Remove(key, out var entry);
+                    if (removed) MovieGuardEntries.RemoveGone(state, entry?.SeriesName, entry?.EnabledAt, _spoilerResolver.LibraryHasItem);
                     return removed ? 1 : 0;
                 });
                 if (!removed)
@@ -571,7 +589,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                     return Ok(new { success = true, seriesId = key, removed = false });
                 }
                 _logger.Info($"Spoiler Guard disabled for series {key} by {_userDisplayResolver.ResolveUserDisplay(userKey)}");
-                return Ok(new { success = true, seriesId = key, removed = true });
+                return Ok(new { success = true, seriesId = key, removed = NamedVersions(userId.Value, [key]) is not { Count: 0 } });
             }
             catch (Exception ex)
             {
@@ -701,9 +719,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                     return Ok(new { success = true, movieId = key, removed = false });
                 }
                 _logger.Info($"Spoiler Guard disabled for movie {key} by {_userDisplayResolver.ResolveUserDisplay(userKey)}");
-                return NamedVersions(userId.Value, removedKeys) is { } movieIds
-                    ? Ok(new { success = true, movieId = key, removed = true, movieIds })
-                    : Ok(new { success = true, movieId = key, removed = true });
+                return NamedVersions(userId.Value, removedKeys) is not { } movieIds ? Ok(new { success = true, movieId = key, removed = true })
+                    : movieIds.Count == 0 ? Ok(new { success = true, movieId = key, removed = false })
+                    : Ok(new { success = true, movieId = key, removed = true, movieIds });
             }
             catch (Exception ex)
             {
@@ -716,8 +734,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
             => StatusCode(503, new { success = false, message = "Could not resolve Spoiler Guard scope." });
 
         /// <summary>
-        /// The removed versions an answer may name: those the user may see, as in GET spoiler-blur/series. Null when that
-        /// cannot be told; the answer then leaves the ids out and the client reads its list again.
+        /// The titles an answer may name, as versions that were removed: those the user may see, as in GET spoiler-blur/series.
+        /// Null when that cannot be told; the answer then leaves the ids out and the client reads its list again.
         /// </summary>
         private IReadOnlyList<string>? NamedVersions(Guid userId, IReadOnlyList<string> removedKeys)
         {
@@ -974,8 +992,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                 SpoilerSeerrPendingPromoter.ChangeGuards(
                     _userConfigurationManager, userId.Value, pendingKey, state =>
                     {
-                        bool pendingRemoved = state.PendingTmdb.Remove(pendingKey);
-                        bool seriesRemoved = seriesKeyToRemove != null && state.Series.Remove(seriesKeyToRemove);
+                        bool pendingRemoved = state.PendingTmdb.Remove(pendingKey, out var waiting);
+                        // One that waits because its title was deleted, or because the user cannot see the new file yet. Only one of
+                        // several copies waits, and each can have been guarded for itself.
+                        bool Sees(Guid id) => _spoilerResolver.LibraryHasItem(id) && NamedVersions(userId.Value, [id.ToString("N")]) is not { Count: 0 };
+                        if (pendingRemoved) MovieGuardEntries.RemoveGone(state, waiting?.DisplayName, waiting?.RequestedAt, Sees);
+                        foreach (var gone in pendingRemoved ? _spoilerResolver.Arriving.Gone(pendingKey) : [])
+                        {
+                            var (film, show) = (state.Movies.GetValueOrDefault(gone), state.Series.GetValueOrDefault(gone));
+                            MovieGuardEntries.RemoveGone(state, film?.MovieName ?? show?.SeriesName, film?.EnabledAt ?? show?.EnabledAt, Sees);
+                        }
+
+                        SpoilerBlurSeriesEntry? series = null;
+                        bool seriesRemoved = seriesKeyToRemove != null && state.Series.Remove(seriesKeyToRemove, out series);
+                        if (seriesRemoved) MovieGuardEntries.RemoveGone(state, series?.SeriesName, series?.EnabledAt, _spoilerResolver.LibraryHasItem);
                         removedKeys = MovieGuardEntries.Remove(state, movieVersions, _spoilerResolver.LibraryHasItem);
                         if (seriesRemoved) resultBox[0] = (true, "series", seriesKeyToRemove);
                         else if (removedKeys.Count > 0) resultBox[0] = (true, "movie", movieKeyToRemove);

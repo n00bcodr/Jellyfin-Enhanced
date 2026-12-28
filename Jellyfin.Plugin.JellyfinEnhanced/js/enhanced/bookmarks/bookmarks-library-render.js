@@ -98,7 +98,7 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
   }
 
   // client/src/features/shared/modal-focus.ts
@@ -151,10 +151,12 @@
     };
     document.addEventListener("keydown", onKey2, true);
     window.addEventListener("popstate", onLeave);
+    const leaveStep = ui?.windowStep?.(dialog, close);
     focusWindow(JE, dialog);
-    return () => {
+    return (goesOn) => {
       document.removeEventListener("keydown", onKey2, true);
       window.removeEventListener("popstate", onLeave);
+      leaveStep?.(goesOn);
       dialog.removeAttribute("data-je-window");
       const active = document.activeElement;
       if (active && active !== document.body && !dialog.contains(active)) return;
@@ -262,11 +264,14 @@
       return fn(...args);
     };
     const logPrefix = "🪼 Jellyfin Enhanced: Bookmarks Library:";
-    let isRendering = false;
+    let rendering = null;
     let lastMountedContainer = null;
     let drawnAt = 0;
     const REDRAW_MS = 6e4;
-    lifetime.keep(JE.session?.onUserChange("bookmarks-library-render-state", forget));
+    lifetime.keep(JE.session?.onUserChange("bookmarks-library-render-state", () => {
+      rendering = asking = null;
+      forget();
+    }));
     let view = null;
     function forget() {
       lastMountedContainer = null;
@@ -300,12 +305,12 @@
     };
     lifetime.listen(window, "je:spoiler-state-changed", () => {
       const onScreen = findActiveBookmarksContainer();
-      forget();
+      if (!isDrawn(view) || view.container !== onScreen) forget();
       outdated = onScreen !== null;
       emptyBut(onScreen);
     });
     function renderIfSectionExists(matches) {
-      if (isRendering || !JE.pluginConfig?.BookmarksEnabled) return;
+      if (rendering || !JE.pluginConfig?.BookmarksEnabled) return;
       const container = findActiveBookmarksContainer(matches);
       if (!container) {
         if (outdated) {
@@ -318,7 +323,7 @@
       const shouldRender = container !== lastMountedContainer || !container.hasChildNodes() || lastMountedContainer && !document.contains(lastMountedContainer);
       if (shouldRender) {
         revealSection(container);
-        isRendering = true;
+        const mine = rendering = {};
         outdated = false;
         lastMountedContainer = container;
         drawnAt = Date.now();
@@ -328,7 +333,8 @@
         }).catch((error) => {
           console.error(`${logPrefix} Failed to render bookmarks:`, error);
         }).finally(() => {
-          isRendering = false;
+          if (rendering !== mine) return;
+          rendering = null;
           if (lastMountedContainer !== container || findActiveBookmarksContainer() !== container || completed && !container.hasChildNodes()) {
             renderIfSectionExists();
           }
@@ -347,7 +353,7 @@
       lifetime.keep(JE.core.navigation.onViewPage((_view, _element, _hash, _itemPromise, rawEvent) => {
         const e = rawEvent;
         if (!e) return;
-        if (isRendering) return;
+        if (rendering) return;
         renderIfSectionExists();
       }));
     }
@@ -359,10 +365,10 @@
     let asking = null;
     async function loadStored(container) {
       const isCurrent = lifetime.current();
-      asking ?? (asking = export5(JE, getApi).finally(() => {
-        asking = null;
+      const mine = asking ?? (asking = export5(JE, getApi).finally(() => {
+        if (asking === mine) asking = null;
       }));
-      const loaded = await asking;
+      const loaded = await mine;
       if (!isCurrent()) return;
       if (loaded) return renderBookmarksLibrary(container);
       container.innerHTML = errorStateHtml(JE.t("page_load_failed"), JE.t("bookmark_item_retry"));

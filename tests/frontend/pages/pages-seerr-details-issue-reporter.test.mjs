@@ -499,6 +499,7 @@ test('while an episode\'s series is read the button has its place, which goes ag
     const buttons = () => [...h.page().querySelectorAll('.detailButtons button')].map(button => `${button.className.split(' ').at(-1)} ${button.style.visibility}`.trim());
     const before = buttons(), added = h.R.tryAddButton(); await h.settle();
     assert.deepEqual(buttons(), ['emby-button hidden', ...before], 'unseen, and of the size of the button');
+    assert.equal(h.page().querySelector('.detailButtons button').tabIndex, -1, 'a TV remote does not stop at it, where it would stay');
     series.resolve({ Id: 'series', Type: 'Series', ProviderIds: ids }); assert.equal(await added, !!ids.Tmdb);
     assert.deepEqual(buttons(), ids.Tmdb ? ['jellyseerr-report-issue-icon', ...before] : before);
   }

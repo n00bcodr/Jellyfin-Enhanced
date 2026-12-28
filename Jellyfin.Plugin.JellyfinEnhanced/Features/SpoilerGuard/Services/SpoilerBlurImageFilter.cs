@@ -17,6 +17,7 @@ using MediaBrowser.Controller.Trickplay;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.Net.Http.Headers;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Media;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard;
 
@@ -277,6 +278,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             {
                 // A choice can be taken back, so what it shows is not kept by a browser or a proxy.
                 if (shownByChoice) RegisterNoStoreOnStarting(context.HttpContext);
+                // Tiles are asked for while the pointer moves along the timeline, where a question each time would show: their address
+                // names what is guarded instead (client: seek-previews.ts).
+                else if (!isTrickplay && !HasVersion(context)) RegisterAskFirstOnStarting(context.HttpContext);
                 await next().ConfigureAwait(false);
                 return;
             }
@@ -485,6 +489,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             var cacheKey = pluginConfig.SpoilerBlurIntensity.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 + ":" + spoilerMode;
 
+            // The copy a browser asks about may be the clear one from before the guard. Jellyfin must not confirm it: it knows
+            // no guard, and east of UTC it takes any copy for new enough (it reads the date as the server's local time).
+            context.HttpContext.Request.Headers.Remove(HeaderNames.IfNoneMatch);
+            context.HttpContext.Request.Headers.Remove(HeaderNames.IfModifiedSince);
+
             var executed = await next().ConfigureAwait(false);
             if (executed.Exception != null && !executed.ExceptionHandled) return;
 
@@ -642,6 +651,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             headers.Remove("ETag");
             headers.Remove("Last-Modified");
         }
+
+        // Jellyfin's web client puts the image's tag into the address, and that changes with a guard (SpoilerFieldStripFilter
+        // marks it wherever an answer names an image that can be covered). Without it the address stays, and Jellyfin calls the
+        // picture public: a proxy told to keep pictures for a set time (nginx with proxy_cache_valid) then hands the clear one to
+        // whoever guards the title. A browser asks anyway: Jellyfin sends an Age.
+        private static bool HasVersion(ActionExecutingContext context)
+            => context.ActionArguments.TryGetValue("tag", out var tag) && !string.IsNullOrEmpty(tag as string);
+
+        // Only the browser keeps a copy, and asks whether it still holds: "not modified" for an open image, the protected one once it is guarded.
+        private static void RegisterAskFirstOnStarting(Microsoft.AspNetCore.Http.HttpContext httpContext)
+            => httpContext.Response.OnStarting(() =>
+            {
+                httpContext.Response.Headers.CacheControl = "private, no-cache";
+                return Task.CompletedTask;
+            });
 
         // User resolution (ClaimsPrincipal, then session-by-IP with shared-IP
         // disambiguation) lives in SpoilerUserResolver — see

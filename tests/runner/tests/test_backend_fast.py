@@ -6,6 +6,7 @@ import re
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -1055,7 +1056,8 @@ class OneCoreLink(fast.Link):
             self.running, go = self.waiting.pop(0)
             self.answer(go, self.running)
 
-    def ask(self, go, host='local', **want):
+    def ask(self, go, host='local', after=None, **want):
+        self.free(after)
         self.count += 1
         if 'cpu' in want:
             self.waiting.append((self.count, go))
@@ -1064,7 +1066,7 @@ class OneCoreLink(fast.Link):
             self.answer(go, self.count)
 
     def free(self, share):
-        if share == self.running:
+        if share is not None and share == self.running:
             self.running, self.all = None, self.then
             self.next()
 
@@ -1074,6 +1076,21 @@ class OneCoreLink(fast.Link):
 
     def progress(self, **state):
         pass
+
+
+class LateLink(OneCoreLink):
+    """A full run in which every piece of work waits for its core longer than a process may be silent. `time` is what its clock says."""
+    time = 0
+
+    def ask(self, go, host='local', after=None, **want):
+        self.count += 1
+
+        def later(share=self.count):
+            if 'cpu' in want:
+                self.time += 2 * fast.HANG
+                time.sleep(0.06)  # the run looks at its clock again after 0.05 s
+            self.answer(go, share)
+        threading.Thread(target=later, daemon=True).start()
 
 
 class RunTests(unittest.TestCase):
@@ -1107,6 +1124,12 @@ class RunTests(unittest.TestCase):
             run, _ = self.run_units(('A', True, ['A.Slow']), ('B', True, ['B.Slow']))
         self.assertEqual(([], ['PASS', 'PASS']), (run.problems, [r['outcome'] for r in run.results]))
 
+    def test_a_process_that_waited_for_its_core_was_not_silent(self):
+        link = LateLink()
+        with mock.patch.object(fast.fast_link.machine, 'Clock', lambda: lambda: link.time):
+            run, _ = self.run_units(('A', True, ['A.Passes']), ('B', True, ['B.Passes']), link=link, singles=1)
+        self.assertEqual(([], ['PASS', 'PASS']), (run.problems, [r['outcome'] for r in run.results]))
+
     def test_a_test_process_that_starts_and_never_connects_is_stopped(self):
         folder = self.host()
         (folder / 'dotnet').write_text('#!/bin/sh\nexec sleep 1000\n')
@@ -1136,7 +1159,7 @@ run = fast.Run(units, 1, 1, lambda text: None, {str(folder / 'dotnet')!r})
 run.go()
 print(json.dumps({{'results': [(r['test'], r['outcome']) for r in run.results], 'problems': run.problems}}))
 """
-                done = limited.run([sys.executable, '-c', script], timeout=8, capture_output=True, text=True, check=True)
+                done = limited.run([sys.executable, '-c', script], capture_output=True, text=True, check=True)
                 out = json.loads(done.stdout)
                 self.assertEqual([['A.Passes', 'PASS']], out['results'])
                 self.assertEqual(['test process'], [p['test'] for p in out['problems']])
@@ -1165,8 +1188,31 @@ print(json.dumps({{'results': [(r['test'], r['outcome']) for r in run.results], 
                 first, *others = [p['message'] for p in run.problems]
                 self.assertRegex(first, r'no sign of life[^\n]*\nProcess \d+ before it was ended, \S+: T \(stopped\), in \w+')
                 self.assertRegex(first, r'cgroup\.freeze 0; .*frozen 0.*usage_usec \d+.*\n  its own threads ran for \d+\.\d s and waited \d+\.\d s for a processor')
-                self.assertRegex(first, rf'\n  it has {reads}\n(  [12] x thread .*: .*\n)+  tests in hand: 2\n    A\.First\n    A\.Second\n')
+                self.assertRegex(first, rf'\n  it has {reads}\n(  [12] x thread .*: .*\n)+  its memory: not kept \(it does not listen\)\n  tests in hand: 2\n    A\.First\n    A\.Second\n')
                 self.assertNotIn('before it was ended', str(others), 'once is enough')
+
+    def test_the_memory_of_a_process_that_stands_still_is_asked_of_its_runtime(self):
+        """What the runtime reads: header (magic, size, command set 1, command 1), then the file's name, the kind and the flags."""
+        for answer, wanted in ((b'\xff\x00', r'^stood-still\.dmp \(tests/backend/README\.md '), (b'\xff\xff', r'^not kept, .NET answered ffff')):
+            with self.subTest(wanted), tempfile.TemporaryDirectory() as folder, \
+                    mock.patch.object(fast, 'OUT', Path(folder)), mock.patch.object(fast, 'ROOT', Path(folder)), socket.socket(socket.AF_UNIX) as runtime:
+                runtime.bind(f'{folder}/dotnet-diagnostic-77-123-socket')
+                runtime.listen()
+                asked = []
+
+                def serve():
+                    with runtime.accept()[0] as connection:
+                        asked.append(message := connection.recv(4096))
+                        size, *_, length = struct.unpack_from('<HBBHI', message, 14)
+                        self.assertEqual(len(message), size)
+                        Path(message[24:24 + 2 * length].decode('utf-16-le').rstrip('\0')).write_bytes(b'memory')
+                        connection.sendall(b'DOTNET_IPC_V1\0' + struct.pack('<H', 24) + answer + bytes(6))
+                served = threading.Thread(target=serve, daemon=True)
+                served.start()
+                self.assertRegex(fast.keep_memory(77, folder), wanted)
+                served.join(limited.HANG)
+                self.assertEqual((b'DOTNET_IPC_V1\0', 1, 1, (2, 0)), (asked[0][:14], asked[0][16], asked[0][17], struct.unpack('<II', asked[0][-8:])))
+                self.assertRegex(fast.keep_memory(78, folder), r'^not kept \(it does not listen\)$')
 
     def test_reports_each_result_and_each_failure(self):
         run, said = self.run_units(('A', True, ['A.Passes', 'A.Fails']), ('B', False, ['B.Passes']), ('C', False, ['C.Passes']), ('D', True, ['D.Passes']))
@@ -1218,7 +1264,7 @@ but got 2
         ours, its = socket.socketpair()
         self.addCleanup(ours.close)
         self.addCleanup(its.close)
-        worker = SimpleNamespace(host='local', asked=0, closed=False, open=True, alone=True, busy={}, connection=ours, said=lambda: '')
+        worker = SimpleNamespace(host='local', core=None, asked=0, closed=False, open=True, alone=True, busy={}, connection=ours, said=lambda: '')
         run.feed(worker)
         run.lost(worker, 'the test process gave no sign of life')
         for message in ({'type': 'result', 'id': 0, 'test': 'A', 'outcome': 'PASS'}, {'type': 'done', 'id': 0, 'seconds': 1}):
@@ -1230,7 +1276,7 @@ but got 2
         ours, its = socket.socketpair()
         self.addCleanup(ours.close)
         its.close()
-        worker = SimpleNamespace(host='local', asked=0, closed=False, open=True, alone=True, busy={}, connection=ours, said=lambda: 'why it died')
+        worker = SimpleNamespace(host='local', core=None, asked=0, closed=False, open=True, alone=True, busy={}, connection=ours, said=lambda: 'why it died')
         run.feed(worker)
         run.lost(worker, 'the test process died')
         self.assertEqual((['A'], ['B']), ([p['test'] for p in run.problems], [u['class'] for u in run.queue[True]]))

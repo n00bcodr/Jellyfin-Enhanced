@@ -1,3 +1,4 @@
+// je-test: with admin-bare-1
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bootGenerated, settle, sharePage } from '../../helpers/admin-config-page.mjs';
@@ -134,6 +135,14 @@ test('when the language list fails, a save keeps the stored default language', a
   assert.equal(h.lastPut().DefaultLanguage, 'de');
 });
 
+test('when only the names of the languages fail, each language can be chosen by its code', async t => {
+  const h = await page(t, { answers: [[/JellyfinEnhanced\/locales/, locales], [/Localization\/Cultures/, failed]] }, newPage);
+  assert.deepEqual([...h.document.getElementById('DefaultLanguage').options].map(o => o.textContent), ['System Default', 'de', 'en', 'fr']);
+  h.edit('DefaultLanguage', 'fr');
+  await h.submit();
+  assert.equal(h.lastPut().DefaultLanguage, 'fr');
+});
+
 test('when the language list arrives after the settings, the stored default language is shown and kept', async t => {
   let release;
   const late = new Promise(resolve => { release = resolve; });
@@ -211,6 +220,14 @@ test('control: turning maintenance on announces it once, and other saves while i
   await h.submit();
   assert.deepEqual(h.saves(), [['MaintenanceModeEnabled'], ['ShowFileSizes']]);
   assert.deepEqual([h.posted(ENABLE).length, h.posted(BROADCAST).length], [1, 1]);
+});
+
+test('when Jellyfin could not switch off every account, the page says so, and the others are still told', async t => {
+  const h = await page(t, { saved: { MaintenanceModeEnabled: false, MaintenanceModeAction: 'disable_accounts' }, answers: [[/MaintenanceMode\/Enable/, () => ({ success: false })]] });
+  h.edit('maintenanceModeEnabled', true);
+  await h.submit();
+  assert.deepEqual([h.posted(ENABLE).length, h.posted(BROADCAST).length], [1, 1]);
+  assert.match(h.document.getElementById('jeChangesBar').textContent, /maintenance mode could not be switched to match them/);
 });
 
 const statusRequests = h => h.calls.ajax.filter(r => /mdblist-ratings\/account-status/.test(r.url)).map(r => r.url);

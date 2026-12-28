@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
@@ -30,12 +31,24 @@ public class PrivacySpoilerItemUpdateTests
     {
         public ApiPluginFixture Plugin { get; } = new();
         public User Viewer { get; } = new("viewer", "default", "default") { Id = Guid.NewGuid() };
+        /// <summary>Another administrator, who guards nothing.</summary>
+        public User Other { get; } = new("other", "default", "default") { Id = Guid.NewGuid() };
+        /// <summary>Who sends the request: the viewer, unless a test says otherwise.</summary>
+        public User? Sender { get; set; }
+        /// <summary>Only an administrator may save an item.</summary>
+        public bool Admin { get; init; } = true;
+        /// <summary>The stored item's own ids, which Jellyfin puts into the answer as they are.</summary>
+        public Dictionary<string, string> Ids { get; } = new() { ["Tmdb"] = "42" };
+        /// <summary>The episode that the item is a deleted scene of, when it is a video.</summary>
+        public Guid Owner { get; } = Guid.NewGuid();
         public Guid Series { get; } = Guid.NewGuid();
         public Guid ItemId { get; } = Guid.NewGuid();
         public bool Played { get; set; }
         public bool DtoFails { get; set; }
         public bool Bare { get; set; }
         public bool NoDate { get; set; }
+        /// <summary>The stored description.</summary>
+        public string Plot { get; init; } = "Secret plot";
         /// <summary>Jellyfin sends the item without its watched state.</summary>
         public bool WithoutUserData { get; set; }
         /// <summary>The season Jellyfin names on the episode.</summary>
@@ -88,6 +101,9 @@ public class PrivacySpoilerItemUpdateTests
         {
             Plugin.Plugin.Configuration.SpoilerBlurEnabled = true;
             users.Setup(u => u.GetUserById(Viewer.Id)).Returns(Viewer);
+            users.Setup(u => u.GetUserById(Other.Id)).Returns(Other);
+            library.Setup(l => l.GetItemById(Owner)).Returns(new Episode { Id = Owner, SeriesId = Series });
+            data.Setup(d => d.GetUserData(Viewer, It.Is<BaseItem>(i => i.Id == Owner))).Returns(() => new UserItemData { Key = "owner", Played = Played });
             library.Setup(l => l.GetItemById(ItemId)).Returns(() =>
             {
                 BaseItem item = Kind switch
@@ -95,6 +111,7 @@ public class PrivacySpoilerItemUpdateTests
                     BaseItemKind.Movie => new MediaBrowser.Controller.Entities.Movies.Movie { Id = ItemId },
                     BaseItemKind.Series => new MediaBrowser.Controller.Entities.TV.Series { Id = ItemId },
                     BaseItemKind.Season => new Season { Id = ItemId, SeriesId = Series, IndexNumber = 3 },
+                    BaseItemKind.Video => new Video { Id = ItemId, OwnerId = Owner, ExtraType = MediaBrowser.Model.Entities.ExtraType.DeletedScene },
                     _ => new Episode { Id = ItemId, SeriesId = Series },
                 };
                 (item.Name, item.Overview) = (Stored().Name, Stored().Overview);
@@ -120,13 +137,14 @@ public class PrivacySpoilerItemUpdateTests
         {
             Id = ItemId, SeriesId = Kind is BaseItemKind.Episode or BaseItemKind.Season ? Series : null, Type = Kind,
             Name = "The Secret Ending", OriginalTitle = "Original secret", ForcedSortName = "Secret sort",
-            Overview = "Secret plot", Taglines = Bare ? [] : ["Secret tagline"], Tags = Bare ? [] : ["Secret tag", "Another"],
+            Overview = Plot, Taglines = Bare ? [] : ["Secret tagline"], Tags = Bare ? [] : ["Secret tag", "Another"],
             CommunityRating = 9.1f, CriticRating = 88, CustomRating = "Custom",
             SeasonId = SeasonId, SeasonName = SeasonId == null ? null : "Season 2: The Fall of X",
             Chapters = Kind == BaseItemKind.Movie ? [new MediaBrowser.Model.Entities.ChapterInfo { Name = "Secret scene" }] : null,
             PremiereDate = NoDate ? null : new DateTime(2005, 12, 25, 0, 0, 0, DateTimeKind.Utc),
             ParentIndexNumber = Numbered && Kind != BaseItemKind.Season ? 2 : null, IndexNumber = Numbered ? 3 : null,
             UserData = WithoutUserData ? null : new UserItemDataDto { Key = "k", Played = Played },
+            ProviderIds = Ids,
             People = Cast?.Select(p => new BaseItemPerson { Id = p.Id, Name = p.Name, Role = p.Role, Type = p.Type }).ToArray() ??
             [
                 new BaseItemPerson { Id = Guid.Parse("11111111111111111111111111111111"), Name = "Lead", Role = "The Hero", Type = PersonKind.Actor },
@@ -142,13 +160,42 @@ public class PrivacySpoilerItemUpdateTests
             return dto;
         }
 
-        /// <summary>What the web editor posts back after loading the stripped item and changing nothing.</summary>
-        public static BaseItemDto Untouched() => new()
+        /// <summary>What the web editor posts back after loading the stripped item and changing nothing, with the ids of the item as it is sent now.</summary>
+        public async Task<BaseItemDto> Untouched() => new()
         {
+            ProviderIds = (await Shown()).ProviderIds,
             Name = "Season 2, Episode 3", OriginalTitle = "", ForcedSortName = "", Overview = "Spoiler Guard activated",
             Tags = [], CommunityRating = null, CriticRating = null, CustomRating = "", PremiereDate = null,
             People = [new BaseItemPerson { Id = Guid.Parse("11111111111111111111111111111111"), Name = "Lead", Role = null, Type = PersonKind.Actor }],
         };
+
+        /// <summary>The viewer guards the film, or the show the item belongs to.</summary>
+        public void Guard()
+        {
+            var state = new UserSpoilerBlur();
+            if (Kind == BaseItemKind.Movie) state.Movies[ItemId.ToString("N")] = new();
+            else state.Series[(Kind == BaseItemKind.Series ? ItemId : Series).ToString("N")] = new();
+            Keep(state);
+        }
+
+        /// <summary>What becomes of the guard, or of the server, while a form is open.</summary>
+        public void Lift(string how)
+        {
+            var other = new UserSpoilerBlur();
+            other.Series[Guid.NewGuid().ToString("N")] = new();
+            if (how == "watched") Played = true;
+            if (how == "guards nothing") Keep(new UserSpoilerBlur());
+            if (how == "guards another show") Keep(other);
+            if (how == "switched off") Plugin.Plugin.Configuration.SpoilerBlurEnabled = false;
+            if (how == "another text") Plugin.Plugin.Configuration.SpoilerOverviewPlaceholder = "Nothing to see";
+            if (how == "another person saves") Sender = Other;
+        }
+
+        private void Keep(UserSpoilerBlur state)
+        {
+            Plugin.Core.Manager.SaveUserConfiguration(Viewer.Id.ToString("N"), "spoilerblur.json", state);
+            SpoilerUserResolver.InvalidateUser(Viewer.Id.ToString("N"));
+        }
 
         /// <summary>Protects this item itself (a movie or a series) instead of the episode's series.</summary>
         public void GuardItemItself()
@@ -168,10 +215,17 @@ public class PrivacySpoilerItemUpdateTests
             return (BaseItemDto)args["request"]!;
         }
 
-        private async Task Run(string controller, string action, Dictionary<string, object?> args, object? result)
+        public void AssertRefused()
+        {
+            Assert.Equal(0, ActionCalls);
+            Assert.Equal(StatusCodes.Status409Conflict, Assert.IsType<ObjectResult>(Refused).StatusCode);
+        }
+
+        /// <summary>Runs the filter around any action, with its arguments and its answer.</summary>
+        public async Task Run(string controller, string action, Dictionary<string, object?> args, object? result)
         {
             var http = new DefaultHttpContext();
-            http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("Jellyfin-UserId", Viewer.Id.ToString())], "Test"));
+            http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("Jellyfin-UserId", (Sender ?? Viewer).Id.ToString()), new Claim(ClaimTypes.Role, Admin ? "Administrator" : "User")], "Test"));
             var descriptor = new ActionDescriptor { RouteValues = new Dictionary<string, string?> { ["controller"] = controller, ["action"] = action } };
             var context = new ActionContext(http, new RouteData(), descriptor, new ModelStateDictionary());
             var executing = new ActionExecutingContext(context, [], args, this);
@@ -191,7 +245,7 @@ public class PrivacySpoilerItemUpdateTests
     public async Task UntouchedSaveOfAGuardedEpisodeKeepsEveryStoredValue()
     {
         using var f = new Fixture();
-        var saved = await f.Save(Fixture.Untouched());
+        var saved = await f.Save(await f.Untouched());
         Assert.Equal("The Secret Ending", saved.Name);
         Assert.Equal("Original secret", saved.OriginalTitle);
         Assert.Equal("Secret sort", saved.ForcedSortName);
@@ -209,7 +263,7 @@ public class PrivacySpoilerItemUpdateTests
     public async Task FieldsThePosterChangedAreKeptAndHiddenListEntriesAreAddedBack()
     {
         using var f = new Fixture();
-        var body = Fixture.Untouched();
+        var body = await f.Untouched();
         body.CommunityRating = 7.5f;
         body.Overview = "A new overview";
         body.Name = "Renamed";
@@ -228,7 +282,7 @@ public class PrivacySpoilerItemUpdateTests
     public async Task VisibleEntriesThePosterRemovedStayRemoved()
     {
         using var f = new Fixture();
-        var body = Fixture.Untouched();
+        var body = await f.Untouched();
         body.People = [];
         var saved = await f.Save(body);
         // Lead was visible and deleted on purpose; only the hidden guest comes back.
@@ -241,8 +295,9 @@ public class PrivacySpoilerItemUpdateTests
         // Loaded stripped while unwatched, saved after it was watched.
         using (var f = new Fixture())
         {
+            var body = await f.Untouched();
             f.Played = true;
-            var saved = await f.Save(Fixture.Untouched());
+            var saved = await f.Save(body);
             Assert.Equal("The Secret Ending", saved.Name);
             Assert.Equal("Secret plot", saved.Overview);
             Assert.Equal(9.1f, saved.CommunityRating);
@@ -253,7 +308,7 @@ public class PrivacySpoilerItemUpdateTests
         using (var f = new Fixture())
         {
             f.Plugin.Plugin.Configuration.SpoilerBlurEnabled = false;
-            var saved = await f.Save(Fixture.Untouched());
+            var saved = await f.Save(await f.Untouched());
             Assert.Equal("Spoiler Guard activated", saved.Overview);
             Assert.Null(saved.CriticRating);
         }
@@ -290,7 +345,7 @@ public class PrivacySpoilerItemUpdateTests
             new BaseItemPerson { Id = x, Name = "X", Role = secondRole, Type = secondKind },
         ];
         var shown = await f.Shown();
-        var body = Fixture.Untouched();
+        var body = await f.Untouched();
         body.People = [.. shown.People.Where((p, i) => i != deleted).Select(p => new BaseItemPerson { Id = p.Id, Name = p.Name, Role = p.Role, Type = p.Type })];
         var saved = await f.Save(body);
         Assert.Equal([expected], saved.People.Select(p => $"{p.Name}/{p.Type}/{p.Role}"));
@@ -302,11 +357,16 @@ public class PrivacySpoilerItemUpdateTests
         using var f = new Fixture();
         f.Plugin.Core.Manager.SaveUserConfiguration(f.Viewer.Id.ToString("N"), "spoilerblur.json", new UserSpoilerBlur { Movies = { [Guid.NewGuid().ToString("N")] = new() } });
         SpoilerUserResolver.InvalidateUser(f.Viewer.Id.ToString("N"));
-        var saved = await f.Save(Fixture.Untouched());
-        Assert.Equal("Season 2, Episode 3", saved.Name);
-        Assert.Equal("Secret plot", saved.Overview);
+        var body = await f.Untouched();
+        body.Overview = "Edited plot";
+        var saved = await f.Save(body);
+        Assert.Equal(("Season 2, Episode 3", "Edited plot", 1), (saved.Name, saved.Overview, f.ActionCalls));
         Assert.Null(saved.CommunityRating);
         Assert.Empty(saved.Tags);
+
+        // With the placeholder as the description, the form never showed the real values: nothing of it is stored.
+        await f.Save(await f.Untouched());
+        f.AssertRefused();
     }
 
     // Putting a title together reads its people, genres and streams one by one: a save that no guard touches does without.
@@ -323,11 +383,17 @@ public class PrivacySpoilerItemUpdateTests
         if (guardsAnother) (state.Series[Guid.NewGuid().ToString("N")], state.Movies[Guid.NewGuid().ToString("N")]) = (new(), new());
         f.Plugin.Core.Manager.SaveUserConfiguration(f.Viewer.Id.ToString("N"), "spoilerblur.json", state);
         SpoilerUserResolver.InvalidateUser(f.Viewer.Id.ToString("N"));
-        var body = Fixture.Untouched();
+        var body = await f.Untouched();
         body.Tags = ["Mine"];
+        // The placeholder is kept out by refusing the save, not by putting the stored description back into it.
+        await f.Save(body);
+        f.AssertRefused();
+        Assert.Equal(0, f.DtosBuilt);
+
+        body.Overview = "Edited plot";
         var saved = await f.Save(body);
         Assert.Equal((1, 0), (f.ActionCalls, f.DtosBuilt));
-        Assert.Equal(("Season 2, Episode 3", "Secret plot"), (saved.Name, saved.Overview));
+        Assert.Equal(("Season 2, Episode 3", "Edited plot"), (saved.Name, saved.Overview));
         Assert.Equal(["Mine"], saved.Tags);
         Assert.Null(saved.CommunityRating);
     }
@@ -340,14 +406,14 @@ public class PrivacySpoilerItemUpdateTests
     {
         using var f = new Fixture { Numbered = false };
         Assert.Equal("Spoiler Guard activated", (await f.Shown()).Name);
+        var body = await f.Untouched();
+        body.Name = "Spoiler Guard activated";
         if (!stillGuarded)
         {
             f.Plugin.Core.Manager.SaveUserConfiguration(f.Viewer.Id.ToString("N"), "spoilerblur.json", new UserSpoilerBlur());
             SpoilerUserResolver.InvalidateUser(f.Viewer.Id.ToString("N"));
         }
 
-        var body = Fixture.Untouched();
-        body.Name = "Spoiler Guard activated";
         Assert.Equal("The Secret Ending", (await f.Save(body)).Name);
     }
 
@@ -357,7 +423,7 @@ public class PrivacySpoilerItemUpdateTests
         using var f = new Fixture();
         f.Plugin.Core.Manager.SaveUserConfiguration(f.Viewer.Id.ToString("N"), "spoilerblur.json", new UserSpoilerBlur());
         SpoilerUserResolver.InvalidateUser(f.Viewer.Id.ToString("N"));
-        var body = Fixture.Untouched();
+        var body = await f.Untouched();
         body.Overview = "Edited plot";
         var saved = await f.Save(body);
         Assert.Equal("Season 2, Episode 3", saved.Name);
@@ -369,7 +435,7 @@ public class PrivacySpoilerItemUpdateTests
     public async Task ATaglineTypedOverTheHiddenOneIsSaved()
     {
         using var f = new Fixture();
-        var body = Fixture.Untouched();
+        var body = await f.Untouched();
         body.Taglines = ["New tagline"];
         var saved = await f.Save(body);
         Assert.Equal(["New tagline"], saved.Taglines);
@@ -389,7 +455,7 @@ public class PrivacySpoilerItemUpdateTests
         ];
         var shown = await f.Shown();
         Assert.All(shown.People, p => Assert.Null(p.Role));
-        var body = Fixture.Untouched();
+        var body = await f.Untouched();
         body.People = [.. shown.People.Select(p => new BaseItemPerson { Id = p.Id, Name = p.Name, Role = p.Role, Type = p.Type })];
         body.People[0].Name = "Bryan Cranston";
         var saved = await f.Save(body);
@@ -408,7 +474,7 @@ public class PrivacySpoilerItemUpdateTests
             new BaseItemPerson { Id = lead, Name = "Lead", Role = "Role B", Type = PersonKind.Actor },
         ];
         var shown = await f.Shown();
-        var body = Fixture.Untouched();
+        var body = await f.Untouched();
         body.People = [new BaseItemPerson { Id = lead, Name = "Lead", Type = PersonKind.Actor }];
         var saved = await f.Save(body);
         Assert.Equal(["Lead:Role A"], saved.People.Select(p => p.Name + ":" + p.Role));
@@ -433,7 +499,7 @@ public class PrivacySpoilerItemUpdateTests
         ];
         var shown = await f.Shown();
         // The editor posts the cast it was shown plus one new person.
-        var body = Fixture.Untouched();
+        var body = await f.Untouched();
         body.People = [.. shown.People.Select(p => new BaseItemPerson { Id = p.Id, Name = p.Name, Role = p.Role, Type = p.Type }),
             new BaseItemPerson { Name = "Added", Role = "Cameo", Type = PersonKind.Actor }];
         var saved = await f.Save(body);
@@ -448,7 +514,7 @@ public class PrivacySpoilerItemUpdateTests
         f.Plugin.Plugin.Configuration.SpoilerStripCastMode = "All";
         var shown = await f.Shown();
         Assert.Empty(shown.People);
-        var body = Fixture.Untouched();
+        var body = await f.Untouched();
         body.People = [];
         var saved = await f.Save(body);
         Assert.Equal(["Lead:The Hero", "Guest:The Villain"], saved.People.Select(p => p.Name + ":" + p.Role));
@@ -459,7 +525,7 @@ public class PrivacySpoilerItemUpdateTests
     {
         using var f = new Fixture();
         f.DtoFails = true;
-        await f.Save(Fixture.Untouched());
+        await f.Save(await f.Untouched());
         Assert.Equal(0, f.ActionCalls);
         Assert.Equal(StatusCodes.Status409Conflict, Assert.IsType<ObjectResult>(f.Refused).StatusCode);
     }
@@ -525,9 +591,9 @@ public class PrivacySpoilerItemUpdateTests
     {
         // Pass 2 with an edited credit the unwatched strip hides (All mode hides everyone).
         using var f = new Fixture();
-        f.Played = true;
         f.Plugin.Plugin.Configuration.SpoilerStripCastMode = "All";
-        var body = Fixture.Untouched();
+        var body = await f.Untouched();
+        f.Played = true;
         body.People = [new BaseItemPerson { Id = Guid.Parse("11111111111111111111111111111111"), Name = "Lead Fixed", Type = PersonKind.Actor }];
         var saved = await f.Save(body);
         Assert.Equal(["Lead Fixed/Actor/", "Guest/GuestStar/The Villain"], saved.People.Select(p => $"{p.Name}/{p.Type}/{p.Role}"));
@@ -554,6 +620,7 @@ public class PrivacySpoilerItemUpdateTests
             Name = shown.Name, OriginalTitle = shown.OriginalTitle ?? "", ForcedSortName = shown.ForcedSortName ?? "", Overview = shown.Overview,
             Tags = [], Taglines = [], CommunityRating = null, CriticRating = null, CustomRating = shown.CustomRating ?? "", PremiereDate = null,
             People = [.. shown.People!.Select(p => new BaseItemPerson { Id = p.Id, Name = p.Name, Role = p.Role, Type = p.Type })],
+            ProviderIds = shown.ProviderIds,
         };
         var saved = await f.Save(body);
         Assert.Equal(["Secret tag", "Another"], saved.Tags);
@@ -578,6 +645,7 @@ public class PrivacySpoilerItemUpdateTests
             Name = shown.Name, OriginalTitle = shown.OriginalTitle, ForcedSortName = shown.ForcedSortName, Overview = shown.Overview,
             Tags = ["Secret tag"], Taglines = shown.Taglines, CommunityRating = null, CriticRating = shown.CriticRating, CustomRating = shown.CustomRating, PremiereDate = shown.PremiereDate,
             People = [.. shown.People!.Select(p => new BaseItemPerson { Id = p.Id, Name = p.Name, Role = p.Role, Type = p.Type })],
+            ProviderIds = shown.ProviderIds,
         };
         var saved = await f.Save(body);
         Assert.Equal(["Secret tag"], saved.Tags);
@@ -602,6 +670,7 @@ public class PrivacySpoilerItemUpdateTests
             Name = shown.Name, OriginalTitle = shown.OriginalTitle ?? "", ForcedSortName = shown.ForcedSortName ?? "", Overview = shown.Overview,
             Tags = [], Taglines = [], CommunityRating = null, CriticRating = null, CustomRating = shown.CustomRating ?? "", PremiereDate = null,
             People = [.. shown.People!.Select(p => new BaseItemPerson { Id = p.Id, Name = p.Name, Role = p.Role, Type = p.Type })],
+            ProviderIds = shown.ProviderIds,
         };
         var saved = await f.Save(body);
         Assert.Equal(["Secret tag", "Another"], saved.Tags);
@@ -625,6 +694,7 @@ public class PrivacySpoilerItemUpdateTests
             Tags = [], Taglines = [], CommunityRating = null, CriticRating = shown.CriticRating, CustomRating = shown.CustomRating,
             PremiereDate = new DateTime(2005, 12, 26, 0, 0, 0, DateTimeKind.Utc),
             People = [.. shown.People!.Select(p => new BaseItemPerson { Id = p.Id, Name = p.Name, Role = p.Role, Type = p.Type })],
+            ProviderIds = shown.ProviderIds,
         };
         var saved = await f.Save(body);
         Assert.Equal(new DateTime(2005, 12, 26, 0, 0, 0, DateTimeKind.Utc), saved.PremiereDate);
@@ -638,7 +708,7 @@ public class PrivacySpoilerItemUpdateTests
         f.Plugin.Plugin.Configuration.SpoilerReplaceTitle = false;
         var shown = await f.Shown();
         Assert.Equal("The Hero", shown.People![0].Role);
-        var body = Fixture.Untouched();
+        var body = await f.Untouched();
         body.Name = shown.Name;
         body.People = [new BaseItemPerson { Id = shown.People[0].Id, Name = "Lead", Role = "", Type = PersonKind.Actor }];
         var saved = await f.Save(body);
@@ -667,6 +737,7 @@ public class PrivacySpoilerItemUpdateTests
             Name = shown.Name, OriginalTitle = shown.OriginalTitle ?? "", ForcedSortName = shown.ForcedSortName ?? "", Overview = shown.Overview,
             Tags = [], Taglines = [], CommunityRating = null, CriticRating = null, CustomRating = shown.CustomRating ?? "", PremiereDate = null,
             People = [.. shown.People!.Select(p => new BaseItemPerson { Id = p.Id, Name = p.Name, Role = p.Role, Type = p.Type })],
+            ProviderIds = shown.ProviderIds,
         };
         var saved = await f.Save(body);
         Assert.Equal(9.1f, saved.CommunityRating);
@@ -690,6 +761,7 @@ public class PrivacySpoilerItemUpdateTests
             Tags = [.. shown.Tags!], Taglines = [.. shown.Taglines ?? []], CommunityRating = shown.CommunityRating, CriticRating = shown.CriticRating,
             CustomRating = shown.CustomRating ?? "", PremiereDate = shown.PremiereDate,
             People = [.. shown.People!.Select(p => new BaseItemPerson { Id = p.Id, Name = p.Name, Role = p.Role, Type = p.Type })],
+            ProviderIds = shown.ProviderIds,
         };
         var saved = await f.Save(body);
         var stored = f.Stored();
@@ -753,5 +825,287 @@ public class PrivacySpoilerItemUpdateTests
         f.WatchSeason(f.SeasonId!.Value);
         Assert.Equal("Season 2: The Fall of X", (await f.Shown()).SeasonName);
         Assert.Equal("Season 2: The Fall of X", (await f.Save(body)).SeasonName);
+    }
+
+    // What follows goes by one key among the item's provider ids. Jellyfin's editor sends back every id it was given, also one it does not
+    // know (metadataEditor.js, onSubmit), so the key says that a form was opened while something was hidden, and what.
+    private const string Key = "JeSpoilerGuard";
+
+    /// <summary>What Jellyfin's editor posts for the item it was given: every blank field as empty text, the ids as they came.</summary>
+    private static BaseItemDto Form(BaseItemDto given) => new()
+    {
+        Id = given.Id, Name = given.Name, OriginalTitle = given.OriginalTitle ?? "", ForcedSortName = given.ForcedSortName ?? "", Overview = given.Overview ?? "",
+        CommunityRating = given.CommunityRating, CriticRating = given.CriticRating, CustomRating = given.CustomRating ?? "", PremiereDate = given.PremiereDate,
+        Tags = [.. given.Tags ?? []], Taglines = [.. given.Taglines ?? []], IndexNumber = given.IndexNumber, ParentIndexNumber = given.ParentIndexNumber,
+        People = [.. (given.People ?? []).Select(p => new BaseItemPerson { Id = p.Id, Name = p.Name, Role = p.Role, Type = p.Type })],
+        ProviderIds = new(given.ProviderIds),
+    };
+
+    /// <summary>One or more edits in the form. "Reset" is the editor's button: it empties the form, the cast and every id the editor has a field for.</summary>
+    private static void Edit(BaseItemDto form, string edits)
+    {
+        foreach (var edit in edits.Split(", "))
+        {
+            switch (edit)
+            {
+                case "nothing": break;
+                case "Reset":
+                    (form.Name, form.OriginalTitle, form.ForcedSortName, form.Overview, form.CustomRating) = ("", "", "", "", "");
+                    (form.CommunityRating, form.CriticRating, form.PremiereDate, form.IndexNumber, form.ParentIndexNumber) = (null, null, null, null, null);
+                    (form.Tags, form.Taglines, form.People, form.ProviderIds["Tmdb"]) = ([], [], [], "");
+                    break;
+                case "title": form.Name = "New title"; break;
+                case "real title": form.Name = "The Secret Ending"; break;
+                case "stand-in title": form.Name = form.ParentIndexNumber == null ? "Season 3" : "Season 2, Episode 3"; break;
+                case "description": form.Overview = "New plot"; break;
+                case "stand-in description": form.Overview = "Spoiler Guard activated"; break;
+                case "tag": form.Tags = [.. form.Tags, "Mine"]; break;
+                case "person": form.People = [.. form.People, new() { Name = "Added", Role = "Cameo", Type = PersonKind.Actor }]; break;
+                case "character": form.People[0].Role = "Somebody else"; break;
+                case "the rest": (form.OriginalTitle, form.ForcedSortName, form.CustomRating, form.Taglines, form.CommunityRating, form.CriticRating, form.PremiereDate) = ("O", "F", "C", ["L"], 1, 2, new DateTime(1999, 1, 1, 0, 0, 0, DateTimeKind.Utc)); break;
+                case "no tags": form.Tags = []; break;
+                case "no ratings": form.CommunityRating = form.CriticRating = null; break;
+                case "no description": form.Overview = ""; break;
+                case "no names": foreach (var person in form.People) person.Role = ""; break;
+                case "no guest stars": form.People = [.. form.People.Where(p => p.Type != PersonKind.GuestStar)]; break;
+                case "no people": form.People = []; break;
+                default: throw new ArgumentOutOfRangeException(nameof(edits), edit, "no such edit");
+            }
+        }
+    }
+
+    private static string Fields(BaseItemDto i) => string.Join(" | ", i.Name, i.Overview, i.OriginalTitle, i.ForcedSortName, i.CustomRating,
+        string.Join(',', i.Tags ?? []), string.Join(',', i.Taglines ?? []), i.CommunityRating, i.CriticRating, $"{i.PremiereDate:yyyy-MM-dd}",
+        string.Join(',', (i.People ?? []).Select(p => p.Name + ":" + p.Role)));
+
+    private static T Sent<T>(T body) => JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(body))!;
+
+    // Whoever had the real values in the form gets exactly what is in it, whatever that looks like.
+    [Theory]
+    [InlineData(BaseItemKind.Episode, "guards nothing")]
+    [InlineData(BaseItemKind.Episode, "guards another show")]
+    [InlineData(BaseItemKind.Episode, "watched")]
+    [InlineData(BaseItemKind.Episode, "switched off")]
+    [InlineData(BaseItemKind.Season, "guards nothing")]
+    [InlineData(BaseItemKind.Season, "switched off")]
+    [InlineData(BaseItemKind.Movie, "guards nothing")]
+    [InlineData(BaseItemKind.Movie, "watched")]
+    [InlineData(BaseItemKind.Movie, "switched off")]
+    [InlineData(BaseItemKind.Series, "guards another show")]
+    [InlineData(BaseItemKind.Series, "switched off")]
+    public async Task AnOrdinaryEditIsStoredByteForByteAsItWasSent(BaseItemKind kind, string who)
+    {
+        string[] edits =
+        [
+            "nothing", "Reset", "Reset, title", "Reset, real title, description", "title", "description", "no tags", "no description", "no names", "no guest stars", "no people",
+            "stand-in title", "stand-in title, no tags, no ratings, no people", "no tags, no ratings", "title, description, tag, person, character, the rest",
+        ];
+        foreach (var edit in edits)
+        {
+            using var f = new Fixture { Kind = kind };
+            f.Guard();
+            f.Lift(who);
+            var form = Form(await f.Shown());
+            Assert.Equal(Fields(f.Stored()), Fields(form));
+            Edit(form, edit);
+            var sent = JsonSerializer.Serialize(form);
+            var saved = await f.Save(form);
+            Assert.Equal((edit, sent), (edit, JsonSerializer.Serialize(saved)));
+            Assert.Equal((edit, 1, 0), (edit, f.ActionCalls, f.DtosBuilt));
+        }
+    }
+
+    // A form that did not have them loses nothing, whatever became of the guard since it was opened, and what was typed is kept.
+    [Theory]
+    [InlineData(BaseItemKind.Episode, "GuestStars")]
+    [InlineData(BaseItemKind.Episode, "All")]
+    [InlineData(BaseItemKind.Season, "GuestStars")]
+    [InlineData(BaseItemKind.Movie, "GuestStars")]
+    [InlineData(BaseItemKind.Movie, "All")]
+    [InlineData(BaseItemKind.Series, "GuestStars")]
+    [InlineData(BaseItemKind.Video, "GuestStars")]
+    public async Task AFormThatWasOpenedUnderAGuardLosesNothingAndKeepsWhatWasTyped(BaseItemKind kind, string castMode)
+    {
+        foreach (var since in new[] { "nothing happened", "guards nothing", "watched", "switched off", "another person saves", "another text", "restarted" })
+        {
+            foreach (var edit in new[] { "nothing", "title, description, tag, person", "real title, description", "the rest" })
+            {
+                var f = new Fixture { Kind = kind };
+                try
+                {
+                    f.Plugin.Plugin.Configuration.SpoilerStripCastMode = castMode;
+                    f.Guard();
+                    var form = Form(await f.Shown());
+                    Assert.NotEqual(Fields(f.Stored()), Fields(form));
+                    if (since == "restarted")
+                    {
+                        // Another process, which never saw the form opened and guards nothing.
+                        f.Dispose();
+                        f = new Fixture { Kind = kind };
+                        f.Lift("guards nothing");
+                    }
+
+                    f.Lift(since);
+                    Edit(form, edit);
+                    var expected = f.Stored();
+                    Edit(expected, edit);
+                    var saved = await f.Save(Sent(form));
+                    Assert.Equal((since, edit, 1, Fields(expected)), (since, edit, f.ActionCalls, Fields(saved)));
+                    Assert.Equal(["Tmdb"], saved.ProviderIds.Keys);
+                }
+                finally
+                {
+                    f.Dispose();
+                }
+            }
+        }
+    }
+
+    // Reset empties what the form showed. What it did not show is not known to the person, so it stays.
+    [Fact]
+    public async Task ResetInAFormThatWasOpenedUnderAGuardEmptiesOnlyWhatItShowed()
+    {
+        using var f = new Fixture();
+        var form = Form(await f.Shown());
+        Edit(form, "Reset, title");
+        Assert.Equal("New title |  | Original secret | Secret sort | Custom | Secret tag,Another | Secret tagline | 9.1 | 88 | 2005-12-25 | Guest:The Villain", Fields(await f.Save(Sent(form))));
+    }
+
+    // Titles that are shown stay out of it: advanced mode shows the next episode's, and then a cleared name is an edit like any other.
+    [Fact]
+    public async Task OnlyTheFieldsThatWereReplacedAreLookedAt()
+    {
+        using var f = new Fixture();
+        f.Plugin.Plugin.Configuration.SpoilerAdvancedMode = true;
+        f.Progress.Next = (_, _) => new SpoilerNextUnwatchedService.NextUnwatchedBoundary(f.ItemId, 2, 3);
+        var form = Form(await f.Shown());
+        Assert.Equal("The Secret Ending", form.Name);
+        Edit(form, "stand-in title, no names");
+        (form.OriginalTitle, form.CustomRating) = ("", "");
+        var saved = await f.Save(Sent(form));
+        Assert.Equal("Season 2, Episode 3 | Secret plot |  | Secret sort |  | Secret tag,Another | Secret tagline | 9.1 | 88 | 2005-12-25 | Lead:,Guest:The Villain", Fields(saved));
+    }
+
+    [Fact]
+    public async Task TheKeyIsInACopyOfTheIdsAndSaysNothingOfTheRealValues()
+    {
+        using var f = new Fixture();
+        var shown = await f.Shown();
+        Assert.Equal("42", shown.ProviderIds["Tmdb"]);
+        Assert.Matches("^([A-Z]([0-9a-f]{8})?)+$", shown.ProviderIds[Key]);
+        Assert.Equal(["Tmdb"], f.Ids.Keys);
+        // The same letters for a title whose hidden values are others.
+        var other = f.Stored();
+        (other.Name, other.Overview, other.Tags, other.CommunityRating) = ("Else", "Else", ["Else"], 1);
+        await f.Run("UserLibrary", "GetItem", new Dictionary<string, object?>(), other);
+        Assert.Equal(shown.ProviderIds[Key], other.ProviderIds[Key]);
+    }
+
+    // Only a form can bring it back, so nothing else has it: no list, no person who may not save, no title that shows its real values.
+    [Theory]
+    [InlineData("a list")]
+    [InlineData("not an administrator")]
+    [InlineData("watched")]
+    [InlineData("guards nothing")]
+    [InlineData("switched off")]
+    public async Task AnAnswerThatNoFormStartsFromHasNoKey(string why)
+    {
+        using var f = new Fixture { Admin = why != "not an administrator" };
+        f.Lift(why);
+        var dto = f.Stored();
+        if (why == "a list") await f.Run("Items", "GetItems", new Dictionary<string, object?>(), new MediaBrowser.Model.Querying.QueryResult<BaseItemDto>([dto]));
+        else await f.Run("UserLibrary", "GetItem", new Dictionary<string, object?>(), dto);
+        Assert.Equal(why is "a list" or "not an administrator" ? "Season 2, Episode 3" : "The Secret Ending", dto.Name);
+        Assert.Equal(["Tmdb"], dto.ProviderIds.Keys);
+    }
+
+    [Theory]
+    [InlineData("on", "")]
+    [InlineData("on", "made up")]
+    [InlineData("on", "NTzzzzzzzzARG00")]
+    [InlineData("switched off", "made up")]
+    [InlineData("switched off", "")]
+    public async Task TheKeyIsTakenOutOfEverySaveAndAMadeUpOneChangesNothingThatIsFilledIn(string server, string value)
+    {
+        using var f = new Fixture();
+        f.Lift("guards nothing");
+        f.Lift(server);
+        var form = Form(f.Stored());
+        (form.ProviderIds[Key], form.ProviderIds[Key.ToUpperInvariant()], form.ProviderIds["Other"]) = (value, value, "7");
+        form.Name = "New title";
+        var saved = await f.Save(form);
+        Assert.Equal(["Tmdb", "Other"], saved.ProviderIds.Keys);
+        Assert.Equal(("New title", "Secret plot", 1), (saved.Name, saved.Overview, f.ActionCalls));
+
+        // "Identify" stores the ids of what was picked.
+        var picked = new MediaBrowser.Model.Providers.RemoteSearchResult { ProviderIds = new() { ["Tmdb"] = "7", [Key] = value } };
+        await f.Run("ItemLookup", "ApplySearchCriteria", new Dictionary<string, object?> { ["itemId"] = f.ItemId, ["searchResult"] = picked }, null);
+        Assert.Equal(["Tmdb"], picked.ProviderIds.Keys);
+        Assert.Equal(1, f.ActionCalls);
+    }
+
+    // A program that reads titles from a list and posts them back, or a form that was opened before the answers had the key.
+    [Theory]
+    [InlineData("nothing happened", "nothing")]
+    [InlineData("nothing happened", "title, tag, person")]
+    [InlineData("guards nothing", "title, tag, person")]
+    [InlineData("guards another show", "nothing")]
+    [InlineData("watched", "nothing")]
+    [InlineData("another person saves", "nothing")]
+    public async Task ASaveWithoutTheKeyThatHoldsThePlaceholderIsRefused(string since, string edit)
+    {
+        using var f = new Fixture();
+        var listed = f.Stored();
+        await f.Run("Items", "GetItems", new Dictionary<string, object?>(), new MediaBrowser.Model.Querying.QueryResult<BaseItemDto>([listed]));
+        Assert.Equal(("Season 2, Episode 3", "Spoiler Guard activated"), (listed.Name, listed.Overview));
+        f.Lift(since);
+        var body = Form(listed);
+        Edit(body, edit);
+        await f.Save(Sent(body));
+        f.AssertRefused();
+        Assert.Equal(0, f.DtosBuilt);
+    }
+
+    // Only that very text, where it would replace another one, tells such a save.
+    [Theory]
+    [InlineData("nothing happened", "Spoiler Guard activated", "Spoiler Guard activated")]
+    [InlineData("nothing happened", "", "Spoiler Guard activated")]
+    [InlineData("nothing happened", "Secret plot", "Not Spoiler Guard activated")]
+    [InlineData("nothing happened", "Secret plot", "")]
+    [InlineData("another text", "Secret plot", "Spoiler Guard activated")]
+    [InlineData("switched off", "Secret plot", "Spoiler Guard activated")]
+    public async Task AnyOtherSaveWithoutTheKeyIsStoredAsSent(string since, string plot, string typed)
+    {
+        using var f = new Fixture { Plot = plot };
+        f.Lift(since);
+        var body = Form(f.Stored());
+        (body.Overview, body.Tags) = (typed, []);
+        var sent = JsonSerializer.Serialize(body);
+        Assert.Equal(sent, JsonSerializer.Serialize(await f.Save(body)));
+        Assert.Equal((1, 0), (f.ActionCalls, f.DtosBuilt));
+    }
+
+    // The form showed the description and hid the rest: then the text was typed.
+    [Fact]
+    public async Task ThePlaceholderTypedIntoAFormWithTheKeyIsSaved()
+    {
+        using var f = new Fixture();
+        f.Plugin.Plugin.Configuration.SpoilerStripOverview = false;
+        var body = Form(await f.Shown());
+        Edit(body, "stand-in description");
+        var saved = await f.Save(Sent(body));
+        Assert.Equal((1, "Spoiler Guard activated", "The Secret Ending"), (f.ActionCalls, saved.Overview, saved.Name));
+    }
+
+    // Jellyfin leaves what is not sent alone, and so does the check.
+    [Fact]
+    public async Task AProgramThatSendsOnlyAFewFieldsIsStoredAsSent()
+    {
+        using var f = new Fixture();
+        f.Lift("watched");
+        var body = new BaseItemDto { Name = "New title", Overview = "New plot", Tags = ["Mine"] };
+        var sent = JsonSerializer.Serialize(body);
+        Assert.Equal(sent, JsonSerializer.Serialize(await f.Save(body)));
+        Assert.Equal((1, 0), (f.ActionCalls, f.DtosBuilt));
     }
 }

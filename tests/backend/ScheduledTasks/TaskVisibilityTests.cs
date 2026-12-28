@@ -29,6 +29,16 @@ public class TaskVisibilityTests
 
     public static IEnumerable<object[]> Cases() => FeatureTasks.Select(t => new object[] { t.Task });
 
+    // What stands in for them has Spoiler Guard on, for the titles somebody has on their list already.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void NoFeatureTaskRunsWhileTheSettingsCannotBeRead(Type taskType)
+    {
+        using var f = new ApiPluginFixture();
+        f.SettingsCannotBeRead();
+        Assert.False(((IConfigurableScheduledTask)RuntimeHelpers.GetUninitializedObject(taskType)).IsEnabled);
+    }
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void FeatureTaskIsHiddenUntilItsFeatureIsOnAndFollowsTheSetting(Type taskType)

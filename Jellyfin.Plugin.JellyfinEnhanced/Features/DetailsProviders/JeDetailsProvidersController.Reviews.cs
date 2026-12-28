@@ -1,6 +1,8 @@
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Reviews;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Model.Entities;
 using Microsoft.AspNetCore.Authorization;
@@ -16,7 +18,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         {
             public string Content { get; set; } = string.Empty;
             public double? Rating { get; set; }
+
+            /// <summary>The <c>updatedAt</c> of the review this was made from, empty when there was none: a newer one is not replaced (409). Without it, it is.</summary>
+            public string? MadeFrom { get; set; }
         }
+
+        /// <summary>What <see cref="ReviewPayload.MadeFrom"/> says of a save, for a deletion, which has no body.</summary>
+        private const string MadeFromHeader = "X-JE-Made-From";
+        private string? DeletionMadeFrom => Request.Headers[MadeFromHeader].ToString() is { Length: > 0 } madeFrom ? madeFrom : null;
 
         /// <summary>Rating must be 0.5–5 in 0.5 increments (0.5, 3.5, 5, etc.).</summary>
         private static bool IsValidRating(double? rating) =>
@@ -30,6 +39,35 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         private static bool IsValidTmdbKey(string tmdbId) =>
             !string.IsNullOrWhiteSpace(tmdbId) && _tmdbIdExtendedRegex.IsMatch(tmdbId);
 
+        /// <summary>
+        /// Which of these reviews ("movie:603", "tv:1433:s2:e3") are closed to the caller. <c>ByLimit</c>: a parental limit
+        /// closes the title, unless they can open it in their library. Then nothing about it is said, as elsewhere.
+        /// <c>ByLibrary</c>: it is about something in the library they cannot open. What others wrote about that is not sent, and
+        /// the answer does not say why: it is that of a title nobody else has written about.
+        /// </summary>
+        /// <param name="keys">The reviews.</param>
+        /// <param name="callerIdN">The caller; an API key is no person and has no limit.</param>
+        /// <param name="moderates">Whether the caller moderates the reviews: no library is closed to them.</param>
+        private async Task<(IReadOnlySet<string> ByLimit, IReadOnlySet<string> ByLibrary)> ClosedReviewsAsync(IReadOnlyCollection<string> keys, string? callerIdN, bool moderates)
+        {
+            var nothing = new HashSet<string>();
+            // Whose page this is has just been opened.
+            if (_openTitle != null || !Guid.TryParse(callerIdN, out var id) || id == Guid.Empty || _requestUsers.Get(id) is not { } caller) return (nothing, nothing);
+            var limited = _parentalFilter.TryGetRestrictedPolicy(callerIdN, out _, _requestUsers.Get);
+            if (moderates && !limited) return (nothing, nothing);
+            var found = await ReviewAccess.FindAsync(_libraryManager, _databases, caller, keys, HttpContext.RequestAborted).ConfigureAwait(false);
+            var byLibrary = moderates ? nothing : found.Closed;
+            if (!limited) return (nothing, byLibrary);
+
+            var elsewhere = keys.Where(key => !found.OnOpenTitles.Contains(key)).ToDictionary(key => key, NumberedTitleOf, StringComparer.Ordinal);
+            var permitted = await ParentalTitleBatch.PermittedAsync(_parentalFilter, elsewhere.Values, callerIdN, _requestUsers.Get, HttpContext.RequestAborted).ConfigureAwait(false);
+            return (elsewhere.Where(review => permitted?.Permits(review.Value) == false).Select(review => review.Key).ToHashSet(StringComparer.Ordinal), byLibrary);
+        }
+
+        /// <summary>The title of a review as the parental filter knows it; null for a number no title can have.</summary>
+        private static (string MediaType, int TmdbId)? NumberedTitleOf(string key)
+            => ReviewAccess.TitleOf(key) is var (mediaType, number) && int.TryParse(number, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var tmdbId) ? (mediaType, tmdbId) : null;
+
         // While user reviews are switched off no user posts, reads or removes one; the admin
         // routes stay, so text posted earlier can still be found and removed.
         private static bool UserReviewsOff => JellyfinEnhanced.Instance?.Configuration?.ShowUserReviews != true;
@@ -39,7 +77,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         [HttpGet("reviews/{mediaType}/{tmdbId}")]
         [Authorize]
         [Produces("application/json")]
-        public IActionResult GetItemReviews(string mediaType, string tmdbId)
+        public async Task<IActionResult> GetItemReviews(string mediaType, string tmdbId)
         {
             if (UserReviewsOff) return NotFound();
 
@@ -51,13 +89,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
 
             var itemLabel = $"{mediaType}:{tmdbId}";
             var ctx = CreateReviewVisibilityContext(nameof(GetItemReviews), itemLabel);
+            var closed = await ClosedReviewsAsync([$"{mediaType}:{tmdbId}"], ctx.ViewerUserIdN, ctx.ViewerIsAdmin).ConfigureAwait(false);
+            if (closed.ByLimit.Count > 0) return ParentalBlockedResult();
 
             var suffix = $":{mediaType}:{tmdbId}";
             var store = ReadReviews();
             if (store == null) return ReviewsUnreadable();
             var results = new List<object>();
             // Their own the caller knows, and a save replaces it: without it the page would offer to write a first one.
-            var ownOnly = _spoilerSeerrRedactor.HidesReviews(mediaType, tmdbId.Split(':')[0], ctx.ViewerUserIdN, HttpContext, _requestUsers);
+            var ownOnly = closed.ByLibrary.Count > 0
+                || _spoilerSeerrRedactor.HidesReviews(mediaType, tmdbId, ctx.ViewerUserIdN, HttpContext, _requestUsers);
 
             foreach (var kvp in store.Reviews)
             {
@@ -116,7 +157,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         [HttpGet("reviews/ratings")]
         [Authorize]
         [Produces("application/json")]
-        public IActionResult GetReviewRatings([FromQuery] string? keys)
+        public async Task<IActionResult> GetReviewRatings([FromQuery] string? keys)
         {
             if (UserReviewsOff) return NotFound();
 
@@ -148,11 +189,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 requested[key] = (sum, count);
             }
 
+            // What a limit closes reads as something without an average. What only the library closes has that of the caller's
+            // own rating, like a title that is not here: they can rate any number, and null would tell that this one is.
+            var closed = await ClosedReviewsAsync([.. order.Where(key => requested[key].Count > 0)], ctx.ViewerUserIdN, ctx.ViewerIsAdmin).ConfigureAwait(false);
+            foreach (var key in closed.ByLibrary) requested[key] = (0, 0);
+            foreach (var (key, sum, count) in AggregateVisibleReviewRatings(store, ctx, closed.ByLibrary.Contains, ownOnly: _ => true)) requested[key] = (sum, count);
             var ratings = new Dictionary<string, object?>(StringComparer.Ordinal);
             foreach (var key in order)
             {
                 var (sum, count) = requested[key];
-                ratings[key] = count == 0 ? null : new { average = sum / count, count };
+                ratings[key] = count == 0 || closed.ByLimit.Contains(key) ? null : new { average = sum / count, count };
             }
 
             return Ok(new { ratings });
@@ -161,7 +207,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         [HttpPost("reviews/{mediaType}/{tmdbId}")]
         [Authorize]
         [Produces("application/json")]
-        public IActionResult UpsertReview(string mediaType, string tmdbId, [FromBody] ReviewPayload payload)
+        public async Task<IActionResult> UpsertReview(string mediaType, string tmdbId, [FromBody] ReviewPayload payload)
         {
             if (UserReviewsOff) return NotFound();
 
@@ -188,15 +234,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             var currentUserId = UserHelper.GetCurrentUserId(User);
             if (!currentUserId.HasValue || currentUserId.Value == Guid.Empty) return Forbid();
             var userIdN = currentUserId.Value.ToString("N");
+            // One that only the library closes is not refused: that would tell that it is here.
+            if ((await ClosedReviewsAsync([$"{mediaType}:{tmdbId}"], userIdN, moderates: true).ConfigureAwait(false)).ByLimit.Count > 0) return ParentalBlockedResult();
 
             try
             {
                 var now = DateTime.UtcNow.ToString("o");
                 var previousRating = _userConfigurationManager.UpsertReview(
-                    userIdN, mediaType, tmdbId, normalizedContent, payload.Rating, now);
+                    userIdN, mediaType, tmdbId, normalizedContent, payload.Rating, now, payload.MadeFrom);
                 _logger.Info($"Saved review for {mediaType}:{tmdbId} by user {_userDisplayResolver.ResolveUserDisplay(userIdN)}.");
                 MirrorReviewRatingToUserData(userIdN, mediaType, tmdbId, previousRating, payload.Rating);
-                return Ok(new { success = true });
+                return Ok(new { success = true, updatedAt = now });
+            }
+            catch (ReviewChangedException ex)
+            {
+                return Conflict(new { success = false, message = ex.Message });
             }
             catch (ReviewLimitException ex)
             {
@@ -244,10 +296,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             {
                 var now = DateTime.UtcNow.ToString("o");
                 var previousRating = _userConfigurationManager.UpsertReview(
-                    userIdN, mediaType, tmdbId, normalizedContent, payload.Rating, now);
+                    userIdN, mediaType, tmdbId, normalizedContent, payload.Rating, now, payload.MadeFrom);
                 _logger.Info($"Admin saved review for {mediaType}:{tmdbId} on behalf of {_userDisplayResolver.ResolveUserDisplay(userIdN)}.");
                 MirrorReviewRatingToUserData(userIdN, mediaType, tmdbId, previousRating, payload.Rating);
-                return Ok(new { success = true });
+                return Ok(new { success = true, updatedAt = now });
+            }
+            catch (ReviewChangedException ex)
+            {
+                return Conflict(new { success = false, message = ex.Message });
             }
             catch (ReviewLimitException ex)
             {
@@ -260,6 +316,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             }
         }
 
+        // Not closed with the title: what somebody wrote before a limit closed it to them stays theirs to take back.
         [HttpDelete("reviews/{mediaType}/{tmdbId}")]
         [Authorize]
         [Produces("application/json")]
@@ -279,12 +336,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
 
             try
             {
-                if (_userConfigurationManager.DeleteReview(userIdN, mediaType, tmdbId, out var removedRating))
+                if (_userConfigurationManager.DeleteReview(userIdN, mediaType, tmdbId, out var removedRating, DeletionMadeFrom))
                 {
                     _logger.Info($"Deleted review for {mediaType}:{tmdbId} by user {_userDisplayResolver.ResolveUserDisplay(userIdN)}.");
                     MirrorReviewRatingToUserData(userIdN, mediaType, tmdbId, removedRating, null);
                 }
                 return Ok(new { success = true });
+            }
+            catch (ReviewChangedException ex)
+            {
+                return Conflict(new { success = false, message = ex.Message });
             }
             catch (Exception ex)
             {
@@ -316,10 +377,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
         /// become Jellyfin's 0-10 (x2), which is what Jellyfin's own clients
         /// and the ratings-based sync tools already expect.
         ///
+        /// A title that was deleted and is back gets the stars after Jellyfin has
+        /// given back what the person had of it, a moment later, without the
+        /// request waiting for that (hasItsOwn is the call from then).
+        ///
         /// Never throws: the review change is already saved by the time this
         /// runs, and a mirror failure must not turn that into a 500.
         /// </summary>
-        private void MirrorReviewRatingToUserData(string userIdN, string mediaType, string tmdbId, double? previousRating, double? newRating)
+        private void MirrorReviewRatingToUserData(string userIdN, string mediaType, string tmdbId, double? previousRating, double? newRating, bool hasItsOwn = false)
         {
             try
             {
@@ -340,6 +405,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 if (item == null)
                 {
                     _logger.Debug($"[ReviewRatingMirror] No library item for {mediaType}:{tmdbId}; nothing to mirror for {_userDisplayResolver.ResolveUserDisplay(userIdN)}.");
+                    return;
+                }
+
+                if (!hasItsOwn && !_databases.HasItsOwn(user.Id, item, Clock.GetUtcNow().UtcDateTime))
+                {
+                    _ = _databases.WhenItHasItsOwnAsync(_libraryManager, user.Id, item.Id, _ =>
+                    {
+                        MirrorReviewRatingToUserData(userIdN, mediaType, tmdbId, previousRating, newRating, hasItsOwn: true);
+                        return true;
+                    }, Clock);
                     return;
                 }
 
@@ -512,7 +587,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
 
             try
             {
-                var removed = _userConfigurationManager.DeleteReview(userIdN, mediaType, tmdbId, out var removedRating);
+                var removed = _userConfigurationManager.DeleteReview(userIdN, mediaType, tmdbId, out var removedRating, DeletionMadeFrom);
                 if (removed)
                 {
                     _logger.Info($"Admin deleted review for {mediaType}:{tmdbId} by user {_userDisplayResolver.ResolveUserDisplay(userIdN)}.");
@@ -525,6 +600,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 // lets the frontend think it succeeded and refresh to a
                 // list that looks the same as before.
                 return NotFound(new { success = false, removed = false, message = "No matching review to delete." });
+            }
+            catch (ReviewChangedException ex)
+            {
+                return Conflict(new { success = false, message = ex.Message });
             }
             catch (Exception ex)
             {

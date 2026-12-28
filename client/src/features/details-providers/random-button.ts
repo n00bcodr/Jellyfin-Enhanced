@@ -19,6 +19,7 @@ import { createCustomElement } from '../shared/dom';
 import { headerButton } from '../shared/header-button';
 import { isIdle, setIdle } from '../shared/idle-control';
 import { openTitle } from '../shared/open-title';
+import { onUserData } from '../shared/user-data';
 
 const JE = bridge<RandomBridge>('Random button');
 const ctx = detailsContext(JE);
@@ -40,6 +41,8 @@ interface Drawn { from: string; live(): boolean; ids: string[]; missing: boolean
 let drawn: Drawn | null = null;
 let openedAt = 0;
 let drawing: { from: string; live(): boolean; done: Promise<Drawn> } | null = null;
+/** Ends listening for titles that are watched meanwhile. Not to be called when one is: the other tabs are told after this one. */
+let stopListening: (() => void) | null = null;
 
 /** null when the item cannot be read (deleted, no access). */
 async function fetchItem(itemId: string): Promise<DetailsItem | null> {
@@ -106,10 +109,17 @@ function drawAhead(): Promise<Drawn> {
     if (drawing && usable(drawing)) return drawing.done;
     const from = source(), live = sessionLease(JE.session), done = draw(from, live), mine = drawing = { from, live, done };
     window.addEventListener('je-hidden-content-changed', forget, { once: true });
+    if (JE.currentSettings.randomUnwatchedOnly) {
+        try { stopListening ??= onUserData('random', api(), () => { drawn = drawing = null; }); } catch { /* no messages: the titles are let go of after DRAWN_MS */ }
+    }
     done.then(titles => { if (drawing === mine) drawn = titles; }, () => {}).finally(() => { if (drawing === mine) drawing = null; });
     return done;
 }
-function forget(): void { drawn = drawing = null; }
+function forget(): void {
+    drawn = drawing = null;
+    stopListening?.();
+    stopListening = null;
+}
 
 /** The title that is next. One hidden since the titles were drawn is not: the list here knows it before the server does. */
 function first({ ids }: Drawn): string | undefined {
@@ -118,8 +128,12 @@ function first({ ids }: Drawn): string | undefined {
     return ids[0];
 }
 
+/** Neither movies nor shows are chosen. Asked for titles of no kind, Jellyfin gives any item: an episode, an album, a folder. */
+const noKind = (): boolean => !JE.currentSettings.randomIncludeMovies && !JE.currentSettings.randomIncludeShows;
+
 /** Somebody is about to press: the titles, and the page of the first of them. */
 function getReady(): void {
+    if (noKind()) return;
     const ahead = drawn && usable(drawn) && first(drawn) ? Promise.resolve(drawn) : drawAhead();
     ahead.then(titles => {
         const itemId = titles === drawn ? first(titles) : undefined;
@@ -191,7 +205,8 @@ JE.addRandomButton = () => {
     randomButton.addEventListener('pointerdown', () => { leave(); getReady(); }, { passive: true });
     randomButton.addEventListener('click', async () => {
         if (isIdle(randomButton) || Math.abs(Date.now() - openedAt) < AGAIN_MS) return;
-        const current = sessionLease(JE.session);
+        if (noKind()) { JE.toast(JE.t('toast_at_least_one_item_type')); return; }
+        const current = sessionLease(JE.session), from = source(), { hash } = window.location;
         if (drawn && usable(drawn) && first(drawn)) {
             rollDice();
             openNext(drawn);
@@ -201,8 +216,8 @@ JE.addRandomButton = () => {
             const rollInterval = setInterval(rollDice, 120);
             try {
                 const titles = await drawAhead();
-                // A pick made for the previous account is not opened for the next.
-                if (current()) openNext(titles);
+                // A pick made for the previous account is not opened for the next, nor for whoever went on meanwhile: to another page, or to the button's settings.
+                if (current() && JE.currentSettings.randomButtonEnabled && from === source() && hash === window.location.hash) openNext(titles);
             } catch (error) {
                 console.error('🪼 Jellyfin Enhanced: Error fetching random item:', error);
                 // Toasts render HTML; an error message is text.

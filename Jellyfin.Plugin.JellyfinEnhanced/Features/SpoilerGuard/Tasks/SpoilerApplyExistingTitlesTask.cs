@@ -34,7 +34,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
         public string Category => "Jellyfin Enhanced";
 
-        internal static bool IsFeatureEnabled([NotNullWhen(true)] Configuration.PluginConfiguration? config) => config != null && config.SpoilerBlurEnabled;
+        internal static bool IsFeatureEnabled([NotNullWhen(true)] Configuration.PluginConfiguration? config) => config is { SpoilerBlurEnabled: true, IsStandIn: false };
 
         public bool IsHidden => !IsFeatureEnabled(JellyfinEnhanced.Instance?.Configuration);
 

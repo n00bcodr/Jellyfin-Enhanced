@@ -7,9 +7,15 @@ import { hostClient } from './host';
 import { customTabs, pluginPages, type CustomTab, type CustomTabsScript } from './plugin-menus-host';
 
 interface MenusClient { getUrl(path: string): string; ajax(request: { type: 'GET'; url: string; dataType: 'json' }): Promise<unknown> }
-async function read(path: string): Promise<unknown> {
-    const api = hostClient<MenusClient>();
-    return api?.ajax({ type: 'GET', url: api.getUrl(path), dataType: 'json' });
+/** The questions so far, and of each list the newest one that has its answer: what an earlier one is told after it has no say. */
+let asked = 0;
+const TABS = { path: 'CustomTabs/Config', answered: 0 }, LINKS = { path: 'PluginPages/User', answered: 0 };
+async function read(list: typeof TABS): Promise<unknown> {
+    const api = hostClient<MenusClient>(), question = ++asked;
+    const answer = await api?.ajax({ type: 'GET', url: api.getUrl(list.path), dataType: 'json' });
+    if (question < list.answered) return undefined;
+    list.answered = question;
+    return answer;
 }
 
 /** `placed`: whether any page of JE's is a tab of Custom Tabs; `leave` shows Jellyfin's own first tab to whoever looks at one that goes. */
@@ -61,7 +67,7 @@ function drawModern(plugin: CustomTabsScript, list: CustomTab[], changed: (index
 
 async function drawLinks(): Promise<void> {
     if (!document.querySelector('.pluginMenuOptions')) return; // It has not drawn any yet.
-    const list = await read('PluginPages/User');
+    const list = await read(LINKS);
     const { Items: items } = Object(list) as { Items?: unknown };
     if (!Array.isArray(items)) return;
     const listed = new Set(items.map(item => String((Object(item) as { Url?: unknown }).Url))), drawn = [...document.querySelectorAll('a[data-plugin-pages]')];
@@ -75,8 +81,8 @@ async function drawTabs({ placed, leave }: TabsToDraw): Promise<void> {
     const plugin = customTabs();
     if (!plugin) return;
     const drawn = (): CustomTab[] => plugin.configs ?? Object.values(plugin.tabConfigs);
-    if (!drawn().length && !placed) return;
-    const list = await read('CustomTabs/Config');
+    if (!drawn().length && !placed) { TABS.answered = ++asked; return; } // None is to come any more.
+    const list = await read(TABS);
     if (!Array.isArray(list)) return;
     const tabs = list as CustomTab[], before = drawn();
     const changed = (index: number): boolean => JSON.stringify(before[index]) !== JSON.stringify(tabs[index]);

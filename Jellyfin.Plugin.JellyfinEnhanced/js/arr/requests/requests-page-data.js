@@ -257,7 +257,6 @@
     return v;
   }
   function readItems(v) {
-    if (v == null) return [];
     if (!Array.isArray(v)) throw new Error("Invalid items");
     return v.map((x) => {
       const r = response(x);
@@ -312,9 +311,9 @@
       originalName: text(r.originalName),
       posterPath: text(r.posterPath),
       poster_path: text(r.poster_path),
+      posterUrl: text(r.posterUrl),
       backdropPath: text(r.backdropPath),
       backdrop_path: text(r.backdrop_path),
-      posterUrl: text(r.posterUrl),
       releaseDate: text(r.releaseDate),
       release_date: text(r.release_date),
       firstAirDate: text(r.firstAirDate),
@@ -1393,7 +1392,8 @@ ${text3}` : text3));
         originalTitle: details.originalTitle || issue.media?.originalTitle,
         originalName: details.originalName || issue.media?.originalName,
         posterPath: posterPath || issue.media?.posterPath,
-        backdropPath: details.backdropPath || details.backdrop_path || issue.media?.backdropPath,
+        backdropPath: details.backdropPath || details.backdrop_path,
+        // none in the answer: it may have been taken out
         releaseDate: releaseDate || issue.media?.releaseDate,
         firstAirDate: firstAirDate || issue.media?.firstAirDate,
         tmdbId: tmdbId || issue.media?.tmdbId,

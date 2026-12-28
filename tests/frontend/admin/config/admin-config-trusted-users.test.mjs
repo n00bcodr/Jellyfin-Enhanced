@@ -1,3 +1,4 @@
+// je-test: with admin-cfg-1
 // The Trusted Users card (upstream 19a262624, #1180): who it offers, what it stores, and what it must never empty.
 import test from 'node:test';
 import assert from 'node:assert/strict';

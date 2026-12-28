@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Common.Configuration;
 using Newtonsoft.Json;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Host;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
@@ -69,10 +70,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         private static readonly TimeSpan NegativeCacheTtl = TimeSpan.FromMinutes(5);
         private static readonly BoundedMap<string, bool> _negativeCache = new(4096, NegativeCacheTtl);
 
-        // Files of the CDN that are asked for at all: far more than every flag and icon of a first visit, and an end to
-        // somebody asking for one made-up path after the other. A share for each address.
-        private readonly CallerBudget _fetches = new(MostFetches, TimeSpan.FromMinutes(1), together: 4 * MostFetches);
-        internal const int MostFetches = 1000;
+        // Files of the CDN that are asked for at all: an end to somebody asking for one made-up path after the other. A share for
+        // each address, which can be a whole household's or a proxy's: all that JE's pages can name is 544 files (KnownAssets, 5
+        // pictures of the settings page, 252 language and 252 country flags), each fetched once a day for everybody.
+        private readonly CallerBudget _fetches = new(MostFetches, TimeSpan.FromMinutes(1), together: 2 * MostFetches);
+        internal const int MostFetches = 600;
+
+        // The fetches pages wait for now, one for each file.
+        private readonly BoundedMap<string, Lazy<Task<CdnAsset?>>> _underWay = new(2 * MostFetches);
+
+        // How long such a fetch may take, with the wait for its turn: it goes on when the page that asked is gone.
+        private static readonly TimeSpan SharedFetchTimeout = TimeSpan.FromMinutes(1);
 
         // Hard cap on concurrent OUTBOUND fetches across the whole plugin, so an
         // unauthenticated flood of distinct cache-miss paths can't exhaust the server's
@@ -99,7 +107,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         }
 
         /// <summary>An immutable cached asset ready to serve.</summary>
-        public sealed record CdnAsset(byte[] Content, string ContentType, string ETag);
+        public sealed record CdnAsset(byte[] Content, string ContentType, string ETag)
+        {
+            /// <summary>An older copy, given because no new one could be fetched.</summary>
+            public bool IsStale { get; init; }
+        }
 
         /// <summary>
         /// Describes one allow-listed upstream source. <see cref="BaseUrl"/> is a fixed
@@ -113,7 +125,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         /// endpoint, which needs a `?family=…` query string).
         /// </param>
         /// <param name="MaxBytes">Size cap for one asset of this source (at most <see cref="MaxAssetBytes"/>).</param>
-        private sealed record CdnSource(string BaseUrl, HashSet<string> AllowedTypes, IReadOnlyDictionary<string, string>? FixedPaths = null, long MaxBytes = MaxAssetBytes);
+        /// <param name="Names">What its files are called, where that is known: nothing else is asked for.</param>
+        private sealed record CdnSource(string BaseUrl, HashSet<string> AllowedTypes, IReadOnlyDictionary<string, string>? FixedPaths = null, long MaxBytes = MaxAssetBytes, Regex? Names = null);
 
         /// <summary>
         /// The only hosts the service will ever contact (https only). Every source URL below
@@ -135,16 +148,29 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
 
         private const string PinnedRepoBase = "https://cdn.jsdelivr.net/gh/n00bcodr/Jellyfin-Enhanced@" + JellyfinEnhancedPinnedCommit;
 
-        private static IReadOnlyDictionary<string, string> Pinned(string directory, params string[] files)
+        private static IReadOnlyDictionary<string, string> Pinned(string directory, params string[] files) => Only($"{PinnedRepoBase}/{directory}", files);
+
+        private static IReadOnlyDictionary<string, string> Only(string baseUrl, params string[] files)
         {
             var map = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var file in files)
             {
-                map[file] = $"{PinnedRepoBase}/{directory}/{file}";
+                map[file] = $"{baseUrl}/{file}";
             }
 
             return map;
         }
+
+        private const string ZestyBase = "https://cdn.jsdelivr.net/gh/stpnwf/ZestyTheme@latest";
+        private const string JellyHelperBase = "https://cdn.jsdelivr.net/gh/JellyPlugins/jellyfin-helper@2.0.0.2";
+        private const string IconMetadataBase = "https://cdn.jsdelivr.net/gh/Druidblack/jellyfin-icon-metadata";
+        private const string ElsewhereBase = "https://cdn.jsdelivr.net/gh/n00bcodr/Jellyfin-Elsewhere/resources";
+
+        // A size and a country, or a part of one (gb-eng, us-ca).
+        private static readonly Regex FlagCdnNames = new(@"^(?:w\d{2,4}|h\d{2,3}|\d{2,3}x\d{2,3})/[a-z]{2}(?:-[a-z]{2,3})?\.png\z", RegexOptions.Compiled);
+
+        // Every file of flags/ in the version below.
+        private static readonly Regex FlagIconsNames = new(@"^flags/(?:4x3|1x1)/(?:[a-z]{2}(?:-[a-z]{2,3})?|arab|cefta|eac)\.svg\z", RegexOptions.Compiled);
 
         // ── Source registry (the ONLY hosts this service will ever fetch from) ──────
         private static readonly IReadOnlyDictionary<string, CdnSource> Sources = new Dictionary<string, CdnSource>(StringComparer.Ordinal)
@@ -156,13 +182,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             // homarr-labs dashboard-icons (generic script/plugin icons)
             ["dashboard-icons"] = new("https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons", Types("image/svg+xml", "image/png")),
             // ZestyTheme logo fallback
-            ["zesty"] = new("https://cdn.jsdelivr.net/gh/stpnwf/ZestyTheme@latest", Types("image/png", "image/jpeg")),
+            ["zesty"] = new(ZestyBase, Types("image/png", "image/jpeg"), Only(ZestyBase, "images/logo/jellyfin-logo-light.png")),
             // JellyPlugins jellyfin-helper favicon (pinned ref)
-            ["jelly-helper"] = new("https://cdn.jsdelivr.net/gh/JellyPlugins/jellyfin-helper@2.0.0.2", Types("image/vnd.microsoft.icon", "image/x-icon", "image/png")),
+            ["jelly-helper"] = new(JellyHelperBase, Types("image/vnd.microsoft.icon", "image/x-icon", "image/png"), Only(JellyHelperBase, "media/favicon.ico")),
             // flagcdn raster flags (people/country tags)
-            ["flagcdn"] = new("https://flagcdn.com", Types("image/png")),
+            ["flagcdn"] = new("https://flagcdn.com", Types("image/png"), Names: FlagCdnNames),
             // cdnjs flag-icons SVG flags (language tags)
-            ["flag-icons"] = new("https://cdnjs.cloudflare.com/ajax/libs/flag-icons/7.2.1", Types("image/svg+xml")),
+            ["flag-icons"] = new("https://cdnjs.cloudflare.com/ajax/libs/flag-icons/7.2.1", Types("image/svg+xml"), Names: FlagIconsNames),
             // Documentation screenshots shown on the admin config page: exactly these files, at the pinned commit
             ["je-docs-img"] = new(PinnedRepoBase + "/docs/images", Types("image/png", "image/jpeg"),
                 Pinned("docs/images", "ratings.png", "theme-selector.png", "colored-activity-icons.png", "login-image.png", "plugin-icons.png"),
@@ -170,9 +196,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             // The plugin's own colored-ratings stylesheet: exactly this file, at the pinned commit
             ["je-css"] = new(PinnedRepoBase + "/css", Types("text/css"), Pinned("css", "ratings.css"), MaxBytes: 256 * 1024),
             // Druidblack metadata-provider icon stylesheet (attribute-selector icons; no external url() assets)
-            ["icon-metadata"] = new("https://cdn.jsdelivr.net/gh/Druidblack/jellyfin-icon-metadata", Types("text/css")),
+            ["icon-metadata"] = new(IconMetadataBase, Types("text/css"), Only(IconMetadataBase, "public-icon.css")),
             // Jellyfin-Elsewhere region/provider reference lists (fetched as text)
-            ["elsewhere-res"] = new("https://cdn.jsdelivr.net/gh/n00bcodr/Jellyfin-Elsewhere/resources", Types("text/plain")),
+            ["elsewhere-res"] = new(ElsewhereBase, Types("text/plain"), Only(ElsewhereBase, "regions.txt", "providers.txt")),
         };
 
         private static HashSet<string> Types(params string[] t) => new(t, StringComparer.OrdinalIgnoreCase);
@@ -346,7 +372,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
 
             if (!IsSafePath(path))
             {
-                _logger.Warning($"[CDN] Rejected unsafe asset path for source '{source}'.");
+                Warn(source, "path", $"[CDN] Rejected unsafe asset path for source '{source}'.");
                 return null;
             }
 
@@ -357,9 +383,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             }
 
             var src = Sources[source];
-            if (src.FixedPaths != null && !src.FixedPaths.ContainsKey(path))
+            if (src.FixedPaths?.ContainsKey(path) == false || src.Names?.IsMatch(path) == false)
             {
-                // Exact-URL sources serve only their listed files.
+                // Exact-URL sources serve only their listed files, and the flag sources only flags.
                 return null;
             }
 
@@ -374,7 +400,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             var (binPath, metaPath) = CachePaths(source, path);
 
             // Serve from disk when fresh.
-            if (!forceRefresh && TryReadDisk(binPath, metaPath, out var cachedAsset, out var cachedAt)
+            if (!forceRefresh && TryReadDisk(source, binPath, metaPath, out var cachedAsset, out var cachedAt)
                 && DateTime.UtcNow - cachedAt < CacheTtl)
             {
                 Promote(key, cachedAsset);
@@ -390,39 +416,81 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 return null;
             }
 
-            // Fetch (and cache) from upstream, bounded by the outbound-fetch gate.
-            CdnAsset? fetched = null;
-            var mayAsk = forceRefresh || _fetches.TryUse(caller, out _);
-            if (mayAsk) await _fetchGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            // The daily refresh fetches for itself. Pages that want the same file wait for one fetch, whoever of them leaves.
+            if (forceRefresh) return await FetchAndKeepAsync(src, source, path, cancellationToken).ConfigureAwait(false);
+            var shared = _underWay.GetOrAdd(key, _ => new Lazy<Task<CdnAsset?>>(() => FetchForAllAsync(src, source, path, caller)));
+            return await shared.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task<CdnAsset?> FetchForAllAsync(CdnSource src, string source, string path, string caller)
+        {
+            var key = $"{source}/{path}";
             try
             {
-                if (mayAsk) fetched = await FetchAsync(src, source, path, cancellationToken).ConfigureAwait(false);
+                // The fetch before this one may have ended just after the caller looked.
+                if (_hot.TryGetValue(key, out var hot)) return hot;
+                if (!_fetches.TryUse(caller, out _)) return StaleCopy(source, path);
+                using var limit = new CancellationTokenSource(SharedFetchTimeout, Clock);
+                return await FetchAndKeepAsync(src, source, path, limit.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return StaleCopy(source, path);
             }
             finally
             {
-                if (mayAsk) _fetchGate.Release();
+                _underWay.Remove(key);
+            }
+        }
+
+        /// <summary>Fetches from upstream, bounded by the outbound-fetch gate, and caches it; else the copy on disk.</summary>
+        private async Task<CdnAsset?> FetchAndKeepAsync(CdnSource src, string source, string path, CancellationToken cancellationToken)
+        {
+            CdnAsset? fetched;
+            await _fetchGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                fetched = await FetchAsync(src, source, path, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                _fetchGate.Release();
             }
 
+            var key = $"{source}/{path}";
             if (fetched != null)
             {
                 _negativeCache.Remove(key); // a forced refresh may have revived a previously-missing key
-                WriteDisk(binPath, metaPath, fetched);
+                var (binPath, metaPath) = CachePaths(source, path);
+                WriteDisk(source, binPath, metaPath, fetched);
                 Promote(key, fetched);
                 return fetched;
             }
 
-            // Upstream failed — fall back to a stale-but-usable disk copy if we have one
-            // (resilience against transient CDN outages).
-            if (TryReadDisk(binPath, metaPath, out var staleAsset, out _))
-            {
-                _logger.Debug($"[CDN] Serving stale cached copy of '{key}' after upstream fetch failure.");
-                Promote(key, staleAsset);
-                return staleAsset;
-            }
-
             // Nothing upstream and nothing on disk: remember the miss briefly so repeats are cheap.
-            if (mayAsk) _negativeCache[key] = true;
-            return null;
+            var stale = StaleCopy(source, path);
+            if (stale == null) _negativeCache[key] = true;
+            return stale;
+        }
+
+        /// <summary>Upstream failed: a stale-but-usable disk copy if we have one (resilience against transient CDN outages).</summary>
+        private CdnAsset? StaleCopy(string source, string path)
+        {
+            var (binPath, metaPath) = CachePaths(source, path);
+            if (!TryReadDisk(source, binPath, metaPath, out var staleAsset, out _)) return null;
+            var key = $"{source}/{path}";
+            if (IsNews(source, "stale")) _logger.Debug($"[CDN] Serving stale cached copy of '{key}' after upstream fetch failure.");
+            Promote(key, staleAsset);
+            return staleAsset with { IsStale = true };
+        }
+
+        // Everybody may ask here, for what is there and what is not: a failure is said once an hour for each source and reason. That
+        // counts for debug lines too, which JE's own file always keeps. The reason names no file, or each would be a new one.
+        private static bool IsNews(string source, string reason) => OutageLog.IsNews("CDN " + source, reason, OutageLog.Reminder);
+
+        private void Warn(string source, string reason, string line)
+        {
+            if (IsNews(source, reason)) _logger.Warning(line);
         }
 
         /// <summary>
@@ -462,21 +530,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    _logger.Debug($"[CDN] Upstream returned {(int)response.StatusCode} for source '{source}'.");
+                    if (IsNews(source, response.StatusCode.ToString())) _logger.Debug($"[CDN] Upstream returned {(int)response.StatusCode} for source '{source}'.");
                     return null;
                 }
 
                 // A client that followed a redirect anyway: the answer may come from anywhere.
                 if (response.RequestMessage?.RequestUri is Uri final && !IsAllowedUrl(final))
                 {
-                    _logger.Warning($"[CDN] Upstream for source '{source}' redirected off the allow-listed hosts.");
+                    Warn(source, "redirected", $"[CDN] Upstream for source '{source}' redirected off the allow-listed hosts.");
                     return null;
                 }
 
                 var contentType = response.Content.Headers.ContentType?.MediaType ?? string.Empty;
                 if (!src.AllowedTypes.Contains(contentType))
                 {
-                    _logger.Warning($"[CDN] Upstream content-type '{contentType}' not allowed for source '{source}'.");
+                    Warn(source, "type " + contentType, $"[CDN] Upstream content-type '{contentType}' not allowed for source '{source}'.");
                     return null;
                 }
 
@@ -485,14 +553,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 var cap = Math.Min(src.MaxBytes, MaxAssetBytes);
                 if (declared.HasValue && declared.Value > cap)
                 {
-                    _logger.Warning($"[CDN] Asset for source '{source}' exceeds size cap ({declared.Value} bytes).");
+                    Warn(source, "size", $"[CDN] Asset for source '{source}' exceeds size cap ({declared.Value} bytes).");
                     return null;
                 }
 
                 var bytes = await ReadCappedAsync(response, cap, limit.Token).ConfigureAwait(false);
                 if (bytes == null)
                 {
-                    _logger.Warning($"[CDN] Asset for source '{source}' exceeded the size cap while streaming.");
+                    Warn(source, "size", $"[CDN] Asset for source '{source}' exceeded the size cap while streaming.");
                     return null;
                 }
 
@@ -507,7 +575,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             }
             catch (Exception ex)
             {
-                _logger.Warning($"[CDN] Fetch failed for source '{source}': {ex.Message}");
+                Warn(source, ex.Message, $"[CDN] Fetch failed for source '{source}': {ex.Message}");
                 return null;
             }
         }
@@ -526,7 +594,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             {
                 if (!IsAllowedUrl(address))
                 {
-                    _logger.Warning($"[CDN] Refused a fetch for source '{source}': an address is not https on an allow-listed host.");
+                    Warn(source, "address", $"[CDN] Refused a fetch for source '{source}': an address is not https on an allow-listed host.");
                     return null;
                 }
 
@@ -572,13 +640,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             var total = KnownAssets.Count;
             var done = 0;
             var ok = 0;
+            var stale = 0;
 
             foreach (var (source, path) in KnownAssets)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
                 var asset = await GetAsync(source, path, forceRefresh: true, cancellationToken).ConfigureAwait(false);
-                if (asset != null)
+                if (asset is { IsStale: true })
+                {
+                    stale++;
+                }
+                else if (asset != null)
                 {
                     ok++;
                 }
@@ -591,7 +664,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 progress?.Report((double)done / total * 100);
             }
 
-            _logger.Info($"[CDN] Refreshed {ok}/{total} known assets into the local cache.");
+            _logger.Info($"[CDN] Refreshed {ok}/{total} known assets into the local cache{(stale > 0 ? $"; {stale} could not be fetched, so their older copies stay in use" : string.Empty)}.");
         }
 
         // ── Disk cache helpers ──────────────────────────────────────────────────────
@@ -615,7 +688,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             }
         }
 
-        private bool TryReadDisk(string binPath, string metaPath, out CdnAsset asset, out DateTime cachedAt)
+        private bool TryReadDisk(string source, string binPath, string metaPath, out CdnAsset asset, out DateTime cachedAt)
         {
             asset = null!;
             cachedAt = DateTime.MinValue;
@@ -633,19 +706,28 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 }
 
                 var content = File.ReadAllBytes(binPath);
+                // Cut short, or not the one its note is about: as good as not there.
+                if (meta.ETag != $"\"{Convert.ToHexString(SHA256.HashData(content))}\"")
+                {
+                    return false;
+                }
+
                 asset = new CdnAsset(content, meta.ContentType, meta.ETag);
                 cachedAt = DateTimeOffset.FromUnixTimeMilliseconds(meta.FetchedAt).UtcDateTime;
                 return true;
             }
             catch (Exception ex)
             {
-                _logger.Debug($"[CDN] Failed to read disk cache entry: {ex.Message}");
+                if (IsNews(source, "read " + ex.GetType().Name)) _logger.Debug($"[CDN] Failed to read disk cache entry: {ex.Message}");
                 return false;
             }
         }
 
-        private void WriteDisk(string binPath, string metaPath, CdnAsset asset)
+        private void WriteDisk(string source, string binPath, string metaPath, CdnAsset asset)
         {
+            var n = Interlocked.Increment(ref _tmpCounter);
+            var binTmp = $"{binPath}.{n}.tmp";
+            var metaTmp = $"{metaPath}.{n}.tmp";
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(binPath)!);
@@ -660,10 +742,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 // the same filesystem), so a concurrent reader never sees a half-written or
                 // truncated file. The bin is published before the meta, so the only possible
                 // interleaving a reader can catch is new content paired with the old ETag,
-                // which self-corrects on the next revalidation — never a corrupt body.
-                var n = Interlocked.Increment(ref _tmpCounter);
-                var binTmp = $"{binPath}.{n}.tmp";
-                var metaTmp = $"{metaPath}.{n}.tmp";
+                // which it takes for nothing and fetches — never a corrupt body.
                 File.WriteAllBytes(binTmp, asset.Content);
                 File.Move(binTmp, binPath, overwrite: true);
                 File.WriteAllText(metaTmp, meta);
@@ -673,7 +752,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             }
             catch (Exception ex)
             {
-                _logger.Warning($"[CDN] Failed to write disk cache entry: {ex.Message}");
+                Warn(source, "write " + ex.GetType().Name, $"[CDN] Failed to write disk cache entry: {ex.Message}");
+                // What did not take its place is in nobody's count of the cache.
+                try { File.Delete(binTmp); File.Delete(metaTmp); }
+                catch { /* best effort */ }
             }
         }
 

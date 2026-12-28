@@ -67,7 +67,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 // Not a person: Jellyfin opens the page of every one of them to everybody.
                 if (item is not Person) _openTitle = (mediaType, tmdbId);
                 // A person has awards only. A season and an episode show what is recorded about their series.
-                if (item is not Person) Add($"/reviews/{mediaType}/{tmdbId}{season}{episode}", GetItemReviews(mediaType, tmdbId + season + episode));
+                if (item is not Person) Add($"/reviews/{mediaType}/{tmdbId}{season}{episode}", await GetItemReviews(mediaType, tmdbId + season + episode).ConfigureAwait(false));
                 // In the order the page is to ask in: TMDB answers fastest, for several parts, and Wikidata slowest.
                 if (item is not Person) AddTmdbAnswers(answers, missing, user, item, $"{mediaType}/{tmdbId}", config);
                 await AddOutside("mdblist-ratings", item is not Person && config.MdblistRatingsEnabled && config.MdblistRatingsShowOnItemDetails, _mdblistService.NeedsFetch, GetMdblistRatings, mediaType, tmdbId).ConfigureAwait(false);

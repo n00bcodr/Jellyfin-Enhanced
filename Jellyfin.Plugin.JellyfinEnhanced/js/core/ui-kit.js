@@ -94,7 +94,122 @@
   function isTvBackKey(event) {
     const key = "key" in event ? event.key : void 0;
     const code = "keyCode" in event ? event.keyCode : void 0;
-    return key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
+  }
+
+  // client/src/core/ui/player-over.ts
+  var PLAYERS = [["#/video", () => !document.querySelector(".videoPlayerContainer, .youtubePlayerContainer")], ["#/queue", () => !!document.querySelector(".mediaPlayerAudio:not([src]):empty")]];
+  var isOver = () => PLAYERS.some(([page, over]) => window.location.hash.startsWith(page) && over());
+
+  // client/src/core/ui/window-step.ts
+  var MARK = "jeWindows";
+  var SETTINGS = "jellyfin-enhanced-panel";
+  var SURELY_BACK_MS = 1e3;
+  var isRecord = (value) => typeof value === "object" && value !== null;
+  var isMark = (value) => isRecord(value) && Array.isArray(value.ids);
+  var stateNow = () => {
+    const state = history.state;
+    return isRecord(state) ? state : {};
+  };
+  var beside = () => JSON.stringify([location.href, { ...stateNow(), [MARK]: void 0 }]);
+  function markNow() {
+    const mark = stateNow()[MARK], known = isMark(mark);
+    return known && mark.beside === beside() ? mark : { ids: known ? mark.ids : [], steps: 0 };
+  }
+  function write(mark, how = "replaceState") {
+    const { [MARK]: before, ...others } = stateNow();
+    history[how](mark.ids.length || mark.still ? { ...others, [MARK]: { ...mark, beside: beside() } } : others, "", location.href);
+  }
+  var dialogsNow = () => {
+    const { usr } = stateNow();
+    return isRecord(usr) && Array.isArray(usr.dialogs) ? usr.dialogs.length : 0;
+  };
+  var settingsLeave = () => !!stateNow().jeSettings && !document.getElementById(SETTINGS);
+  function createWindowSteps(host) {
+    const open = [];
+    let count = 0, ours = false;
+    const isOpen = (id) => open.some((one) => one.id === id);
+    function left() {
+      const { ids, steps } = markNow();
+      let closed = 0;
+      while (closed < steps && !isOpen(ids[ids.length - 1 - closed])) closed++;
+      return closed;
+    }
+    function place() {
+      for (const one of open) {
+        const mark = markNow(), { ids, steps } = mark;
+        if (one.placed || mark.leaving || settingsLeave() || one.address !== location.href || dialogsNow() > one.dialogs) continue;
+        one.placed = true;
+        if (left()) {
+          write({ ids: [...ids.slice(0, -1), one.id], steps });
+          continue;
+        }
+        const still = mark.still || history.scrollRestoration === "auto";
+        if (still) {
+          write({ ...mark, still });
+          history.scrollRestoration = "manual";
+        }
+        write({ ids: [...ids, one.id], steps: steps + 1 }, "pushState");
+        if (still) history.scrollRestoration = "auto";
+      }
+    }
+    const leavePlayer = () => {
+      if (isOver()) history.back();
+    };
+    function giveBack() {
+      const steps = left(), mark = markNow();
+      if (!steps || mark.leaving || settingsLeave() || isOver()) return;
+      ours = true;
+      write({ ...mark, leaving: true });
+      history.go(-steps);
+    }
+    function letScroll() {
+      history.scrollRestoration = "auto";
+      const mark = markNow();
+      if (mark.still) write({ ...mark, still: false });
+    }
+    function heard(event) {
+      if (event.type.endsWith("hashchange")) {
+        giveBack();
+        return;
+      }
+      const mark = markNow(), gone = open.filter(({ id, placed }) => placed && !mark.ids.includes(id)).reverse(), theirs = !ours;
+      ours = false;
+      if (mark.leaving) write({ ...mark, leaving: false });
+      if (mark.still) setTimeout(letScroll);
+      for (const one of gone) one.close();
+      if (!(gone.length || mark.still) || !isOver()) {
+        place();
+        return;
+      }
+      if (theirs) leavePlayer();
+      else setTimeout(leavePlayer, SURELY_BACK_MS);
+    }
+    host.onHistoryStep(heard);
+    return {
+      windowStep(element, close) {
+        if (!/\blayout-(?:tv|mobile)\b/.test(document.documentElement.className) || element.closest(`#${SETTINGS}`)) return () => {
+        };
+        const own = {
+          id: `${Date.now()}:${++count}`,
+          address: location.href,
+          close,
+          placed: false,
+          // A menu it was opened from closes a moment later, with a step back of its own.
+          dialogs: Math.max(0, dialogsNow() - (document.querySelector(".actionSheet") ? 1 : 0))
+        };
+        open.push(own);
+        place();
+        return (goesOn) => {
+          const at = open.indexOf(own);
+          if (at < 0) return;
+          open.splice(at, 1);
+          if (goesOn !== true) setTimeout(giveBack);
+        };
+      },
+      /** Whether Back closes a window now: one of this page, not one that still stands there from another. */
+      onWindowStep: () => markNow().ids.some(isOpen)
+    };
   }
 
   // client/src/core/ui/runtime.ts
@@ -332,7 +447,8 @@
       isTvLayout,
       isTvBackKey,
       swallowTvBack,
-      rememberFocus
+      rememberFocus,
+      ...createWindowSteps(host)
     };
   }
 
@@ -369,6 +485,7 @@
   }
 
   // client/src/host/ui-host.ts
+  var STEPS = ["popstate", "je:popstate", "hashchange", "je:hashchange"];
   function uiBridge() {
     const host = window;
     if (!host.JellyfinEnhanced) throw new Error("Jellyfin Enhanced must be initialized before UI core");
@@ -383,6 +500,12 @@
       onKeydownCapture: (listener) => {
         window.addEventListener("keydown", listener, true);
         return () => window.removeEventListener("keydown", listener, true);
+      },
+      onHistoryStep: (listener) => {
+        for (const step of STEPS) window.addEventListener(step, listener);
+        return () => {
+          for (const step of STEPS) window.removeEventListener(step, listener);
+        };
       },
       toastDuration: () => bridge2.CONFIG?.TOAST_DURATION,
       themeVariables: () => bridge2.themer?.getThemeVariables() ?? {},

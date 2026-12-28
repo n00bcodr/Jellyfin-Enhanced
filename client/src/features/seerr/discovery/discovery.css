@@ -40,6 +40,9 @@
 .jellyseerr-discovery-bar { grid-area: 1 / 2; justify-self: end; display: flex; align-items: center; gap: .5em 1em; min-width: 0; }
 .jellyseerr-discovery-bar:empty { display: none; }
 .jellyseerr-discovery-filter { display: inline-flex; align-items: center; min-width: 0; }
+/* No ground of the browser's own behind the light words. Jellyfin's rule for that (emby-tabs.scss) comes with its Home:
+   after a reload of a page without tabs it is not there. */
+.jellyseerr-filter-btn, .jellyseerr-sort-btn, .jellyseerr-filters-btn { background: transparent; }
 /* Filter and sort are no taller than their words (each keeps 44px to press, the ::after), so the row
    is the same height at the join and held, at every width. */
 .jellyseerr-discovery-filter .jellyseerr-filter-btn { padding: .55em .9em; min-height: 2.75em; font-size: inherit; }

@@ -36,6 +36,62 @@ test('a section the administrator switches off goes, and comes back', async t =>
   assert.deepEqual(h.names(), ['a', 'b']);
 });
 
+test('the type filter offers only what the page shows, and is not there for a single type', async t => {
+  const h = await home(t, { ActivityFeedShowReviewed: true, ShowUserReviews: true });
+  const filter = () => h.tab.querySelector('.je-activity-type-filter'), offered = () => [...filter().options].map(option => option.value);
+  assert.deepEqual([offered(), filter().hidden], [['', 'Watched', 'Reviewed', 'Favorited'], false]);
+  await h.set({ ActivityFeedShowWatched: false });
+  assert.deepEqual([offered(), filter().hidden], [['', 'Reviewed', 'Favorited'], false]);
+  await h.set({ ActivityFeedShowReviewed: false });
+  assert.equal(filter().hidden, true);
+  assert.equal(h.window.getComputedStyle(filter()).display, 'none');
+});
+
+test('a chosen type whose section is switched off leaves the others on screen, and is chosen again when it is back', async t => {
+  const h = await home(t, { ActivityFeedShowReviewed: true, ShowUserReviews: true });
+  const filter = () => h.tab.querySelector('.je-activity-type-filter');
+  const choose = value => { filter().value = value; filter().dispatchEvent(new h.window.Event('change')); };
+  choose('Watched');
+  assert.deepEqual(h.names(), ['a']);
+  await h.set({ ActivityFeedShowWatched: false });
+  assert.deepEqual([filter().value, h.names()], ['', ['b']]);
+  await h.set({ ActivityFeedShowWatched: true });
+  assert.deepEqual([filter().value, h.names()], ['Watched', ['a']]);
+  // Another choice made meanwhile counts.
+  await h.set({ ActivityFeedShowWatched: false });
+  choose('Favorited');
+  await h.set({ ActivityFeedShowWatched: true });
+  assert.deepEqual([filter().value, h.names()], ['Favorited', ['b']]);
+});
+
+test('reviews are offered only where people can write them', async t => {
+  const h = await home(t, { ActivityFeedShowReviewed: true, ActivityFeedShowFavorited: false });
+  const offered = () => [...h.tab.querySelectorAll('.je-activity-type-filter option')].map(option => option.value), sections = () => h.tab.querySelectorAll('.je-activity-section').length;
+  assert.deepEqual([offered(), sections()], [['', 'Watched'], 1], 'the server gives none: no choice, and no empty section');
+  await h.set({ ShowUserReviews: true });
+  assert.deepEqual([offered(), sections()], [['', 'Watched', 'Reviewed'], 2]);
+  await h.set({ ShowUserReviews: false, ActivityFeedShowFavorited: true });
+  assert.deepEqual([offered(), sections()], [['', 'Watched', 'Favorited'], 2]);
+});
+
+test('a chosen person of whom nothing is on the page for a while is chosen again afterwards', async t => {
+  const h = await home(t), picker = () => h.tab.querySelector('select');
+  const choose = value => { picker().value = value; picker().dispatchEvent(new h.window.Event('change')); };
+  h.items.push({ ...play('c'), UserId: 'kim', UserName: 'Kim' }, { ...review('d'), UserId: 'lee', UserName: 'Lee', Timestamp: Date.now() - 7_200_000 }); await h.answers();
+  choose('kim');
+  assert.deepEqual(h.names(), ['c']);
+  const all = h.items.splice(0); h.items.push(...all.filter(item => item.ActivityType !== 'Watched'));
+  await h.set({ ActivityFeedShowWatched: false });
+  assert.deepEqual([picker().value, h.names()], ['', ['b', 'd']], 'everybody else is shown meanwhile');
+  h.items.splice(0, h.items.length, ...all); await h.set({ ActivityFeedShowWatched: true });
+  assert.deepEqual([picker().value, h.names()], ['kim', ['c']]);
+  // Another choice made meanwhile counts.
+  h.items.splice(0, h.items.length, all[0], all[1], all[3]); await h.answers();
+  choose('lee');
+  h.items.splice(0, h.items.length, ...all); await h.answers();
+  assert.deepEqual([picker().value, h.names()], ['lee', ['d']]);
+});
+
 test('somebody whose account is deleted is called a user, and the picker has one entry for all of them', async t => {
   const h = await home(t);
   h.items.push({ ...play('c'), UserId: 'gone', UserName: '' }, { ...review('d'), UserId: 'gone too', UserName: '' });
@@ -63,4 +119,17 @@ test('other answers from the server touch only the rows that are different', asy
   h.items.shift();
   await h.answers();
   assert.deepEqual(h.names(), ['b'], 'an entry this viewer may no longer see is gone');
+});
+
+// What a guarded title shows here (its reviews, an episode's name) follows the viewer's own watched mark.
+test('a guarded title marked watched, or not any more, is brought up to date, and nothing of before is shown when the page comes back', async t => {
+  const h = await home(t), marked = async () => { h.window.dispatchEvent(new h.window.CustomEvent('je:spoiler-watched-changed')); await settle(); };
+  h.items.shift();
+  await marked();
+  assert.deepEqual(h.names(), ['b'], 'on screen');
+
+  h.window.location.hash = '#/details?id=b'; await settle();
+  assert.equal(h.tab.querySelectorAll('.je-activity-item-name').length, 1, 'kept for the way back');
+  await marked();
+  assert.equal(h.tab.querySelectorAll('.je-activity-item-name').length, 0);
 });

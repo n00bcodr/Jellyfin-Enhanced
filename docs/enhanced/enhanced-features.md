@@ -145,7 +145,7 @@ Admin settings in [**Pages → Hidden Content**](../open-in-jellyfin.md?tab=page
 
     Server filtering also affects clients consuming covered Jellyfin list endpoints, **More Like This** and the **Suggestions** of a movie library among them, even if they cannot show JE's eye buttons. Native filtering matches Jellyfin item/series IDs; Seerr, Requests and Calendar filtering matches the TMDB ID together with the media type, so hiding a movie never hides the show that has the same number. A Seerr-only hide does not guarantee hiding a later-added library item.
 
-    Calendar filtering also matches normalized names, which can collide. Deleting a library item removes entries for its Jellyfin ID. Home Screen Sections' synthetic discovery/upcoming results are not equivalent to JE's integration results.
+    Calendar filtering also matches normalized names, which can collide. Deleting a library item removes entries for its Jellyfin ID. When a movie or episode only gets another file, as when Radarr or Sonarr upgrades it, its entries move to the new one: JE recognizes a movie by its own folder or its TMDB ID, a series by its TMDB ID, and an episode by its series and number. If several copies of the movie are added within a day, as in an HD and a 4K library, all of them are hidden. A copy that was there before you hid the movie stays visible, and so does what you show again. A deleted title that is back within a day, without a restart of the server in between, gets its entries back too. Home Screen Sections' synthetic discovery/upcoming results are not equivalent to JE's integration results.
 
 ### Remove from Continue Watching / Next Up
 
@@ -307,6 +307,8 @@ Admin [**Pages → Bookmarks**](../open-in-jellyfin.md?tab=pages&card=bookmarks)
     **Find Duplicates → Merge to Primary** copies the other versions' bookmarks to the primary version: the first of the listed items that is still in your library. An item that is gone is marked **OLD VERSION**, another file that is still there **OTHER VERSION**. No merge is offered while none of the items is known to be there. Originals remain, and bookmarks the primary version already has at the same time with the same label are not copied again. Movies and series are never matched with each other. Episode duplicate/replacement matching preserves available season/episode identity.
 
     On the resulting item, use **Adjust Offset**, enter positive or negative **Time Offset (seconds)**, then **Apply Offset**. Only copied records still marked as synchronized are shifted, with times clamped at zero. Successful updates clear their synchronization markers; a zero offset clears markers without shifting times.
+
+    When a movie or episode only gets another file, as when Radarr or Sonarr upgrades it, its bookmarks move to the new one by themselves: JE recognizes a movie by its own folder or its TMDB ID, and an episode by its series and number. A bookmark the new file already has at the same time with the same label is not added again. Times stay as they were. If the new file is another cut, correct them with the time offset on the bookmark's card, as after a migration. With several new copies, the bookmarks go to one of them, and the player shows them on the others as fallback markers.
 
     An item that could not be loaded says so and has a **Try again** button; its bookmarks are kept. For an **Orphaned** item, one the server says is gone, use **Find Replacement**, select a library item, then **Migrate Bookmarks**. Migration moves records and removes the old ones after a successful save. Items matching the saved TMDB or TVDB ID are listed first. If the right one is not there, search your library by title and pick it yourself; choosing a series lists its episodes. Check the choice before migrating.
 
@@ -493,7 +495,7 @@ Search ignores case, accents and punctuation; a line must contain every word you
 
 ??? info "Details"
 
-    The lines come from the server's copy of the track. Jellyfin's player tells the server which track it shows when it pauses and every ten seconds, so right after you change track the list can take a few seconds to load. If the track changes while the list is open, it says the lines no longer match and offers **Reload**.
+    The lines come from the server's copy of the track. If the track changes while the list is open, it says the lines no longer match and offers **Reload**.
 
     Jellyfin's offset belongs to the current track: it goes back to 0 when you change track or video. In a SyncPlay group a jump moves everybody, and playback goes on while the dialog is open. On a progressive (non-HLS) transcode the list can only jump within the part of the video the server has prepared so far, and says so for a line outside it.
 
@@ -601,7 +603,7 @@ The live section also requires admin [**Extras → Active Streams → Active Str
 
     A play or favorite of an alternate version that Jellyfin lists under its title shows as that title, to viewers who can open both. One person's plays of a title's versions make one row, like rewatches: the newest time, the highest progress, and completed if any was. Favorited people, genres, studios and music artists or genres also appear, under Jellyfin's own access rule for them: viewers with library or parental restrictions only see those behind an item they can reach, and viewers limited to allowed tags only see people, as Jellyfin's own pages allow.
 
-    A standard feed request returns up to 50 merged entries without UI pagination. Watched/favorite storage in `activity.json` is capped at 500 entries, one per user/item/type. Rewatches update time while preserving highest progress and completion. Unfavoriting removes its entry, also while the feed is off. When the file cannot be read, the page says so and offers **Try again** instead of an empty feed.
+    A standard feed request returns up to 50 merged entries without UI pagination. Watched/favorite storage in `activity.json` is capped at 500 entries, one per user/item/type. Rewatches update time while preserving highest progress and completion. Unfavoriting removes its entry, also while the feed is off. When a title only gets another file, its entries are about the new one from then on. When the file cannot be read, the page says so and offers **Try again** instead of an empty feed.
 
     Turning the feed off hides it and stops watched/favorite collection without deleting history (only an unfavorited title leaves it). User Reviews continues independently, so reviews written while the feed is off can appear after re-enabling it.
 
@@ -670,7 +672,7 @@ Sort unwatched movies and shows with a card deck. Touch, mouse, and keyboard act
   <figcaption>Dismissing a Catch Up card and restoring it with Rewind.</figcaption>
 </figure>
 
-For a show with at least two regular seasons, swiping right opens a season picker. Selecting a later season selects earlier ones; select a selected season again to untick just that season. Choose **Mark {n} season(s) watched** to confirm. Specials are not listed. Fewer regular seasons mark the whole series directly.
+For a show with at least two regular seasons, swiping right opens a season picker. Selecting a later season selects earlier ones; select a selected season again to untick just that season. Choose **Mark {n} season(s) watched** to confirm. Specials are not listed, but selecting every regular season marks the whole show, its specials too; the button then reads **Mark {n} season(s) and the specials watched**, unless you have seen all the specials. Rewind brings the specials back as they were, like the seasons. Fewer regular seasons mark the whole series directly.
 
 ![Catch Up season picker with earlier seasons selected automatically](../images/enhanced/catchup-season-picker.webp)
 
@@ -678,7 +680,7 @@ Admin [**Pages → Catch Up**](../open-in-jellyfin.md?tab=pages&card=catch-up); 
 
 !!! note "What Rewind restores"
 
-    Rewind puts back the state from just before the swipe: watched state and resume points of the episodes or film that the swipe marked, and an earlier like or dislike. A swipe is on screen before the server has saved it. When that fails, the title goes back into the pile and a message names it; when Rewind fails, the card leaves again and Rewind can be pressed once more.
+    Rewind puts back the state from just before the swipe: watched state and resume points of the episodes or film that the swipe marked, and an earlier like or dislike. What you did since the swipe, on any device, stays: a title watched to its end stays watched, and one you only began goes back to unwatched but keeps the place where you stopped. If you took the mark away yourself, the resume point from before the swipe comes back, unless there is a new one. For a show that goes for each episode by itself, for a film for each of its versions. When something was watched since, or may have been, it stays marked as watched, and a message says so. A swipe is on screen before the server has saved it. When that fails, the title goes back into the pile and a message names it; when Rewind fails, the card leaves again and Rewind can be pressed once more.
 
 ??? info "Deck selection, browser preferences, and rewind"
 
@@ -690,7 +692,7 @@ Admin [**Pages → Catch Up**](../open-in-jellyfin.md?tab=pages&card=catch-up); 
 
     Decks use random batches of 40 unwatched accessible items, filtering dismissed, already-seen, and imageless cards. When a batch has nothing to show, JE goes through the unwatched list (up to 10,000 titles) until it finds a card. **Nothing more to show here.** means it found none.
 
-    Dismissals and the **Movies**/**Shows** choice are browser-local per-user preferences, separate from Hidden Content. Reloading retains dismissals; rewind or clearing the relevant browser storage removes them. What is left of a pile stays for some hours while the page is open, so coming back from a title, or from the other tab, goes on where you were; JE asks the server which of its titles you have watched meanwhile. Reloading the page, or another user, clears the piles and the rewind history.
+    Dismissals and the **Movies**/**Shows** choice are browser-local per-user preferences, separate from Hidden Content. Reloading retains dismissals; rewind or clearing the relevant browser storage removes them. JE remembers the TMDB ID of what you dismissed, so a title stays away when its file is replaced, and other copies of it stay away too. What is left of a pile stays for some hours while the page is open, so coming back from a title, or from the other tab, goes on where you were; JE asks the server which of its titles you have watched meanwhile. Reloading the page, or another user, clears the piles and the rewind history.
 
     The swipe-up Likes flag is the watchlist flag used by Seerr watchlist sync. Swiping down does not add an undo-history entry. Selecting all regular seasons writes the series ID; a subset writes selected season IDs.
 
@@ -802,7 +804,7 @@ Admin [**Display → Awards**](../open-in-jellyfin.md?tab=display&card=awards):
 
     For an account with a parental limit, a person's awards appear only when TMDB or Seerr confirms that the person is not from adult films. With neither a TMDB key nor Seerr, such an account sees no person's awards.
 
-    Entries sort newest year first, with wins before nominations within a year. Redundant nominations for a winning category/year are merged with recipients/work. Totals therefore count grouped entries rather than raw statements.
+    Entries sort newest year first, with wins before nominations within a year. A nomination that belongs to a win of the same category and year is not listed again; whoever was nominated beside the winner keeps an entry of their own. Totals therefore count grouped entries rather than raw statements.
 
     Wikidata coverage varies and is not exhaustive. No banner may mean no data or a failed lookup. The server's `awards.json` caches successful results for 180 days, confirmed empty results for 30 days, and failures for one hour. When a refresh fails, the awards on record stay. While Wikidata limits requests, pages show what is on record instead of waiting.
 

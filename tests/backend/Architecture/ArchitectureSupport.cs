@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace JE.Tests.Architecture;
 
-// Shared plumbing for the restructure gates (artifacts/restructure-plan/backend.md §3, §7): where the repo and the
+// Shared plumbing for the restructure gates: where the repo and the
 // checked-in snapshots live, how snapshots are compared or (only with JE_UPDATE_SNAPSHOTS=1) rewritten, which types
 // are the plugin's controllers and actions, and a small IL reader for call/field/type tokens.
 internal static class Arch
@@ -138,14 +138,23 @@ internal static class Arch
         }
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, MethodBase[]> MethodsByType = new();
+
     // Every method and constructor declared on a type and its nested types (closures, state machines).
-    public static IEnumerable<MethodBase> AllMethods(Type type)
+    public static IReadOnlyList<MethodBase> AllMethods(Type type) => MethodsByType.GetOrAdd(type, static t =>
+    {
+        var list = new List<MethodBase>();
+        CollectMethods(t, list);
+        return list.ToArray();
+    });
+
+    private static void CollectMethods(Type type, List<MethodBase> list)
     {
         const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
-        foreach (var m in type.GetMethods(all)) yield return m;
-        foreach (var c in type.GetConstructors(all)) yield return c;
+        list.AddRange(type.GetMethods(all));
+        list.AddRange(type.GetConstructors(all));
         foreach (var nested in type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
-            foreach (var m in AllMethods(nested)) yield return m;
+            CollectMethods(nested, list);
     }
 
     private static readonly OpCode[] OneByte = new OpCode[0x100];

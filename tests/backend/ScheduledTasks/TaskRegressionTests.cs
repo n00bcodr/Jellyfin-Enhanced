@@ -39,7 +39,7 @@ public class TaskRegressionTests
             new MdblistRatingsSyncTask(null!, null!, f.Core.Logger),
             new JellyseerrUserImportTask(null!, null!, f.Core.Logger),
             new JellyfinToSeerrWatchlistSyncTask(null!, null!, null!, null!, null!, null!, f.Core.Logger),
-            new JellyseerrWatchlistSyncTask(null!, null!, null!, null!, null!, f.Core.Logger),
+            new JellyseerrWatchlistSyncTask(null!, null!, null!, null!, null!, null!, f.Core.Logger),
             new BuildTagCacheTask(null!, null!, f.Core.Logger, null!)
         ];
         Assert.Equal(tasks.Length, tasks.Select(t => t.Key).Distinct().Count());
@@ -144,7 +144,7 @@ public class TaskRegressionTests
         var library = new Mock<ILibraryManager>();
         var asked = new TaskCompletionSource();
         using var transport = new IntegrationTransport((_, _) => { asked.TrySetResult(); return Task.FromResult(IntegrationTransport.Response("{\"results\":[]}")); });
-        using (var monitor = new WatchlistMonitor(library.Object, Mock.Of<IUserManager>(), null!, transport, f.Core.Manager, f.Core.Logger))
+        using (var monitor = new WatchlistMonitor(library.Object, Mock.Of<IUserManager>(), Mock.Of<IUserDataManager>(), null!, transport, f.Core.Manager, f.Core.Logger))
         {
             monitor.Initialize();
             monitor.Initialize();
@@ -218,11 +218,14 @@ public class TaskRegressionTests
         f.Plugin.Configuration.AddRequestedMediaToWatchlist = true;
         f.Plugin.Configuration.JellyseerrEnabled = true;
         var library = new Mock<ILibraryManager>();
-        using (var monitor = new WatchlistMonitor(library.Object, null!, null!, null!, f.Core.Manager, f.Core.Logger))
+        var states = new Mock<IUserDataManager>();
+        using (var monitor = new WatchlistMonitor(library.Object, null!, states.Object, null!, null!, f.Core.Manager, f.Core.Logger))
         {
             monitor.Initialize();
             monitor.Initialize();
         }
+        states.VerifyAdd(d => d.UserDataSaved += It.IsAny<EventHandler<UserDataSaveEventArgs>>(), Times.Once);
+        states.VerifyRemove(d => d.UserDataSaved -= It.IsAny<EventHandler<UserDataSaveEventArgs>>(), Times.Once);
         library.VerifyAdd(l => l.ItemAdded += It.IsAny<EventHandler<ItemChangeEventArgs>>(), Times.Once);
         library.VerifyAdd(l => l.ItemUpdated += It.IsAny<EventHandler<ItemChangeEventArgs>>(), Times.Once);
         library.VerifyRemove(l => l.ItemAdded -= It.IsAny<EventHandler<ItemChangeEventArgs>>(), Times.Once);
@@ -282,7 +285,7 @@ public class TaskRegressionTests
         config.JellyseerrApiKey = apiKey;
         IScheduledTask[] tasks = [new JellyseerrUserImportTask(null!, null!, f.Core.Logger),
             new JellyfinToSeerrWatchlistSyncTask(null!, null!, null!, null!, null!, null!, f.Core.Logger),
-            new JellyseerrWatchlistSyncTask(null!, null!, null!, null!, null!, f.Core.Logger)];
+            new JellyseerrWatchlistSyncTask(null!, null!, null!, null!, null!, null!, f.Core.Logger)];
         foreach (var task in tasks)
         {
             var progress = new ProgressLog();
@@ -312,7 +315,7 @@ public class TaskRegressionTests
             {
                 "import" => new JellyseerrUserImportTask(users.Object, http.Object, f.Core.Logger),
                 "export" => new JellyfinToSeerrWatchlistSyncTask(library.Object, users.Object, data.Object, databases, http.Object, f.Core.Manager, f.Core.Logger),
-                _ => new JellyseerrWatchlistSyncTask(library.Object, users.Object, data.Object, http.Object, f.Core.Manager, f.Core.Logger),
+                _ => new JellyseerrWatchlistSyncTask(library.Object, users.Object, data.Object, new UserTable(), http.Object, f.Core.Manager, f.Core.Logger),
             };
             var progress = new ProgressLog();
             try { await task.ExecuteAsync(progress, default); }

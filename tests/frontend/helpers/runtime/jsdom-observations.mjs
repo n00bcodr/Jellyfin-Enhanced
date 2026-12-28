@@ -113,7 +113,28 @@ export const observations = {
     detached.innerHTML = fragment.appendChild(window.document.createElement('section')).innerHTML = FIXTURE;
     const within = root => SELECTORS.map(selector => attempt(() => [...root.querySelectorAll(selector)].map(e => e.nodeName + e.id).join()));
     const xml = new window.DOMParser().parseFromString('<Root><Item ID="1" id="a" class="x"/><item/></Root>', 'text/xml');
-    return [first, selections(window, SELECTORS), within(detached), within(fragment), within(xml), within(open('<!-- quirks --><p id="A" class="X x">q</p>'.replace('<!--', '<p></p><!--')).document)];
+    // The last element loses a class or an attribute and is moved to the front; then another element, or that one again, gets the key: still document order.
+    const movedOrder = () => {
+      const out = [];
+      for (const [markup, sel, drop, add] of [
+        ['<!doctype html><div id=r><p id=a class=c><p id=y><p id=b class=c><p id=z class=c></div>', '.c', z => z.classList.remove('c'), y => y.classList.add('c')],
+        ['<!doctype html><div id=r><p id=a data-k=on><p id=y><p id=b data-k=on><p id=z data-k=on></div>', '[data-k]', z => z.removeAttribute('data-k'), y => y.setAttribute('data-k', 'on')],
+        ['<!doctype html><div id=r><p id=a data-k=on><p id=y><p id=b data-k=on><p id=z data-k=on></div>', '[data-k="on"]', z => z.removeAttribute('data-k'), y => y.setAttribute('data-k', 'on')],
+      ]) for (const who of ['y', 'z']) {
+        const w = open(markup), { document: d } = w;
+        const r = d.getElementById('r'), y = d.getElementById(who), z = d.getElementById('z');
+        const ids = () => [[...d.querySelectorAll(sel)].map(e => e.id).join(), d.querySelector(sel)?.id ?? null];
+        const s1 = ids();
+        drop(z);
+        r.prepend(z);
+        const s2 = ids();
+        add(y);
+        const s3 = ids();
+        out.push([sel, who, s1, s2, s3]);
+      }
+      return out;
+    };
+    return [first, selections(window, SELECTORS), within(detached), within(fragment), within(xml), within(open('<!-- quirks --><p id="A" class="X x">q</p>'.replace('<!--', '<p></p><!--')).document), movedOrder()];
   },
 
   'random changes to a page': async (seed = 7, changes = 1500) => {
@@ -165,8 +186,15 @@ export const observations = {
     other.document.styleSheets[0].insertRule('.x { color: blue }', 1);
     other.document.styleSheets[0].cssRules[0].style.margin = '3px';
     const rules = w => [...w.document.styleSheets[0].cssRules].map(rule => rule.cssText).concat(w.getComputedStyle(w.document.querySelector('.x')).cssText);
+    // Sheet own keys and parentStyleSheet back-pointers must match stock cssom before and after reading cssRules.
+    const inspected = open('<style>.x { color: red } @media screen { .y { color: blue } }</style>');
+    const sh = inspected.document.styleSheets[0];
+    const sheetOwnBefore = [Object.keys(sh), Object.getOwnPropertyNames(sh), Object.hasOwn(sh, '_jeMaster'), Object.hasOwn(sh, 'insertRule'), Object.hasOwn(sh, 'deleteRule')];
+    const parentMatches = [...sh.cssRules].map(r => r.parentStyleSheet === sh);
+    const mediaChildMatches = sh.cssRules[1].cssRules[0].parentStyleSheet === sh;
+    const sheetOwnAfter = [Object.keys(sh), Object.getOwnPropertyNames(sh), Object.hasOwn(sh, '_jeMaster'), Object.hasOwn(sh, 'insertRule'), Object.hasOwn(sh, 'deleteRule')];
     document.querySelector('style').remove();
-    return [first, texts, rules(other), rules(same), read(), [...document.styleSheets].map(sheet => [...sheet.cssRules].map(rule => rule.cssText))];
+    return [first, texts, rules(other), rules(same), read(), [...document.styleSheets].map(sheet => [...sheet.cssRules].map(rule => rule.cssText)), sheetOwnBefore, parentMatches, mediaChildMatches, sheetOwnAfter];
   },
 
   'attributes, dataset and labels': () => {
@@ -187,10 +215,25 @@ export const observations = {
   },
 
   'the interfaces of a window': async () => {
-    const window = open('<div id="a"></div>'), out = [];
+    const window = open('<div id="a"></div><z-pre k="1"></z-pre>'), out = [];
     const see = code => out.push(`${code} => ${attempt(() => String(window.eval(code)).slice(0, 300))}`);
+    // MutationObserver microtask order vs Promise.resolve: unwatched mutation -> promise -> watched mutation must still deliver observer first.
+    {
+      const moWin = open('<!doctype html><div id="u"></div><div id="w"></div>');
+      const order = [];
+      const mo = new moWin.MutationObserver(() => order.push('observer'));
+      mo.observe(moWin.document.getElementById('w'), { attributes: true });
+      moWin.document.getElementById('u').setAttribute('data-a', '1');
+      Promise.resolve().then(() => order.push('promise'));
+      moWin.document.getElementById('w').setAttribute('data-b', '2');
+      await Promise.resolve();
+      await Promise.resolve();
+      out.push(`mo-promise-order => ${order.join(',')}`);
+      moWin.close();
+    }
     out.push(Object.getOwnPropertyNames(window).sort().join());
     for (const code of [
+      'class Pre extends HTMLElement { connectedCallback() { this.log = (this.log || "") + "c"; } disconnectedCallback() { this.log = (this.log || "") + "d"; } attributeChangedCallback(...a) { this.log = (this.log || "") + "a:" + a.join(); } static observedAttributes = ["k"]; }; customElements.define("z-pre", Pre); const pre = document.querySelector("z-pre"); pre.remove(); pre.log',
       'Object.keys(window).join()', 'Event.name', 'window.Event === Event', 'new KeyboardEvent("x") instanceof Event', 'Object.getPrototypeOf(WheelEvent) === MouseEvent', 'Object.getPrototypeOf(HTMLDivElement).name', 'document.getElementById("a") instanceof HTMLDivElement', 'document.getElementById("a").constructor === HTMLDivElement', 'Object.prototype.toString.call(document.body)',
       'new DOMException("a", "b") instanceof Error', 'NodeFilter.SHOW_TEXT', 'new Image(3).width', 'Image.prototype === HTMLImageElement.prototype', 'new Option("a", "b").value', 'HTMLDocument === Document', 'window.hasOwnProperty("Event")', 'JSON.stringify(Object.getOwnPropertyDescriptor(window, "Event"))', 'new Audio("a").src', 'JSON.stringify(Object.getOwnPropertyDescriptor(window, "Audio"))', 'Object.getOwnPropertyNames(HTMLInputElement.prototype).join()', 'Object.getOwnPropertyNames(Node).join()',
       'window.MutationObserver = 5; MutationObserver', 'MouseEvent = class Foo {}; MouseEvent.name', 'new WheelEvent("a") instanceof MouseEvent', 'delete window.Node; typeof Node', 'HTMLElement.prototype.focus = function () { return 7; }; document.createElement("p").focus()', 'typeof structuredClone', 'new Date().getTimezoneOffset()', 'Date.name + Date.length', 'typeof Date()', 'new Date(2020, 1).getTime()', 'new Date() instanceof Date', '({}).toString.call(new Date())', 'typeof performance.now()',

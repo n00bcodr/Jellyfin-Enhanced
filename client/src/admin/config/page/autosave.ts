@@ -5,10 +5,10 @@ import { eventDetail } from './dom';
 import { appliable, unfinished, type FormNotes } from './form-values';
 import { NOT_APPLIED, OFFLINE, PARTLY_APPLIED, PARTLY_OFFLINE, UNREADABLE, notApplied, together } from './save-messages';
 import { postSettings, type SettingsAnswer } from './settings-post';
-import { asObject, type AdminConfig, type JsonValue } from '../domain/config';
+import { asObject, standsIn, type AdminConfig, type JsonValue } from '../domain/config';
 import { dialogList } from '../domain/dialog-list';
 import { isAbortError } from '../domain/http';
-import { createSettingChanges, pick, sameSetting, settingValue, without } from '../domain/setting-changes';
+import { createSettingChanges, pick, settingValue, without } from '../domain/setting-changes';
 import { waitsForApply, isSecretSetting, keptTogether, serviceOf, withMadeIn } from '../domain/setting-policy';
 import { addFields, canUndoAlone, changedFields, describeEntry, undoPlan, type FieldChange, type HistoryEntry } from '../domain/settings-history';
 import { sameWriteOrigin, type WriteOrigin, type WriteScope } from '../domain/write-scope';
@@ -190,11 +190,13 @@ export function createAutosave(m: AutosaveDeps) {
      * had not saved by now, which filling them would otherwise drop.
      */
     function filling(config: AdminConfig): AdminConfig {
+        const moved = changes.filled ? changes.movedIn(config) : [];
         const edited = changes.filled && m.formWatch.touched && owner?.isCurrent() === true;
         const kept = changes.filled ? null : keptChanges();
         const shown = kept ? changes.resume(config, kept.values, kept.over) : changes.read(config, edited ? onScreen() : null);
         lastSeen = null;
         hold(changes.carrying.filter(waitsForApply), shown);
+        if (moved.length) m.serviceStatus.settingsStored(moved);
         return shown;
     }
 
@@ -270,20 +272,19 @@ export function createAutosave(m: AutosaveDeps) {
      * different now, or null when that has to wait because somebody is typing.
      */
     async function takeOver(): Promise<readonly string[] | null> {
-        // Not read yet, or not readable then.
-        if (!changes.ready) { await m.load.loadConfig(); return []; }
+        // Not read yet, or not readable then: all of them are new to the page.
+        if (!changes.ready) { await m.load.loadConfig(); return Object.keys(changes.stored); }
         return enqueue(async () => {
             if (timer) await savePending();
             const scope = currentOwner();
             const server = await Promise.race([ApiClient.getPluginConfiguration(pluginId), whenSetAside]);
             if (!server || !form.isConnected) return [];
             scope.throwIfStale();
+            if (standsIn(server)) { await m.load.loadConfig(); return []; }
             if (m.formWatch.midEdit) return null;
-            const names = [...new Set([...Object.keys(changes.stored), ...Object.keys(server)])].filter(name => !sameSetting(changes.stored[name], server[name]));
+            const names = changes.movedIn(server);
             // Mostly it was this page that saved them.
-            if (!names.length) return names;
-            redraw(server, names);
-            m.serviceStatus.settingsStored(names);
+            if (names.length) redraw(server, names);
             return names;
         });
     }
@@ -375,6 +376,7 @@ export function createAutosave(m: AutosaveDeps) {
             if (names.includes('MaintenanceModeEnabled')) m.formValues.maintenanceStored(stored.MaintenanceModeEnabled === true);
             m.serviceStatus.settingsStored(names);
             m.autoMovie.settingsStored(names);
+            m.gatedHelp.renderDashboards();
         }
         await m.customTabsSync.afterSave(names);
         return { ...NOTHING_SAVED, fields: changedFields(names, server, stored) };
@@ -753,6 +755,7 @@ export function createAutosave(m: AutosaveDeps) {
                 changes.saved(name, values[name], values[name]);
             }
             m.serviceStatus.settingsStored(Object.keys(values));
+            m.gatedHelp.renderDashboards();
             remember(changedFields(Object.keys(values).filter(name => name in previous), previous, values), true);
             render();
         }, lifecycle.signal);

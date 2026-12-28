@@ -238,7 +238,7 @@ test.describe('admin configuration page', () => {
 
   // The card arrives after the page is drawn; it used to push the whole Overview down under the pointer, at every opening.
   test('the Overview stays where it is when the server says what is new', async ({ page }) => {
-    const visit = async (newSettings, kept = [], pluginVersion = '12.19.0.0') => {
+    const visit = async (newSettings, kept = [], pluginVersion = '12.19.0.0', press = []) => {
       await page.goto('about:blank');
       await page.goto('/tests/browser/bare.html#/configurationpage?name=Jellyfin%20Enhanced');
       await controlTime(page);
@@ -260,7 +260,10 @@ test.describe('admin configuration page', () => {
       await page.evaluate(() => { window.__say(); });
       await page.locator('[data-je-room]').waitFor({ state: 'detached' });
       await fastForward(page, 50);
-      return { room, moved: await top() - before, height: await page.evaluate(() => document.querySelector('.je-whats-new-banner')?.offsetHeight ?? 0), kept: await page.evaluate(() => Object.entries(localStorage)) };
+      const moved = await top() - before, height = await page.evaluate(() => document.querySelector('.je-whats-new-banner')?.offsetHeight ?? 0);
+      for (const selector of press) await page.locator(selector).evaluate(control => control.click());
+      if (press.length) await fastForward(page, 50);
+      return { room, moved, height, kept: await page.evaluate(() => Object.entries(localStorage)) };
     };
     const news = { randomButtonEnabled: '12.19.0.0', spoilerBlurEnabled: '12.19.0.0', jellyseerrShowSearchResults: '12.19.0.0' };
     const quiet = await visit({});
@@ -274,6 +277,17 @@ test.describe('admin configuration page', () => {
     const dismissedElsewhere = await visit({}, first.kept, null);
     expect(dismissedElsewhere).toMatchObject({ room: `${first.height}px`, height: 0 });
     expect(await visit({}, dismissedElsewhere.kept, null), 'the height is forgotten').toMatchObject({ moved: 0, room: 'none' });
+    // Two releases: the next visit has the dropdown of the newest open again and no other, whatever was opened in this one.
+    const releases = { ...news, jellyseerrShowSearchResults: '12.18.0.0' };
+    const second = '.je-whats-new-release:nth-child(2) > summary', hide = '.je-whats-new-toggle';
+    const { height } = await visit(releases);
+    // The height is kept in whole pixels, so half a one can be missing.
+    for (const press of [[second], [second, hide], [second, hide, hide]]) {
+      const { kept } = await visit(releases, [], undefined, press);
+      const next = await visit(releases, kept);
+      expect(Math.abs(next.moved), `${press.length} presses: ${JSON.stringify(next)}`).toBeLessThan(2);
+      if (press.length !== 2) expect(next.room).toBe(`${height}px`);
+    }
   });
 
   // Neither a field nor the "New in" mark gives way: the name beside them was left with one letter a line.
@@ -307,6 +321,36 @@ test.describe('admin configuration page', () => {
     }
   });
 
+  test('a switched-off Sonarr is removed with a click as well as with the keyboard', async ({ page }) => {
+    await open(page);
+    await settled(page);
+    await page.evaluate(() => {
+      window.__saved = { ...window.__saved, SonarrInstances: JSON.stringify([{ Name: 'Shows', Url: 'http://sonarr.test', ApiKey: 'k', Enabled: false }]) };
+      document.querySelector('#JellyfinEnhancedPage').dispatchEvent(new Event('pageshow'));
+    });
+    await clickTab(page, 'arr');
+    const card = page.locator('#sonarrInstancesList .arr-instance-card');
+    await card.waitFor({ state: 'attached' });
+    await settled(page);
+    await card.evaluate(element => { for (let at = element; at; at = at.parentElement) if (at.matches('details')) at.open = true; });
+    const remove = card.locator('.arr-instance-remove');
+    const asked = async () => {
+      await fastForward(page, 100);
+      const open = await page.locator('.jea-dialog').count();
+      if (open) { await page.keyboard.press('Escape'); await fastForward(page, 300); }
+      return open;
+    };
+    await remove.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await remove.boundingBox();
+    await page.mouse.click(x + width / 2, y + height / 2);
+    const click = await asked();
+    await remove.focus();
+    await page.keyboard.press('Enter');
+    expect({ click, key: await asked() }).toEqual({ click: 1, key: 1 });
+    // The rest of the card stays out of reach until the instance is switched on again.
+    expect(await card.locator('.arr-instance-url').evaluate(box => getComputedStyle(box).pointerEvents)).toBe('none');
+  });
+
   // These tests share one page, with the saved settings in it (see rememberPage).
   test.describe(() => {
     const test = keptPage();
@@ -336,6 +380,27 @@ test.describe('admin configuration page', () => {
       await expect.poll(() => page.evaluate(() => window.__calls.puts)).toEqual([{ ShowFileSizes: true }, { ShowFileSizes: false }]);
       await expect(page.locator('#showFileSizes')).not.toBeChecked();
       expect(await page.evaluate(() => window.__saved)).toEqual(SAVED);
+    });
+
+    // Without a pointer that hovers (a phone, Firefox as it runs here) the second button is always there.
+    test('the keyboard reaches every change in the history, also one that cannot be undone alone', { tag: '@chromium-only' }, async ({ page }) => {
+      await openAgain(page);
+      for (const id of ['showFileSizes', 'showAudioLanguages', 'showFileSizes']) {
+        await page.locator(`#${id}`).evaluate(control => control.click());
+        await fastForward(page, 500);
+      }
+      await page.locator('#jeChangesToggle').evaluate(button => button.click());
+      const rows = page.locator('.je-changes-row');
+      await expect(rows).toHaveCount(3);
+      const reached = [];
+      for (let presses = 0; presses < 8; presses++) {
+        await page.keyboard.press('Tab');
+        reached.push(await page.evaluate(() => {
+          const row = document.activeElement.closest('.je-changes-row');
+          return row ? `${[...row.parentElement.children].indexOf(row) + 1}: ${document.activeElement.textContent}` : '';
+        }));
+      }
+      expect(reached.filter(Boolean)).toEqual(['1: Undo', '2: Undo', '2: Undo this and everything above', '3: Undo this and everything above']);
     });
 
     // Upstream d9a7fc72: in search mode the tabs lose their grid gap, so every block of a tab is spaced by its margin,

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { CSS_80 } from '../helpers/chromium-80.mjs';
 import { createHarness } from '../helpers/harness.mjs';
+import { advance, settle } from '../helpers/runtime/clock.mjs';
 
 // Exercise the deployed IIFEs with actual DOM/MutationObserver behavior. Only time is controlled.
 function setup(t, options = {}) {
@@ -590,4 +591,198 @@ test('a current browser loads nothing for it and keeps every style as it is, and
         assert.deepEqual(said(await h.add(css)), ['.je-a{inset:0;gap:8px}']);
     }
     assert.deepEqual(said(await old.add('.theirs { inset: 0; gap: 8px; }')), ['.theirs{inset:0;gap:8px}']);
+});
+
+/** Home, a film's page on a phone, and simple windows over it. */
+function phone(t, { layout = 'mobile', state = {}, url = 'http://jellyfin.test/web/index.html#/home', begin } = {}) {
+    const h = createHarness({ url }), { window, document } = h, { history, location } = window;
+    t.after(() => h.close());
+    document.documentElement.className = `layout-${layout}`;
+    if (begin) begin(h); else history.pushState(state, '', '#/details?id=1');
+    h.load('core/ui-kit.js');
+    /** The steps in the history that were added, each with whether a press came before it since the last step back (a browser passes over the others). */
+    const steps = [], { pushState } = history, shown = new Map();
+    let pressed = false;
+    history.pushState = function (...step) { steps.push(pressed ? 'by a press' : 'by itself'); return pushState.apply(this, step); };
+    window.addEventListener('popstate', () => { pressed = false; }, true);
+    const press = () => { pressed = true; document.body.dispatchEvent(new window.Event('pointerdown', { bubbles: true })); };
+    const where = () => [location.hash, ...shown.keys()].join(' ');
+    return { ...h, history, steps, press, where,
+        open(name) {
+            press();
+            const element = document.body.appendChild(document.createElement('div'));
+            const shut = goesOn => { element.remove(); shown.delete(name); release(goesOn); }, release = h.JE.core.ui.windowStep?.(element, shut) ?? (() => {});
+            shown.set(name, shut);
+        },
+        /** `goesOn`: what closed it may open a page. */
+        shut(name, goesOn) { press(); shown.get(name)(goesOn); },
+        /** A press opens a page, as Jellyfin's router does: no event says so. */
+        page(address) { press(); history.pushState({}, '', address); },
+        /** Jellyfin's dialogHelper: a menu has a step of its own, and is closed by a step back. */
+        async menu() { press(); history.pushState({ usr: { dialogs: ['menu'] } }, ''); history.back(); await settle(); return where(); },
+        async back() { history.back(); await settle(); return where(); } };
+}
+const FILM = '#/details?id=1';
+
+test('on a phone each Back closes the window on top, and only then leaves the page; each step came with a press', async t => {
+    const h = phone(t);
+    h.open('list'); h.open('question');
+    assert.deepEqual([await h.back(), await h.back(), await h.back()], [`${FILM} list`, FILM, '#/home']);
+    assert.deepEqual(h.steps, ['by a press', 'by a press']);
+});
+
+test('on a phone two Backs that the browser takes as one close both windows', async t => {
+    const h = phone(t);
+    h.open('list'); h.open('question');
+    h.history.go(-2); await settle();
+    assert.deepEqual([h.where(), await h.back()], [FILM, '#/home']);
+});
+
+for (const [name, between] of [
+    ['next', () => settle()],
+    ['after a press on the page', async h => { await settle(); h.press(); await advance(5000); }],
+]) test(`on a phone a window that was closed by its button takes no Back away: ${name}`, async t => {
+    const h = phone(t, { state: { idx: 1 } });
+    h.open('list'); h.open('question'); h.shut('question'); h.shut('list');
+    await between(h);
+    assert.deepEqual([h.where(), { ...h.history.state }], [FILM, { idx: 1 }], 'no step is left');
+    assert.equal(await h.back(), '#/home');
+});
+
+test('on a phone the next window takes over the step of the one that was closed', async t => {
+    const h = phone(t);
+    h.open('first'); h.shut('first'); h.open('second');
+    await advance(5000);
+    assert.equal(h.where(), `${FILM} second`);
+    assert.deepEqual([await h.back(), await h.back()], [FILM, '#/home']);
+    assert.equal(h.steps.length, 1);
+});
+
+for (const [name, wait] of [['at once', () => {}], ['a moment later', () => settle(5)], ['when the server has answered', () => advance(5000)]])
+test(`on a phone the page that the closing press opens stays: ${name}`, async t => {
+    const h = phone(t);
+    h.open('list'); h.shut('list', true);
+    await wait();
+    h.page('#/details?id=2');
+    await advance(5000);
+    assert.equal(h.where(), '#/details?id=2');
+    assert.deepEqual([await h.back(), await h.back()], [FILM, '#/home'], 'and one Back is enough for each page');
+});
+
+for (const [name, goesOn, address] of [['Home', true, '#/home'], ['the same film', true, FILM], ['the same film, closed by its button', false, FILM]]) test(`on a phone a page that was opened again is not left by itself, nor passed over by Back, after a window there: ${name}`, async t => {
+    const h = phone(t); h.page(address);
+    h.open('menu'); h.shut('menu', goesOn);
+    if (!goesOn) await settle();
+    h.page('#/details?id=random');
+    h.page(address);
+    assert.equal(await h.menu(), address, "Jellyfin's menu closes with a step back");
+    h.page('#/details?id=3');
+    assert.deepEqual([await h.back(), await h.back(), await h.back()], [address, '#/details?id=random', address]);
+});
+
+test('on a phone the step of a window whose press opened no page after all costs one Back that does nothing, and the next window takes it over', async t => {
+    const h = phone(t);
+    h.open('menu'); h.shut('menu', true);
+    await advance(5000);
+    assert.equal(await h.menu(), FILM, "Jellyfin's own steps are left alone");
+    assert.deepEqual([await h.back(), await h.back()], [FILM, '#/home']);
+    h.page(FILM); h.open('menu'); h.shut('menu', true); h.open('second'); h.shut('second'); await settle();
+    assert.equal(await h.back(), '#/home');
+});
+
+test('on a phone a window opened as the one before goes back over its step gets one of its own', async t => {
+    const h = phone(t);
+    h.open('first'); h.shut('first');
+    h.history.go = by => { h.window.History.prototype.go.call(h.history, by); h.open('second'); }; // As the way back has begun.
+    await settle(); delete h.history.go;
+    assert.equal(h.where(), `${FILM} second`);
+    assert.deepEqual([await h.back(), await h.back()], [FILM, '#/home']);
+});
+
+test('on a phone a page that is opened as a window goes back over its step stays, and Back skips the step later', async t => {
+    const h = phone(t);
+    h.open('list'); h.shut('list');
+    h.history.go = by => { h.window.History.prototype.go.call(h.history, by); h.page('#/details?id=2'); };
+    await settle(); delete h.history.go;
+    assert.equal(h.where(), '#/details?id=2');
+    assert.deepEqual([await h.back(), await h.back()], [FILM, '#/home']);
+});
+
+test('on a phone a window opened from Jellyfin\'s menu stays when the menu takes its own step back, and then Back closes it', async t => {
+    const h = phone(t), { document, history } = h;
+    // Its dialogHelper: the menu has a step of its own, and a press in it closes it a moment later with a step back.
+    history.pushState({ usr: { dialogs: ['menu'] } }, '');
+    const menu = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'actionSheet' }));
+    h.open('question'); menu.remove();
+    assert.equal(await h.back(), `${FILM} question`, 'the step of the menu');
+    assert.deepEqual([await h.back(), await h.back()], [FILM, '#/home']);
+});
+
+test('on a phone a window opened as the settings close waits until these have gone back over their steps', async t => {
+    const h = phone(t), { document, history } = h;
+    for (const jeSettings of [1, 2]) history.pushState({ jeSettings }, '');
+    h.open('list');
+    assert.ok(!document.getElementById('jellyfin-enhanced-panel'));
+    history.go(-2); await settle();
+    assert.equal(h.where(), `${FILM} list`);
+    assert.deepEqual([await h.back(), await h.back()], [FILM, '#/home']);
+});
+
+test('on a phone a window counts as one that Back closes on its own page only', async t => {
+    const h = phone(t), { ui } = h.JE.core;
+    assert.equal(ui.onWindowStep(), false);
+    h.open('notes'); assert.equal(ui.onWindowStep(), true);
+    h.page('#/home'); assert.equal(ui.onWindowStep(), false, 'it still stands there, over another page');
+    await h.back(); assert.equal(ui.onWindowStep(), true);
+    h.shut('notes', true); assert.equal(ui.onWindowStep(), false, 'only its step is left');
+});
+
+test('on a phone a window in the settings leaves its step to them', t => {
+    const h = phone(t), panel = h.document.body.appendChild(Object.assign(h.document.createElement('div'), { id: 'jellyfin-enhanced-panel' }));
+    const { length } = h.history;
+    h.JE.core.ui.windowStep(panel.appendChild(h.document.createElement('div')), () => assert.fail('not its Back'))();
+    assert.equal(h.history.length, length);
+});
+
+test('what others keep in a step of the history stays in that of a window', async t => {
+    const h = phone(t, { state: { idx: 3, theirs: 'token' } });
+    h.open('question');
+    const { idx, theirs } = h.history.state;
+    assert.deepEqual([idx, theirs], [3, 'token']);
+    // Somebody adds a step on top and takes along what is there: it is not the window's.
+    h.history.pushState({ ...h.history.state, mine: 1 }, '');
+    assert.equal(await h.back(), `${FILM} question`);
+    assert.equal(await h.back(), FILM);
+});
+
+test('on a phone a closed window takes back only a step that is its own', async t => {
+    const h = phone(t), { history } = h, mine = () => history.pushState({ ...history.state, mine: true }, '');
+    h.open('list'); mine(); h.open('question'); h.shut('question'); h.shut('list'); await settle();
+    assert.ok(history.state.mine, 'that of somebody else in between stays');
+    h.open('list'); history.replaceState(history.state, '', `${FILM}&tab=2`); h.shut('list'); await settle();
+    assert.equal(h.where(), `${FILM}&tab=2`, 'and so does one that became another address');
+});
+
+test('on a phone a page loaded anew with a window open has no window any more: Back does nothing once, and then leaves it', async t => {
+    // The step stays in the history when a page is loaded anew; what it says is taken from a page that is then left.
+    const first = phone(t); first.open('question');
+    const kept = structuredClone({ ...first.history.state });
+    assert.notDeepEqual(kept, {}, 'the step says whose it is');
+    const h = phone(t, { begin({ window: { history } }) { history.pushState({}, '', FILM); history.pushState(kept, '', FILM); } });
+    assert.deepEqual([await h.back(), await h.back()], [FILM, '#/home']);
+});
+
+for (const [name, player, ways] of [['still plays', true, ['#/video', FILM]], ['has ended under it', false, [FILM]]]) test(`on a phone Back closes a window over a film that ${name}`, async t => {
+    const h = phone(t);
+    h.history.pushState({}, '', '#/video');
+    const film = h.document.body.appendChild(Object.assign(h.document.createElement('div'), { className: 'videoPlayerContainer' }));
+    h.open('bookmark');
+    if (!player) film.remove(); // Jellyfin leaves the page of a film that has ended, by one step back.
+    for (const way of ways) assert.equal(await h.back(), way);
+});
+
+test('on a desktop a window has no step of its own: Back is for the page, and Forward keeps where it goes', async t => {
+    const h = phone(t, { layout: 'desktop' });
+    h.open('question');
+    assert.deepEqual([h.steps, await h.back()], [[], '#/home question']);
 });

@@ -59,7 +59,7 @@ The **Media Tags** tab of the Jellyfin Enhanced configuration page (`#/configura
             hint: 'Awards ribbons from Wikidata and MDBList.',
             group: { id: 'awards', summary: (ctx) => '…', sample: () => [['status', 'Oscar']] }, // Groups tab rows only
             fields: [
-                { id: 'awardsTagsEnabled', key: 'AwardsTagsEnabled', type: 'enable', label: 'Awards ribbons for new users' },
+                { id: 'awardsTagsEnabled', key: 'AwardsTagsEnabled', type: 'enable', label: 'Awards ribbons for everyone who turns them on' },
                 { id: 'awardsTagsRefreshHours', key: 'AwardsTagsRefreshHours', type: 'number', min: 1, max: 168, fallback: 24, label: 'Refresh every' },
             ],
             render(ctx, body) { /* optional custom controls into body */ },

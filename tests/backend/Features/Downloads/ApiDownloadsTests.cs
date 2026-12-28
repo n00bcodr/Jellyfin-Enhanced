@@ -1,10 +1,15 @@
 using System.Text.Json;
 using Jellyfin.Data;
+using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr;
+using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Entities.TV;
 using Microsoft.AspNetCore.Mvc;
 using static JE.Tests.Features.Seerr.ApiSeerrTests;
+using CalendarTests = JE.Tests.Features.Calendar.CalendarLibraryItemTests;
+using Library = JE.Tests.Features.Calendar.CalendarLibraryItemTests.Lab;
 
 namespace JE.Tests.Features.Downloads;
 
@@ -66,6 +71,143 @@ public class ApiDownloadsTests
         Assert.Equal("S02E05", rows[0].GetProperty("subtitle").GetString());
         Assert.Equal("S01E01 - Open title", rows[1].GetProperty("subtitle").GetString());
         Assert.False(string.IsNullOrEmpty(rows[0].GetProperty("date").GetString()));
+    }
+
+    // Sonarr names the show by its TVDB and its IMDb number; Jellyfin may know only one of them, or none and the episode's own.
+    // A guard can be on the user's list, or still to come for a show that was just added or was asked for at Seerr.
+    [Theory]
+    [InlineData("list", "Tvdb", "100")]
+    [InlineData("list", "Imdb", "tt100")]
+    [InlineData("list", "", "")]
+    [InlineData("added", "Tvdb", "100")]
+    [InlineData("added", "Imdb", "tt100")]
+    [InlineData("requested", "Imdb", "tt100")]
+    public async Task ADownloadOfAGuardedShowIsNotNamedWhicheverNumberTheLibraryKnowsTheShowBy(string guard, string provider, string number)
+    {
+        using var library = Downloading();
+        library.F.Plugin.Configuration.SpoilerAutoEnableOnLibraryAdd = guard == "added";
+        List<(string, string)> numbers = provider.Length > 0 ? [(provider, number)] : [];
+        if (guard == "requested") numbers.Add(("Tmdb", "981400"));
+        var show = guard == "list" ? library.Add<Series>(open: true, [.. numbers]) : Guid.Empty;
+        library.Guard(state =>
+        {
+            if (guard == "list") state.Series[show.ToString("N")] = new();
+            if (guard == "requested") state.PendingTmdb["tv:981400"] = new();
+        });
+        if (guard != "list") show = library.Add<Series>(open: true, [.. numbers]);
+        library.AddEpisode(show, "200", watched: true);
+        library.AddEpisode(show, "201", watched: false);
+
+        var lists = await QueueAndHistory(library, "Sonarr", "subtitle");
+        Assert.All(lists, list => Assert.Equal("S01E02", list[1]));
+        // What the viewer has watched of a show on their list keeps its name.
+        if (guard == "list") Assert.All(lists, list => Assert.Equal("S01E01 - Pilot", list[0]));
+
+        // Nobody else's rows change, nor another show's.
+        library.F.Plugin.Configuration.SpoilerAutoEnableOnLibraryAdd = false;
+        library.Guard(state => state.Series[Guid.NewGuid().ToString("N")] = new());
+        Assert.All(await QueueAndHistory(library, "Sonarr", "subtitle"), list => Assert.Equal(["S01E01 - Pilot", "S01E02 - Finale"], list));
+    }
+
+    [Theory]
+    [MemberData(nameof(CalendarTests.OneGuardedCopy), MemberType = typeof(CalendarTests))]
+    public async Task OneGuardedCopyOfAShowIsEnough(string guarded, string other, bool guardedFirst)
+    {
+        using var library = Downloading();
+        CalendarTests.AddTwoCopies(library, guarded, other, guardedFirst);
+        Assert.All(await QueueAndHistory(library, "Sonarr", "subtitle"), list => Assert.Equal(["S01E01", "S01E02"], list));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OneGuardedCopyOfAFilmIsEnough(bool guardedFirst)
+    {
+        using var library = Downloading();
+        library.F.Plugin.Configuration.SpoilerKeepMoviePosters = false;
+        CalendarTests.AddTwoFilms(library, guardedFirst);
+        Assert.All(await QueueAndHistory(library, "Radarr", "posterUrl"), list => Assert.Equal([null], list));
+    }
+
+    // Whichever of the two is found for the row, and whichever number the episodes have.
+    [Theory]
+    [InlineData("Tvdb", "100", "200", true)]
+    [InlineData("Tvdb", "100", "200", false)]
+    [InlineData("Imdb", "tt100", "tt200", true)]
+    [InlineData("Imdb", "tt100", "tt200", false)]
+    public async Task AnEpisodeWatchedInOneOfTwoCopiesKeepsItsName(string provider, string show, string episode, bool watchedFirst)
+    {
+        using var library = Downloading();
+        Guid[] shows = [library.Add<Series>(open: true, (provider, show)), library.Add<Series>(open: true, (provider, show))];
+        library.Guard(state => { foreach (var copy in shows) state.Series[copy.ToString("N")] = new(); });
+        library.AddEpisode(shows[0], episode, watched: watchedFirst, provider);
+        library.AddEpisode(shows[1], episode, watched: !watchedFirst, provider);
+        Assert.All(await QueueAndHistory(library, "Sonarr", "subtitle"), list => Assert.Equal(["S01E01 - Pilot", "S01E02"], list));
+    }
+
+    [Theory]
+    [InlineData("list", "Tmdb", "550")]
+    [InlineData("list", "Imdb", "tt550")]
+    [InlineData("added", "Tmdb", "550")]
+    public async Task ADownloadOfAGuardedFilmHasNoPictureWhicheverNumberTheLibraryKnowsItBy(string guard, string provider, string number)
+    {
+        using var library = Downloading();
+        var config = library.F.Plugin.Configuration;
+        (config.SpoilerKeepMoviePosters, config.SpoilerAutoEnableOnLibraryAdd) = (false, guard == "added");
+        var film = guard == "list" ? library.Add<Movie>(open: true, (provider, number)) : Guid.Empty;
+        library.Guard(state => { if (guard == "list") state.Movies[film.ToString("N")] = new(); });
+        if (guard == "added") library.Add<Movie>(open: true, (provider, number));
+        Assert.All(await QueueAndHistory(library, "Radarr", "posterUrl"), list => Assert.Equal([null], list));
+    }
+
+    // The page asks again every few seconds, and the database has no index for a number.
+    [Fact]
+    public async Task TheTitlesOfAllDownloadsAreLookedUpOnceAndOnlyForSomebodyWithGuards()
+    {
+        using var library = Downloading();
+        library.Guard(_ => { });
+        await QueueAndHistory(library, "Sonarr", "subtitle");
+        Assert.Equal(0, library.Lookups);
+
+        library.Guard(state => state.Series[Guid.NewGuid().ToString("N")] = new());
+        for (var refresh = 0; refresh < 3; refresh++) await QueueAndHistory(library, "Sonarr", "subtitle");
+        Assert.Equal(1, library.Lookups);
+    }
+
+    // Two episodes of a show and a film are being downloaded, and were downloaded before.
+    private static Library Downloading()
+    {
+        var library = new Library { Role = "Administrator" };
+        var config = library.F.Plugin.Configuration;
+        config.DownloadsPageEnabled = config.ShowDownloadsInRequests = config.DownloadsShowHistory = true;
+        library.Episodes = JsonSerializer.Serialize(new
+        {
+            records = new[] { "Pilot", "Finale" }.Select((title, index) => new
+            {
+                id = index + 1, status = "downloading", size = 100, sizeleft = 50, eventType = "downloadFolderImported", downloadId = title, date = "2026-11-01T00:00:00Z",
+                series = new { title = "Series", tvdbId = 100, imdbId = "tt100" }, episode = new { title, seasonNumber = 1, episodeNumber = index + 1, tvdbId = 200 + index, imdbId = "tt" + (200 + index) },
+            }),
+        });
+        library.Movies = JsonSerializer.Serialize(new
+        {
+            records = new[]
+            {
+                new
+                {
+                    id = 1, status = "downloading", size = 100, sizeleft = 50, eventType = "downloadFolderImported", downloadId = "film", date = "2026-11-01T00:00:00Z",
+                    movie = new { title = "Film", year = 2026, tmdbId = 550, imdbId = "tt550", images = new[] { new { coverType = "poster", remoteUrl = "https://image.invalid/p.jpg" } } },
+                },
+            },
+        });
+        return library;
+    }
+
+    // One field of each row a service gave: in the queue, and in the history.
+    private static async Task<List<string?[]>> QueueAndHistory(Library library, string source, string field)
+    {
+        var page = library.Controller<JeDownloadsController>();
+        return [.. new[] { await page.GetDownloadQueue(), await page.GetDownloadHistory() }.Select(answer => Rows(answer, "items").EnumerateArray()
+            .Where(row => row.GetProperty("source").GetString() == source).Select(row => row.GetProperty(field).GetString()).ToArray())];
     }
 
     // A 200 without a list is not Sonarr's answer (a proxy's, say): it must not read as "nothing is downloading".
@@ -559,8 +701,8 @@ public class ApiDownloadsTests
     {
         if (request.Method == HttpMethod.Delete) return new HttpResponseMessage((System.Net.HttpStatusCode)deleteStatus);
         if (getStatus != 200) return IntegrationTransport.Response("{\"message\":\"Request not found.\"}", getStatus);
-        var owner = request.RequestUri!.AbsolutePath.EndsWith("/5") ? 27 : 38;
-        return IntegrationTransport.Response(JsonSerializer.Serialize(new { id = 1, status = 2, requestedBy = new { id = owner } }));
+        var asked = int.Parse(request.RequestUri!.Segments[^1], System.Globalization.CultureInfo.InvariantCulture);
+        return IntegrationTransport.Response(JsonSerializer.Serialize(new { id = asked, status = 2, requestedBy = new { id = asked == 5 ? 27 : 38 } }));
     };
 
     [Fact]
@@ -585,6 +727,20 @@ public class ApiDownloadsTests
         SeerrCaches.ClearAllSeerrCachesOnConfigChange();
         Assert.Equal(200, Status(await f.Downloads().RemoveRequest(6)));
         Assert.Single(f.Calls, c => c.Method == "DELETE" && c.Path == "/api/v1/request/6");
+    }
+
+    // Something between JE and Seerr answers for request 6, somebody else's, with the caller's own request 5.
+    [Fact]
+    public async Task AnAnswerAboutAnotherRequestRemovesNothing()
+    {
+        var owners = RequestOwners();
+        using var f = new SeerrFixture
+        {
+            Permissions = JellyseerrPermission.REQUEST,
+            Reply = request => owners(request.Method == HttpMethod.Get ? new HttpRequestMessage(HttpMethod.Get, new Uri(request.RequestUri!, "5")) : request)
+        };
+        Assert.Equal(502, Status(await f.Downloads().RemoveRequest(6)));
+        Assert.DoesNotContain(f.Calls, c => c.Method == "DELETE");
     }
 
     [Fact]

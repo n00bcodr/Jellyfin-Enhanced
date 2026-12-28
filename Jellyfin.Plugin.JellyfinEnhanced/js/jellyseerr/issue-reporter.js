@@ -339,7 +339,7 @@
         attempt(earlier);
       };
     }
-    function forget2() {
+    function forget3() {
       lines.clear();
       told = 0;
     }
@@ -350,7 +350,7 @@
           lines.delete(key);
           return;
         }
-        const { press } = entry, saved = press.own ? stillSaving(forget2) : void 0;
+        const { press } = entry, saved = press.own ? stillSaving(forget3) : void 0;
         try {
           const answer = await press.send();
           if (lines.get(key) !== line) return;
@@ -408,13 +408,13 @@
       },
       unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
       busy: () => lines.size > 0 || Date.now() < told,
-      forget: forget2
+      forget: forget3
     };
   }
   function answerFirst(JE6) {
     const core = JE6.core ?? (JE6.core = {});
     if (core.answerFirst) return core.answerFirst;
-    const { press, forget: forget2, ...rest } = createAnswerFirst(
+    const { press, forget: forget3, ...rest } = createAnswerFirst(
       (text3) => {
         JE6.toast?.(escapeHtml(text3), FAILURE_MS, { failed: true });
       },
@@ -423,7 +423,7 @@
       },
       (callOff) => JE6.stillSaving?.(callOff)
     );
-    JE6.session?.onUserChange?.("answer-first", forget2);
+    JE6.session?.onUserChange?.("answer-first", forget3);
     return core.answerFirst = {
       ...rest,
       press(what) {
@@ -1083,11 +1083,18 @@ ${message}
   var t4 = translator(JE4);
   var logPrefix3 = `${SEERR_LOG} Issue Reporter:`;
   var lists = /* @__PURE__ */ new Map();
-  JE4.session?.onUserChange?.("issue-reporter-lists", () => {
-    lists.clear();
-  });
+  var forget = () => {
+    lists = /* @__PURE__ */ new Map();
+  };
+  JE4.session?.onUserChange?.("issue-reporter-lists", forget);
+  JE4.core?.lifecycle?.register("issue-reporter-lists").addListener(window, "je:spoiler-state-changed", forget);
+  JE4.live?.feature({ name: "issue-reporter-lists", first: true, answers: true, apply: forget });
+  function namesFromNow() {
+    const then = lists;
+    return () => then === lists;
+  }
   async function readList(parentId, type, fields, parse, open, show) {
-    const key = `${type}:${parentId}`, before = lists.get(key);
+    const key = `${type}:${parentId}`, before = lists.get(key), current = namesFromNow();
     if (before) show(before);
     const client = apiClient();
     const items = parse(await client.ajax({
@@ -1096,6 +1103,7 @@ ${message}
       url: client.getUrl("/Items", { ParentId: parentId, IncludeItemTypes: type, SortBy: "IndexNumber", SortOrder: "Ascending", Fields: fields, userId: client.getCurrentUserId() ?? "" })
     }));
     if (!open()) return;
+    if (!current()) return readList(parentId, type, fields, parse, open, show);
     lists.set(key, items);
     if (JSON.stringify(items) !== JSON.stringify(before)) show(items);
   }
@@ -1223,6 +1231,15 @@ ${message}
     late = false;
     return stop;
   }
+  function asRoom(part) {
+    part.style.visibility = "hidden";
+    for (const stop of [part, ...part.querySelectorAll("a, button, input, select, .focusable")]) {
+      stop.removeAttribute("href");
+      stop.classList.remove("focusable");
+      stop.tabIndex = -1;
+    }
+    return part;
+  }
 
   // client/src/features/shared/dom.ts
   function createCustomElement(tag, is) {
@@ -1325,7 +1342,7 @@ ${message}
   function keep(place, written) {
     refused.set(place, [...refused.get(place) ?? [], written]);
   }
-  function forget(place, written) {
+  function forget2(place, written) {
     const left = (refused.get(place) ?? []).filter((other) => other !== written);
     if (left.length) refused.set(place, left);
     else refused.delete(place);
@@ -1383,7 +1400,7 @@ ${message}
         const message2 = modal2.querySelector("#issue-message")?.value ?? "";
         const written = { issueType, message: message2, season: selectedNumber(modal2, "#issue-season"), episode: selectedNumber(modal2, "#issue-episode") };
         closeModal();
-        if (before) forget(place, before);
+        if (before) forget2(place, before);
         sendReport(tmdbId, itemName, mediaType, written, place, sameAccount);
       }
     });
@@ -1396,7 +1413,7 @@ ${message}
     if (mediaType === "tv") buildTvControls(modal, item, open, before);
     void loadExistingIssues(modal, tmdbId, mediaType, open, sameAccount, openIssueCount(tmdbId, mediaType), (issue) => {
       if (!before?.unsure || !isReport(issue, before)) return;
-      forget(place, before);
+      forget2(place, before);
       if (type?.checked && message?.value === before.message) {
         type.checked = false;
         message.value = "";
@@ -1446,10 +1463,12 @@ ${message}
     button.setAttribute("aria-label", title);
     button.title = title;
     button.innerHTML = detailButtonContent("", " warning");
+    const about = record(item), named = namesFromNow();
     button.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      showReportModal(tmdbId, itemName, mediaType, backdropUrl, item);
+      if (about && isSeasonOrEpisode(about) && !named()) showReportModal(tmdbId, str(about.SeriesName) ?? "", mediaType, backdropUrl, { ...about, Name: null });
+      else showReportModal(tmdbId, itemName, mediaType, backdropUrl, item);
     });
     return button;
   }
@@ -1543,10 +1562,9 @@ ${message}
     const container = findButtonContainer(page);
     if (!container) return null;
     const room = createCustomElement("button", "emby-button");
-    room.className = "button-flat detailButton emby-button";
-    room.style.visibility = "hidden";
+    room.className = "je-report-room button-flat detailButton emby-button";
     room.innerHTML = detailButtonContent("warning");
-    placeButton(container, room);
+    placeButton(container, asRoom(room));
     return room;
   }
   async function addButton(page, itemId, userId, renew) {

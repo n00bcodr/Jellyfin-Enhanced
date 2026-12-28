@@ -11,7 +11,7 @@ Service links let you open a title in Sonarr, Radarr, or Bazarr. Check your acco
 1. Sign in as a Jellyfin administrator. Sonarr/Radarr/Bazarr links and request-card service icons are administrator-only.
 2. Under **Jellyfin Enhanced** → **\*arr** → [**\*arr UI Links**](../open-in-jellyfin.md?tab=arr&card=arr-ui-links), turn on **Enable \*arr Links on Detail Pages**.
 3. Check that the relevant Sonarr/Radarr card is enabled and has both **URL** and **API Key**. Use **Test** to check the current connection.
-4. Open a movie or series detail page with a visible TMDB external link. Season and episode pages do not get these service links.
+4. Open a movie or series detail page with at least one of Jellyfin's external links, such as TMDB, TheTVDB or IMDb. Season and episode pages do not get these service links.
 5. Confirm the title exists in that upstream instance. Instances without a matching title are omitted.
 
 ??? note "Matching, browser addresses, and badges"

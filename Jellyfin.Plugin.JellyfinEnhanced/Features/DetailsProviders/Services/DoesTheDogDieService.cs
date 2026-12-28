@@ -349,6 +349,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                         });
                     }
                 }
+                // Without its list the answer says nothing about the title: no reason to forget what is on record.
+                else return unconfirmed;
 
                 return new DddCacheEntry
                 {
@@ -425,7 +427,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 if (data == null || data.SchemaVersion != CurrentSchemaVersion) return;
 
                 _catalog = data.Catalog;
-                foreach (var kvp in data.Items) _cache[kvp.Key] = kvp.Value;
+                foreach (var kvp in data.Items.Where(kvp => ProviderCache.IsUsable(kvp.Value?.FetchedAtUnixMs))) _cache[kvp.Key] = kvp.Value;
                 _logger.Info($"[DoesTheDogDie] Loaded {_cache.Count} entries from disk");
             }
             catch (Exception ex)

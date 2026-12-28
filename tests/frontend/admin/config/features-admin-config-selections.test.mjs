@@ -1,3 +1,4 @@
+// je-test: with admin-cfg-4
 // Choices the configuration page must not widen, drop or overwrite when it saves: empty and not yet loaded selections.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -48,6 +49,25 @@ test('an empty stored user selection shows as All users, which is what the serve
     await page.save();
     assert.equal(page.puts.length, 0, 'showing it that way changes nothing');
 });
+
+for (const [what, stored] of [['cut short', `["${serverLists.userId}"`], ['a name typed into the file', 'alice'], ['a list of something else', '[{}]']]) {
+    test(`a stored user selection that cannot be read is not maintenance for everybody: ${what}`, async (t) => {
+        const page = await openPage(t, { ...filled, MaintenanceModeEnabled: false, MaintenanceModeAffectedUsers: stored });
+        const { document } = page;
+        const started = [];
+        const { ajax } = page.window.ApiClient;
+        page.window.ApiClient.ajax = (o) => { if (/MaintenanceMode\/Enable/.test(o.url)) started.push(JSON.parse(o.data).affectedUserIds); return ajax(o); };
+        assert.deepEqual([document.querySelector('#mmUsers_select').checked, document.querySelectorAll('.je-mm-user-cb').length, document.querySelectorAll('.je-mm-user-cb:checked').length], [true, 1, 0]);
+        flip(page, 'maintenanceModeEnabled');
+        await saved(page);
+        await click(page, document.getElementById('jeApplyBtn'));
+        assert.deepEqual([started, page.server.config.MaintenanceModeEnabled], [[], false], 'nobody is locked out');
+        assert.match(document.body.textContent, /No users are ticked for Maintenance Mode/);
+        document.querySelector('.je-mm-user-cb').click();
+        await click(page, document.getElementById('jeApplyBtn'));
+        assert.deepEqual(started, [[serverLists.userId]], 'only who was ticked is locked out');
+    });
+}
 
 test('MDBList with no rating source ticked is not saved as every source', async (t) => {
     const stored = { ...filled, MdblistRatingsEnabled: true };

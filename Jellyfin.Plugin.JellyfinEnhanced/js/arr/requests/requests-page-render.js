@@ -618,10 +618,9 @@
           const tmdbId = viewIssueBtn.getAttribute("data-issue-tmdb-id");
           const mediaType = viewIssueBtn.getAttribute("data-issue-media-type");
           const title = viewIssueBtn.getAttribute("data-issue-title") || "";
-          const backdropUrl = viewIssueBtn.getAttribute("data-issue-backdrop") || null;
           const issueReporter = ctx.peer("jellyseerrIssueReporter");
           if (tmdbId && mediaType && issueReporter?.showReportModal) {
-            issueReporter.showReportModal(tmdbId, title, mediaType, backdropUrl, null);
+            issueReporter.showReportModal(tmdbId, title, mediaType, viewIssueBtn.getAttribute("data-issue-backdrop") || null, null);
           }
           return;
         }

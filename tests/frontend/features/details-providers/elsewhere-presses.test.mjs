@@ -13,7 +13,7 @@ const SAVED = { Region: 'GB', Regions: [], Services: [], SeasonProviders: true }
 const flush = () => settle(12);
 
 /** A title's page with the panel on it. `answer`: what the plugin's and Jellyfin's addresses say; `stored`: what the server has of the user's choices. */
-async function page(t, { series = false, answer = async () => offers([NETFLIX], [HULU]), saved = { ...SAVED }, stored = async () => ({ ...SAVED }), save = async () => {}, names = async () => 'GB\tUnited Kingdom\nDE\tGermany\nUS\tUnited States' } = {}) {
+async function page(t, { series = false, config = {}, answer = async () => offers([NETFLIX], [HULU]), saved = { ...SAVED }, stored = async () => ({ ...SAVED }), save = async () => {}, names = async () => 'GB\tUnited Kingdom\nDE\tGermany\nUS\tUnited States' } = {}) {
   let epoch = 0;
   const asked = [], reads = [], posts = [], toasts = [], frames = [], users = [], events = [];
   const h = createHarness({
@@ -23,7 +23,7 @@ async function page(t, { series = false, answer = async () => offers([NETFLIX], 
     fetch: async url => new Response(String(url).endsWith('regions.txt') ? await names() : 'Netflix\nHulu'),
     globals: { requestIdleCallback: () => 0, requestAnimationFrame: fn => frames.push(fn) },
     JE: {
-      pluginConfig: { ElsewhereEnabled: true, TmdbEnabled: true, DEFAULT_REGION: 'US' }, userConfig: { elsewhere: saved },
+      pluginConfig: { ElsewhereEnabled: true, TmdbEnabled: true, DEFAULT_REGION: 'US', ...config }, userConfig: { elsewhere: saved },
       session: { getEpoch: () => epoch, isCurrent: then => then === epoch, onUserChange: (_name, fn) => { users.push(fn); } },
       saveUserSettings: async (_file, document) => { posts.push(plain(document)); await save(); }, toast: words => { toasts.push(words); },
       t: (key, params) => params ? `${key}:${Object.values(params).join(',')}` : key, cdn: { url: (source, file) => `/cdn/${source}/${file}` },
@@ -105,6 +105,23 @@ test('nothing is saved over settings that could not be read', async t => {
   h.open(); await flush(); assert.ok(h.isOpen());
   h.choose('DE'); h.save(); await flush();
   assert.deepEqual(h.posts, []); assert.equal(h.toasts.length, 1); assert.match(h.panel(), /United Kingdom/);
+});
+
+test('choices that did not come with the page\'s start are asked for once: the title says the user\'s country, and the administrator\'s until then', async t => {
+  assert.deepEqual((await page(t)).reads, [], 'they came: nobody is asked');
+  for (const missing of [{}, null]) {
+    const slow = deferred(), h = await page(t, { saved: missing, stored: () => slow.promise });
+    assert.match(h.panel(), /United States/); assert.equal(h.reads.length, 1);
+    slow.resolve({ ...SAVED }); await flush();
+    assert.match(h.panel(), /United Kingdom/); assert.deepEqual(h.events, ['GB'], 'who else goes by the country hears of it');
+    h.open(); await flush(); assert.equal(h.country(), 'GB');
+  }
+  // Damaged for good, or somebody else is there by now.
+  const refused = await page(t, { saved: null, stored: async () => { throw new Error('unreadable'); } });
+  assert.match(refused.panel(), /United States/); assert.equal(refused.reads.length, 1);
+  const late = deferred(), left = await page(t, { saved: null, stored: () => late.promise });
+  left.JE.userConfig = { elsewhere: { ...SAVED, Region: 'DE' } }; left.signIn(); late.resolve({ ...SAVED }); await flush();
+  assert.equal(left.JE.userConfig.elsewhere.Region, 'DE');
 });
 
 test('a second choice made while the first is being saved is saved on top of it', async t => {
@@ -260,4 +277,49 @@ test('the lists of the seasons do not wait for the answer about the show', async
   assert.deepEqual(h.asked.map(path => path.replace(/\?.*/, '')).sort(), ['/Shows/one/Seasons', '/tmdb/tv/7', '/tmdb/tv/7/watch/providers']);
   slow.resolve(); await flush();
   assert.equal(h.asked.filter(path => path.includes('/season/')).length, 2);
+});
+
+test('beside the administrator\'s own words the buttons show while the pointer or the focus is in the panel', async t => {
+  const h = await page(t, { answer: async () => offers([]), config: { ElsewhereCustomBrandingText: 'Only here' } });
+  assert.match(h.panel(), /Only here/);
+  const box = h.find('.streaming-lookup-container > *'), buttons = ['.elsewhere-search-button', '.elsewhere-settings-button'].map(h.find);
+  const shown = () => buttons.map(button => button.style.opacity).join(), pointer = type => box.dispatchEvent(new h.window.MouseEvent(type));
+  assert.equal(shown(), '0,0');
+  pointer('mouseenter'); assert.equal(shown(), '1,1');
+  pointer('mouseleave'); assert.equal(shown(), '0,0');
+  for (const button of buttons) { button.focus(); assert.equal(shown(), '1,1', button.className); }
+  pointer('mouseenter'); pointer('mouseleave'); assert.equal(shown(), '1,1', 'the pointer goes, the focus is still there');
+  buttons[1].blur(); assert.equal(shown(), '0,0');
+  pointer('mouseenter'); buttons[0].focus(); buttons[0].blur(); assert.equal(shown(), '1,1', 'the focus goes, the pointer is still there');
+});
+
+test('suggestions do not open over the other fields once somebody has gone on from the one they typed in', async t => {
+  for (const shared of [true, false]) {
+    const h = await page(t);
+    if (shared) h.JE.helpers.debounce = (fn, ms) => { let timer; return () => { h.window.clearTimeout(timer); timer = h.window.setTimeout(fn, ms); }; };
+    h.open(); await flush();
+    const field = [...h.modal().querySelectorAll('input[role="combobox"]')].at(-1), isOpen = () => field.getAttribute('aria-expanded');
+    const type = text => { field.focus(); field.value = text; field.dispatchEvent(new h.window.Event('input', { bubbles: true })); };
+    type('Net'); await settle(30); h.find('#save-settings').focus();
+    await settle(1000); assert.equal(isOpen(), 'false', 'left at once');
+    type('Net'); await settle(1000); assert.equal(isOpen(), 'true', 'still there');
+  }
+});
+
+test('suggestions stay closed when Enter or Escape was quicker than the letters typed last', async t => {
+  for (const shared of [true, false]) {
+    const h = await page(t); h.window.Element.prototype.scrollIntoView = () => {};
+    if (shared) h.JE.helpers.debounce = (fn, ms) => { let timer; return () => { h.window.clearTimeout(timer); timer = h.window.setTimeout(fn, ms); }; };
+    h.open(); await flush();
+    const field = [...h.modal().querySelectorAll('input[role="combobox"]')].at(-1), isOpen = () => field.getAttribute('aria-expanded');
+    const type = text => { field.focus(); field.value = text; field.dispatchEvent(new h.window.Event('input', { bubbles: true })); };
+    const press = key => field.dispatchEvent(new h.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    type('Hu'); await settle(1000); assert.equal(isOpen(), 'true');
+    type('Hul'); press('Escape'); assert.equal(isOpen(), 'false');
+    await settle(1000); assert.equal(isOpen(), 'false', 'after Escape');
+    type('Net'); await settle(1000); assert.equal(isOpen(), 'true', 'typed on, it opens again');
+    type('Netf'); press('ArrowDown'); press('Enter');
+    assert.deepEqual([field.value, h.modal().querySelectorAll('.selected-tag').length], ['', 1]);
+    await settle(1000); assert.equal(isOpen(), 'false', 'after Enter');
+  }
 });

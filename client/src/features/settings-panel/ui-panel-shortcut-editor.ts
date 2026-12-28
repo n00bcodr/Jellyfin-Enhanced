@@ -9,8 +9,9 @@ import { queryElement, queryElements } from '../shared/dom';
 import { isQuestionMark } from '../shared/latin-combo';
 import { isTvBackKey } from '../../core/ui/tv-back';
 import { overrideFor, rejectsBinding } from './shortcut-rules';
+import { saveShortcuts } from './shortcut-save';
 
-type Deps = Pick<PanelBridge, 'internals' | 'pluginConfig' | 'userConfig' | 'state' | 't' | 'saveUserSettings' | 'keyCombo' | 'core'>;
+type Deps = Pick<PanelBridge, 'internals' | 'pluginConfig' | 'userConfig' | 'state' | 't' | 'saveUserSettings' | 'keyCombo' | 'core' | 'toast' | 'session' | 'live'>;
 
 function installUiPanelShortcutEditor(JE: Deps, featureCtx = settingsPanelContext(JE)): void {
     const internal = registry(JE);
@@ -89,7 +90,7 @@ function installUiPanelShortcutEditor(JE: Deps, featureCtx = settingsPanelContex
                 JE.state.activeShortcuts[action] = defaultKey;
             }
 
-            JE.saveUserSettings('shortcuts.json', shortcuts);
+            saveShortcuts(JE, shortcuts, action);
 
             const keyElement = keyElementFor(action);
             if (keyElement && document.activeElement !== keyElement) {
@@ -178,7 +179,7 @@ function installUiPanelShortcutEditor(JE: Deps, featureCtx = settingsPanelContex
                 } else {
                     shortcuts.Shortcuts.push(overrideFor(action, combo, pluginShortcuts));
                 }
-                JE.saveUserSettings('shortcuts.json', shortcuts);
+                saveShortcuts(JE, shortcuts, action);
 
                 // Update active shortcuts
                 JE.state.activeShortcuts[action] = combo;

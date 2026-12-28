@@ -1,6 +1,6 @@
 import { pressOnce } from '../../core/ui/held-key';
 import { isTvBackKey } from '../../core/ui/tv-back';
-import { continuesPlayback, formatRuntime, inWindow, isPress, pauseImageUrls, renderPauseProgress, windowOpen, worthRetrying } from './pause-view';
+import { continuesPlayback, followEnd, formatRuntime, inWindow, isPress, pauseImageUrls, renderPauseProgress, windowOpen, worthRetrying } from './pause-view';
 import { createPauseExtensions } from './pause-extensions';
 import { createPlayerLifetime } from './lifetime';
 import { pauseStyles } from './pause-styles';
@@ -43,9 +43,11 @@ JE.initializePauseScreen = function() {
         prevFocused: (Element) | null = null;
         pauseScreenDelayMs = delayMs;
         pauseScreenTimer: (number) | null = null;
+        stopEnd: (() => void) | undefined;
         lastUserInteractionAt = performance.now();
         interactionListeners: ({ event: string; listener: EventListener }[]) | null = null;
         _dismissedThisPause = false;
+        leaveStep: (() => void) | undefined;
         overlay = document.createElement('div');
         overlayContent = document.createElement('div');
         overlayLogo = document.createElement('img');
@@ -566,6 +568,7 @@ JE.initializePauseScreen = function() {
         showOverlay() {
             // Each touch starts the delay again. By then a control of another plugin's section may have the focus.
             if (this.overlay.getAttribute('aria-hidden') === 'false') return;
+            this.stopEnd = followEnd(() => this.updateProgressStatic());
             if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
                 this.overlayDisc.style.animation = 'none';
             } else {
@@ -575,18 +578,19 @@ JE.initializePauseScreen = function() {
             document.documentElement.classList.add('pause-screen-active');
             this.nameCross();
             this.overlay.setAttribute('aria-hidden', 'false');
+            this.leaveStep = JE.core?.ui?.windowStep?.(this.overlay, () => this.hideOverlay(true));
             this.overlayContent.focus();
             this.extensions?.open(this.currentItemId);
             }
 
         hideOverlay(dismissed = false) {
+            this.stopEnd?.();
             const restoreFocus = this.overlay.getAttribute('aria-hidden') === 'false' ? this.prevFocused : null;
             this.prevFocused = null;
             document.documentElement.classList.remove('pause-screen-active');
             this.overlay.setAttribute('aria-hidden', 'true');
-            if (dismissed) {
-                this._dismissedThisPause = true;
-            }
+            this.leaveStep?.();
+            if (dismissed) this._dismissedThisPause = true;
             if (restoreFocus instanceof HTMLElement && document.contains(restoreFocus)) { pressOnce(); restoreFocus.focus(); }
             this.extensions?.close();
         }
@@ -689,13 +693,11 @@ JE.initializePauseScreen = function() {
 
         // ------- Progress UI -------
         updateProgressStatic() {
-          if (!this.currentVideo) return this.setProgress(0, 0);
-          const cur = Number.isFinite(this.currentVideo.currentTime) ? this.currentVideo.currentTime : 0;
-          const dur = Number.isFinite(this.currentVideo.duration) ? this.currentVideo.duration : 0;
-          this.setProgress(cur, dur);
+          const { currentTime = 0, duration = 0, playbackRate } = this.currentVideo ?? {};
+          this.setProgress(Number.isFinite(currentTime) ? currentTime : 0, Number.isFinite(duration) ? duration : 0, playbackRate);
         }
-        setProgress(current: number, duration: number) {
-          renderPauseProgress(this.progressBar, this.progressMeta, current, duration, (key, params) => JE.t(key, params));
+        setProgress(current: number, duration: number, speed = 1) {
+          renderPauseProgress(this.progressBar, this.progressMeta, current, duration, speed, (key, params) => JE.t(key, params));
         }
 
         // ------- Image helpers (blob cache, the most recently used kept) -------

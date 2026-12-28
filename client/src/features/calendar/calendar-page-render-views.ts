@@ -1,4 +1,4 @@
-import { releaseDate } from './domain';
+import { releaseDate, hasTime } from './domain';
 import { calendarHost } from './host';
 import { notUpdatedHtml } from '../shared/last-shown';
 import { pageHeader, refreshButton } from '../shared/page-chrome';
@@ -243,17 +243,11 @@ import type { CalendarEvent } from './types';
 
     const groups = { allDay: [] as CalendarEvent[], hours: new Map<number, CalendarEvent[]>() };
     dayEvents.forEach((event) => {
-      const date = releaseDate(event.releaseDate);
-      if (Number.isNaN(date.getTime())) {
+      if (!hasTime(event.releaseDate)) {
         groups.allDay.push(event);
         return;
       }
-      const hasTime = !(date.getHours() === 0 && date.getMinutes() === 0);
-      if (!hasTime) {
-        groups.allDay.push(event);
-        return;
-      }
-      const hour = date.getHours();
+      const hour = releaseDate(event.releaseDate).getHours();
       if (!groups.hours.has(hour)) groups.hours.set(hour, []);
       groups.hours.get(hour)?.push(event);
     });

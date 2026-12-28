@@ -20,14 +20,14 @@ public class CoreShortcutBackfillTests
         public int Saves { get; private set; }
         public Started(PluginConfiguration stored)
         {
-            Core.Paths.SetupGet(p => p.PluginConfigurationsPath).Returns(Path.Combine(Core.Root, "config"));
-            Core.Paths.SetupGet(p => p.WebPath).Returns(Path.Combine(Core.Root, "web"));
+            Core.Paths.PluginConfigurationsPath = Path.Combine(Core.Root, "config");
+            Core.Paths.WebPath = Path.Combine(Core.Root, "web");
             var host = new Mock<IServerApplicationHost>();
             host.SetupGet(h => h.ApplicationVersion).Returns(new Version("12.0.0"));
             host.SetupGet(h => h.ApplicationVersionString).Returns("test-host");
             var xml = new Mock<IXmlSerializer>();
             xml.Setup(s => s.DeserializeFromFile(typeof(PluginConfiguration), It.IsAny<string>())).Returns(() => stored);
-            xml.Setup(s => s.SerializeToFile(It.IsAny<object>(), It.IsAny<string>())).Callback(() => Saves++);
+            xml.Setup(s => s.SerializeToStream(It.IsAny<object>(), It.IsAny<Stream>())).Callback(() => Saves++);
             Plugin = new Plugin(Core.Paths.Object, Mock.Of<IServerConfigurationManager>(), xml.Object, Core.Logger, null!, new HostCompatibilityService(host.Object));
         }
         public void Dispose()

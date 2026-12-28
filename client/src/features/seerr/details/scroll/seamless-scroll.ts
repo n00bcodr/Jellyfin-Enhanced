@@ -20,7 +20,7 @@ export const CONFIG = {
     bufferViewports: 3,
     minBufferPx: 2400,
 
-    // Horizontal rows: keep this many visible-row-widths of cards to the right once the
+    // Horizontal rows: keep this many visible-row-widths of cards ahead once the
     // viewer has interacted with the row (scrolled, wheeled, touched, focused it)...
     bufferRowWidths: 4,
     // ...and only this many before that, so a row that is merely displayed costs one page.
@@ -79,6 +79,16 @@ function errorName(error: unknown): unknown {
 }
 function errorText(error: unknown): unknown {
     return typeof error === 'object' && error !== null && 'message' in error ? error.message : error;
+}
+
+/**
+ * How far a box reaches from the edge of the window at which a row begins. From right to left that is the right one, and
+ * each further card stands left of the one before it: its right edge would say less with every card.
+ */
+export function reach(box: DOMRect): { from: number; to: number } {
+    return document.documentElement.dir === 'rtl'
+        ? { from: window.innerWidth - box.right, to: window.innerWidth - box.left }
+        : { from: box.left, to: box.right };
 }
 
 /** Estimates how many cards fill a pixel deficit, from the cards already in the container. */
@@ -300,15 +310,15 @@ export function createScrollEngine(JE: SeerrDetailsBridge) {
                 const inRange = sectionRect.bottom > -vBuffer && sectionRect.top < window.innerHeight + vBuffer;
                 if (!track) return { ahead: 0, target: 0, span: 0, inRange };
                 // The track box does not grow with its overflowing cards: the end of the
-                // content is the last card's right edge.
+                // content is the end of the last card.
                 const cards = track.querySelectorAll('.card');
                 const last = cards[cards.length - 1] ?? track;
-                const endRight = last.getBoundingClientRect().right;
+                const end = reach(last.getBoundingClientRect()).to;
                 const scrollerRect = scroller.getBoundingClientRect();
-                const visibleRight = Math.min(scrollerRect.right, window.innerWidth);
+                const visibleEnd = Math.min(reach(scrollerRect).to, window.innerWidth);
                 const span = Math.max(scrollerRect.width || window.innerWidth, 400);
                 const widths = engaged ? CONFIG.bufferRowWidths : CONFIG.idleRowWidths;
-                return { ahead: endRight - visibleRight, target: span * widths, span, inRange };
+                return { ahead: end - visibleEnd, target: span * widths, span, inRange };
             }
             const top = sentinel.getBoundingClientRect().top;
             const target = verticalBufferPx();
@@ -323,7 +333,7 @@ export function createScrollEngine(JE: SeerrDetailsBridge) {
                 const last = track ? track.querySelectorAll('.card') : null;
                 const card = last?.[last.length - 1];
                 if (!track || !card) return 0;
-                return card.getBoundingClientRect().right - track.getBoundingClientRect().left;
+                return reach(card.getBoundingClientRect()).to - reach(track.getBoundingClientRect()).from;
             }
             return sentinel.getBoundingClientRect().top + window.scrollY;
         };

@@ -71,7 +71,7 @@
   ];
   function summaryOfAnswer(value) {
     if (!value || typeof value !== "object") return null;
-    return { idle: Reflect.get(value, "idle"), entries: Reflect.get(value, "entries"), lastModified: Reflect.get(value, "lastModified"), rebuilding: Reflect.get(value, "rebuilding") };
+    return { idle: Reflect.get(value, "idle"), entries: Reflect.get(value, "entries"), lastModified: Reflect.get(value, "lastModified"), rebuilding: Reflect.get(value, "rebuilding"), rebuildFailed: Reflect.get(value, "rebuildFailed") };
   }
   function missedUsers(answer) {
     if (!answer || typeof answer !== "object") return 0;
@@ -146,7 +146,8 @@
       if (state.summary?.rebuilding) state.timer = setTimeout(() => {
         void cacheSummary(ctx);
       }, 3e3);
-      if (finished) ctx.snack(A.fmt("Tag cache rebuilt: {count} {count|item|items} cached.", { count: Number(state.summary?.entries) }));
+      if (finished && next?.rebuildFailed === true) ctx.snack(A.fmt("The tag cache rebuild did not finish. Check the server log."));
+      else if (finished) ctx.snack(A.fmt("Tag cache rebuilt: {count} {count|item|items} cached.", { count: Number(state.summary?.entries) }));
     }
     A.cacheSummary = cacheSummary;
     async function rebuildCache(ctx) {

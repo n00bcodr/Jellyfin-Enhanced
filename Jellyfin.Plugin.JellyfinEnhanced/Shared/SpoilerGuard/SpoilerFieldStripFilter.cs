@@ -295,7 +295,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             switch (objectResult.Value)
             {
                 case BaseItemDto single:
-                    StripItem(single, userState, cfg, userId, users, movieScope);
+                    StripSingle(single, userState, cfg, userId, users, movieScope, context);
                     break;
                 case QueryResult<BaseItemDto> qr:
                     if (qr.Items != null)
@@ -464,6 +464,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             ActionExecutingContext context)
         {
             if (!RouteParentIsSpoilerEpisode(context, userState, userId, users, out _)) return;
+            MarkListedPictures(imgs, context.HttpContext.Request.RouteValues["itemId"], cfg);
             // Auxiliary "scrub title-bearing fields" path — only relevant when the
             // title is replaced for this user. Mirror the same admin-cap +
             // user-opt-out semantics as ApplyStripping.
@@ -558,15 +559,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 _ => SpoilerUserResolver.GuardsSeries(userState, item.SeriesId ?? Guid.Empty),
             };
 
-        // Per-item strip. Mutates `item` in place when applicable; no-op otherwise. With fullStrip it shows what the user
-        // saw before the title was watched, so no watched state is read then, from the DTO or from the library.
-        private void StripItem(BaseItemDto item, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId, UserLookupMemo users, MovieScopeBatch movieScope, bool fullStrip = false)
+        // Per-item strip. Mutates `item` in place when applicable; no-op otherwise.
+        private void StripItem(BaseItemDto item, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId, UserLookupMemo users, MovieScopeBatch movieScope)
         {
             if (item == null) return;
 
             if (MayBePart(item))
             {
-                StripPart(item, userState, cfg, userId, users, movieScope, fullStrip);
+                StripPart(item, userState, cfg, userId, users, movieScope);
                 return;
             }
 
@@ -600,11 +600,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             {
                 bool moviePlayed;
                 long moviePlayPos = 0;
-                if (fullStrip)
-                {
-                    moviePlayed = false;
-                }
-                else if (item.UserData != null)
+                if (item.UserData != null)
                 {
                     moviePlayed = item.UserData.Played
                         || (users.Get(userId) is { } viewer && _resolver.HasPlayedAnotherVersion(_userDataManager, viewer, item.Id));
@@ -620,7 +616,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 // movie played.
                 MutateImageTagsForCacheBust(item, cfg, moviePlayed, moviePlayPos);
                 if (moviePlayed) return;
-                ApplyStripping(item, userState, cfg, userId, users, fullStrip: fullStrip);
+                ApplyStripping(item, userState, cfg, userId, users);
                 return;
             }
 
@@ -652,11 +648,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 // would over-strip every S2+. Fall back to what the image
                 // filter goes by.
                 bool seasonAnyWatched = false;
-                if (fullStrip)
-                {
-                    // Shown as before its first episode was watched.
-                }
-                else if (item.UserData != null
+                if (item.UserData != null
                     && item.UserData.UnplayedItemCount.HasValue
                     && item.RecursiveItemCount.HasValue)
                 {
@@ -684,11 +676,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             // strip" — that bypass let lite clients receive full episode
             // metadata silently.
             bool played;
-            if (fullStrip)
-            {
-                played = false;
-            }
-            else if (item.UserData != null)
+            if (item.UserData != null)
             {
                 played = item.UserData.Played;
             }
@@ -700,11 +688,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             // watched-state change. Episode has no
             // playback-position-affects-image (chapter rail belongs to the
             // movie path), so pass 0.
-            var reveal = played || fullStrip ? CategoryReveal.None : ResolveCategoryReveal(item, userState, cfg, userId, movieScope);
+            var reveal = played ? CategoryReveal.None : ResolveCategoryReveal(item, userState, cfg, userId, movieScope);
             MutateImageTagsForCacheBust(item, cfg, played, playbackPositionTicks: 0, nextEpisodeVisible: reveal.Image);
             if (played) return;
 
-            StripSeasonName(item, userState, cfg, userId, movieScope, fullStrip);
+            StripSeasonName(item, userState, cfg, userId, movieScope);
             ApplyStripping(item, userState, cfg, userId, users, reveal);
         }
 
@@ -844,7 +832,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             {
                 Jellyfin.Data.Enums.BaseItemKind.Movie => _resolver.IsMovieInSpoilerScope(userState, hint.Id, movieScope),
                 Jellyfin.Data.Enums.BaseItemKind.Episode => SpoilerUserResolver.MayGuardSeries(userState),
-                Jellyfin.Data.Enums.BaseItemKind.Season => replacesTitles && SpoilerUserResolver.MayGuardSeries(userState),
+                Jellyfin.Data.Enums.BaseItemKind.Season => SpoilerUserResolver.MayGuardSeries(userState),
                 _ => false,
             }).ToList();
             // A read that fails is not repeated for every hint: it fails for each of them, which hides it.
@@ -861,6 +849,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                     _resolver.WarnRateLimited(
                         "searchhint-lookup:" + ex.GetType().FullName,
                         $"Spoiler Guard field strip: could not look up search result {hint.Id}, so its name is hidden: {ex.Message}");
+                    if (hint.Type == Jellyfin.Data.Enums.BaseItemKind.Season && !replacesTitles) continue;
                     hint.Name = SanitizePlaceholder(cfg.SpoilerOverviewPlaceholder);
                     hint.MatchedTerm = null;
                     continue;
@@ -874,7 +863,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
 
                 if (item is not (MediaBrowser.Controller.Entities.TV.Episode or MediaBrowser.Controller.Entities.Movies.Movie)) continue;
                 if (!_resolver.IsGuarded(userState, item, movieScope)) continue;
-                if (ResolvePlayedServerSide(users, userId, hint.Id, item)) continue;
+                var played = ResolvePlayedServerSide(users, userId, hint.Id, item);
+                MarkHintPictures(hint, item, cfg, played);
+                if (played) continue;
 
                 // A movie hint's Name is NOT rewritten (MatchedTerm is still
                 // nulled below to suppress autocomplete substring leak of any
@@ -938,18 +929,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             bool nextEpisodeVisible = false)
         {
             if (item == null) return;
+            MarkInheritedPictures(item, cfg, watched);
             var hasPrimaryTags = item.ImageTags != null && item.ImageTags.Count > 0;
             // Backdrops live in a SEPARATE BaseItemDto.BackdropImageTags string[]
             // (never in ImageTags), and are only re-served blurred when the admin
             // enabled SpoilerBlurArtwork — so only they need busting, and only then.
             var hasBackdropTags = cfg?.SpoilerBlurArtwork == true
                 && item.BackdropImageTags != null && item.BackdropImageTags.Length > 0;
-            if (!hasPrimaryTags && !hasBackdropTags) return;
+            // The scenes, which every setting covers, however much is left open of the title's other pictures.
+            var hasSceneTags = item.Chapters is { Count: > 0 };
+            if (!hasPrimaryTags && !hasBackdropTags && !hasSceneTags) return;
 
             // Hash the inputs that affect blur OUTPUT bytes. Same shape
             // as the API's imageCacheToken so a client integrating with
             // the API ends up with the SAME URL as one that doesn't.
-            var inputs = $"{item.Id:N}|{cfg?.SpoilerBlurEnabled == true}|{watched}|{cfg?.SpoilerBlurMode ?? "blur"}|{cfg?.SpoilerBlurIntensity ?? 40}|{cfg?.SpoilerBlurArtwork == true}|{cfg?.SpoilerKeepMoviePosters == true}|{playbackPositionTicks}";
+            var inputs = TokenInputs(item.Id, cfg, watched, playbackPositionTicks);
             if (seasonPosterVisible) inputs += "|ksp";
             if (cfg?.SpoilerKeepEpisodeThumbnails == true && item.Type == Jellyfin.Data.Enums.BaseItemKind.Episode) inputs += "|ket";
             if (nextEpisodeVisible) inputs += "|nep";
@@ -961,14 +955,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             if (hasPrimaryTags)
             {
                 var keys = item.ImageTags!.Keys.ToArray();
-                foreach (var k in keys)
-                {
-                    var orig = item.ImageTags[k] ?? string.Empty;
-                    if (!orig.StartsWith("sb-", StringComparison.Ordinal))
-                    {
-                        item.ImageTags[k] = "sb-" + token + "-" + orig;
-                    }
-                }
+                foreach (var k in keys) item.ImageTags[k] = WithMark(item.ImageTags[k], token);
             }
 
             // Bust the backdrop tags too, or a native client keeps requesting
@@ -976,20 +963,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             // refetches the now-blurred bytes.
             if (hasBackdropTags)
             {
-                for (var i = 0; i < item.BackdropImageTags!.Length; i++)
+                for (var i = 0; i < item.BackdropImageTags!.Length; i++) item.BackdropImageTags[i] = WithMark(item.BackdropImageTags[i], token);
+            }
+
+            if (hasSceneTags)
+            {
+                foreach (var scene in item.Chapters!)
                 {
-                    var orig = item.BackdropImageTags[i] ?? string.Empty;
-                    if (!orig.StartsWith("sb-", StringComparison.Ordinal))
-                    {
-                        item.BackdropImageTags[i] = "sb-" + token + "-" + orig;
-                    }
+                    // One without a tag has no picture.
+                    if (!string.IsNullOrEmpty(scene?.ImageTag)) scene.ImageTag = WithMark(scene.ImageTag, token);
                 }
             }
         }
 
         // 8-hex-char SHA1 prefix. Sub-microsecond per call; fine for
         // 200-item batches.
-        private static string ShortHash(string s)
+        internal static string ShortHash(string s)
         {
             using var sha = System.Security.Cryptography.SHA1.Create();
             var bytes = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(s));
@@ -1005,7 +994,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         // for PlaybackPositionTicks when item.UserData is null
         // (enableUserData=false response shape). The userId arg is used
         // only by that fallback path.
-        private void ApplyStripping(BaseItemDto item, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId, UserLookupMemo users, CategoryReveal reveal = default, bool fullStrip = false)
+        private void ApplyStripping(BaseItemDto item, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId, UserLookupMemo users, CategoryReveal reveal = default)
         {
             // Effective per-item toggles: the base admin+user decision, minus
             // any advanced-mode category reveal for this specific episode.
@@ -1056,7 +1045,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             // still applies — no "half-watched" episode mode.
             if (ShouldStrip(cfg.SpoilerStripChapters, userState.Prefs?.HideChapterNames) && item.Chapters != null)
             {
-                var watchedThroughTicks = fullStrip ? null : WatchedThroughTicks(item, userId, users);
+                var watchedThroughTicks = WatchedThroughTicks(item, userId, users);
                 int chapterNumber = 0;
                 foreach (var ch in item.Chapters)
                 {
@@ -1252,7 +1241,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 // those scenes).
                 if (item.Chapters != null)
                 {
-                    var watchedThroughTicksForImg = fullStrip ? null : WatchedThroughTicks(item, userId, users);
+                    var watchedThroughTicksForImg = WatchedThroughTicks(item, userId, users);
                     foreach (var ch in item.Chapters)
                     {
                         if (ch == null) continue;

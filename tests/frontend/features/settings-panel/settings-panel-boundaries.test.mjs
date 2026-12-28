@@ -75,11 +75,12 @@ for(const cancel of ['navigation','second toggle'])test(`pending panel opening i
  assert.equal(callbacks.size,0,'cancel releases subscription even while GET is pending');
  response.resolve(null);await opening;assert.equal(h.panel(),null);assert.equal(h.document.querySelector('[inert]'),null);
 });
-function languageHarness(t,{post=async()=>({Revision:'r2'}),github=async()=>({ok:false}),locales=async()=>['fr','de'],saved='fr'}={}){
+function languageHarness(t,{post=async()=>({Revision:'r2'}),github=async()=>({ok:false}),locales=async()=>['fr','de'],saved='fr',refused=false}={}){
  let user='user-a',epoch=0;const closes=[],toasts=[],timers=[],posts=[];
  const h=createHarness({html:'<select id="displayLanguageSelect"><option value="">Auto</option></select><button id="clearTranslationCacheButton"></button>',JE:{pluginConfig:{},userConfig:{settings:{displayLanguage:saved},settingsRevision:'r1',shortcuts:{Shortcuts:[]}},t:k=>k,toast:m=>toasts.push(m),session:{getEpoch:()=>epoch}},apiClient:{getCurrentUserId:()=>user,ajax:async req=>{if(req.type==='POST'){posts.push(req);return post(req);}return req.url.endsWith('/locales')?locales():[];}},fetch:github});
  t.after(()=>h.close());h.load('enhanced/config.js');h.JE.currentSettings=h.JE.loadSettings();
  h.window.setTimeout=(fn,ms)=>{timers.push({fn,ms});return timers.length;};h.window.clearTimeout=()=>{};
+ if(refused)Object.defineProperty(h.window,'localStorage',{get(){throw new h.window.DOMException('denied','SecurityError');}});
  h.load('enhanced/settingspanel/ui-panel-language.js');h.JE.internals.enhancedUi.wireLanguageControls({resetAutoCloseTimer(){},onClose:fn=>closes.push(fn)});
  return {...h,select:h.document.querySelector('select'),toasts,timers,posts,close:()=>closes.forEach(fn=>fn()),switchUser(){epoch++;user='user-b';h.JE.userConfig={settings:{displayLanguage:'en'},settingsRevision:'b1',shortcuts:{Shortcuts:[]}};h.JE.currentSettings=h.JE.loadSettings();}};
 }
@@ -121,6 +122,20 @@ test('the translation cache emptied by somebody who has left is not told to the 
 test('without a list of locales the automatic language stays usable',async t=>{
  const h=languageHarness(t,{saved:'',locales:async()=>{throw Error('unavailable');}});await tick();await tick();
  assert.deepEqual([...h.select.options].map(o=>o.value),['']);assert.equal(h.select.value,'');assert.equal(h.select.disabled,false);
+});
+test('a browser that refuses its store shows the panel with the language of the settings',async t=>{
+ const h=languageHarness(t,{refused:true});await tick();
+ assert.deepEqual([[...h.select.options].map(o=>o.value),h.select.value],[['','de','fr'],'fr']);
+});
+test('a browser whose store is full keeps the language the server has saved: JE\'s translations make room for it',async t=>{
+ for(const room of [true,false]){
+  const h=languageHarness(t);await tick();const store=h.window.localStorage,put=h.window.Storage.prototype.setItem,told=[];h.JE.live={savedSettings:()=>false,changed:async names=>{told.push(...names);}};
+  for(const key of ['JE_translation_fr','JE_translation_ts_fr','bookmarks'])store.setItem(key,'x');
+  h.window.Storage.prototype.setItem=function(key,value){if(!room||this.getItem('JE_translation_fr'))throw new h.window.DOMException('full','QuotaExceededError');put.call(this,key,value);};
+  h.select.value='de';h.select.dispatchEvent(new h.window.Event('change'));await tick();await tick();
+  assert.deepEqual([h.posts.length,h.select.value,h.JE.currentSettings.displayLanguage,told],[1,'de','de',['displayLanguage']],'as the server has it');
+  assert.deepEqual([store.getItem('user-a-language'),store.getItem('bookmarks'),h.toasts],room?['de','x',['toast_language_switched']]:[null,'x',[]]);
+ }
 });
 test('rejected language write rolls back and reports no success or reload',async t=>{
  const h=languageHarness(t,{post:async()=>{throw Error('409 conflict');}});await tick();h.select.value='de';h.select.dispatchEvent(new h.window.Event('change'));await tick();await tick();

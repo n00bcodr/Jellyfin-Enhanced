@@ -17,6 +17,45 @@
   var export1 = /* @__PURE__ */ sharedExport(shared, "hasApiClient");
   var export5 = /* @__PURE__ */ sharedExport(shared, "tagRuntimeHost");
 
+  // client/src/features/media-tags/pipeline/ask-again.ts
+  var RETRY_MS = [3e4, 6e4, 12e4, 3e5];
+  function createAskAgain(s, deps) {
+    let pausedUntil = 0;
+    let timer = null;
+    function askLater(cards) {
+      const now = performance.now();
+      for (const el of cards) s.failed.add(el);
+      if (pausedUntil <= now) pausedUntil = now + (RETRY_MS[Math.min(s.failures++, RETRY_MS.length - 1)] ?? 0);
+      planQuestion(now);
+    }
+    function planQuestion(now = performance.now(), asked) {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      if (document.hidden) {
+        document.addEventListener("visibilitychange", onShown, { once: true });
+        return;
+      }
+      const due = s.failed.size > 0 ? now : Math.min(...deps.idsNearScreen().map(deps.unansweredDueAt).filter((at) => asked === void 0 || at > asked));
+      if (due < Infinity) timer = setTimeout(ask, Math.max(0, Math.ceil(Math.max(due, pausedUntil) - now)));
+    }
+    const onShown = () => {
+      planQuestion();
+    };
+    function ask() {
+      if (document.hidden) {
+        planQuestion();
+        return;
+      }
+      timer = null;
+      pausedUntil = 0;
+      const now = performance.now(), cards = new Set(s.failed);
+      s.failed.clear();
+      deps.lookAgain(cards, now);
+      planQuestion(now, now);
+    }
+    return { askLater, planQuestion };
+  }
+
   // client/generated-shared/stub/client/src/features/media-tags/pipeline/dto.ts
   var shared2 = /* @__PURE__ */ sharedModule("features/media-tags/pipeline/dto");
   var export12 = /* @__PURE__ */ sharedExport(shared2, "errorStatus");
@@ -73,6 +112,8 @@
       cancelBatchWait: null,
       activeBatch: [],
       requestQueue: [],
+      failed: /* @__PURE__ */ new Set(),
+      failures: 0,
       cardReuse: /* @__PURE__ */ new WeakMap(),
       tagStripRevision: typeof prefetchedStripRevision === "string" ? prefetchedStripRevision : null,
       lookFacts: null,
@@ -90,11 +131,17 @@
   var HELD_MAX = 3e3;
   var drawn = (entry) => JSON.stringify({ ...entry, LastUpdated: 0 });
   var sameEntry = (a, b) => a && b ? drawn(a) === drawn(b) : a === b;
+  var sameTagData = (before, now) => {
+    const lasting = (item) => drawn({ ...item, RatingsPending: void 0, RatingsRefreshAt: void 0 });
+    return !before || !now || lasting(before) === lasting(now);
+  };
   function createHeldEntries(s, JE, deps) {
     let asking = /* @__PURE__ */ new Map();
     let gathering = [];
     let inFlight = 0;
     const readAgain = /* @__PURE__ */ new Set();
+    const tagDataAt = /* @__PURE__ */ new WeakMap();
+    let slowSince = Infinity;
     const entriesServed = () => !!JE.pluginConfig?.TagCacheServerMode && !s.indexOff;
     function held(id) {
       const known = s.held.get(id);
@@ -106,18 +153,26 @@
       return kept;
     }
     function drawableEntry(id) {
-      const known = held(id);
-      return !known || known.confirm && performance.now() - known.at >= CONFIRM_MS ? void 0 : known.entry;
+      const known = held(id), now = performance.now();
+      if (!known || known.confirm && now - known.at >= CONFIRM_MS) return now - (known?.failedAt ?? -Infinity) < FRESH_MS ? null : void 0;
+      return known.entry;
     }
     function entryDueAt(id) {
       if (!entriesServed() || asking.has(id)) return Infinity;
       const known = held(id);
-      return known ? known.at + (readAgain.has(id) ? REREAD_MS : known.confirm ? CONFIRM_MS : FRESH_MS) : -Infinity;
+      return known ? Math.max(known.at + (readAgain.has(id) ? REREAD_MS : known.confirm ? CONFIRM_MS : FRESH_MS), (known.failedAt ?? -Infinity) + FRESH_MS) : -Infinity;
     }
     function itemReadAgain(id) {
       readAgain.add(id);
     }
     const entryDue = (id) => entryDueAt(id) <= performance.now();
+    const unansweredDueAt = (id) => held(id)?.unanswered ? entryDueAt(id) : Infinity;
+    function noteTagData(item, at) {
+      tagDataAt.set(item, at);
+    }
+    const isEntryGone = (id, from) => !!from && !tagDataAt.has(from) && entriesServed() && held(id)?.failedAt === void 0;
+    const isOlderTagData = (item, from) => !!item && !!from && (tagDataAt.get(item) ?? Infinity) < (tagDataAt.get(from) ?? -Infinity);
+    const isTagDataPast = (item) => performance.now() - (tagDataAt.get(item) ?? Infinity) >= CONFIRM_MS;
     async function askEntries(ids) {
       const waits = /* @__PURE__ */ new Set();
       for (const id of ids) {
@@ -187,20 +242,28 @@
       const items = export52(answer?.items) ? answer.items : {};
       const confirm = new Set(export13(answer?.confirm));
       const changed = [];
+      const now = performance.now(), late = now - requestedAt >= CONFIRM_MS;
       let news = false;
       for (const id of ids) {
         const known = s.held.get(id);
-        if (!answer && known && !known.confirm) continue;
+        const drawable = known && !known.confirm;
+        if (!answer && !s.indexOff) s.held.set(id, { ...known ?? { entry: null, at: -Infinity, confirm: true }, ...drawable ? {} : { failedAt: now }, unanswered: true });
+        if (!answer && (drawable || !s.indexOff)) continue;
         const before = known ?? (answer ? deps.drawnFrom(id) : void 0);
         const found = items[id];
         const entry = export52(found) ? found : null;
         const same = !!before && sameEntry(before.entry, entry);
         s.held.delete(id);
-        s.held.set(id, { entry: same ? before.entry : entry, at: requestedAt, confirm: confirm.has(id) });
+        const at = late && confirm.has(id) && (known?.late || requestedAt >= slowSince) ? now : requestedAt;
+        s.held.set(id, { entry: same ? before.entry : entry, at, confirm: confirm.has(id), late });
         if (same) continue;
         news = true;
         if (before) changed.push(id);
       }
+      if (answer) {
+        slowSince = late ? Math.min(slowSince, now) : Infinity;
+        s.failures = 0;
+      } else if (!s.indexOff) deps.askLater([]);
       if (answer) deps.keepRecent(ids, news);
       dropDerived(changed);
       dropDerived(trimHeld(), { letGo: true });
@@ -256,7 +319,7 @@
         for (const [id, known] of s.held) s.held.set(id, { ...known, at: -Infinity });
         return entriesServed() ? askEntries(deps.idsNearScreen()) : Promise.resolve();
       };
-      return anew ?? (anew = asking.size > 0 ? asksAnswered().then(ask) : ask());
+      return anew ?? (asking.size > 0 ? anew = asksAnswered().then(ask) : ask());
     }
     function heldEntries() {
       return [...s.held.values()].flatMap(({ entry }) => entry ? [entry] : []);
@@ -275,7 +338,7 @@
       }
       return false;
     }
-    return { entriesServed, heldEntries, waitForServerCache, heldEntry: held, drawableEntry, entryDue, entryDueAt, itemReadAgain, askEntries, askAnew, noteStripRevision, forgetEntries, asksAnswered };
+    return { entriesServed, heldEntries, waitForServerCache, heldEntry: held, drawableEntry, entryDue, entryDueAt, unansweredDueAt, itemReadAgain, noteTagData, isEntryGone, isOlderTagData, isTagDataPast, sameTagData, askEntries, askAnew, noteStripRevision, forgetEntries, asksAnswered };
   }
 
   // client/src/features/media-tags/pipeline/item-facts.ts
@@ -373,7 +436,7 @@
   function spotOf(card, holders) {
     let path = holders.get(card.parentElement);
     if (path === void 0) {
-      path = playerOnPage() ? "video" : "";
+      path = `${/\blayout-\w+/.exec(document.documentElement.className)?.[0] ?? ""}${playerOnPage() ? "video" : ""}`;
       for (let at = card.parentElement; at && at !== document.body; at = at.parentElement) path += `>${at.id}.${at.getAttribute("class") ?? ""}`;
       holders.set(card.parentElement, path);
     }
@@ -454,18 +517,21 @@
     ["Language", "language", /^(languageTags(?!Position)|tagHiddenValues)/],
     ["Rating", "rating", /^(ratingTags(?!Position|On)|showUserR|mdblistRatings)/],
     ["AgeRating", "agerating", null],
-    ["Status", "status", /^(statusTags(?!Position)|leavingSoonAvailable)/],
+    ["Status", "status", /^statusTags(?!Position)/],
     ["Awards", "awards", /^awardsTags(?!Position)/],
     ["Logo", "logos", /^(logoTags(?!Position)|tagHiddenValues)/],
     ["Custom", "custom", /^customTagRule/]
   ];
   var PLACES = /^(tagGroupScopes|ratingTagsOn|disableTagsOnSearchPage|tagLook|tagLayoutLocks)/;
-  var ANSWERS = /^(customTagRule|(awards|logo)Tags(?!Position)|showUserR|leavingSoonAvailable)/;
+  var ANSWERS = /^(customTagRule|(awards|logo)Tags(?!Position)|showUserR)/;
   var SOURCE = /^(tagCacheServerMode|enableTagsLocal|tagsCacheTtl|clearLocalStorage)/;
   var ANEW = /^(tagCacheServerMode|clearLocalStorage)/;
   var lower = (name) => name.charAt(0).toLowerCase() + name.slice(1);
   function followSettings(JE, sourceChanged) {
+    const workedOut = () => `${JE.pluginConfig?.LeavingSoonAvailable}|${JE.pluginConfig?.TmdbEnabled}`;
+    let known = workedOut();
     function apply({ config, settings, answers, words, user }) {
+      const before = known, others = (known = workedOut()) !== before;
       if (user) return;
       const named = [...config, ...settings], names = named.map(lower);
       const changed = (what) => names.some((name) => what.test(name));
@@ -477,7 +543,7 @@
       for (const [type, renderer, shows] of TYPES) {
         const key = `${lower(type)}TagsEnabled`, on = !!JE.currentSettings?.[key], switched = names.includes(key);
         if (on && (source || switched && !JE.tagPipeline?.getRenderer(renderer))) JE[`initialize${type}Tags`]?.();
-        else if (switched || on && (words || shows && changed(shows))) JE[`reinitialize${type}Tags`]?.();
+        else if (switched || on && (words || shows && changed(shows) || others && type === "Status")) JE[`reinitialize${type}Tags`]?.();
         if (on && switched) JE.tagPipeline?.scheduleScan();
       }
       if (changed(PLACES)) JE.tagPipeline?.redraw([]);
@@ -691,8 +757,12 @@
 
   // client/src/features/media-tags/pipeline/queue.ts
   var FETCH_DEBOUNCE_MS = 50;
+  var BATCH_WAIT_MS = 2e4;
   var RENDER_YIELD_CHUNK = 40;
   function createQueue(s, JE, deps) {
+    let stalled = { generation: -1, done: Promise.resolve() };
+    const answers = /* @__PURE__ */ new WeakMap();
+    const isAnswered = (card) => (answers.get(card.el)?.came ?? -Infinity) >= card.queuedAt;
     function scheduleFetch() {
       if (s.requestQueue.length === 0 || s.isProcessing) return;
       if (s.fetchTimer) clearTimeout(s.fetchTimer);
@@ -707,9 +777,17 @@
       const gone = rank.size;
       s.requestQueue.sort((a, b) => (rank.get(a.el) ?? gone) - (rank.get(b.el) ?? gone));
     }
-    function clearOld(card) {
-      card.clear?.();
-      card.clear = void 0;
+    function settle(card, item, asked) {
+      if ((answers.get(card.el)?.asked ?? -Infinity) > asked) return false;
+      const since = isAnswered(card);
+      card.answered = true;
+      s.failed.delete(card.el);
+      s.processedCards.add(card.el);
+      answers.set(card.el, { asked, came: performance.now() });
+      if (card.clear) card.clear();
+      else if (since) deps.wipe(card.el);
+      deps.noteMadeFrom(card.el, item);
+      return true;
     }
     async function processQueue() {
       if (s.isProcessing || s.requestQueue.length === 0) return;
@@ -728,13 +806,27 @@
           const batch = s.requestQueue.splice(0, SERVER_BATCH_LIMIT).filter((entry) => entry.el.isConnected && deps.stillShows(entry));
           if (batch.length === 0) continue;
           s.activeBatch = batch;
-          await Promise.race([processBatch(batch, myGeneration), cancelled]);
+          const done = processBatch(batch, myGeneration);
+          let givenUp = false, timer;
+          const late = new Promise((resolve) => {
+            timer = setTimeout(() => void (stalled.generation === myGeneration ? stalled.done : Promise.resolve()).then(() => {
+              givenUp = true;
+              resolve();
+            }), BATCH_WAIT_MS);
+          });
+          await Promise.race([done, cancelled, late]).finally(() => clearTimeout(timer));
           if (myGeneration !== s.batchGeneration) break;
+          if (givenUp) stalled = { generation: myGeneration, done: done.catch(() => {
+          }) };
           s.activeBatch = [];
+          const unanswered = [];
           for (const entry of batch) {
-            if (deps.stillShows(entry)) clearOld(entry);
             if (entry.awaiting) JE.core.tagLayout?.releaseCardContext?.(entry.renderTarget, entry.awaiting);
+            if (entry.answered || isAnswered(entry) || !deps.stillShows(entry)) continue;
+            if (givenUp) s.processedCards.delete(entry.el);
+            if (entry.el.isConnected) unanswered.push(entry.el);
           }
+          if (unanswered.length > 0) deps.askLater(unanswered);
         }
       } finally {
         if (s.cancelBatchWait === cancel) s.cancelBatchWait = null;
@@ -762,6 +854,7 @@
           break;
         }
       }
+      const askedAt = performance.now();
       try {
         const response = export11(await deps.apiClient().ajax({
           type: "POST",
@@ -772,9 +865,11 @@
         }));
         const answered = export8(response.Items);
         if (!isCurrent()) return;
+        if (performance.now() - askedAt < BATCH_WAIT_MS) s.failures = 0;
         if (needsLatestEpisode) answered.forEach((item) => deps.rememberItemFacts(export6(item)));
         const items = answered.map(export6);
         const stripRevision = typeof response.StripRevision === "string" ? response.StripRevision : null;
+        const confirm = new Set(export13(response.Confirm).map(export9));
         if (deps.noteStripRevision(stripRevision)) {
           deps.scanPage();
           return;
@@ -782,7 +877,15 @@
         const answeredItems = /* @__PURE__ */ new Map();
         for (const item of items) {
           if (item.Id === void 0 || item.Id === null) throw new TypeError("A tag-data item has no id");
-          answeredItems.set(export9(item.Id), item);
+          const id = export9(item.Id);
+          answeredItems.set(id, item);
+          if (confirm.has(id)) deps.noteTagData(item, askedAt);
+        }
+        if (confirm.size > 0) deps.entriesArrived([...confirm], answeredItems, new Set(batch.map(({ el }) => el)));
+        for (const [id, cards] of elMap) {
+          if (!isMediaType(answeredItems.get(id)?.Type)) {
+            for (const card of cards) if (deps.stillShows(card)) settle(card, null, askedAt);
+          }
         }
         const enabled = [...s.renderers.values()].filter((renderer) => renderer.isEnabled());
         const anyNeedsFirstEp = enabled.some((renderer) => renderer.needsFirstEpisode);
@@ -814,12 +917,17 @@
           for (const entry of batchEntries) {
             let { el, renderTarget } = entry;
             if (!deps.stillShows(entry)) continue;
+            if (entry.was && !item.SeriesId && deps.sameTagData(entry.was, item)) {
+              delete entry.clear;
+              settle(entry, confirm.has(itemId) ? item : null, askedAt);
+              continue;
+            }
             if (!renderTarget.isConnected) {
               if (!el.isConnected) continue;
               renderTarget = deps.resolveRenderTarget(el);
             }
-            const extras = { firstEpisode, parentSeries, ratingParentSeries, renderTarget, stripRevision };
-            clearOld(entry);
+            const extras = { firstEpisode, parentSeries, ratingParentSeries, renderTarget, stripRevision: confirm.has(itemId) ? null : stripRevision };
+            if (!settle(entry, confirm.has(itemId) ? item : null, askedAt)) continue;
             if (JE.core.tagLayout?.setCardContext?.(renderTarget, item, itemId, entry.cardId) === false) continue;
             deps.drawWithRenderers((renderer) => renderer.render(renderTarget, item, extras));
           }
@@ -879,7 +987,9 @@
             const extras = { firstEpisode, parentSeries: null, ratingParentSeries: null, renderTarget, stripRevision: null };
             const layout = JE.core.tagLayout;
             if (layout?.cardIdentity && layout.cardIdentity(renderTarget) !== cardId) continue;
-            clearOld(queued);
+            const canBeHidden = s.tagStripRevision !== "none";
+            if (canBeHidden) deps.noteTagData(item, askedAt);
+            if (!settle(queued, canBeHidden ? item : null, askedAt)) continue;
             if (!deps.needsLibraryFacts() && layout?.setCardContext?.(renderTarget, item, itemId, cardId) === false) continue;
             deps.drawWithRenderers((renderer) => renderer.render(renderTarget, item, extras));
           } catch {
@@ -892,7 +1002,7 @@
 
   // client/src/features/media-tags/pipeline/recent-entries.ts
   var KEY = "JellyfinEnhanced-recentTags";
-  var ENTRY_SCHEMA = 55;
+  var ENTRY_SCHEMA = 56;
   var RECENT_MAX = 120;
   var RECENT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1e3;
   var RECENT_MAX_REVIEWS = 2e3;
@@ -1137,6 +1247,50 @@
     };
   }
 
+  // client/src/features/media-tags/pipeline/card-images.ts
+  var ADDED_ROOTS_MAX = 256;
+  var OWN_TAG_NODES = ".je-tag-host, .je-tag-caption";
+  function addsOnlyOwnTagNodes(record) {
+    for (const node of record.addedNodes) {
+      if (node instanceof Element && node.matches(OWN_TAG_NODES)) continue;
+      return record.target instanceof Element && !!record.target.closest(OWN_TAG_NODES);
+    }
+    return true;
+  }
+  function addedCardImages(records) {
+    const images = /* @__PURE__ */ new Set();
+    let roots = 0;
+    for (const record of records) {
+      if (record.addedNodes.length === 0 || addsOnlyOwnTagNodes(record)) continue;
+      for (const node of record.addedNodes) {
+        if (!(node instanceof HTMLElement) || !node.isConnected) continue;
+        if (++roots > ADDED_ROOTS_MAX) return null;
+        if (node.matches(CARD_IMAGE_SELECTOR)) images.add(node);
+        if (node.firstElementChild) for (const image of node.querySelectorAll(CARD_IMAGE_SELECTOR)) images.add(image);
+      }
+    }
+    return images;
+  }
+  function isHiddenCard(el) {
+    return !!el.closest(".card")?.classList.contains("je-hidden") || !!el.closest(".listItem")?.classList.contains("je-hidden");
+  }
+  var ownerOf = (el) => el.closest(".cardScalable") || el;
+  var hasTagHost = (el) => Array.from(ownerOf(el).children).some((c) => c.classList.contains("je-tag-host"));
+  function imageItemId(style) {
+    const match = style ? /Items\/([a-f0-9]{32})\//i.exec(style) : null;
+    return match?.[1] ? match[1].toLowerCase() : "";
+  }
+  function getItemId(el) {
+    const parent = el.closest("[data-id]") || el.closest("[data-itemid]");
+    const attrId = parent?.getAttribute("data-id") || parent?.getAttribute("data-itemid");
+    const itemId = attrId ? attrId.replace(/-/g, "").toLowerCase() : null;
+    if (itemId && /^[a-f0-9]{32}$/.test(itemId)) return itemId;
+    return imageItemId(el.style?.backgroundImage) || itemId;
+  }
+  function getItemType(el) {
+    return el.closest("[data-type]")?.getAttribute("data-type") || null;
+  }
+
   // client/src/features/media-tags/pipeline/scan-order.ts
   var AROUND = 1;
   var MEASURED_CARDS_MAX = 200;
@@ -1182,6 +1336,12 @@
       return [el, box.top < vh ? "screen" : "below"];
     }));
   }
+  var NOTED_CARDS = 200;
+  function dropGone(cards, limit) {
+    if (cards.size <= limit) return limit;
+    for (const [itemId, el] of cards) if (!el.isConnected) cards.delete(itemId);
+    return Math.max(NOTED_CARDS, 2 * cards.size);
+  }
 
   // client/src/features/media-tags/pipeline/scan.ts
   var SCREEN_SLICE = { ms: 200, cards: 12 };
@@ -1189,49 +1349,7 @@
   var IDLE_TIMEOUT_MS = 100;
   var LOOK_EVERY_MS = 50;
   var OPENING_MS = 3e3;
-  var ADDED_ROOTS_MAX = 256;
-  var OWN_TAG_NODES = ".je-tag-host, .je-tag-caption";
   var ARTWORK_WATCH = { attributes: true, attributeFilter: ["style"], attributeOldValue: true };
-  function addsOnlyOwnTagNodes(record) {
-    for (const node of record.addedNodes) {
-      if (node instanceof Element && node.matches(OWN_TAG_NODES)) continue;
-      return record.target instanceof Element && !!record.target.closest(OWN_TAG_NODES);
-    }
-    return true;
-  }
-  function addedCardImages(records) {
-    const images = /* @__PURE__ */ new Set();
-    let roots = 0;
-    for (const record of records) {
-      if (record.addedNodes.length === 0 || addsOnlyOwnTagNodes(record)) continue;
-      for (const node of record.addedNodes) {
-        if (!(node instanceof HTMLElement) || !node.isConnected) continue;
-        if (++roots > ADDED_ROOTS_MAX) return null;
-        if (node.matches(CARD_IMAGE_SELECTOR)) images.add(node);
-        if (node.firstElementChild) for (const image of node.querySelectorAll(CARD_IMAGE_SELECTOR)) images.add(image);
-      }
-    }
-    return images;
-  }
-  function isHiddenCard(el) {
-    return !!el.closest(".card")?.classList.contains("je-hidden") || !!el.closest(".listItem")?.classList.contains("je-hidden");
-  }
-  var ownerOf = (el) => el.closest(".cardScalable") || el;
-  var hasTagHost = (el) => Array.from(ownerOf(el).children).some((c) => c.classList.contains("je-tag-host"));
-  function imageItemId(style) {
-    const match = style ? /Items\/([a-f0-9]{32})\//i.exec(style) : null;
-    return match?.[1] ? match[1].toLowerCase() : "";
-  }
-  function getItemId(el) {
-    const parent = el.closest("[data-id]") || el.closest("[data-itemid]");
-    const attrId = parent?.getAttribute("data-id") || parent?.getAttribute("data-itemid");
-    const itemId = attrId ? attrId.replace(/-/g, "").toLowerCase() : null;
-    if (itemId && /^[a-f0-9]{32}$/.test(itemId)) return itemId;
-    return imageItemId(el.style?.backgroundImage) || itemId;
-  }
-  function getItemType(el) {
-    return el.closest("[data-type]")?.getAttribute("data-type") || null;
-  }
   function createScan(s, JE, deps) {
     let identityObserver = null;
     let artworkWatched = /* @__PURE__ */ new WeakSet();
@@ -1252,7 +1370,13 @@
     const foundAt = /* @__PURE__ */ new WeakMap();
     let pageAt = 0;
     const cardOnPage = /* @__PURE__ */ new Map();
+    let notedCards = NOTED_CARDS;
     let shows = /* @__PURE__ */ new WeakMap();
+    const madeFrom = /* @__PURE__ */ new WeakMap();
+    const noteMadeFrom = (el, item) => {
+      outdated.delete(el);
+      madeFrom.set(ownerOf(el), item);
+    };
     let sliceScheduled = false, belowScheduled = false;
     let drawingHeld = false;
     let scanScheduled = false;
@@ -1314,6 +1438,7 @@
         foundAt.set(el, now);
         noteCard(el);
       }
+      notedCards = dropGone(cardOnPage, notedCards);
       if (found.length <= BATCH_IDS) askDue(found);
       deps.noteSpots(found);
       if (found.length === 0) return;
@@ -1373,6 +1498,7 @@
       for (const el of cancelled) s.processedCards.delete(el);
       pageAt = performance.now();
       cardOnPage.clear();
+      notedCards = NOTED_CARDS;
       forgetRechecks();
       const left = /* @__PURE__ */ new Set([...far, ...waiting.keys(), ...onScreen, ...below, ...soon, ...cancelled]);
       for (const cards of [far, waiting, onScreen, below, soon]) cards.clear();
@@ -1415,7 +1541,7 @@
     function take(cards, placeOf) {
       const due = /* @__PURE__ */ new Set();
       let last = null;
-      let onScreenWaits = false;
+      let onScreenWaits = false, unanswered = false;
       for (const el of cards) {
         const drawn2 = s.processedCards.has(el);
         const itemId = drawn2 ? taggedItemId(el) : identify(el)?.itemId;
@@ -1425,8 +1551,13 @@
           due.add(itemId);
           if (!drawn2) last = el;
         } else {
-          const dueAt = deps.entryDueAt(itemId);
-          if (dueAt < Infinity && (deps.heldEntry(itemId)?.at ?? 0) < Math.max(foundAt.get(el) ?? 0, pageAt)) rechecks.set(itemId, dueAt);
+          const dueAt = deps.entryDueAt(itemId), known = dueAt < Infinity ? deps.heldEntry(itemId) : void 0;
+          if (known?.unanswered) unanswered = true;
+          else if (dueAt < Infinity && (known?.at ?? 0) < Math.max(foundAt.get(el) ?? 0, pageAt)) rechecks.set(itemId, dueAt);
+        }
+        if (drawn2) {
+          const from = outdated.has(el) ? null : madeFrom.get(ownerOf(el)), card = from && deps.isTagDataPast(from) && identify(el);
+          if (card) askBehind(card, from);
         }
         if (drawn2 || isQueued(el)) continue;
         far.delete(el);
@@ -1440,7 +1571,13 @@
       if (last && !onScreenWaits) addFollowing(due, last);
       if (due.size > 0) void deps.askEntries(due);
       askWhenDue();
+      if (unanswered) deps.planQuestion();
+      deps.scheduleFetch();
       drawOnScreen();
+    }
+    function lookAgain(cards, now) {
+      for (const el of cards) s.processedCards.delete(el);
+      take([...cardsNearScreen()].filter((el) => el.isConnected && (cards.has(el) || deps.unansweredDueAt(taggedItemId(el) ?? "") <= now)), () => "near");
     }
     function askWhenDue() {
       if (recheckTimer || rechecks.size === 0) return;
@@ -1469,29 +1606,40 @@
         if (itemId && deps.entryDue(itemId)) due.add(itemId);
       }
     }
+    const cardsNearScreen = () => nearObserver ? near : document.querySelectorAll(CARD_IMAGE_SELECTOR);
     function idsNearScreen() {
-      const cards = nearObserver ? near : document.querySelectorAll(CARD_IMAGE_SELECTOR);
-      return [...new Set([...cards].flatMap((el) => taggedItemId(el) ?? []))];
+      return [...new Set([...cardsNearScreen()].flatMap((el) => taggedItemId(el) ?? []))];
     }
     function drawnFrom(itemId) {
       const el = cardOnPage.get(itemId), was = el && shows.get(el);
-      return was?.itemId === itemId && was.entry ? { entry: was.entry } : void 0;
+      return was?.itemId === itemId && was.entry !== void 0 ? { entry: was.entry } : void 0;
     }
-    function entriesArrived(changed = []) {
+    function entriesArrived(changed = [], tagData, own) {
+      const again = [];
       for (const [el, visible] of waiting) {
         const itemId = getItemId(el);
-        if (itemId && deps.entriesServed() && deps.drawableEntry(itemId) === void 0) continue;
-        waiting.delete(el);
-        (visible ? onScreen : soon).add(el);
+        if (itemId && deps.entriesServed() && deps.drawableEntry(itemId) === void 0) again.push(el);
+        else if (waiting.delete(el)) (visible ? onScreen : soon).add(el);
       }
+      askDue(again);
       if (changed.length > 0) {
         const ids = new Set(changed);
         for (const el of document.querySelectorAll(CARD_IMAGE_SELECTOR)) {
-          if (!s.processedCards.has(el) || !ids.has(getItemId(el) ?? "")) continue;
-          release(el);
+          const itemId = shows.get(el)?.itemId;
+          if (!itemId || !ids.has(itemId) || own?.has(el)) continue;
+          const drawn2 = s.processedCards.has(el), owner = ownerOf(el), from = madeFrom.get(owner), close = near.has(el) || !nearObserver;
+          if (!drawn2 && from === void 0) continue;
+          const item = tagData?.get(itemId);
+          if (deps.isOlderTagData(item, from)) continue;
+          if (tagData && deps.sameTagData(from, item)) {
+            if (from && item) madeFrom.set(owner, item);
+            continue;
+          }
           outdated.set(el, null);
-          if (near.has(el) || !nearObserver) onScreen.add(el);
-          else far.add(el);
+          if (!close || deps.drawableEntry(itemId) === void 0) wipe(el);
+          if (!drawn2) continue;
+          release(el);
+          (close ? onScreen : far).add(el);
         }
       }
       drawOnScreen();
@@ -1576,36 +1724,50 @@
         if (deps.entryDue(card.itemId)) void deps.askEntries([card.itemId]);
         return;
       }
-      const note = shows.get(el);
-      if (entry && note?.itemId === card.itemId) note.entry = entry;
+      if (shows.get(el)?.itemId !== card.itemId) noteCard(el);
+      const note = shows.get(el), owner = ownerOf(el), from = madeFrom.get(owner);
+      const again = from !== void 0 && from !== entry ? null : outdated.get(el);
+      if (again === null && entry === null && !deps.isEntryGone(card.itemId, from)) {
+        markProcessed(el);
+        askBehind(card);
+        return;
+      }
+      if (note) note.entry = entry;
+      madeFrom.set(owner, entry);
       if (deps.putBack(el, card.itemId)) {
         markProcessed(el);
         return;
       }
-      const again = outdated.get(el), later = again === null && !deps.entriesServed();
-      if (!later) outdated.delete(el);
-      if (again === null && !later) JE.core.tagLayout?.clearCard(ownerOf(el));
+      outdated.delete(el);
+      if (again === null) JE.core.tagLayout?.clearCard(owner);
       markProcessed(el);
-      renderCard(card, entry, again ?? null, later);
+      renderCard(card, entry, again ?? null);
     }
-    function renderCard(card, serverEntry, again, later) {
+    function wipe(el) {
+      const owner = ownerOf(el);
+      JE.core.tagLayout?.clearCard(owner);
+      JE.core.tagLayout?.prepareCard(owner);
+      madeFrom.set(owner, null);
+    }
+    function askBehind(card, was) {
+      const renderTarget = resolveRenderTarget(card.el);
+      outdated.set(card.el, null);
+      s.requestQueue.push({
+        ...card,
+        renderTarget,
+        cardId: JE.core.tagLayout?.cardIdentity?.(renderTarget) ?? "",
+        awaiting: false,
+        queuedAt: performance.now(),
+        was: was ?? void 0,
+        clear: () => {
+          wipe(card.el);
+        }
+      });
+    }
+    function renderCard(card, serverEntry, again) {
       const { el, itemId, itemType } = card;
       const renderTarget = resolveRenderTarget(el);
       const layout = JE.core.tagLayout;
-      if (later) {
-        s.requestQueue.push({
-          ...card,
-          renderTarget,
-          cardId: layout?.cardIdentity?.(renderTarget) ?? "",
-          awaiting: false,
-          clear: () => {
-            outdated.delete(el);
-            layout?.clearCard(ownerOf(el));
-            layout?.prepareCard(renderTarget);
-          }
-        });
-        return;
-      }
       const cardId = layout?.cardIdentity?.(renderTarget) ?? "";
       const remembered = deps.lookFactsMap().get(itemId);
       const known = serverEntry || (!deps.needsLibraryFacts() || deps.enrichedLookFacts(remembered) ? remembered : null);
@@ -1629,19 +1791,17 @@
         if (renderer.renderFromCache?.(renderTarget, itemId)) drawn2++;
       });
       if (drawn2 < asked || awaiting) {
-        s.requestQueue.push({ el, renderTarget, itemId, itemType, cardId, awaiting, reuse: card.reuse });
+        s.requestQueue.push({ el, renderTarget, itemId, itemType, cardId, awaiting, queuedAt: performance.now(), reuse: card.reuse });
       }
     }
     function resolveRenderTarget(el) {
       const scalable = el.closest(".cardScalable");
       if (!scalable) return el;
-      const overlay = scalable.querySelector(".cardOverlayContainer");
-      if (!overlay) return scalable;
       let tagHost = scalable.querySelector(".je-tag-host");
       if (!tagHost) {
         tagHost = document.createElement("div");
         tagHost.className = "je-tag-host";
-        scalable.insertBefore(tagHost, overlay);
+        scalable.insertBefore(tagHost, scalable.querySelector(".cardOverlayContainer"));
       }
       return tagHost;
     }
@@ -1651,6 +1811,7 @@
     }
     function release(el) {
       s.processedCards.delete(el);
+      s.failed.delete(el);
       s.cardReuse.set(el, (s.cardReuse.get(el) || 0) + 1);
     }
     function resetCards() {
@@ -1708,7 +1869,7 @@
       }
       if (released.size > 0) scan(released);
     }
-    return { idleYield, scheduleScan, scanIfDue, scanPage, holdDrawing, onPageAdditions, pageLeft, drawnFrom, entriesArrived, redraw, outdateAll, idsNearScreen, resolveRenderTarget, stillShows, releaseReusedCards, resetCards, adoptIdentityObserver };
+    return { idleYield, scheduleScan, scanIfDue, scanPage, holdDrawing, onPageAdditions, pageLeft, lookAgain, drawnFrom, entriesArrived, noteMadeFrom, wipe, redraw, outdateAll, idsNearScreen, resolveRenderTarget, stillShows, releaseReusedCards, resetCards, adoptIdentityObserver };
   }
 
   // client/src/features/media-tags/pipeline/series-lookup.ts
@@ -1793,7 +1954,7 @@
       return s.parentSeriesCache.get(seriesId) ?? keep(s.parentSeriesCache, seriesId, () => nativeSeries(userId, seriesId));
     }
     async function itemExtras(item) {
-      const userId = deps.apiClient().getCurrentUserId() ?? "", stripRevision = s.tagStripRevision;
+      const userId = deps.apiClient().getCurrentUserId() ?? "", stripRevision = s.tagStripRevision === "none" ? "none" : null;
       const enabled = [...s.renderers.values()].filter((renderer) => renderer.isEnabled());
       const first = export52(item.FirstEpisode) ? item.FirstEpisode : null;
       const seriesId = neededSeriesId(item, enabled);
@@ -1837,7 +1998,8 @@
       createLookFacts(s, JE, deps),
       createKeptCards(s, JE, deps),
       createScan(s, JE, deps),
-      createQueue(s, JE, deps)
+      createQueue(s, JE, deps),
+      createAskAgain(s, deps)
     );
     let postponedStarts = 0;
     function initialize() {
@@ -1879,8 +2041,9 @@
           deps.advanceBatchGeneration();
           s.firstEpisodeCache.clear();
           s.parentSeriesCache.clear();
-          const cancelled = [...s.requestQueue, ...s.activeBatch].map(({ el }) => el);
+          const cancelled = [...[...s.requestQueue, ...s.activeBatch].map(({ el }) => el), ...s.failed];
           s.requestQueue = [];
+          s.failed.clear();
           if (s.fetchTimer) clearTimeout(s.fetchTimer);
           s.fetchTimer = null;
           deps.pageLeft(cancelled);
@@ -1983,6 +2146,7 @@
     function clearProcessed() {
       deps.resetCards();
       s.requestQueue = [];
+      s.failed.clear();
       deps.advanceBatchGeneration();
       s.firstEpisodeCache.clear();
       s.parentSeriesCache.clear();

@@ -717,6 +717,7 @@ import { refusalBody, saysDamaged } from '../shared/damaged-list';
         captureItemIntent,
         isLoadOk:()=>loadValid,
         isDamaged:()=>damaged,
+        guardChangedAt:0,
         noteDamage,
         startAnew,
         askIfMissing,

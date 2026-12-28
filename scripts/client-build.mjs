@@ -291,8 +291,9 @@ async function prepareSharedModules(ts, esbuild, root, entries, componentScripts
   for (const module of modules) {
     const entry = entries.find(candidate => candidate.output === module.provider);
     if (!entry) throw new Error(`${sharedManifestPath}: provider ${module.provider} is not a client/entries output`);
-    analysis.set(module.source, await analyseSharedModule(esbuild, root, module.source));
   }
+  const analysed = await Promise.all(modules.map(module => analyseSharedModule(esbuild, root, module.source)));
+  modules.forEach((module, index) => analysis.set(module.source, analysed[index]));
   const closure = [...new Set([...analysis.values()].flatMap(item => item.closure))].sort();
   const stale = Object.keys(reviewed).filter(file => !closure.includes(file));
   if (stale.length) throw new Error(`${sharedManifestPath}: reviewed entries for files no shared module imports: ${stale.join(', ')}`);
@@ -404,6 +405,16 @@ export async function buildClient({ root = repositoryRoot, check = false, typech
       : { sourcesContent: false }),
     ...withoutCssComments(shared.options(entry.output)),
   }, shared.generated)));
+  const htmlBundles = started(pages.flatMap(page => page.markers.map(marker => bundle(esbuild, root, {
+    entryPoints: [page.scripts[marker.name]],
+    // Not written. At the root, esbuild's map sources are repository-relative.
+    outfile: 'je-inline-html.js',
+    // ServerContentPage rewrites every ${ in the fetched page, and ASCII makes the
+    // script independent of how the page's bytes are decoded.
+    supported: { 'template-literal': false },
+    charset: 'ascii',
+    sourcemap: 'external',
+  }))));
   for (const [index, entry] of entries.entries()) {
     const result = await readable[index];
     shared.record(entry.output, result);
@@ -433,20 +444,12 @@ export async function buildClient({ root = repositoryRoot, check = false, typech
   }
   shared.verify();
   const htmlLedger = [];
+  let htmlBundleIndex = 0;
   for (const page of pages) {
     const scripts = [];
     for (const marker of page.markers) {
       const source = page.scripts[marker.name];
-      const result = await bundle(esbuild, root, {
-        entryPoints: [source],
-        // Not written. At the root, esbuild's map sources are repository-relative.
-        outfile: 'je-inline-html.js',
-        // ServerContentPage rewrites every ${ in the fetched page, and ASCII makes the
-        // script independent of how the page's bytes are decoded.
-        supported: { 'template-literal': false },
-        charset: 'ascii',
-        sourcemap: 'external',
-      });
+      const result = await htmlBundles[htmlBundleIndex++];
       const code = result.outputFiles.find(output => output.path.endsWith('.js'));
       const map = result.outputFiles.find(output => output.path.endsWith('.js.map'));
       const inputs = Object.keys(result.metafile.inputs).sort();

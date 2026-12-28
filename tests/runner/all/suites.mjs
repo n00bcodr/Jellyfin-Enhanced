@@ -5,8 +5,8 @@ import { everyFile, filesBelow, sameTests } from './complete.mjs';
 // What a full run (tests/all.mjs) consists of. `name` is the npm script it runs, unless `command` says otherwise.
 //   shares    its runner takes part in the budget (link.cjs) and starts right away; the number is the part of the memory
 //             that is kept for it. The others are one piece of work of about `cpu` cores and `mb` MB, the highest `first` first
-//   limit     after so many seconds it counts as hung and is stopped: about four times what it takes, and never less than
-//             the 240 that a suite without one has
+//   limit     after so many seconds without anything new from it (clock.cjs: they are longer on a busy machine) it counts
+//             as hung and is stopped: about four times what it takes, and never less than the 240 that a suite without one has
 //   counts    (log, report) => { total, failed, skipped, lines? }: what it says about itself; `report(kind)` reads a file
 //             that `reports` made it write (its arguments: a file by kind, whether a suite is in this run). A suite that does not say how many tests ran, or says none, has failed.
 //   complete  (root, { lines, total }, log) => what is wrong when these are not all the tests in the sources (complete.mjs)
@@ -42,11 +42,7 @@ export const SUITES = [
     counts: lines, complete: testFiles('tests/client-build'), failures: failingTests },
   { name: 'typecheck-selftest', about: 'the type checker catches every planted error', cpu: 3, mb: 600, first: 10, command: ['node', 'scripts/typecheck-selftest.mjs'],
     counts: log => ({ total: total(log, /(\d+) of \d+ planted cases/, 'count'), failed: total(log, /(\d+) failure\(s\)/, 'count') && 1 }) },   // it checks itself how many cases it must have
-  { name: 'tooling', about: 'the runners themselves', limit: 360, cpu: 1.3, mb: 200, first: 9, command: ['python3', '-m', 'unittest', 'discover', '-s', 'tests/runner/tests', '-v'],
-    counts(log) {
-      const end = log.slice(log.lastIndexOf('\nRan ')), number = word => Number(new RegExp(`${word}=(\\d+)`).exec(end)?.[1] ?? 0);
-      return { total: total(end, /^Ran (\d+) tests? in/m, 'count'), failed: number('failures') + number('errors'), skipped: number('skipped') };
-    },
+  { name: 'tooling', about: 'the runners themselves', limit: 360, shares: 0.02, command: ['python3', 'tests/runner/tests/run.py'], reports: file => ['--results', file('results')], counts: lines,
     complete(root, { total }) {
       const written = filesBelow(root, 'tests/runner/tests', '.py').reduce((sum, file) => sum + (readFileSync(join(root, file), 'utf8').match(/^ {4}def test_/gm)?.length ?? 0), 0);
       return total === written ? undefined : `${total} tests ran, and ${written} are in the sources`;
@@ -57,8 +53,8 @@ export const SUITES = [
   { name: 'inventory', about: 'the production inventory is current', cpu: 1, mb: 20, first: 6, command: ['python3', 'tests/inventory/generate.py', '--check'], ...oneCheck(/inventory is current/) },
   { name: 'test:backend', about: 'the backend tests', limit: 540, shares: 0.22, reports: file => ['--results', file('results')], counts: lines,
     complete: (root, { lines }) => sameTests(JSON.parse(readFileSync(join(root, 'artifacts/backend-fast/state.json'), 'utf8')).tests.flatMap(group => group.tests.map(written)), lines) },   // what xUnit finds in the build of these sources
-  { name: 'test:frontend', about: 'the frontend tests', limit: 400, shares: 0.4, reports: reporter, counts: lines, complete: testFiles('tests/frontend'), failures: failingTests },
-  { name: 'test:browser', about: 'the browser tests', limit: 400, shares: 0.38, reports: () => ['--reporter=list,json'],
+  { name: 'test:frontend', about: 'the frontend tests', limit: 400, shares: 0.39, reports: reporter, counts: lines, complete: testFiles('tests/frontend'), failures: failingTests },
+  { name: 'test:browser', about: 'the browser tests', limit: 400, shares: 0.37, reports: () => ['--reporter=list,json'],
     environment: (ports, file) => ({ JE_BROWSER_PORT: String(ports.browser), PLAYWRIGHT_JSON_OUTPUT_NAME: file('json') }),
     counts: (_, report) => results(browserResults(JSON.parse(report('json'))).join('\n')),
     complete(root, { lines }, log) {

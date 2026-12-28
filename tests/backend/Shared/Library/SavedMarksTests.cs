@@ -90,6 +90,30 @@ public class SavedMarksTests
         Assert.Equal((chosen, true, false), Stored);
     }
 
+    // Jellyfin stores what the viewer chooses, and reads the database once more before it says so. JE's own mark came in between, from
+    // the state with their choice in it. A review of theirs that comes in between is the later word.
+    [Theory]
+    [InlineData(null, false, null)]
+    [InlineData(1, false, 1)]
+    [InlineData(null, true, 8)]
+    public async Task AChoiceJellyfinTellsOfOnlyAfterJesNextMarkStays(int? chosen, bool isReview, int? stays)
+    {
+        _library.Rate(_film, 10);
+        var film = _library.Manager.Object.GetItemById(_film)!;
+        _library.BeforeItIsSaid = () =>
+        {
+            var seen = _library.WatchStates.Object.StatesToSave(_library.Manager.Object, _viewer, _film)[_film];
+            Assert.Equal(chosen, (int?)seen.Rating);
+            Assert.Equal(MarkOutcome.Saved, isReview ? _library.WatchStates.Object.SaveRating(_library.Manager.Object, _viewer, film, seen, 8, null, _clock)
+                : _library.WatchStates.Object.SaveLikes(_library.Manager.Object, _viewer, film, seen, true, null, _clock));
+        };
+
+        _library.Rate(_film, chosen);
+        await Until.True(() => _listeners == 0, "JE has looked at what they chose");
+
+        Assert.Equal((stays, false, false), Stored);
+    }
+
     // JE's watchlist looked at the film when the player had just written the stars away, and they are not back yet.
     [Fact]
     public void StarsThatWereJustWrittenAwayAreNotTakenForNone()
@@ -103,6 +127,23 @@ public class SavedMarksTests
         }
 
         Assert.Equal((8, true, false), Stored);
+    }
+
+    // A film that was on nobody's watchlist. Jellyfin says the same of the heart as of the watchlist.
+    [Fact]
+    public async Task AHeartJellyfinTellsOfOnlyAfterJesMarkDoesNotTakeTheMarkAway()
+    {
+        var film = _library.Manager.Object.GetItemById(_film)!;
+        _library.BeforeItIsSaid = () =>
+        {
+            var seen = _library.WatchStates.Object.StatesToSave(_library.Manager.Object, _viewer, _film)[_film];
+            Assert.Equal(MarkOutcome.Saved, _library.WatchStates.Object.SaveLikes(_library.Manager.Object, _viewer, film, seen, true, null, _clock));
+        };
+
+        _library.Saving(_film, UserDataSaveReason.UpdateUserRating, state => state.IsFavorite = true)();
+        await Until.True(() => _listeners == 0, "JE has looked at what they chose");
+
+        Assert.Equal((10, false, true), Stored);
     }
 
     // The heart waits since before both ratings.
@@ -266,6 +307,22 @@ public class SavedMarksTests
         var row = Assert.Single(_library[_film].UserData!);
         Assert.Equal((null, null, 8, 1), (row.AudioStreamIndex, row.SubtitleStreamIndex, row.Rating, row.PlaybackPositionTicks));
         Assert.Null(_library.Kept(_film).AudioStreamIndex);
+    }
+
+    // The film was deleted and is back, and Jellyfin has given back what the viewer had of it. It goes on remembering the empty state from before.
+    [Fact]
+    public void WhatJellyfinGaveBackStaysWhenAMarkIsSaved()
+    {
+        var had = new UserItemData { Key = "603", Played = true, PlayCount = 4, LastPlayedDate = StoredLibrary.Seen, PlaybackPositionTicks = 7, IsFavorite = true, AudioStreamIndex = 2, SubtitleStreamIndex = 5 };
+        Assert.False(_library.Kept(_film).Played);
+        _library.GiveBack(_film, had);
+
+        Save(8);
+
+        var row = Assert.Single(_library[_film].UserData!);
+        Assert.Equal((true, 4, StoredLibrary.Seen, 7, true, 8), (row.Played, row.PlayCount, row.LastPlayedDate, row.PlaybackPositionTicks, row.IsFavorite, row.Rating));
+        Assert.Equal((2, 5), (row.AudioStreamIndex, row.SubtitleStreamIndex));
+        Assert.Equal((true, 8), (_library.Kept(_film).Played, _library.Kept(_film).Rating));
     }
 
     // Somebody rates the film between the look at its state and the save. JE's watchlist leaves that alone; new stars are the later word.

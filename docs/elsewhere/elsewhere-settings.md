@@ -392,11 +392,13 @@ To use this, turn on **Also save review star ratings as the user's Jellyfin rati
 
     Removing stars or deleting the review clears the Jellyfin rating only while mirroring is enabled and the current rating still matches the previous review stars ×2. A value changed elsewhere is preserved.
 
+    On a title that was deleted and has just come back, the stars are copied once Jellyfin has given back what the person had on it before, usually within seconds. When another copy of the title was deleted, that can take up to 13 minutes from a refresh of the title. Stars that still wait when Jellyfin is restarted are not copied; the review itself stays.
+
     A mirroring failure is logged and does not undo the review save or deletion.
 
 ### Spoiler Guard
 
-Hide both local and TMDB review panels on guarded items in the web client. This includes guarded movies and a guarded series' child pages.
+Hide both local and TMDB reviews of guarded series, and of guarded movies, seasons and episodes until the viewer has watched them.
 
 1. Use the admin **Enable Spoiler Guard** and **Hide reviews on Spoiler Guard series** settings in [**Display**](../open-in-jellyfin.md?tab=display&card=spoiler-guard).
 2. Set your personal **Reviews** preference in Spoiler Guard to override the admin policy, or leave it unset to inherit that policy.
@@ -411,7 +413,7 @@ See [Spoiler Guard settings](../spoiler-guard/spoiler-guard-settings.md).
 
 ??? note "State-loading failures and API access"
 
-    If Spoiler Guard state fails to load, reviews are hidden before your personal override is checked. Hiding the panel is a web-client behavior; it does not make local reviews inaccessible through the review API.
+    If Spoiler Guard state fails to load, reviews of what you have not watched are hidden before your personal override is checked. The review API leaves the hidden texts out as well, except your own.
 
 ## Release Dates
 

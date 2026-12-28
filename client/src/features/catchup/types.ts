@@ -1,10 +1,11 @@
 import type { RequestOptions } from '../activity/public-api';
 import type { LikeState, PlayState } from './model';
-/** A film, show or season the swipe marked, and the play states in it before that. */
-export interface Marked {id: string; states: PlayState[]}
+/** A film, show or season the swipe marked, and the play states in it before that. By the server's clock, as far as that is known: `since`: it was told to not
+ * before then; `answered`: it had ended by then; `until`: its last mark. `told`: what Rewind has said it could not read. */
+export interface Marked {id: string; states: PlayState[]; since?: number; answered?: number; until?: number; told?: Set<string>}
 /** What a swipe changed, as it was before. */
 export type Prior = Marked[] | LikeState;
-export interface Item {Id: string; Name: string; Type?: string | undefined; SeriesId?: string | undefined; SeriesPrimaryImageTag?: string | undefined;
+export interface Item {Id: string; Name: string; Type?: string | undefined; ProviderIds?: {Tmdb?: string | undefined} | undefined; SeriesId?: string | undefined; SeriesPrimaryImageTag?: string | undefined;
  ImageTags?: {Primary?: string | undefined} | undefined; Genres?: string[] | undefined; Overview?: string | undefined;
  ChildCount?: number | undefined; RunTimeTicks?: number | undefined; ProductionYear?: number | undefined; CommunityRating?: number | undefined;
  IndexNumber?: number | undefined; UserData?: {UnplayedItemCount?: number | undefined} | undefined;}
@@ -26,14 +27,20 @@ export interface CatchRuntime {
  icon(name: string): HTMLElement;
  userId(): string; jf(path: string, options?: RequestOptions): Promise<unknown>;
  imageOf(item: Item): Image | null; imageUrl(image: Image | null, width: number): string; navigateToItem(id: string): void;
- loadDismissed(): void; saveDismissed(): void; isHidden(item: Item): boolean; refill(): Promise<number>;
+ loadDismissed(): void; isHidden(item: Item): boolean; refill(): Promise<number>;
+ /** The person is not interested in a title, or is again after all: it and what has its number. */
+ dismiss(item: Item, back?: boolean): void;
+ /** Asks which films and shows those are that were dismissed before their numbers were kept. True when it has learned one. */
+ learnNumbers(): Promise<boolean>;
  /** Titles whose swipe the server has not confirmed: a list that is read meanwhile still holds them. */
  onTheWay: Set<Swipe>;
  /** The last swipe of each title: what an older one has to say is no longer about what is on screen. */
  newest: Map<string, Swipe>;
  /** Titles that are being rewound, until that has ended: what the server says of them meanwhile is neither before nor after. */
  rewinding: Map<string, Promise<void>>;
- send(swipe: Swipe): Promise<boolean>; rewind(swipe: Swipe): Promise<void>;
+ send(swipe: Swipe): Promise<boolean>;
+ /** @returns Whether something stays marked, as it may have been watched since. */
+ rewind(swipe: Swipe): Promise<boolean>;
  /** What of a swipe that was taken back has not gone out yet does not go out. */
  withdraw(swipe: Swipe): void;
  /** Reads the pile of a tab that is about to be opened. */

@@ -38,7 +38,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         }
 
         /// <summary>Mark the item for removal: add it to the Maintainerr manual collection that fits it. Admin only.</summary>
-        /// <param name="request">The item, and the version picked on its page when there is one.</param>
+        /// <param name="request">The item, the version picked on its page when there is one, and whether this takes a Keep back.</param>
         /// <param name="actions">The Maintainerr actions.</param>
         /// <param name="token">The request's cancellation.</param>
         /// <returns>The item's state after the change.</returns>
@@ -46,7 +46,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
         [Authorize, Authorize(Policy = Policies.RequiresElevation)]
         [Produces("application/json")]
         public Task<IActionResult> MarkForMaintainerrRemoval([FromBody] MaintainerrActionRequest request, [FromServices] MaintainerrActions actions, CancellationToken token)
-            => RunMaintainerrAction(request, (item, config) => actions.MarkAsync(item, config, token, request?.MediaSourceId));
+            => RunMaintainerrAction(request, (item, config) => actions.MarkAsync(item, config, token, request.MediaSourceId, request.Undo));
 
         /// <summary>Keep the item: remove it from its Maintainerr collection. Admin only.</summary>
         /// <param name="request">The item.</param>

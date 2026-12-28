@@ -11,7 +11,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services;
 
 namespace JE.Tests.Architecture;
 
-// Registration gate (artifacts/restructure-plan/backend.md §2 "DI registration", §6 R6). RegisterServices runs into a
+// Registration gate. RegisterServices runs into a
 // bare ServiceCollection and three things are snapshotted:
 //   (a) the multiset of (ServiceType, ImplementationType | "factory" | "instance:<type>", Lifetime), sorted, so
 //       grouping registrations by feature does not change it;

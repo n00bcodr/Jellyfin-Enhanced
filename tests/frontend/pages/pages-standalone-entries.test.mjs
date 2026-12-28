@@ -103,6 +103,25 @@ for (const [name, page] of Object.entries(PAGES)) {
     entry.window.dispatchEvent(new entry.window.PopStateEvent('popstate', { state: { of: 'the page' } }));
     assert.deepEqual(plain(heard), [['je:popstate', { of: 'the page' }]]);
   });
+
+  // The header's arrow and a remote's Back are a Back of Jellyfin's router, which was there before JE. It ends with the step the
+  // router hears of, and every title and link it is asked for afterwards waits for that. (Here, as in Firefox and Safari, what
+  // listens on the window in the capture phase comes before it; in Chromium what was there first does.)
+  if (page.address) test(`${name}: Jellyfin's router hears of the step back to it, and the window is told of that step once`, async t => {
+    const h = realm(t), { window } = h, router = [], told = [], opened = [];
+    window.addEventListener('popstate', () => { router.push(window.location.hash); });
+    h.JE.loader = { state: () => ({}), openPage: async id => { opened.push(id); return true; }, prefetch() {} };
+    for (const file of page.entry) h.load(file);
+    page.startEntry(h.JE);
+    await until(() => h.document.querySelector(page.link), `${name}: no sidebar link`);
+    for (const type of ['popstate', 'je:popstate', 'hashchange', 'je:hashchange']) window.addEventListener(type, () => { told.push(type); });
+    window.history.replaceState(null, '', page.address);
+    window.history.pushState(null, '', '#/details?id=1');
+    window.history.back();
+    await until(() => told.includes('je:hashchange'), `${name}: the step back was not told`);
+    assert.deepEqual(router, [page.address], 'its Back never ends: nothing it is asked for opens any more');
+    assert.deepEqual([told, new Set(opened)], [['je:popstate', 'je:hashchange'], new Set([page.group])]);
+  });
 }
 
 // Each page gives back the view it covered when it closes. From one of JE's pages to the next, that is Jellyfin's view
@@ -150,6 +169,50 @@ test('after a walk through any two or three of the pages, only the Jellyfin page
   }
   assert.deepEqual(wrong, []);
 });
+
+// Jellyfin shows its "Page not found" at their addresses, and beside it whatever it was still bringing when the address changed: the page
+// of the address before (Home, the sign-in of a new browser), which comes by itself, before or after the page of JE's.
+for (const [name, page] of Object.entries(PAGES)) for (const late of ['before', 'after']) {
+  test(`${name}: opened by its address, it is alone on the screen when a page Jellyfin still brought comes ${late} it, and an address nobody knows is still not found`, async t => {
+    const h = realm(t, { loading: page.group });
+    const { window, document } = h, views = document.querySelector('.mainAnimatedPages');
+    const settled = () => new Promise(done => { window.setTimeout(done, 0); });
+    window.LibraryMenu = { setTitle: title => { document.title = title; } };
+    document.addEventListener('pageshow', event => { document.title = event.target.getAttribute('data-title'); });
+    const show = async (parent, id, title) => {
+      const view = Object.assign(document.createElement('div'), { id, className: 'page mainAnimatedPage' });
+      view.setAttribute('data-title', title);
+      parent.append(view);
+      for (const type of ['viewshow', 'pageshow']) view.dispatchEvent(new window.CustomEvent(type, { bubbles: true, detail: {} }));
+      await settled();
+      return view;
+    };
+    const go = async address => {
+      window.history.pushState({}, '', address);
+      window.dispatchEvent(new window.PopStateEvent('popstate'));
+      await settled();
+    };
+    const visible = () => [...document.querySelectorAll('.mainAnimatedPage:not(.hide)')].map(view => view.id);
+    document.getElementById('home').remove();
+    window.history.replaceState({}, '', page.address ?? '#/recommendations');
+    // The views of its router stand after those it brings by themselves.
+    await show(views.parentElement.appendChild(document.createElement('div')), 'fallbackPage', 'Page not found');
+    const comes = () => show(views, 'loginPage', 'Sign in');
+    if (late === 'before') await comes();
+    for (const file of inManifestOrder(groupModules(page.group).concat(groupModules(`${page.group}-entry`)))) {
+      if (file.endsWith('recommendations-init.js')) h.JE.internals.recommendationsPage.renderInto = async () => {}; // It opens as it loads. (Seerr is not there.)
+      h.load(file);
+    }
+    page.start(h.JE);
+    await until(() => visible().some(id => id.startsWith('je-')), `${name} did not open`);
+    if (late === 'after') await comes();
+    assert.deepEqual(visible().map(id => (id.startsWith('je-') ? name : id)), [name]);
+    // The router keeps its view from one unknown address to the next, and says nothing.
+    await go('#/nowhere');
+    await until(() => !visible().some(id => id.startsWith('je-')), `${name} did not close`);
+    assert.deepEqual([visible(), document.title], [['fallbackPage'], 'Page not found']);
+  });
+}
 
 test('Back from any standalone page restores the header and tab name of the Jellyfin view behind it without sending pageshow', async t => {
   const h = realm(t);

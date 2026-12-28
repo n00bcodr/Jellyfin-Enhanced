@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Library;
 using Jellyfin.Plugin.JellyfinEnhanced.Transport;
 using Newtonsoft.Json.Linq;
 
@@ -10,7 +12,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Bookmarks.Services;
 
 public sealed class BookmarkDocumentService(UserConfigurationManager store)
 {
-    private const string FileName = "bookmark.json";
+    internal const string FileName = "bookmark.json";
 
     /// <summary>The most characters one bookmark may have as JSON; an ordinary one has about 400.</summary>
     internal const int MaxRecordChars = 256 * 1024;
@@ -21,7 +23,7 @@ public sealed class BookmarkDocumentService(UserConfigurationManager store)
         var document = Document(snapshot);
         return new() { Revision = snapshot.Revision, Document = document.ToString(Newtonsoft.Json.Formatting.None) };
     }
-    public bool TryMutate(string userId, BookmarkMutationRequest request, out BookmarkSaveReceipt? receipt)
+    public bool TryMutate(string userId, BookmarkMutationRequest request, [NotNullWhen(true)] out BookmarkSaveReceipt? receipt)
     {
         if (request.Operations == null || request.Operations.Count == 0 || request.Operations.Count > 10000)
             throw new ArgumentException("A bounded, nonempty operation batch is required.");
@@ -42,6 +44,53 @@ public sealed class BookmarkDocumentService(UserConfigurationManager store)
         receipt = success ? new() { Revision = saved.Revision } : null;
         return success;
     }
+
+    /// <summary>
+    /// Reads the bookmarks of a user, lets them be moved to other titles, and saves them if any was. A moved one names
+    /// the title it came from, as after the search by hand (client/src/features/bookmarks/library-replacements.ts): the page then
+    /// offers to correct its time, which stays. It is the same record, so a page that shows it can still change or remove it.
+    /// </summary>
+    internal void Move(string userId, Func<KeptThings<KeptBookmarks.Bookmark>.Things, bool> move)
+    {
+        lock (store.GetUserFileLock(userId, FileName))
+        {
+            if (!store.UserConfigurationExists(userId, FileName)) return;
+            var stored = store.ReadUserConfigurationDocument(userId, FileName);
+            var things = new KeptThings<KeptBookmarks.Bookmark>.Things();
+            foreach (var one in Records(Document(stored)).Properties())
+            {
+                if (one.Value is JObject record && ItemOf(record) is { } item)
+                    things.Add(item, $"{Text(record, "timestamp")} {Text(record, "label")}", new(one.Name, record, Text(record, "createdAt")));
+            }
+
+            if (!move(things)) return;
+            store.TryUpdateUserConfigurationDocument(userId, FileName, stored.Revision, snapshot =>
+            {
+                var document = Document(snapshot);
+                var records = Records(document);
+                var changed = things.Changed.ToList();
+                foreach (var (_, before, _) in changed) if (before != null) records.Remove(before.Id);
+                foreach (var (item, _, now) in changed) if (now != null) Put(records, item, now);
+                return document;
+            }, out _);
+        }
+    }
+    private static void Put(JObject records, Guid item, KeptBookmarks.Bookmark bookmark)
+    {
+        var (id, record) = (bookmark.Id, (JObject)bookmark.Record.DeepClone());
+        if (ItemOf(record) != item)
+        {
+            Set(record, "syncedFrom", Get(record, "itemId")!.DeepClone());
+            Set(record, "itemId", item.ToString("N"));
+            Set(record, "updatedAt", DateTimeOffset.UtcNow.ToString("O"));
+        }
+
+        // Taken only when somebody has made another one of this name since.
+        while (records.ContainsKey(id)) id = $"bm_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid().ToString("N")[..9]}";
+        records[id] = record;
+    }
+    private static Guid? ItemOf(JObject record) => Guid.TryParse(Text(record, "itemId"), out var id) && id != Guid.Empty ? id : null;
+    private static string Text(JObject record, string name) => (Get(record, name) as JValue)?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
     private static JProperty? Property(JObject value, string name)
     {
         var matches = value.Properties().Where(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)).ToArray();

@@ -204,6 +204,22 @@
   // client/src/features/shared/damaged-list.ts
   var saysDamaged = (body) => typeof body === "object" && body !== null && "damaged" in body && body.damaged === true;
 
+  // client/src/features/shared/saved-answer.ts
+  var isWhole = (answer) => !!answer && typeof answer === "object" && "headers" in answer && "json" in answer && typeof answer.json === "function";
+  async function readSaved(answer) {
+    return isWhole(answer) ? { body: await answer.json(), stamp: answer.headers.get("X-JE-Live") } : { body: answer, stamp: null };
+  }
+  var CONFLICT_LIMIT = 4;
+  async function saveOnStored(save) {
+    for (let refused = 0; ; refused++) {
+      try {
+        return await save(refused);
+      } catch (error) {
+        if (Object(error).status !== 409 || refused === CONFLICT_LIMIT) throw error;
+      }
+    }
+  }
+
   // client/generated-shared/stub/client/src/features/spoiler-guard/host.ts
   var shared = /* @__PURE__ */ sharedModule("features/spoiler-guard/host");
   var export0 = /* @__PURE__ */ sharedExport(shared, "spoilerHost");
@@ -212,12 +228,27 @@
   var { JE, internal, ctx, ApiClient } = export0();
   var owner = own(JE, "state", false);
   var logPrefix = "🪼 Jellyfin Enhanced [SpoilerGuard]:";
-  var enabledSeries = /* @__PURE__ */ new Set();
-  var enabledMovies = /* @__PURE__ */ new Set();
+  var nameOfList = null;
+  var Listed = class extends Set {
+    add(id) {
+      nameOfList = null;
+      return super.add(id);
+    }
+    delete(id) {
+      nameOfList = null;
+      return super.delete(id);
+    }
+    clear() {
+      nameOfList = null;
+      super.clear();
+    }
+  };
+  var enabledSeries = new Listed();
+  var enabledMovies = new Listed();
   var movieVersions = /* @__PURE__ */ new Map();
   var versionsOf = (id) => movieVersions.get(normalizeId(id)) ?? [normalizeId(id)];
   var forgetMovie = (id, removed = []) => [...versionsOf(id), ...removed.map(normalizeId)].forEach((version) => enabledMovies.delete(version));
-  var enabledCollections = /* @__PURE__ */ new Set();
+  var enabledCollections = new Listed();
   var enabledPendingTmdb = /* @__PURE__ */ new Set();
   var tmdbToJellyfin = /* @__PURE__ */ new Map();
   var userPrefs = {};
@@ -288,6 +319,19 @@
     Object.entries(userPrefs).map(String).sort()
   ]);
   var titles = () => new Set([...enabledSeries].map((id) => `s:${id}`).concat([...enabledMovies].map((id) => `m:${id}`), [...enabledCollections].map((id) => `c:${id}`)));
+  var unknownList = `new-${Date.now().toString(36)}`;
+  internal.listName = function() {
+    if (!loadOk) return unknownList;
+    if (nameOfList !== null) return nameOfList;
+    const listed = titles();
+    let name = 0;
+    for (const title of listed) {
+      let hash = 2166136261;
+      for (let at = 0; at < title.length; at++) hash = Math.imul(hash ^ title.charCodeAt(at), 16777619);
+      name = name + hash >>> 0;
+    }
+    return nameOfList = listed.size ? name.toString(36) : "";
+  };
   var wishes = () => JSON.stringify(Object.entries(userPrefs).filter(([key]) => key !== "SkipDisableConfirm").map(String).sort());
   var onPage = null;
   var rulesDue = false;
@@ -319,7 +363,9 @@
     loadOk = true;
     damaged = false;
     retryDelay = 0;
-    return known() !== had;
+    if (known() === had) return false;
+    ctx.own.spoilerGuard?.paintPrefs?.();
+    return true;
   }
   internal.takeState = function(stored) {
     const again = loaded && loadOk;
@@ -456,6 +502,8 @@
   internal.isCollectionEnabledFor = function(id) {
     return enabledCollections.has(normalizeId(id)) || goesOn("collection", id);
   };
+  var askScope = (id) => request(`/spoiler-blur/movies/${encodeURIComponent(normalizeId(id))}/in-scope`);
+  internal.isMovieWatched = async (id) => record(await askScope(id)).watched === true;
   internal.isMovieInScope = async function(id) {
     const scopeToken = owner.lease();
     await internal.whenLoaded();
@@ -464,7 +512,7 @@
     if (internal.isMovieEnabledFor(id)) return true;
     if (enabledCollections.size === 0 && (enabledMovies.size === 0 || movieVersions.has(normalizeId(id)))) return false;
     const token = owner.lease();
-    const result = await request(`/spoiler-blur/movies/${encodeURIComponent(normalizeId(id))}/in-scope`);
+    const result = await askScope(id);
     token.check();
     const value = record(result);
     if (typeof value.inScope !== "boolean") throw new Error("Invalid scope verdict");
@@ -606,12 +654,19 @@
   };
   internal.setUserPrefs = function(next) {
     const requestToken = owner.lease();
-    const payload = decodePrefs(next || {});
-    return request("/spoiler-blur/user-prefs", { method: "POST", body: payload, skipRetry: true }).then(function(raw) {
-      const response = decodeMutation(raw);
+    const payload = decodePrefs(next || {}), before = userPrefs;
+    return saveOnStored(async (refused) => {
+      let prefs = payload, madeFrom = JE.live?.stamp();
+      if (refused) {
+        const { body, stamp } = await readSaved(await ApiClient.read("/JellyfinEnhanced/spoiler-blur/user-prefs"));
+        requestToken.check();
+        prefs = { ...decodePrefs(body), ...Object.fromEntries(Object.entries(payload).filter(([key, value]) => value !== before[key])) };
+        madeFrom = stamp;
+      }
+      const response = decodeMutation(await request("/spoiler-blur/user-prefs", { method: "POST", body: prefs, skipRetry: true, ...madeFrom && { headers: { "X-JE-Live": madeFrom } } }));
       if (!requestToken.current()) return {};
-      userPrefs = Object.assign({}, response.prefs || payload);
-      return response?.prefs || userPrefs;
+      userPrefs = Object.assign({}, response.prefs || prefs);
+      return response.prefs || userPrefs;
     }).catch(function(err) {
       if (requestToken.current()) console.error(`${logPrefix} setUserPrefs failed:`, err);
       throw err;

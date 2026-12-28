@@ -40,13 +40,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         }
 
         // Stripped like its title, until the title is watched: Jellyfin keeps the watched mark there, not on the part.
-        private void StripPart(BaseItemDto item, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId, UserLookupMemo users, MovieScopeBatch movieScope, bool fullStrip)
+        private void StripPart(BaseItemDto item, UserSpoilerBlur userState, PluginConfiguration cfg, Guid userId, UserLookupMemo users, MovieScopeBatch movieScope)
         {
             string? name;
             try
             {
                 if (GuardedTitleOfPart(item.Id, userState, movieScope) is not var (title, part)) return;
-                var played = !fullStrip && StackedParts.HasWatchedMark(title) && ResolvePlayedServerSide(users, userId, title.Id);
+                var played = StackedParts.HasWatchedMark(title) && ResolvePlayedServerSide(users, userId, title.Id);
                 MutateImageTagsForCacheBust(item, cfg, played, playbackPositionTicks: 0);
                 if (played) return;
                 name = title is Episode || StackedParts.IsExtra(part) ? StackedParts.NameOf(title, part) : null;

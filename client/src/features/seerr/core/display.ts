@@ -65,12 +65,12 @@ export function analyzeSeasonStatuses(seasons: unknown, t: Translate): SeasonAna
 }
 
 /**
- * What a show is, for its mark and its button alike: what its seasons say, and Seerr's own status where they do not. (Seerr has no
- * rows for them before its scan of Sonarr, and those it has say nothing of a request; nor is a show deleted that is all asked for.)
+ * What a show is, for its mark and its button alike: Seerr's own word for it, which is all that a page just loaded knows. What its
+ * seasons add up to is not the same (Seerr counts the specials, and no season without episodes): it is for a show without that word.
  */
 export function showStatus(info: SeerrMediaInfo | null | undefined, analysis: SeasonAnalysis | null): number {
     const bySeasons = analysis?.overallStatus ?? MEDIA.UNKNOWN;
-    return bySeasons === MEDIA.UNKNOWN || bySeasons === MEDIA.DELETED ? info?.status || MEDIA.UNKNOWN : bySeasons;
+    return info?.status || (bySeasons === MEDIA.DELETED ? MEDIA.UNKNOWN : bySeasons);
 }
 
 export function hasDownloads(item: SeerrMediaItem): boolean {

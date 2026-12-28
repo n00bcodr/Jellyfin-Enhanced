@@ -610,6 +610,22 @@ public class PrivacySeerrRedactionTests
         Assert.Equal("Spoiler Guard activated", (string?)f.SeerrObject(TvJson, TvPath)["overview"]);
     }
 
+    // Seerr does not count a show as in the library when Jellyfin knows only its IMDb number, so the details say nothing else about it.
+    [Theory]
+    [InlineData("tv")]
+    [InlineData("movie")]
+    public void ATitleTheLibraryKnowsOnlyByItsImdbIdIsMatchedByIt(string kind)
+    {
+        using var f = new Fixture();
+        BaseItem guarded = kind == "tv" ? f.GuardSeries(tmdb: null) : f.GuardMovie();
+        guarded.ProviderIds = new() { ["Imdb"] = "tt100" };
+        var path = $"/api/v1/{kind}/90007";
+        const string Details = "{\"id\":90007,\"overview\":\"Secret plot\",\"nextEpisodeToAir\":{\"name\":\"Secret\"},\"externalIds\":{\"imdbId\":\"tt100\"}}";
+        var details = f.SeerrObject(Details, path);
+        Assert.Equal(("Spoiler Guard activated", null, true), ((string?)details["overview"], (string?)details["nextEpisodeToAir"]?["name"], (bool?)details["jeSpoilerGuard"]));
+        Assert.Equal("Secret plot", (string?)f.SeerrObject(Details.Replace("tt100", "tt101"), path)["overview"]);
+    }
+
     // Ratings and season requests only carry the TMDB id, so the verdict on the details comes
     // with them. Nothing on the server remembers it, so it can't go stale, race or vanish.
     [Theory]
@@ -949,6 +965,32 @@ public class PrivacySeerrRedactionTests
         Assert.Equal("Person", (string?)results[1]!["name"]);
     }
 
+    // Seerr says of every title what is being downloaded of it, by the release's name and with Sonarr's episode.
+    [Theory]
+    [InlineData("/api/v1/search?query=x", "{\"results\":[{\"mediaType\":\"tv\",\"id\":1433,\"mediaInfo\":$}]}")]
+    [InlineData(TvPath, "{\"id\":1433,\"mediaInfo\":$}")]
+    [InlineData("/api/v1/request?take=5", "{\"results\":[{\"id\":1,\"type\":\"tv\",\"media\":$}]}")]
+    [InlineData("/api/v1/issue?take=5", "{\"results\":[{\"id\":1,\"media\":$}]}")]
+    [InlineData("/api/v1/issue/1", "{\"id\":1,\"media\":$}")]
+    public void ADownloadIsNotNamedUntilItsEpisodesAreWatched(string path, string answer)
+    {
+        using var f = new Fixture(); var series = f.GuardSeries(tvdb: "71663");
+        f.AddEpisode(series, 2, 1, played: true, tvdb: "11");
+        f.AddEpisode(series, 2, 2, tvdb: "12");
+        static string Release(string name, int episode) => $"{{\"title\":\"{name}\",\"status\":\"downloading\",\"episode\":{{\"seasonNumber\":2,\"tvdbId\":{episode},\"title\":\"{name}\",\"overview\":\"{name}\"}}}}";
+        var media = $"{{\"mediaType\":\"tv\",\"tmdbId\":1433,\"downloadStatus\":[{Release("Seen", 11)},{Release("Secret", 12)},{Release("Both", 11)},{Release("Both", 12)}],\"downloadStatus4k\":[{Release("New", 99)}]}}";
+        var body = f.Seerr(answer.Replace("$", media), path);
+        Assert.Contains("\"title\":\"Seen\"", body);
+        Assert.DoesNotContain("Secret", body); Assert.DoesNotContain("Both", body); Assert.DoesNotContain("New", body);
+        // What is left says how far each is, and which season's row it belongs to.
+        Assert.Equal(5, body.Split("\"status\":\"downloading\"").Length - 1); Assert.Equal(5, body.Split("\"seasonNumber\":2").Length - 1);
+
+        f.State.Prefs = new() { ReplaceEpisodeTitles = false }; f.Save();
+        Assert.Contains("\"title\":\"Secret\"", f.Seerr(answer.Replace("$", media), path));
+        var other = answer.Replace("$", media).Replace("1433", "7");
+        Assert.Same(other, f.Seerr(other, path.Replace("1433", "7")));
+    }
+
     // A search that finds a person lists the titles they are known for, each as a full result of its own.
     [Theory]
     [InlineData(false)]
@@ -1075,14 +1117,23 @@ public class PrivacySeerrRedactionTests
         Assert.Same(Dates, body);
     }
 
-    // docs/spoiler-guard: "Played state does not exempt reviews."
-    [Theory]
-    [InlineData("movie/299534", false)]
-    [InlineData("movie/299534", true)]
-    [InlineData("tv/1433", false)]
-    public void TmdbReviewsAreLeftOutOnlyWhileReviewsAreHidden(string title, bool played)
+    // docs/spoiler-guard: the reviews of a film open once it was watched, as its description does; those of a series stay hidden.
+    [Fact]
+    public void TmdbReviewsOfAWatchedFilmAreSent()
     {
-        using var f = new Fixture(); f.GuardMovie(played: played); f.GuardSeries();
+        using var f = new Fixture(); f.GuardMovie(played: true); f.AddEpisode(f.GuardSeries(), 1, 1, played: true);
+        const string Reviews = "{\"id\":1,\"results\":[{\"content\":\"He dies\"}]}";
+        Assert.False(f.Redactor.TryRedactTmdb(Reviews, "movie/299534/reviews", f.UserId.ToString("N"), new DefaultHttpContext(), out _));
+        Assert.False(f.Redactor.TryRedactTmdb("{\"id\":1,\"reviews\":" + Reviews + "}", "movie/299534", f.UserId.ToString("N"), new DefaultHttpContext(), out _));
+        Assert.Empty(f.Tmdb(Reviews, "tv/1433/reviews")["results"]!.AsArray());
+    }
+
+    [Theory]
+    [InlineData("movie/299534")]
+    [InlineData("tv/1433")]
+    public void TmdbReviewsAreLeftOutOnlyWhileReviewsAreHidden(string title)
+    {
+        using var f = new Fixture(); f.GuardMovie(); f.GuardSeries();
         const string Reviews = "{\"id\":1,\"results\":[{\"content\":\"He dies\"}]}";
         const string Appended = "{\"id\":1,\"reviews\":" + Reviews + "}";
         Assert.Empty(f.Tmdb(Reviews, title + "/reviews")["results"]!.AsArray());
@@ -1142,7 +1193,7 @@ public class PrivacySeerrRedactionTests
         Assert.True(rows.HidesEpisodeTitle("1433", null, null, null, "99"));
         Assert.True(rows.HidesEpisodeTitle("1433", null, null, null, null));
         Assert.False(rows.HidesEpisodeTitle("7", "7", null, null, "11"));
-        Assert.True(rows.HidesEpisodeOverview(null, "71663", null, null, "12"));
+        Assert.True(rows.HidesEpisodeOverview(new() { TvdbId = 71663, EpisodeTvdbId = 12 }));
     }
 
     // Jellyfin's own queries for a series' episodes and for played items take most of a second each in a large library.
@@ -1343,7 +1394,7 @@ public class PrivacySeerrRedactionTests
         f.State.Prefs = new SpoilerBlurUserPrefs { ReplaceEpisodeTitles = false }; f.Save();
         var rows = f.Redactor.LoadRows(f.UserId.ToString("N"), new DefaultHttpContext())!;
         Assert.False(rows.HidesEpisodeTitle(null, "71663", null, null, "12"));
-        Assert.True(rows.HidesEpisodeOverview(null, "71663", null, null, "12"));
+        Assert.True(rows.HidesEpisodeOverview(new() { TvdbId = 71663, EpisodeTvdbId = 12 }));
     }
 
     [Fact]

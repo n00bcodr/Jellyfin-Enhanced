@@ -15,7 +15,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
     /// <summary>How an automatic request ended.</summary>
     internal enum AutoRequestResult
     {
-        /// <summary>No address could be sent the request, or none lists the watcher.</summary>
+        /// <summary>No address could be sent the request, none lists the watcher, or it is not allowed any more.</summary>
         NotSent,
 
         /// <summary>Seerr said no.</summary>
@@ -43,6 +43,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly Logger _logger;
         private readonly string _logTag;
+        private readonly Func<PluginConfiguration, bool> _isOn;
         private readonly BoundedMap<(string JellyfinUserId, string Address), (string ApiKeyHash, string SeerrUserId, DateTime CachedAt, long Generation)> _ids = new(4096);
 
         /// <summary>
@@ -51,11 +52,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
         /// <param name="httpClientFactory">Client source for Seerr calls.</param>
         /// <param name="logger">Plugin logger.</param>
         /// <param name="logTag">The service's log prefix, brackets included.</param>
-        internal AutoRequestSender(IHttpClientFactory httpClientFactory, Logger logger, string logTag)
+        /// <param name="isOn">Whether the settings have the service's own switch on.</param>
+        internal AutoRequestSender(IHttpClientFactory httpClientFactory, Logger logger, string logTag, Func<PluginConfiguration, bool> isOn)
         {
             _httpClientFactory = httpClientFactory;
             _logger = logger;
             _logTag = logTag;
+            _isOn = isOn;
         }
 
         /// <summary>
@@ -88,6 +91,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 }
 
                 userKnown = true;
+                if (!IsStillAllowed(jellyfinUserId))
+                {
+                    _logger.Info($"{_logTag} Not requesting for Jellyfin user {jellyfinUserId}: it was switched off, or they were blocked, meanwhile");
+                    return AutoRequestResult.NotSent;
+                }
+
                 try
                 {
                     var requestUri = $"{url}/api/v1/request";
@@ -128,6 +137,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
 
             return AutoRequestResult.NotSent;
         }
+
+        // The services ask the same before they look a title up, which takes a while: the settings may have been saved since.
+        private bool IsStillAllowed(string jellyfinUserId)
+            => JellyfinEnhanced.Instance?.Configuration is { JellyseerrEnabled: true } now && _isOn(now) && !SeerrUserLookup.IsJellyseerrImportBlocked(jellyfinUserId, now);
 
         /// <summary>The watcher's user id at one address, or null when it does not list them or cannot be read.</summary>
         private async Task<string?> GetIdAsync(HttpClient httpClient, string url, string jellyfinUserId, PluginConfiguration config)

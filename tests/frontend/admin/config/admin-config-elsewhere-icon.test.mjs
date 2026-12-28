@@ -1,3 +1,4 @@
+// je-test: with admin-bare-2
 // The Elsewhere custom branding icon on the administrator page (upstream c8625921): an upload slot beside the URL
 // setting, the slot's accepted types, the server's reason when an upload is refused, and a warning when the URL
 // cannot be loaded by a browser. Driven through the generated page, as the dashboard runs it.
@@ -12,23 +13,31 @@ const debounce = () => advance(600);
 
 /**
  * Answers a page's branding requests. `stored` lists the slots that hold an image; `loads` decides whether a browser
- * could load an address (the URL check's Image). Every request and every image load is recorded.
+ * could load an address (the URL check's Image). Every request and every image load is recorded; `kept` holds the
+ * addresses of pictures the page made and did not give back. An answer, as it was when it was asked for, waits for `statusComes` or `pictureComes`.
  */
-const answers = ({ stored = [], loads = () => false, upload, requests = [], images = [] } = {}) => window => {
+const answers = ({ stored = [], loads = () => false, upload, requests = [], images = [], kept = new Set(), statusComes, pictureComes } = {}) => window => {
   const answer = (status, body = '') => ({ ok: status >= 200 && status < 300, status, json: async () => JSON.parse(body), text: async () => body, blob: async () => new window.Blob(['x']) });
   window.fetch = async (url, init = {}) => {
     url = String(url);
     requests.push({ url, method: init.method || 'GET', body: init.body });
-    if (url.includes('/JellyfinEnhanced/BrandingStatus')) return answer(200, JSON.stringify(Object.fromEntries(SLOTS.map(s => [s, stored.includes(s)]))));
+    if (url.includes('/JellyfinEnhanced/BrandingStatus')) {
+      const status = answer(200, JSON.stringify(Object.fromEntries(SLOTS.map(s => [s, stored.includes(s)]))));
+      await statusComes;
+      return status;
+    }
     if (url.includes('/JellyfinEnhanced/BrandingImage')) {
       const name = new URL(url).searchParams.get('fileName');
-      return stored.includes(name) ? answer(200) : answer(404);
+      const picture = stored.includes(name) ? answer(200) : answer(404);
+      await pictureComes;
+      return picture;
     }
     if (url.includes('/JellyfinEnhanced/UploadBrandingImage')) return upload ? upload(init.body) : answer(200, '"File uploaded successfully"');
     return answer(200, '{}');
   };
-  window.URL.createObjectURL = () => 'blob:preview';
-  window.URL.revokeObjectURL = () => {};
+  let made = 0;
+  window.URL.createObjectURL = () => { const url = `blob:preview-${++made}`; kept.add(url); return url; };
+  window.URL.revokeObjectURL = url => { kept.delete(url); };
   window.Image = class {
     set src(value) {
       this._src = value;
@@ -69,7 +78,7 @@ const file = (h, name, type) => new h.window.File(['x'], name, { type });
 function drop(h, zone, dropped) {
   const event = new h.window.Event('drop', { bubbles: true, cancelable: true });
   Object.defineProperty(event, 'dataTransfer', { value: { files: [dropped] } });
-  zone.dispatchEvent(event);
+  return zone.dispatchEvent(event);
 }
 
 test('Elsewhere icon: the Custom Branding group has its own upload slot, read with the other slots\' status', async t => {
@@ -182,4 +191,49 @@ test('the same file can be picked again after an upload failed', async t => {
   await pick('banner.png');
   assert.equal(uploads().length, 2, 'the second pick uploads too');
   assert.doesNotMatch($('bannerDarkStatus').textContent, /disk full/);
+});
+
+test('Branding uploads: only the picture on show is kept in memory, and none once the page is gone', async t => {
+  const kept = new Set();
+  const { h, $ } = await boot(t, { own: true, stored: ['favicon.ico'], kept });
+  const seen = [kept.size];
+  for (let i = 0; i < 3; i++) {
+    drop(h, $('faviconDropZone'), file(h, 'favicon.png', 'image/png'));
+    await settle(h.window);
+    seen.push(kept.size);
+  }
+  h.page().dispatchEvent(new h.window.Event('viewdestroy'));
+  assert.deepEqual([...seen, kept.size], [1, 1, 1, 1, 0], 'as the page opens, after each of three uploads, and once it is gone');
+});
+
+test('Branding uploads: a picture that comes after the page was left is not kept in memory', async t => {
+  let come;
+  const kept = new Set();
+  const { h, requests } = await boot(t, { own: true, stored: ['favicon.ico'], kept, pictureComes: new Promise(resolve => { come = resolve; }) });
+  assert.equal(requests.filter(r => r.url.includes('/BrandingImage')).length, 1, 'it is on its way');
+  const page = h.page();
+  page.dispatchEvent(new h.window.Event('viewdestroy'));
+  page.remove();
+  come();
+  await settle(h.window);
+  assert.equal(kept.size, 0);
+});
+
+test('Branding uploads: a picture chosen or dropped while the page still asks which slots hold one is uploaded and stays on show', async t => {
+  let answerStatus;
+  const stored = [];
+  const { h, $, uploads } = await boot(t, { own: true, stored, statusComes: new Promise(resolve => { answerStatus = resolve; }) });
+  stored.push('icon-transparent.png', 'favicon.ico'); // What the uploads store. The status was read before them.
+  const input = $('iconTransparentInput');
+  Object.defineProperty(input, 'files', { value: [file(h, 'logo.png', 'image/png')] });
+  input.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+  const opensIt = drop(h, $('faviconDropZone'), file(h, 'favicon.png', 'image/png'));
+  await settle(h.window);
+  assert.deepEqual(uploads().map(r => r.body.get('fileName')), ['icon-transparent.png', 'favicon.ico']);
+  assert.equal(opensIt, false, 'the browser does not open the dropped file itself');
+  answerStatus();
+  await settle(h.window);
+  const slot = name => [`${name}Status`, `${name}Preview`, `${name}Delete`].map((id, i) => (i ? $(id).style.display : $(id).textContent));
+  assert.deepEqual([slot('iconTransparent'), slot('favicon')], [['✓ Uploaded', 'block', 'inline-block'], ['✓ Uploaded', 'block', 'inline-block']]);
+  assert.equal($('bannerDarkPlaceholder').style.display, 'block', 'the other slots are drawn as the status says');
 });

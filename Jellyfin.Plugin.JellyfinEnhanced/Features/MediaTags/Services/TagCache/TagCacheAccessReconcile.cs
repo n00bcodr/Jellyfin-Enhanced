@@ -11,7 +11,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
     {
         /// <summary>
         /// Whether what one user receives for <paramref name="entry"/> depends on their access set beyond the
-        /// entry's own visibility: Series/Season facts drawn from episodes (quality and languages, the latest
+        /// entry's own visibility: facts drawn from other files of the title, Series/Season facts drawn from episodes (quality and languages, the latest
         /// episode, the Status facts), an Episode's Status facts drawn from its season, a BoxSet's newest member,
         /// and matches made by a collection (Custom Tags, Leaving). Such an entry's projection changes with
         /// access while its LastUpdated stays; <see cref="GetReconcileForUser"/> decides which of them a delta
@@ -19,6 +19,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// </summary>
         public static bool ProjectsAccess(TagCacheEntry entry)
             => entry.QualityEpisodeIds != null
+                || entry.OtherFileIds != null
                 || entry.LatestEpisodeId != null
                 || entry.StatusEpisodeIds != null
                 || HasCollectionFacts(entry);
@@ -39,7 +40,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// <item>it has a collection-made fact (the collections' access is in the revision only as a digest);</item>
         /// <item>it is a film whose Leaving sign depends on the files the user can open (the same);</item>
         /// <item>a source it draws facts from (<see cref="TagCacheEntry.LatestEpisodeId"/>,
-        /// <see cref="TagCacheEntry.StatusEpisodeIds"/>, <see cref="TagCacheEntry.QualityEpisodeIds"/>) is not visible
+        /// <see cref="TagCacheEntry.StatusEpisodeIds"/>, <see cref="TagCacheEntry.QualityEpisodeIds"/>, <see cref="TagCacheEntry.OtherFileIds"/>) is not visible
         /// to the user now or has no entry: its projection depends on this access set, or on access to an id the
         /// revision does not cover;</item>
         /// <item>a source it draws facts from is re-sent by this delta, and so on (the closure): a re-sent entry may be
@@ -92,7 +93,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             // A source settles an entry when the user can see it and it has an entry. Source lists are shared (one
             // StatusEpisodeIds array per season), so each distinct list is checked once.
             var settledLists = new Dictionary<string[], bool>();
-            bool Settled(string id) => accessibleSet.Contains(id) && cache.ContainsKey(id);
+            var opens = access.Opens;
+            bool Settled(string id) => opens.Contains(id) && cache.ContainsKey(id);
             bool AllSettled(string[]? ids)
             {
                 if (ids == null) return true;
@@ -122,7 +124,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                         || HasCollectionFacts(entry)
                         || (entry.LatestEpisodeId != null && !Settled(entry.LatestEpisodeId))
                         || !AllSettled(entry.StatusEpisodeIds)
-                        || !AllSettled(entry.QualityEpisodeIds))))
+                        || !AllSettled(entry.QualityEpisodeIds)
+                        || !AllSettled(entry.OtherFileIds))))
                 {
                     send.Add(kvp);
                 }
@@ -156,7 +159,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 linked.RemoveAll(kvp =>
                 {
                     var entry = kvp.Value;
-                    if (!((entry.LatestEpisodeId != null && layer.Contains(entry.LatestEpisodeId)) || AnyIn(entry.StatusEpisodeIds) || AnyIn(entry.QualityEpisodeIds))) return false;
+                    if (!((entry.LatestEpisodeId != null && layer.Contains(entry.LatestEpisodeId)) || AnyIn(entry.StatusEpisodeIds) || AnyIn(entry.QualityEpisodeIds) || AnyIn(entry.OtherFileIds))) return false;
                     send.Add(kvp);
                     next.Add(kvp.Key);
                     return true;
@@ -167,7 +170,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             var result = new Dictionary<string, TagCacheEntry>(send.Count);
             foreach (var kvp in send)
             {
-                result[kvp.Key] = ProjectForUser(kvp.Key, signs.On(kvp.Key, kvp.Value), accessibleSet, cache);
+                result[kvp.Key] = ProjectForUser(kvp.Key, signs.On(kvp.Key, kvp.Value), opens, cache);
             }
 
             removed = RemovedSince(since, cache);

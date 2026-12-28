@@ -22,8 +22,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
     public sealed class PosterTagRenderer : IDisposable
     {
         /// <summary>Output version. Bump whenever the pixels change; it is part of the image URL token.</summary>
-        // Flush edge treatment changes pixels; Default, Tight and Bands retain their painting path.
-        public const string Version = "9";
+        // 9: flush edge treatment changes pixels; Default, Tight and Bands retain their painting path. 10: the number of
+        // versions has the background of the other technical chips.
+        public const string Version = "10";
 
         /// <summary>Largest image side, in pixels, the renderer accepts; larger images are left untouched.</summary>
         public const int MaxImageDimension = 4096;
@@ -617,7 +618,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
             private void PaintQuality(SKCanvas canvas, PosterTagPlan plan, PlannedItem item, SKRect local, float border, TileSpace space)
             {
                 var css = item.Css;
-                var (background, text) = item.Tag is QualityTag { Category: "runtime" or "aspectRatio" or "frameRate" or "bitrate" }
+                var (background, text) = item.Tag is QualityTag { Category: "runtime" or "aspectRatio" or "frameRate" or "versions" or "bitrate" }
                     ? (new SKColor(55, 71, 79, 242), SKColors.White)
                     : item.Tag is QualityTag { Category: "edition" }
                     ? (new SKColor(106, 27, 154, 242), SKColors.White)

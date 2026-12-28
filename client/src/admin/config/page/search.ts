@@ -251,6 +251,9 @@ export function createSearch(m: SearchDeps) {
 
                 if (!query) {
                     if (isSearchMode) exitSearchMode();
+                    // One or two letters show both without a search.
+                    searchCount.style.display = 'none';
+                    searchClear.style.display = 'none';
                     return false;
                 }
 
@@ -426,6 +429,7 @@ export function createSearch(m: SearchDeps) {
             });
 
             searchInput.addEventListener('keydown', (e) => {
+                if (e.keyCode === 229) return; // an input method has the key: it ends the word being written
                 if (e.key === 'Escape') {
                     clearTimeout(searchDebounce);  // kill the debounce so a stale non-empty query can't re-enter search mode after we exit
                     searchInput.value = '';

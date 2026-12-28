@@ -14,6 +14,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
             => FindItem(GetEpisodeProviders(e), matches, BaseItemKind.Episode, canOpen);
 
         /// <summary>
+        /// Notes on an event every library item its title and its episode are, whether the caller can open them or not: a
+        /// title can be in several libraries, known by another number in each.
+        /// </summary>
+        public static void FindCopies(ArrItem e, IReadOnlyDictionary<(string Provider, string Value), List<ProviderMatch>> matches)
+        {
+            var copies = Candidates(GetProviders(e), matches, e.Type == "Series" ? BaseItemKind.Series : BaseItemKind.Movie);
+            // Shokofin's episodes have the number of their season: where that is known, they lead to the same show.
+            var whole = copies.Where(copy => copy.Value.Kind != BaseItemKind.Episode).Select(copy => copy.Key).ToList();
+            e.Copies = whole.Count > 0 ? whole : [.. copies.Keys];
+            e.EpisodeCopies = [.. Candidates(GetEpisodeProviders(e), matches, BaseItemKind.Episode).Keys];
+        }
+
+        /// <summary>
         /// Of the items of the wanted kind: one the caller can open, then the one that carries most of the ids.
         /// </summary>
         private static Guid? FindItem(
@@ -22,7 +35,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
             BaseItemKind wanted,
             Func<Guid, bool> canOpen)
         {
-            var candidates = new Dictionary<Guid, (int Fit, int Ids)>();
+            var candidates = Candidates(providers, matches, wanted);
+            if (candidates.Count == 0) return null;
+            if (candidates.Count == 1) return candidates.Keys.First();
+            return candidates
+                .OrderByDescending(c => c.Value.Fit)
+                .ThenByDescending(c => canOpen(c.Key))
+                .ThenByDescending(c => c.Value.Ids)
+                .First().Key;
+        }
+
+        /// <summary>The items that have one of the ids and can be what is wanted, each with how well it fits and how many ids it has.</summary>
+        private static Dictionary<Guid, (int Fit, int Ids, BaseItemKind? Kind)> Candidates(
+            List<(string Provider, string Value)> providers,
+            IReadOnlyDictionary<(string Provider, string Value), List<ProviderMatch>> matches,
+            BaseItemKind wanted)
+        {
+            var candidates = new Dictionary<Guid, (int Fit, int Ids, BaseItemKind? Kind)>();
             foreach (var key in providers)
             {
                 if (!matches.TryGetValue(key, out var items)) continue;
@@ -31,17 +60,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
                     var fit = Fit(key.Provider, item.Kind, wanted);
                     if (fit == 0) continue;
                     var known = candidates.GetValueOrDefault(item.ItemId);
-                    candidates[item.ItemId] = (Math.Max(known.Fit, fit), known.Ids + 1);
+                    candidates[item.ItemId] = (Math.Max(known.Fit, fit), known.Ids + 1, item.Kind);
                 }
             }
 
-            if (candidates.Count == 0) return null;
-            if (candidates.Count == 1) return candidates.Keys.First();
-            return candidates
-                .OrderByDescending(c => c.Value.Fit)
-                .ThenByDescending(c => canOpen(c.Key))
-                .ThenByDescending(c => c.Value.Ids)
-                .First().Key;
+            return candidates;
         }
 
         /// <summary>How well an item fits: 2 is the wanted kind, 1 possible, 0 another title.</summary>

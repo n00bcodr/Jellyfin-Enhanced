@@ -88,9 +88,11 @@ JE.initializeBadge = liveFeature(JE, {           // features/shared/live-feature
   or itself has saved since, and the page makes it anew. Elsewhere's choices and the triggers of the content warnings are saved in the same
   way, as their windows can be open for long while another device saves: `saveOnStored`, `withChanges` and `choice` of `features/shared/saved-answer.ts`
   (a choice is what it does to what is stored, so a value shown only as a default is none, and one refused earlier goes along with the next),
-  the stamp as `madeFrom` of `JE.saveUserSettings`, and on the server `SayStampBeforeRead` and `RefuseOlder` of `JeControllerBase`. The
-  shortcuts and the switches of Spoiler Guard are not: a page has them within a second of another one's save, also while its panel is open
-  (a page that no socket reaches: within a minute). For the settings `features/settings/save.ts`
+  the stamp as `madeFrom` of `JE.saveUserSettings`, and on the server `SayStampBeforeRead` and `RefuseOlder` of `JeControllerBase`. A
+  review says the `updatedAt` of the one it was made from (`features/details-providers/review-saving.ts`), as the stamp knows nothing of reviews. The
+  shortcuts and the switches of Spoiler Guard say the stamp, too. A page has these within a second of another one's save (one that no socket
+  reaches: within a minute), so what it holds is sent at once with `JE.live.stamp()`, and they are read again only when the server refuses
+  that. For the settings `features/settings/save.ts`
   asks `JE.live.savedSettings(stamp)`: true, and it takes over what it sent as if that had been fetched. Where the server stores the
   settings otherwise than they were sent, it counts one change more, and the page fetches them.
 - After putting settings in place outside the loader (a save that met what another device saved), name them: `JE.live.changed(names)`.

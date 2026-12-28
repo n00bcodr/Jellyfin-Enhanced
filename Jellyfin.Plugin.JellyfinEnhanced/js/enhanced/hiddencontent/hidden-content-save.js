@@ -38,7 +38,9 @@
   function runtime(JE) {
     const internals = JE.internals ?? (JE.internals = {});
     if (internals.hiddenContentRuntime) return internals.hiddenContentRuntime;
-    const state = { modules: /* @__PURE__ */ new Set(), view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
+    const state = { modules: /* @__PURE__ */ new Set(), arrived() {
+      counted = location.href;
+    }, view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
     internals.hiddenContentRuntime = state;
     let counted = location.href;
     const invalidate = () => {
@@ -131,10 +133,10 @@
   var shared = /* @__PURE__ */ sharedModule("features/hidden-content/model");
   var export1 = /* @__PURE__ */ sharedExport(shared, "decodeDocument");
   var export6 = /* @__PURE__ */ sharedExport(shared, "decodeUsers");
-  var export15 = /* @__PURE__ */ sharedExport(shared, "onlyHidesMore");
-  var export16 = /* @__PURE__ */ sharedExport(shared, "record");
-  var export17 = /* @__PURE__ */ sharedExport(shared, "sameValue");
-  var export23 = /* @__PURE__ */ sharedExport(shared, "withPlainNames");
+  var export16 = /* @__PURE__ */ sharedExport(shared, "onlyHidesMore");
+  var export17 = /* @__PURE__ */ sharedExport(shared, "record");
+  var export18 = /* @__PURE__ */ sharedExport(shared, "sameValue");
+  var export24 = /* @__PURE__ */ sharedExport(shared, "withPlainNames");
 
   // client/src/features/hidden-content/hidden-content-save.ts
   (function(JE) {
@@ -143,7 +145,7 @@
     const internal = registry(JE, "hiddenContent");
     const { getHiddenData, assertWritable, rebaseOnto, storedList, storedText } = internal;
     function decodeAdded(value) {
-      const added = export16(value).added;
+      const added = export17(value).added;
       if (typeof added !== "number" || !Number.isInteger(added) || added < 0) throw new Error("Invalid hidden-content mutation response");
       return added;
     }
@@ -213,7 +215,7 @@
           dataType: "json"
         }));
         if (!token.current()) return null;
-        const hc = export23(export1(export16(res).hiddenContent));
+        const hc = export24(export1(export17(res).hiddenContent));
         const items = hc.items;
         return Object.entries(items).map(([key, item]) => ({ ...item, _key: key }));
       } catch (e) {
@@ -274,7 +276,7 @@
       const stored = known ? held : export1(read.body);
       if (generation !== saveGeneration) throw new Error("Stale hidden-content write");
       const { merged, saved } = rebaseOnto(stored), before = storedList();
-      if (export17(merged, stored)) return saved();
+      if (export18(merged, stored)) return saved();
       const answer = await withTimeout(api.ajax({
         type: "POST",
         url: api.getUrl(`/JellyfinEnhanced/user-settings/${userId}/hidden-content.json`),
@@ -283,12 +285,12 @@
         ...read.stamp && { headers: { "X-JE-Live": read.stamp } }
       }));
       const { stamp } = await withTimeout(readSaved(answer)), written = saved();
-      if (token.current()) JE.live?.saved({ document: "hiddenContent", written, stamp, onlyHides: export15(before, written) });
+      if (token.current()) JE.live?.saved({ document: "hiddenContent", written, stamp, onlyHides: export16(before, written) });
       return written;
     }
     function reconcileAfterSave(sent, generation, identity) {
       if (generation !== saveGeneration || !identity.current()) return;
-      if (export17(sent, getHiddenData())) {
+      if (export18(sent, getHiddenData())) {
         cancelPendingRetry();
       } else {
         debouncedSave();

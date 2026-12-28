@@ -92,6 +92,20 @@ test('Groups › Rating: sources keep their order and an empty choice, legacy sw
   assert.match(h.$('[data-mdblist] a').href, /name=Jellyfin%20Enhanced&jeSection=mdblistRatingsEnabled$/);
 });
 
+test('Groups › Rating: a minimum score that is none of the usual ones is shown in its place, and leaves the list with it', async t => {
+  const h = setup(t, { sections: ['group-rating'], config: { RatingTagsMinScore: 7.5 } });
+  const list = () => [h.$('#ratingTagsMinScore').selectedOptions[0]?.textContent, Array.from(h.$('#ratingTagsMinScore').options, (o) => o.textContent)];
+  assert.deepEqual(list(), ['7.5', ['Off', '5', '6', '7', '7.5', '8']]);
+  h.change(h.$('#ratingTagsMinScore'), '6');
+  await h.save();
+  assert.equal(h.server.RatingTagsMinScore, 6);
+  // An import, or another administrator, while the page is open.
+  h.ctx.reload({ ...h.server, RatingTagsMinScore: 8.5 });
+  assert.deepEqual(list(), ['8.5', ['Off', '5', '6', '7', '8', '8.5']]);
+  h.ctx.reload({ ...h.server, RatingTagsMinScore: 5 });
+  assert.deepEqual(list(), ['5', ['Off', '5', '6', '7', '8']]);
+});
+
 test('Groups › Language, Genre, Age rating, Status and People write their switches and fields', async t => {
   const h = setup(t, { sections: ['group-genre', 'group-age-rating', 'group-people', 'group-status', 'group-language'] });
   for (const [id, key] of [['genreTagsEnabled', 'GenreTagsEnabled'], ['ageRatingTagsEnabled', 'AgeRatingTagsEnabled'], ['peopleTagsEnabled', 'PeopleTagsEnabled'], ['statusTagsEnabled', 'StatusTagsEnabled']]) {
@@ -177,5 +191,32 @@ test('an address naming the People group, or one that is no group at all, still 
     const h = setup(t, { sections: ['groups'], url: `http://jellyfin.test/web/index.html#/configurationpage?name=Jellyfin%20Enhanced&jeSection=media-tags&tab=groups&group=${encodeURIComponent(group)}` });
     assert.equal(h.root.dataset.tab, 'groups');
     assert.equal(h.$('#jeTaPanel-groups').hidden, false);
+  }
+});
+
+test('the Awards row says that its switch is for everyone; the other groups\' are for new users', async t => {
+  const h = setup(t, { sections: ['group-awards', 'group-genre', 'layout-groups', 'colours'] });
+  await h.settle();
+  const row = group => h.$(`.je-ta-grow[data-group="${group}"]`);
+  const says = group => row(group).querySelector('.je-ta-peruser').title;
+  assert.match(says('genre'), /Existing users keep theirs/);
+  assert.doesNotMatch(says('awards'), /Existing users keep theirs/);
+  assert.match(says('awards'), /for everyone/);
+  assert.equal(h.$('#awardsTagsEnabled').checked, false);
+  assert.doesNotMatch(says('awards'), /start with it on/, 'nobody does while it is off');
+  const summary = () => row('awards').querySelector('.je-ta-grow-sum').textContent;
+  assert.match(summary(), /^Off for everyone/);
+  h.change(h.$('#awardsTagsEnabled'), true);
+  assert.match(summary(), /^5 of 5 sources/);
+  h.change(h.$('#awardsTagsEnabled'), false);
+  assert.match(summary(), /^Off for everyone/);
+  assert.equal(h.$('#awardsTagsEnabled').getAttribute('aria-describedby'), row('awards').querySelector('.je-ta-grow-sum').id, 'said with the switch as well');
+  // The other tabs that speak of a group's switch: the order of the groups, and the lists of their tags.
+  const inOrder = group => h.$(`.je-ta-lrow[data-group="${group}"] .je-ta-lrow-name small`).textContent;
+  assert.deepEqual([inOrder('genre'), inOrder('awards')], ['Off for new users', 'Off for everyone']);
+  for (const [group, whom] of [['genre', 'new users'], ['awards', 'everyone']]) {
+    h.$(`[data-je-colours-group="${group}"]`).click();
+    await h.settle();
+    assert.match(h.$('#tagStyleHideRow').textContent, new RegExp(`To turn the whole group off for ${whom}, see Groups`));
   }
 });

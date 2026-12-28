@@ -148,7 +148,7 @@ const createTagStylesEditor: CreateTagStylesEditor = (root, customLabels = () =>
         hiddenOnly: () => hiddenOnly,
         setHiddenOnly(on) { hiddenOnly = on; },
         pick(next) { target = next; renderGroup(); },
-        open(group, next) { current = group; filter = ''; targetsOpen = true; target = next; if (cat) { renderTabs(); renderGroup(); } },
+        open(group, next) { current = group; filter = ''; targetsOpen = true; target = next; if (cat) { renderTabs(); renderGroup(); } return !!cat; },
     });
     const fieldsOf = (g: string) => (g === 'language' && target === 'flag' ? FIELDS.filter(([f]) => f === 'border') : FIELDS);
     const labelColours = (key: string): Colours | undefined => ownOf(state.labels, key);

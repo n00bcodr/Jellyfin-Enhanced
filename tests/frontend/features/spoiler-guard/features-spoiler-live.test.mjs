@@ -326,3 +326,93 @@ test("another language: the open page's button says it, on the element that is t
     assert.equal(button.querySelector('.detailButton-icon'), icon, 'nothing in it is made again');
     assert.equal(h.document.activeElement, button);
 });
+
+test('a seek preview a browser kept from before its title was guarded is not shown: the address of the sheet names what is guarded, and is as Jellyfin has it while nothing is', async t => {
+    // As jellyfin-apiclient has it; the player asks for a sheet by these two arguments.
+    const getUrl = (name, params) => `http://jellyfin.test/${name}?${new URLSearchParams(params)}`;
+    const h = await open(t, { apiClient: { getUrl } }), sheet = 'Videos/f1/Trickplay/320/0.jpg', about = { ApiKey: 'k', MediaSourceId: 'f1' };
+    const address = () => h.window.ApiClient.getUrl(sheet, about), plain = getUrl(sheet, about);
+    assert.equal(address(), plain, 'nothing is guarded: the copies a browser has stay good');
+
+    await h.elsewhere({ Movies: { f1: {} } });
+    const guarded = address(), asked = new URL(guarded);
+    assert.notEqual(guarded, plain, 'guarded on another device');
+    assert.equal(asked.pathname, `/${sheet}`);
+    for (const [key, value] of Object.entries(about)) assert.equal(asked.searchParams.get(key), value);
+    assert.equal(address(), guarded, 'the pointer moves on: the same sheet');
+    assert.equal(h.window.ApiClient.getUrl('Items/f1/Images/Primary', { tag: 'x' }), getUrl('Items/f1/Images/Primary', { tag: 'x' }), 'every other address is left alone');
+
+    await h.elsewhere({ Movies: { f2: {} } });
+    const other = address();
+    assert.ok(other !== plain && other !== guarded, 'let through while another title is guarded');
+    await h.guard.enableForMovie('f1');
+    assert.ok(![plain, guarded, other].includes(address()), 'guarded here, beside the other');
+    await h.elsewhere({ Movies: { f1: {}, f2: {} } });
+    const both = address();
+    await h.elsewhere({ Movies: { f2: {}, f1: {} } });
+    assert.equal(address(), both, 'the same titles, whatever their order');
+    await h.elsewhere({ Series: { f1: {} } });
+    assert.ok(![plain, guarded, both].includes(address()));
+
+    await h.elsewhere({});
+    assert.equal(address(), plain, 'nothing is guarded any more');
+    await h.elsewhere({ Movies: { f1: {} } });
+    await h.admin({ SpoilerBlurEnabled: false });
+    assert.equal(address(), plain, 'the guard is off for the server');
+});
+
+test('the name of what is guarded is worked out once for each list, not with every movement along the time line', async t => {
+    const getUrl = (name, params) => `http://jellyfin.test/${name}?${new URLSearchParams(params)}`, { imul } = Math;
+    const h = await open(t, { series: ['aa'], apiClient: { getUrl } }), address = () => h.window.ApiClient.getUrl('Videos/f1/Trickplay/320/0.jpg', {}), first = address();
+    let steps = 0;
+    h.window.Math.imul = (a, b) => { steps++; return imul(a, b); };
+    for (let moved = 0; moved < 3; moved++) assert.equal(address(), first);
+    assert.equal(steps, 0);
+    for (const kind of ['Series', 'Movie', 'Collection']) {
+        await h.guard[`enableFor${kind}`]('bb'); assert.notEqual(address(), first, kind);
+        await h.guard[`disableFor${kind}`]('bb'); assert.equal(address(), first, kind);
+    }
+    assert.ok(steps);
+});
+
+test('a seek preview is not taken from a copy while the list of what is guarded cannot be read, and signing in to another server marks its addresses too', async t => {
+    const getUrl = (name, params) => `http://jellyfin.test/${name}?${new URLSearchParams(params)}`, sheet = 'Videos/f1/Trickplay/320/0.jpg';
+    const h = await open(t, { apiClient: { getUrl } }), plain = getUrl(sheet, {}), address = () => h.window.ApiClient.getUrl(sheet, {});
+    h.expectConsoleError(/state load failed/);
+    h.server.answer = () => { throw new Error('no answer'); };
+    h.change({ documents: ['spoilerGuard'], stored: {}, answers: true });
+    await settle();
+    assert.equal(h.guard.isLoadOk(), false);
+    assert.notEqual(address(), plain);
+
+    h.server.answer = undefined;
+    h.window.ApiClient = { ...h.window.ApiClient, getUrl };
+    await h.elsewhere({ Movies: { f1: {} } }, { user: true });
+    assert.notEqual(address(), plain);
+});
+
+test('the switches of the open settings follow what another tab stores, but not under a press that is not stored yet', async t => {
+    const h = await open(t, { series: ['aa'] }), panel = h.document.createElement('div'), prefs = { HideRatings: false, HideCast: null, SkipDisableConfirm: true };
+    const ctx = { presetBoxBackground: 'black', toggleAccentColor: 'white', help: panel, resetAutoCloseTimer() {}, onClose() {} };
+    h.document.body.append(panel);
+    panel.innerHTML = h.guard.buildSettingsHtml(ctx);
+    h.guard.wireSettings(ctx);
+    await settle();
+    const shown = () => ['HideRatings', 'HideCast', 'SkipDisableConfirm'].map(name => panel.querySelector(`[data-pref="${name}"]`).checked);
+    const elsewhere = changes => h.elsewhere({ Series: { aa: {} }, Prefs: Object.assign(prefs, changes) });
+    await elsewhere({});
+    assert.deepEqual(shown(), [false, true, true]);
+    await elsewhere({ HideRatings: null, SkipDisableConfirm: false });
+    assert.deepEqual(shown(), [true, true, false]);
+
+    let stored;
+    h.server.answer = path => (path.includes('prefs') ? new Promise(resolve => { stored = () => { prefs.HideCast = false; resolve({}); }; }) : undefined);
+    panel.querySelector('[data-pref="HideCast"]').click();
+    await settle();
+    await elsewhere({ HideRatings: false });
+    assert.deepEqual(shown(), [false, false, false]);
+    stored();
+    await settle();
+    await elsewhere({ HideCast: null });
+    assert.deepEqual(shown(), [false, true, false]);
+});

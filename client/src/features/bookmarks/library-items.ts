@@ -46,7 +46,11 @@ function install(JE: BookmarkHost) {
   // (What was kept is from before this page load, and so before what is forgotten here.)
   const forgetAnswers = () => { answers = new Map(); recalled = true; };
   lifetime.keep(JE.session?.onUserChange('bookmarks-library-answers', forgetAnswers));
-  lifetime.listen(window, 'je:spoiler-state-changed', forgetAnswers);
+  lifetime.listen(window, 'je:spoiler-state-changed', () => {
+    forgetAnswers();
+    // Those on screen may name what the guard hides now. (What is not on screen was emptied by library-render.ts.)
+    if (list?.container.isConnected) for (const element of list.container.children) { const card = cards.get(element); if (card) void readCard(card); }
+  });
   lifetime.listen(document, 'click', followTitleLink);
   function recall(): void {
     if (recalled) return;
@@ -284,7 +288,8 @@ function install(JE: BookmarkHost) {
       const saved = await ctx.own.bookmarks.update(bookmark.id, {
         // The field shows whole seconds: send the time only when it was edited, or its fraction is lost.
         ...(now.time.trim() !== formatTimestamp(bookmark.timestamp) ? { timestamp: parsedTime } : {}),
-        label: now.label.trim()
+        // Nor a name that was not: another device may have given it a newer one.
+        ...(now.label.trim() !== (bookmark.label || '').trim() ? { label: now.label.trim() } : {})
       });
       if (!isCurrent()) return;
       if (saved) JE.toast(JE.t('toast_bookmark_updated'), 2000);

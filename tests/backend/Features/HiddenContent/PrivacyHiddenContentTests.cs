@@ -666,4 +666,25 @@ public class PrivacyHiddenContentTests
         // ...and the very next request sees it, without waiting for the cache to expire.
         Assert.Single(Assert.IsType<QueryResult<BaseItemDto>>(await Run(f, user, "Items", "GetResumeItems", Rows(new BaseItemDto { Id = movie.Id }))).Items);
     }
+
+    // A better file is a new title for Jellyfin, and the old one is removed.
+    [Fact]
+    public async Task AHiddenFilmWhoseFileIsReplacedIsNotInTheLibraryOnTheNextRequest()
+    {
+        using var f = new JE.Tests.ApiPluginFixture(); f.Plugin.Configuration.HiddenContentEnabled = true;
+        var user = Guid.NewGuid();
+        var (old, better) = (new Movie { Id = Guid.NewGuid(), Path = "/films/Film/Film WEBDL.mkv" }, new Movie { Id = Guid.NewGuid(), Path = "/films/Film/Film Bluray.mkv" });
+        Save(f, user, Hide(old.Id));
+        // This request keeps the list for 30 seconds.
+        async Task<int> Shown() => Assert.IsType<QueryResult<BaseItemDto>>(await Run(f, user, "Items", "GetItems", Rows(new BaseItemDto { Id = better.Id }))).Items.Count;
+        Assert.Equal(1, await Shown());
+        var (library, users) = (new Mock<ILibraryManager>(), new Mock<IUserManager>());
+        users.Setup(u => u.GetUsersIds()).Returns([user]);
+        var hook = new ContinueWatchingLibraryHook(library.Object, f.Core.Manager, users.Object, f.Core.Logger);
+        await hook.StartAsync(CancellationToken.None);
+        library.Raise(l => l.ItemRemoved += null, library.Object, new ItemChangeEventArgs { Item = old });
+        library.Raise(l => l.ItemAdded += null, library.Object, new ItemChangeEventArgs { Item = better });
+        await hook.StopAsync(CancellationToken.None);
+        Assert.Equal(0, await Shown());
+    }
 }

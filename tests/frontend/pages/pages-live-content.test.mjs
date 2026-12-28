@@ -103,6 +103,15 @@ test('calendar: marking what the user did asks for it, and the mark and its filt
   assert.equal(mark(), false);
 });
 
+test('calendar: requests that cannot be read are no reason to show nothing once Seerr is switched off', async t => {
+  const h = await calendar(t, { '/arr/requests': refuse(502) }, { JellyseerrEnabled: true });
+  h.expectConsoleWarn?.('Failed to fetch user requests');
+  h.JE.calendarPage.toggleFilter('Requests'); await settle();
+  assert.ok(h.box.querySelector('.je-calendar-error'));
+  await h.save({ JellyseerrEnabled: false });
+  assert.deepEqual([h.box.querySelector('.je-calendar-error'), titles(h)], [null, ['a']]);
+});
+
 test('calendar: somebody without a Seerr account who may see only what was requested is told why there is nothing, without Retry', async t => {
   const h = await calendar(t, { '/arr/requests': refuse(404) }, { JellyseerrEnabled: true, CalendarForceOnlyRequested: true });
   const said = () => [h.box.querySelector('.je-calendar-error').firstChild.textContent, h.box.querySelectorAll('.je-calendar-error button').length];

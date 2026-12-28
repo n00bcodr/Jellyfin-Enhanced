@@ -83,6 +83,11 @@ test('random says that a playlist is empty or unavailable only for as long as it
  // Only pointed at: good for the press that follows, not for one much later.
  there=false;h.JE.currentSettings.randomIncludeShows=true;await h.fire('pointerdown');there=true;h.later(6000);h.button.click();await new Promise(done=>setImmediate(done));assert.match(h.opened(),/mine/);
 });
+test('random opens nothing while neither movies nor shows are chosen, and says so: without a kind Jellyfin would give any item there is',async t=>{
+ const h=many(t,{settings:{randomIncludeMovies:false,randomIncludeShows:false}});await h.fire('pointerdown');await h.click();
+ assert.deepEqual(h.paths,[]);assert.equal(h.opened(),undefined);assert.deepEqual(h.toasts,['toast_at_least_one_item_type']);
+ h.JE.currentSettings.randomIncludeShows=true;await h.click();assert.match(h.paths[0],/IncludeItemTypes=Series&/);assert.ok(h.opened());
+});
 test('random opens no title that was hidden after the titles were drawn, before the server knows it',async t=>{
  const hidden=new Set(),settings={filterLibrary:true};const h=many(t);h.JE.hiddenContent={getSettings:()=>settings,isHidden:id=>hidden.has(id)};
  await h.click();const first=h.opened();for(let i=0;i<6;i++)hidden.add(`film${i}`);const left=[0,1,2,3,4,5].map(i=>`film${i}`).filter(id=>id!==first);hidden.delete(left[3]);
@@ -94,4 +99,27 @@ test('random opens no title that was hidden after the titles were drawn, before 
 test('random reads the next page ahead behind a press only while the pointer is still on the button',async t=>{
  const h=many(t);await h.fire('pointerenter');await h.fire('pointerdown');await h.click();const read=h.asked.length;assert.equal(read,2,'the one that is open and the next');
  await h.fire('pointerleave');await h.click();assert.equal(h.asked.length,read,'a finger that is gone points at nothing');
+});
+/** A slow answer, given once somebody has done something else. */
+const late=(h,answer)=>async meanwhile=>{await h.click();assert.equal(h.paths.length,1);meanwhile();answer.resolve({Items:[{Id:'late',Type:'Movie'}]});await new Promise(done=>setImmediate(done));await new Promise(done=>setImmediate(done));};
+for(const scoped of [true,false])test(`random takes nobody away who went on to another page during a slow answer${scoped?', of the collection they came from':''}`,async t=>{
+ const answer=deferred(),h=many(t,{settings:{randomScopeCurrentContainer:scoped},ajax:()=>answer.promise});h.JE.helpers.getItemCached=async id=>({Id:id,Type:'BoxSet',Name:id});
+ h.at('#/details?id=A');await late(h,answer)(()=>h.at('#/details?id=B'));
+ assert.equal(h.opened(),'B');assert.deepEqual(h.toasts,[]);assert.equal(h.button.getAttribute('aria-disabled'),null);assert.equal(h.intervals.size,0);
+});
+test('random opens nothing after a slow answer once its button was switched off or asks for other titles',async t=>{
+ for(const [setting,value] of [['randomButtonEnabled',false],['randomUnwatchedOnly',true]]){
+  const answer=deferred(),h=many(t,{ajax:()=>answer.promise});h.at('#/home');
+  await late(h,answer)(()=>{h.JE.currentSettings[setting]=value;h.JE.addRandomButton();});assert.equal(h.window.location.hash,'#/home',setting);
+ }
+});
+test('random for unwatched titles opens none that was watched after they were drawn',async t=>{
+ const watched=new Set(),heard=new Set(),h=many(t,{settings:{randomUnwatchedOnly:true},ajax:async()=>({Items:['one','two'].filter(id=>!watched.has(id)).map(Id=>({Id,Type:'Movie',UserData:{Played:false}}))})});
+ h.window.ApiClient.subscribe=(types,fn)=>{assert.deepEqual([...types],['UserDataChanged']);heard.add(fn);return()=>heard.delete(fn);};
+ await h.fire('pointerdown');await h.fire('pointerdown');const next=h.asked[0];
+ watched.add(next);for(const fn of heard)fn({MessageType:'UserDataChanged',Data:{UserDataList:[{ItemId:next,Played:true}]}});
+ await h.click();assert.ok(h.opened());assert.notEqual(h.opened(),next,'the one that is watched');assert.equal(heard.size,1,'it goes on listening, once');
+ h.window.dispatchEvent(new h.window.Event('je-hidden-content-changed'));assert.equal(heard.size,0,'nothing is drawn: nothing to listen for');
+ // Whoever takes watched ones as well keeps what was drawn.
+ const all=many(t);let listens=0;all.window.ApiClient.subscribe=()=>{listens++;};await all.click();assert.equal(listens,0);
 });

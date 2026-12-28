@@ -33,7 +33,7 @@ async function open(t, { stored = {}, type = 'Series', played = false, before } 
             core: { api: { plugin(path, options) {
                 if (!options?.method) { reads.push(path); return h.read?.() ?? Promise.resolve(state(stored)); }
                 const answer = deferred();
-                sent.push({ call: `${options.method} ${path}`, body: options.body && plain(options.body), ...answer });
+                sent.push({ call: `${options.method} ${path}`, body: options.body && plain(options.body), madeFrom: options.headers?.['X-JE-Live'], ...answer });
                 return answer.promise;
             }, manager: { clearCacheMatching() {} } }, ui: { injectCss() {} } }
         }
@@ -320,6 +320,23 @@ test('five settings in a row: no box waits for another, two requests say it all,
     // The first one was saved. Nothing of it is kept beside the server's list: taken back on another device, it is so here.
     h.sg.takeState(state({ Prefs: { HideCast: false } })); panel.innerHTML = h.sg.buildSettingsHtml(ctx); h.sg.wireSettings(ctx); await tick();
     assert.deepEqual(['HideRatings', 'HideCast'].map(name => panel.querySelector(`[data-pref="${name}"]`).checked), [true, false]);
+});
+
+test('a switch set in another tab or on another device in the moment one is set here is not lost', async t => {
+    const h = await open(t, { stored: { Prefs: { HideRatings: false } } }), panel = h.document.createElement('div'); h.document.body.append(panel);
+    const ctx = { presetBoxBackground: 'black', toggleAccentColor: 'white', help: panel, resetAutoCloseTimer() {} };
+    panel.innerHTML = h.sg.buildSettingsHtml(ctx); h.sg.wireSettings(ctx); await tick();
+    h.JE.live.stamp = () => 'b,c.0,u.0';
+    const read = []; // The other one took the tags away and nothing else.
+    h.window.ApiClient.ajax = async ({ type, url }) => { read.push(`${type} ${new URL(url).pathname}`); return { headers: new Headers({ 'X-JE-Live': 'b,c.0,u.1' }), json: async () => ({ HideRatings: false, HideTags: false }) }; };
+    const box = panel.querySelector('[data-pref="HideRatings"]'); box.checked = true; box.dispatchEvent(new h.window.Event('change'));
+    assert.equal(h.sent[0].madeFrom, 'b,c.0,u.0', 'the server is told what it was made from');
+    h.sent[0].reject(Object.assign(new Error('HTTP 409'), { status: 409 })); await tick();
+    assert.deepEqual(read, ['GET /JellyfinEnhanced/spoiler-blur/user-prefs']);
+    assert.deepEqual(h.sent.slice(1).map(({ call, body, madeFrom }) => [call, body, madeFrom]), [['POST /spoiler-blur/user-prefs', { HideRatings: null, HideTags: false }, 'b,c.0,u.1']]);
+    h.sent[1].resolve({ success: true, prefs: h.sent[1].body }); await tick();
+    assert.deepEqual(plain(h.sg.getUserPrefs()), { HideRatings: null, HideTags: false });
+    assert.equal(box.checked, true); assert.deepEqual(h.toasts, []);
 });
 
 test('in the Seerr window: on at once, with the texts covered, and off only after the yes', async t => {

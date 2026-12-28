@@ -13,6 +13,7 @@ const current = () => running.getStore();
 // Playwright's own expect. Its web assertions need no TestInfo; toHaveScreenshot does, so it alone is given one
 // (with one set, every other assertion would also record a trace step and its stack).
 const { launch } = require('./browser.cjs');
+const { after, clock } = require('../../runner/all/clock.cjs');
 const globals = require(internal('playwright/lib/common/globals.js'));
 let snapshotInfo = null;
 require.cache[internal('playwright/lib/common/globals.js')].exports = { ...globals, currentTestInfo: () => snapshotInfo };
@@ -114,11 +115,11 @@ async function runTest(slot, test, project) {
   const fail = error => { info.errors.push(error); if (info.status === 'passed') info.status = 'failed'; };
   const step = async body => { try { await body(); } catch (e) { if (e instanceof SkipError) info.status = 'skipped'; else fail(e); } };
 
-  let timer, timedOut;
+  let notLate = () => {}, timedOut;
+  const started = performance.now(), patient = clock();    // a guard that a busy machine does not hurry
   const expired = new Promise(resolve => {
-    info.rearm = () => { clearTimeout(timer); if (info.timeout) timer = setTimeout(() => { timedOut = true; resolve(); }, info.timeout - (performance.now() - started)); };
+    info.rearm = () => { notLate(); if (info.timeout) notLate = after(info.timeout / 1000 - patient(), () => { timedOut = true; resolve(); }); };
   });
-  const started = performance.now();
   active.add(info);
   info.rearm();
   const body = running.run(info, async () => {
@@ -134,7 +135,7 @@ async function runTest(slot, test, project) {
     for (const e of await fixtures.close()) fail(e);
   });
   await Promise.race([body, expired]);
-  clearTimeout(timer);
+  notLate();
   if (timedOut) { info.status = 'timedOut'; info.errors.unshift(new Error(`Test hung: no result within the ${info.timeout / 1000} s guard`)); }
   const bad = info.status !== 'skipped' && info.status !== info.expectedStatus;
   await slot.end({ fresh: bad || timedOut, reason: timedOut ? 'Test timeout exceeded.' : 'Test ended.' });
@@ -166,15 +167,20 @@ process.on('unhandledRejection', error => {
   const launchOptions = config.projects.find(p => (p.use.defaultBrowserType || p.name) === engine)?.use.launchOptions;
   // Chromium's windows are independent of each other, so the slots share one browser. Firefox has one pointer and one
   // active window per process: a click or a new window in one test ends :hover in another. There each slot has its own.
-  const shared = engine === 'firefox' ? null : launch(engine, launchOptions);
+  // Launch lazily on a slot's first job so spare slots never pay browser startup when the queue empties early.
+  let shared = null;
+  const getBrowser = () => (engine === 'firefox' ? launch(engine, launchOptions) : (shared ??= launch(engine, launchOptions)));
   const browsers = new Set();
   await Promise.all(Array.from({ length: slots }, async (_, n) => {
-    const browser = await (shared || launch(engine, launchOptions));
-    browsers.add(browser);
-    const slot = Object.assign(browser.slot(), { index: n });
+    let browser = null, slot = null;
     const perProject = new Map();    // project -> what Playwright would keep in that project's worker process
     let last;
     for (let job; (job = await next(n, last));) {
+      if (!slot) {
+        browser = await getBrowser();
+        browsers.add(browser);
+        slot = Object.assign(browser.slot(), { index: n });
+      }
       const project = config.projects.find(p => p.name === job.project);
       if (!perProject.has(job.project)) perProject.set(job.project, { specs: new Map(), ran: new Set(), fixtures: lifetime(), after: new Map() });
       Object.assign(slot, perProject.get(job.project));
@@ -186,14 +192,16 @@ process.on('unhandledRejection', error => {
         errors: info.errors.map(describeError), timeout: info.timeout };
       for (const s of suitesOf(test)) for (const h of s.hooks) if (h.type === 'afterAll') slot.after.set(h, { s, info, layers: slot.layers });
     }
-    for (const kept of perProject.values()) {
-      Object.assign(slot, kept);
-      for (const [, { s, info, layers }] of [...kept.after].reverse()) {
-        const fixtures = scope(layers, info, kept.fixtures);
-        try { await hooksOfSlot(slot, [s], 'afterAll', fixtures, info); } catch (e) { process.send({ fatal: describeError(e) }); }
-        await fixtures.close();
+    if (slot) {
+      for (const kept of perProject.values()) {
+        Object.assign(slot, kept);
+        for (const [, { s, info, layers }] of [...kept.after].reverse()) {
+          const fixtures = scope(layers, info, kept.fixtures);
+          try { await hooksOfSlot(slot, [s], 'afterAll', fixtures, info); } catch (e) { process.send({ fatal: describeError(e) }); }
+          await fixtures.close();
+        }
+        for (const e of await end(kept.fixtures)) process.send({ fatal: describeError(e) });
       }
-      for (const e of await end(kept.fixtures)) process.send({ fatal: describeError(e) });
     }
   }));
   await Promise.all([...browsers].map(browser => browser.close()));

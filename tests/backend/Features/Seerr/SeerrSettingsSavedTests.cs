@@ -330,7 +330,7 @@ public sealed class SeerrSettingsSavedTests : IDisposable
             return Task.FromResult(IntegrationTransport.Response("{\"results\":[]}"));
         });
         f.Plugin.Plugin.Configuration.AddRequestedMediaToWatchlist = true;
-        using var monitor = new WatchlistMonitor(Mock.Of<ILibraryManager>(), Mock.Of<IUserManager>(), null!, seerr, f.Plugin.Core.Manager, f.Plugin.Core.Logger);
+        using var monitor = new WatchlistMonitor(Mock.Of<ILibraryManager>(), Mock.Of<IUserManager>(), null!, null!, seerr, f.Plugin.Core.Manager, f.Plugin.Core.Logger);
         Task Added() => (Task)typeof(WatchlistMonitor).GetMethod("ProcessItemForWatchlist", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(monitor, [new ItemChangeEventArgs { Item = new Movie { Id = Guid.NewGuid(), Name = "Added", ProviderIds = new() { ["Tmdb"] = "123" } } }, "ItemAdded"])!;
         await Added();

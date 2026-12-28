@@ -47,7 +47,7 @@ export interface DebounceHelper { debounce(callback: () => void, wait: number, o
 export interface CdnUrls { url(source: string, path: string): string }
 export interface SelfhstCdn { selfhst(path: string): string }
 export interface RequestOptions {
-    method?: string; body?: unknown; signal?: AbortSignal; cacheKey?: string; skipCache?: boolean; skipRetry?: boolean; givesWay?: boolean;
+    method?: string; headers?: Record<string, string>; body?: unknown; signal?: AbortSignal; cacheKey?: string; skipCache?: boolean; skipRetry?: boolean; givesWay?: boolean;
 }
 export interface PluginApi { plugin(path: string, options?: RequestOptions): Promise<unknown> }
 export interface FetchApi { fetch(url: string, options?: RequestOptions): Promise<unknown> }
@@ -261,12 +261,13 @@ export interface SpoilerGuardProbe {
     isLoadOk?(): boolean;
     getUserPrefs?(): { HideReviews?: boolean | null } | null | undefined;
     isMovieInScope?(itemId: string): Promise<boolean>;
+    isMovieWatched?(itemId: string): Promise<boolean>;
     isEnabledFor?(seriesId: string): boolean;
 }
 export interface ReviewsBridge {
     pluginConfig: Pub<'ShowReviews' | 'TmdbEnabled' | 'ShowUserReviews' | 'ShowAnilistReviews' | 'SpoilerBlurEnabled'
         | 'SpoilerStripReviews' | 'ReviewTranslationEnabled' | 'ReviewTranslationServer'>;
-    core: { api: PluginApi & FetchApi };
+    core: { api: PluginApi & FetchApi & { manager: CacheManager } };
     helpers: ItemCacheHelper & ViewPageHelper & { createExternalLink: ExternalLinkFactory };
     loader?: { ensure?(groups: string[]): Promise<unknown> };
     session?: DetailsSession;

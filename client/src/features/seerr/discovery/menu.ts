@@ -168,15 +168,20 @@ export function createDiscoveryMenu(JE: SeerrDiscoveryHost): DiscoveryMenuFacade
         weighClear();
         /** Builds a group's own body the first time it opens. */
         const built = new WeakSet<HTMLElement>();
-        /** Every group's row and body again, from what is set now (after an Undo): an open body is built anew at once. */
+        /** Writes a group's row. (Not set, a group says its value where it gives one, "1 saved", else what it says for nothing set.) */
+        const write = (groupId: string, value: string, set: boolean, short?: string): HTMLElement | undefined => {
+            const head = headOf(groupId);
+            const words = head?.querySelector<HTMLElement>('.jellyseerr-menu-group-value');
+            if (words) showValue(words, (value || !set && groups?.find(entry => entry.id === groupId)?.any) || '', set ? short : undefined);
+            head?.toggleAttribute('data-set', set);
+            return head;
+        };
+        /** Every group's row and body again, from what is set now (after an Undo, or another type): an open body is built anew at once. */
         const renew = (): void => {
             for (const group of groups ?? []) {
                 if (typeof group.describe !== 'function') continue;
                 const { value, set, short } = group.describe();
-                const head = headOf(group.id);
-                const words = head?.querySelector<HTMLElement>('.jellyseerr-menu-group-value');
-                if (words) showValue(words, set ? value : group.any ?? '', set ? short : undefined);
-                head?.toggleAttribute('data-set', set);
+                const head = write(group.id, set ? value : '', set, short);
                 const body = head?.nextElementSibling;
                 if (!(body instanceof HTMLElement) || !built.has(body)) continue;
                 body.replaceChildren();
@@ -191,12 +196,16 @@ export function createDiscoveryMenu(JE: SeerrDiscoveryHost): DiscoveryMenuFacade
             built.add(list);
             group.build(list, {
                 say(value, set, short) {
-                    const head = headOf(group.id);
-                    const words = head?.querySelector<HTMLElement>('.jellyseerr-menu-group-value');
-                    // (Not set, a group says its value where it gives one, "1 saved", else what it says for nothing set.)
-                    if (words) showValue(words, set ? value : (value || group.any) ?? '', set ? short : undefined);
-                    head?.toggleAttribute('data-set', set);
+                    write(group.id, value, set, short);
                     weighClear();
+                    // (Once the choice is taken, the saved filters too, which go by everything that is set, say whether one is in use.)
+                    queueMicrotask(() => {
+                        for (const one of groups ?? []) {
+                            const now = one !== group && one.stale ? one.describe?.() : undefined;
+                            if (now) write(one.id, now.set ? now.value : '', now.set, now.short);
+                        }
+                        weighClear();
+                    });
                 },
                 // (What a body does to its own size, a search narrowing a list, never makes the menu shorter: what is under the pointer stays there.)
                 placed: () => { place(true); const head = headOf(group.id); if (head?.getAttribute('aria-expanded') === 'true') reveal(head); },
@@ -205,11 +214,7 @@ export function createDiscoveryMenu(JE: SeerrDiscoveryHost): DiscoveryMenuFacade
                 // (Another group's value changed by this one, a genre ticked here leaving its Without list: its row says it,
                 // and its body is built anew when next opened.)
                 other(groupId, value, set, short) {
-                    const head = headOf(groupId);
-                    const words = head?.querySelector<HTMLElement>('.jellyseerr-menu-group-value');
-                    const otherGroup = groups?.find(entry => entry.id === groupId);
-                    if (words) showValue(words, set ? value : (value || otherGroup?.any) ?? '', set ? short : undefined);
-                    head?.toggleAttribute('data-set', set);
+                    const head = write(groupId, value, set, short);
                     const body = head?.nextElementSibling;
                     if (body instanceof HTMLElement && built.has(body) && head?.getAttribute('aria-expanded') !== 'true') { body.replaceChildren(); built.delete(body); }
                     weighClear();
@@ -229,6 +234,7 @@ export function createDiscoveryMenu(JE: SeerrDiscoveryHost): DiscoveryMenuFacade
                 // (A list's search field is held just under this row: the row's height, as laid out.)
                 if (open) body.style.setProperty('--jellyseerr-menu-head', `${head.offsetHeight}px`);
                 const group = open ? groups?.find(entry => entry.id === head.dataset.toggle) : undefined;
+                if (group?.stale?.()) { body.replaceChildren(); built.delete(body); }
                 if (group) buildBody(group, body);
             }
         };
@@ -362,11 +368,8 @@ export function createDiscoveryMenu(JE: SeerrDiscoveryHost): DiscoveryMenuFacade
                 const tick = item.querySelector<HTMLElement>('.actionsheetMenuItemIcon');
                 if (tick) tick.style.visibility = chosen ? '' : 'hidden';
             }
-            const head = headOf(groupId);
             const chosen = rows.find(item => item.dataset.id === id);
-            const value = head?.querySelector<HTMLElement>('.jellyseerr-menu-group-value');
-            if (value) showValue(value, chosen?.querySelector('.actionSheetItemText')?.textContent ?? '');
-            head?.toggleAttribute('data-set', !!chosen && chosen !== rows[0]);
+            write(groupId, chosen?.querySelector('.actionSheetItemText')?.textContent ?? '', !!chosen && chosen !== rows[0]);
             weighClear();
         };
         content.addEventListener('click', event => {
@@ -389,11 +392,8 @@ export function createDiscoveryMenu(JE: SeerrDiscoveryHost): DiscoveryMenuFacade
                 // Every group is back on nothing set; a body of the caller's own is built anew when next opened.
                 for (const group of groups ?? []) {
                     if (group.choices) { mark(group.id, group.choices[0]?.id ?? ''); continue; }
-                    const head = headOf(group.id);
+                    const head = write(group.id, '', false);
                     const list = head?.nextElementSibling;
-                    const words = head?.querySelector<HTMLElement>('.jellyseerr-menu-group-value');
-                    if (words) showValue(words, group.any ?? '');
-                    head?.removeAttribute('data-set');
                     head?.setAttribute('aria-expanded', 'false');
                     if (list instanceof HTMLElement) { list.hidden = true; list.replaceChildren(); built.delete(list); }
                 }
@@ -414,6 +414,7 @@ export function createDiscoveryMenu(JE: SeerrDiscoveryHost): DiscoveryMenuFacade
             if (item.getAttribute('aria-checked') === 'true') return;
             mark(groupId, id);
             onPick(id, groupId);
+            renew();
         });
         /** The depth under what is held over which rows fade into it: the stylesheet's `--jellyseerr-held-fade` (in em). */
         const heldFade = (): number => Math.ceil((parseFloat(getComputedStyle(scroller).fontSize) || 16)

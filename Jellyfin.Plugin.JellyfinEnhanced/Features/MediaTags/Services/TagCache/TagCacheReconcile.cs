@@ -102,7 +102,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             var itemsToRebuild = new HashSet<Guid>();
             var containersToRebuild = new HashSet<Guid>();
             // With the items whose last build failed: they were saved before the marker, or a retry gave up on them.
-            foreach (var page in HydrateInPages(changedIds.Union(FailedBuildIds()).ToList(), cancellationToken))
+            foreach (var page in HydrateInPages(changedIds.Union(FailedBuildsToReadAgain()).ToList(), cancellationToken))
             {
                 // Same mid-run gate as the full build: stop when the admin turns
                 // the cache off instead of finishing expensive work they opted out of.

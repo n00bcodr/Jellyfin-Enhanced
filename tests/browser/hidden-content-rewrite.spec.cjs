@@ -47,3 +47,35 @@ test('a TV remote gets from the search field to what follows it',{ tag: '@chromi
  await expect(page.locator('.je-hidden-management-unhide-all')).toBeVisible();
  expect(await beside('.je-hidden-management-toolbar','.je-hidden-management-search')).toEqual([]);
 });
+for(const viewport of [{width:375,height:667},{width:1280,height:800}])test(`every entry of a long list can be reached in the management window at ${viewport.width}x${viewport.height}`,{ tag: '@chromium-only' },async({page})=>{
+ await page.setViewportSize(viewport);
+ await setup(page);
+ await page.evaluate(()=>{const {hiddenContent}=window.JellyfinEnhanced;for(let n=1;n<=40;n++)hiddenContent.hideItem({itemId:'film'+n,name:'Film '+n,type:'Movie',tmdbId:String(100+n)});hiddenContent.showManagementPanel();});
+ const last=page.locator('.je-hidden-item-unhide').last();
+ await expect(page.locator('.je-hidden-item-unhide')).toHaveCount(40);
+ // To the end of whatever a finger or a wheel can scroll; what is clipped (overflow: hidden) neither can.
+ await page.evaluate(()=>{for(const e of document.querySelectorAll('.je-hidden-management-overlay,.je-hidden-management-overlay *'))if(/auto|scroll/.test(getComputedStyle(e).overflowY))e.scrollTop=e.scrollHeight;});
+ const pressable=()=>last.evaluate(button=>{const box=button.getBoundingClientRect();return document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)===button;});
+ await expect.poll(pressable,{message:'the last Unhide button is on the screen after scrolling to the end'}).toBe(true);
+});
+test('on a phone the search and "Unhide All" of the management window are inside it, in a longer language too',{ tag: '@chromium-only' },async({page})=>{
+ await page.setViewportSize({width:375,height:667});
+ await setup(page);
+ const spill=await page.evaluate(()=>{
+  window.JellyfinEnhanced.hiddenContent.showManagementPanel();
+  const toolbar=document.querySelector('.je-hidden-management-toolbar'),button=toolbar.querySelector('.je-hidden-management-unhide-all'),search=toolbar.querySelector('.je-hidden-management-search');
+  const over=()=>{const box=toolbar.getBoundingClientRect(),inside=box.right-parseFloat(getComputedStyle(toolbar).paddingRight);return [search,button].map(e=>Math.max(0,Math.round(e.getBoundingClientRect().right-inside)));};
+  return ['Unhide All','Alles Ausgeblendete wieder einblenden'].map(label=>{button.textContent=label;return [...over(),search.getBoundingClientRect().width>=100];});
+ });
+ expect(spill).toEqual([[0,0,true],[0,0,true]]);
+});
+test('the window for adding titles fits the screen, and only its results scroll',{ tag: '@chromium-only' },async({page})=>{
+ await page.setViewportSize({width:1280,height:800});
+ await setup(page);
+ const scrolls=await page.evaluate(()=>{
+  window.JellyfinEnhanced.hiddenContentPage.injectStyles();
+  document.body.insertAdjacentHTML('beforeend',`<div class="je-hidden-management-overlay je-hidden-admin-add-overlay"><div class="je-hidden-management-panel"><div class="je-hidden-management-grid">${'<div class="je-hidden-item-card"><div class="je-hidden-item-poster"></div></div>'.repeat(60)}</div></div></div>`);
+  return ['.je-hidden-admin-add-overlay','.je-hidden-admin-add-overlay .je-hidden-management-grid'].map(selector=>{const e=document.querySelector(selector);return e.scrollHeight>e.clientHeight;});
+ });
+ expect(scrolls).toEqual([false,true]);
+});

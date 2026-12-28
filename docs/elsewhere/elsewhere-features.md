@@ -73,7 +73,7 @@ Every option and default is in [Elsewhere settings → Configuration Options](el
 
 ??? note "Country, filters, and controls"
 
-    The message reflects the current country and filters. In this state, search and gear controls appear when you hover over the panel. See [Custom Branding](elsewhere-settings.md#custom-branding) for image paths and touch-device considerations.
+    The message reflects the current country and filters. In this state, search and gear controls appear when you hover over the panel or move the focus into it. See [Custom Branding](elsewhere-settings.md#custom-branding) for image paths and touch-device considerations.
 
 ## User Reviews
 
@@ -94,7 +94,7 @@ Admin settings in **Elsewhere & Reviews**:
 
 Every option and default is in [Elsewhere settings → User Reviews](elsewhere-settings.md#user-reviews).
 
-Your server's review cards appear before TMDB cards. They have green borders, author names and avatars, update dates, and star ratings when supplied. Use **Read More** and **Read Less** for long text.
+Your server's review cards appear before TMDB cards. They have green borders, author names and avatars, update dates, and star ratings when supplied. Use **Read More** and **Read Less** for long text. On a TV, Up and Down on that button scroll the opened text.
 
 ![Local text and rating-only reviews, with Edit and Delete controls on the viewer's own review](../images/elsewhere/user-review-cards.webp)
 
@@ -106,7 +106,7 @@ Your server's review cards appear before TMDB cards. They have green borders, au
 
     Reviews are stored locally. The admin's author-visibility settings and your Spoiler Guard settings control which reviews you see. Existing authors see their own reviews even when author filters apply; admins bypass those filters. Deleted-author reviews are hidden from non-admins while either filter is on. Filtering keeps reviews stored and also applies to averages.
 
-    Admins can use **Delete as admin** on other authors' cards. The web UI does not let them edit another author's review. Failed deletions show feedback. Each review is stored under its movie, series, season, or episode key. Duplicate library items with the same TMDB identity and child numbering share reviews. Hidden authors are identified by Jellyfin account policy, independently of your Hidden Content list; these author filters also apply to stored Activity Feed entries.
+    Admins can use **Delete as admin** on other authors' cards. The web UI does not let them edit another author's review. Failed deletions show feedback. Each review is stored under its movie, series, season, or episode key. Duplicate library items with the same TMDB identity and child numbering share reviews. Somebody whose account does not have the library a title is in, or from whom Jellyfin hides that season or episode, is not shown what others wrote about it. Hidden authors are identified by Jellyfin account policy, independently of your Hidden Content list; these author filters also apply to stored Activity Feed entries.
 
     Detail pages show the average of visible rated local reviews out of ten. Poster averages also need effective **Show Rating Tags**; a stored personal value overrides the admin **Enable Rating Tags** default. Rating-tag type and row exclusions also suppress review chips; see [Tags](../enhanced/tags-groups.md#user-review-chips). See [User Reviews settings](elsewhere-settings.md#user-reviews) for visibility, poster controls, and the effects of copying ratings to Jellyfin.
 
@@ -138,11 +138,11 @@ TMDB cards have blue borders and show the author, review date, supplied rating, 
 
 !!! note "Spoiler Guard and reviews"
 
-    Spoiler Guard can hide both review sources on guarded movies, series, and child pages in the web client. See [Spoiler Guard settings](../spoiler-guard/spoiler-guard-settings.md).
+    Spoiler Guard can hide both review sources on guarded series, and on guarded movies, seasons and episodes until you have watched them. See [Spoiler Guard settings](../spoiler-guard/spoiler-guard-settings.md).
 
 ??? note "Spoiler Guard defaults and overrides"
 
-    **Enable Spoiler Guard** is off by default; **Hide reviews on Spoiler Guard series** is on by default. The personal **Reviews** override inherits the admin policy until changed. Turning it off allows reviews after Spoiler Guard state loads successfully. If state loading fails, reviews are hidden before that override is checked.
+    **Enable Spoiler Guard** is off by default; **Hide reviews on Spoiler Guard series** is on by default. The personal **Reviews** override inherits the admin policy until changed. Turning it off allows reviews after Spoiler Guard state loads successfully. If state loading fails, reviews of what you have not watched are hidden before that override is checked.
 
 ## AniList Reviews
 
@@ -166,11 +166,11 @@ AniList cards have a lighter blue border and show the author, review date, the r
 
 ??? info "How AniList reviews load"
 
-    Jellyfin Enhanced retrieves reviews through your Jellyfin server from AniList's public API, so your browser does not call AniList directly. The server keeps results in memory for 12 hours (2 hours when an anime has no reviews) to stay well inside AniList's rate limit.
+    Jellyfin Enhanced retrieves reviews through your Jellyfin server from AniList's public API, so your browser does not call AniList directly. The server keeps results in memory for 12 hours (2 hours when an anime has no reviews) to stay well inside AniList's rate limit, and asks nothing for the time AniList names (a minute if it names none, an hour at most) when AniList refuses a request because of it.
 
     The panel shows up to ten reviews, ordered by how many AniList users found them helpful. Spoiler sections of a review are replaced with "[spoiler hidden]", and embedded images and videos are removed. Seasons and episodes support local reviews only. **Reviews ({count})** includes the AniList cards.
 
-    Spoiler Guard hides AniList reviews on guarded series the same way it hides TMDB and local reviews.
+    Spoiler Guard hides AniList reviews on guarded series and movies the same way it hides TMDB and local reviews: those of a movie until you have watched it.
 
 ## Review Translation
 

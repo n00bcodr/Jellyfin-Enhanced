@@ -71,6 +71,9 @@
     const versions = () => [...page.querySelectorAll("select.selectSource option")].map((option) => plainId(option.value));
     return shown === itemId || versions().includes(itemId) && versions().includes(shown) ? button.dataset.type || null : null;
   }
+  function showsAnother(page, itemId) {
+    return !!page.querySelector(".btnPlaystate[data-id]") && !pageItemType(page, itemId);
+  }
   function leavesHeld(event, opener) {
     const { target } = event;
     if (event.type !== "click" || !opener || !(target instanceof Element)) return false;
@@ -116,6 +119,88 @@
     });
   }
 
+  // client/src/features/shared/host.ts
+  function client() {
+    const host = window;
+    if (!host.ApiClient) throw new Error("Jellyfin ApiClient unavailable");
+    return host.ApiClient;
+  }
+
+  // client/src/features/shared/menu-turns.ts
+  var ANSWER_MS = 3e4;
+  function createMenuTurns() {
+    let presses = [], pressing = null;
+    let tap = null;
+    const sure = /* @__PURE__ */ new WeakMap();
+    const inPress = () => pressing?.event.eventPhase ? pressing.press : null;
+    const waiting = () => presses = presses.filter(({ until }) => until === null || until > Date.now());
+    function hear(client2) {
+      if (tap?.client === client2) return;
+      hearNoMore();
+      const ask = client2.getItem, own = Object.getOwnPropertyDescriptor(client2, "getItem");
+      const pass = (userId, itemId) => {
+        const answer = ask.call(client2, userId, itemId), press = inPress();
+        if (press && (pressing?.page || press.title === itemId.replace(/-/g, "").toLowerCase())) {
+          if (!press.reads++) press.until = null;
+          press.open++;
+          answer.then(
+            () => {
+              press.open--;
+              press.until ?? (press.until = Date.now() + ANSWER_MS);
+            },
+            () => {
+              press.open--;
+              if (!--press.reads && press.until === null) presses = presses.filter((other) => other !== press);
+            }
+          );
+        }
+        return answer;
+      };
+      client2.getItem = pass;
+      tap = { client: client2, own, pass };
+    }
+    function hearNoMore() {
+      if (tap?.client.getItem !== tap?.pass) return;
+      if (tap?.own) Object.defineProperty(tap.client, "getItem", tap.own);
+      else if (tap) Reflect.deleteProperty(tap.client, "getItem");
+      tap = null;
+    }
+    return {
+      /** A click or a menu command, and what it was on: noted when a menu comes of it. */
+      heard(event, on) {
+        const { target } = event, page = target instanceof Element && !!target.closest(".btnMoreCommands");
+        if (event.type === "command" ? !on || page : event.type !== "click" || !(target instanceof Element) || !!target.closest(".card")?.querySelector(".itemSelectionPanel") || on === void 0 && !target.closest(".btnToggleContextMenu")) return;
+        const press = { title: on?.itemId ?? "", until: Date.now() + ANSWER_MS, reads: 0, open: page || on?.opener?.closest('[data-playlistid], [data-type="Playlist"]') ? 1 : 0 };
+        waiting().push(press);
+        pressing = on || page ? { press, event, page } : null;
+        if (pressing) hear(client());
+      },
+      /** Whether a menu, or the one of `title`, may still come. */
+      waits(title) {
+        return waiting().some((press) => title === void 0 || press.title === title);
+      },
+      /** This menu is here: whether it is known to be the one of `title`, the one pressed last. */
+      came(menu, title) {
+        let known = sure.get(menu);
+        if (known === void 0) {
+          const all = waiting(), ready = all.filter(({ until }) => until !== null);
+          known = ready.length ? ready.every((press) => press.title !== null && press.title === title) : !all.length;
+          sure.set(menu, known);
+          const mixed = ready.some((press) => press.title !== ready[0]?.title), done = mixed ? ready.pop() : ready.shift();
+          presses = all.filter((press) => press !== done && (!press.reads || press.open));
+          if (mixed) for (const press of ready) press.title = null;
+        }
+        return known;
+      },
+      /** Nothing is waited for any more, and nothing listened to. */
+      forget() {
+        presses = [];
+        pressing = null;
+        hearNoMore();
+      }
+    };
+  }
+
   // client/src/features/arr-search/core/item-id.ts
   function normalizeItemId(id) {
     const clean = String(id ?? "").replace(/-/g, "").toLowerCase();
@@ -149,7 +234,7 @@
       const page = more?.closest("#itemDetailPage");
       if (more && page) {
         const itemId2 = versionId(page);
-        if (!itemId2) return null;
+        if (!itemId2 || showsAnother(page, itemId2)) return null;
         const type = pageItemType(page, itemId2);
         const item = !type && runtime2.searchEnabled() && runtime2.isAdmin() ? readType(itemId2) : null;
         return { ...common, itemId: itemId2, type, item, opener: more, page };
@@ -267,6 +352,7 @@
     const JE2 = ctx2.core;
     const presses = createPressTracker(ctx2, runtime2);
     let waiting = null;
+    const turns = createMenuTurns();
     const pressOfRow = /* @__PURE__ */ new WeakMap();
     let scheduled = false;
     const allowed = (kind) => runtime2.isAdmin() && (kind === "manage" ? runtime2.manageEnabled() : runtime2.searchEnabled());
@@ -326,14 +412,16 @@
         for (const row of rows()) row.remove();
         return;
       }
-      const press = waiting;
+      const menu = isItemMenu(scroller), sure = !menu || turns.came(scroller, waiting?.itemId);
+      if (!sure && !(waiting && turns.waits(waiting.itemId))) waiting = null;
+      const press = sure ? waiting : null;
       if (!press) return;
-      if (Date.now() - press.at > PRESS_TTL_MS || !runtime2.isCurrent(press.epoch)) {
+      if (Date.now() - press.at > PRESS_TTL_MS || !presses.isCurrent(press)) {
         waiting = null;
         return;
       }
       for (const row of rows()) if (row.dataset.jeItemId !== press.itemId) row.remove();
-      if (!isItemMenu(scroller)) return;
+      if (!menu) return;
       const existing = rows();
       if (existing.length || !allowed("search")) {
         for (const row of existing) pressOfRow.set(row, press);
@@ -344,7 +432,7 @@
       if (waiting !== press) return;
       if (!scroller.isConnected || !runtime2.isCurrent(press.epoch)) return;
       waiting = null;
-      if (!type || !presses.sameVersion(press)) return;
+      if (!type || !presses.isCurrent(press)) return;
       addRows(ctx2, scroller, planRows(type).map(({ kind, icon, text }) => {
         const row = buildRow(ctx2, scroller, { dataId: ROWS[kind], icon, text });
         row.dataset.jeItemId = press.itemId;
@@ -383,11 +471,13 @@
         undo(lifecycle);
         undo(() => {
           waiting = null;
+          turns.forget();
           dropRows(() => true);
         });
         for (const type of ["click", "contextmenu", "command"]) {
           lifecycle.addListener(document, type, (event) => {
             const press = presses.capture(event);
+            if (allowed("search")) turns.heard(event, press);
             if (press !== void 0) waiting = press;
             else if (leavesHeld(event, waiting?.opener)) waiting = null;
           }, true);
@@ -397,7 +487,7 @@
           waiting = null;
         }, true);
         const sheets = JE2.core.dom?.onBodyMutation?.("arr-search-item-menu", (mutations) => {
-          if (!scheduled && touchesSheet(mutations) && (waiting || multiSelectOnScreen())) schedule();
+          if (!scheduled && touchesSheet(mutations) && (waiting || turns.waits() || multiSelectOnScreen())) schedule();
         }, { priority: 1, outsideCards: true });
         undo(() => {
           sheets?.unsubscribe();
@@ -409,6 +499,7 @@
     })();
     JE2.session?.onUserChange("arr-search-item-menu", () => {
       waiting = null;
+      turns.forget();
     });
     return {
       inject,

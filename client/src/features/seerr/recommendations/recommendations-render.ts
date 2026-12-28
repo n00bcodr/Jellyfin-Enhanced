@@ -119,9 +119,12 @@ function enableRowScroll(section: HTMLElement, scroller: HTMLElement, owner?: Re
     const measure = () => {
         // (A hidden row has no width: it is measured when it shows.)
         if (recounted && scroller.clientWidth > 0) { recounted = false; measureAgain(scroller); }
-        const canLeft = scroller.scrollLeft > 4;
+        // (From right to left a row begins at its right edge, and scrollLeft counts down from 0.)
+        const rtl = document.documentElement.dir === 'rtl', gone = Math.abs(scroller.scrollLeft);
+        const back = gone > 4;
         // Where Jellyfin's own pair can be seen the row needs no second one: it moves the row without scrolling it, and this arrow and fade would stay at the end.
-        const canRight = !hasArrows(scroller) && scroller.scrollLeft < scroller.scrollWidth - scroller.clientWidth - 4;
+        const on = !hasArrows(scroller) && gone < scroller.scrollWidth - scroller.clientWidth - 4;
+        const canLeft = rtl ? on : back, canRight = rtl ? back : on;
         // Centre the arrows on the card images rather than the whole row. (A hidden title has no place.)
         const image = [...scroller.querySelectorAll('.cardScalable')].find(box => box.getClientRects().length > 0)?.getBoundingClientRect();
         const middle = image ? image.top + image.height / 2 - section.getBoundingClientRect().top : null;
@@ -442,7 +445,8 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
         return list ? build(list) : failedRow(title, signal, async () => {
             const again = await part(P, 'fetchGenreSlider')(kind, true);
             if (!again) throw new Error('The genres could not be read');
-            if (!signal.aborted) P[kind === 'movie' ? 'MOVIE_GENRES' : 'TV_GENRES'] = again;
+            if (signal.aborted) return null;
+            P[kind === 'movie' ? 'MOVIE_GENRES' : 'TV_GENRES'] = again;
             onAgain(again);
             return build(again);
         });
@@ -460,6 +464,9 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
         const { container } = owner;
         const superseded = () => signal.aborted || state.renders.get(container) !== owner;
         const gone = () => superseded() || (wasConnected && !container.isConnected);
+        // What watches these rows ends when the next fill takes them away, not only with the page's render.
+        const filled: RenderOwner = { ...owner, disposers: [] };
+        signal.addEventListener('abort', () => { filled.disposers.splice(0).forEach(stop => stop()); }, { once: true });
         JE.jellyseerrUI?.releasePosters?.(box);
         box.replaceChildren();
         if (JE.pluginConfig?.JellyseerrEnabled === false) { appendEmpty(owner, box, []); return null; }
@@ -511,8 +518,8 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
         const places = new Map(part(P, 'ROWS').filter(row => shows(row.kind)).map(row => [row, place(text(row.titleKey))]));
         const kinds = (['movie', 'tv'] as const).filter(shows);
         const genrePlaces = kinds.map(kind => [kind, place(text(kind === 'movie' ? 'recommendations_movie_genres' : 'recommendations_tv_genres'), true)] as const);
-        if (shows('movie')) place(text('recommendations_studios'), true)(() => rows.createTileRow(text('recommendations_studios'), part(P, 'STUDIOS'), 'studio', owner));
-        if (shows('tv')) place(text('recommendations_networks'), true)(() => rows.createTileRow(text('recommendations_networks'), part(P, 'NETWORKS'), 'network', owner));
+        if (shows('movie')) place(text('recommendations_studios'), true)(() => rows.createTileRow(text('recommendations_studios'), part(P, 'STUDIOS'), 'studio', filled));
+        if (shows('tv')) place(text('recommendations_networks'), true)(() => rows.createTileRow(text('recommendations_networks'), part(P, 'NETWORKS'), 'network', filled));
         const last = new Map<RowDefinition, RowResult>(), genresDrawn = new Map<FeedKind, string>();
         // (Only the latest read counts: an answer asked before the settings changed can come after those of now.)
         let round = 0, renewing = false, unread = true;
@@ -535,7 +542,7 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
             if (result.noAccount && (titled || refused)) { round++; titled = false; box.replaceChildren(); appendEmpty(owner, box, [result]); return; }
             const anyway = renewing || asked === pressed;
             places.get(result.row)?.(drawn => drawn?.querySelector('.itemsContainer') && result.results.length > 0
-                ? correctRow(drawn, result.results, anyway) : drawRow(result, signal, owner, (results, at) => {
+                ? correctRow(drawn, result.results, anyway) : drawRow(result, signal, filled, (results, at) => {
                     if (last.get(result.row) === result) last.set(result.row, { row: result.row, results, failed: false, at });
                 }));
             titled ||= result.results.length > 0;
@@ -550,7 +557,7 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
                 // (Only read again behind tiles that are there, those stay: they lead to the same genres.)
                 if (genresDrawn.get(kind) === read || (!anyway && drawn?.querySelector('.itemsContainer'))) return drawn;
                 genresDrawn.set(kind, read);
-                return drawGenres(kind, list, signal, owner, again => { genresDrawn.set(kind, JSON.stringify(again)); });
+                return drawGenres(kind, list, signal, filled, again => { genresDrawn.set(kind, JSON.stringify(again)); });
             });
         };
         const read = async (asks: boolean, quietly = false): Promise<boolean> => {

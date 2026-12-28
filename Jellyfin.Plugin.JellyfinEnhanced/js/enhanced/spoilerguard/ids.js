@@ -157,6 +157,12 @@
       set isMovieInScope(value) {
         registry.isMovieInScope = value;
       },
+      get isMovieWatched() {
+        return required("isMovieWatched");
+      },
+      set isMovieWatched(value) {
+        registry.isMovieWatched = value;
+      },
       get isEnabledForKind() {
         return required("isEnabledForKind");
       },
@@ -277,6 +283,18 @@
       set refreshSpoilerableImages(value) {
         registry.refreshSpoilerableImages = value;
       },
+      get listName() {
+        return required("listName");
+      },
+      set listName(value) {
+        registry.listName = value;
+      },
+      get markSeekPreviews() {
+        return required("markSeekPreviews");
+      },
+      set markSeekPreviews(value) {
+        registry.markSeekPreviews = value;
+      },
       get takeState() {
         return required("takeState");
       },
@@ -354,9 +372,23 @@
       },
       set wireSettings(value) {
         registry.wireSettings = value;
+      },
+      get paintPrefs() {
+        return required("paintPrefs");
+      },
+      set paintPrefs(value) {
+        registry.paintPrefs = value;
       }
     };
-    const ApiClient = { getCurrentUserId: () => host.ApiClient?.getCurrentUserId() ?? null };
+    const ApiClient = {
+      getCurrentUserId: () => host.ApiClient?.getCurrentUserId() ?? null,
+      /** The whole answer, with its headers. */
+      async read(path) {
+        const client = host.ApiClient;
+        if (!client?.ajax || !client.getUrl) throw new Error("ApiClient not available");
+        return client.ajax({ type: "GET", url: client.getUrl(`${path}?_=${Date.now()}`) });
+      }
+    };
     return { JE, internal: internal2, ApiClient, host, ctx };
   }
 

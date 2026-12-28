@@ -207,8 +207,8 @@ public sealed class ArrActionService
 
             var (node, error) = await _http.SendAsync(match.Instance, HttpMethod.Get, path, null, ReleaseTimeout, budget.Token,
                 generation: pool.Generation).ConfigureAwait(false);
-            result.Error = error == ConfigurationChanged ? Expired : error;
-            if (error != null)
+            result.Error = error == ConfigurationChanged ? Expired : error ?? (node is JsonArray ? null : "invalid response");
+            if (result.Error != null)
                 return result;
 
             if (pool.Generation != Generation)
@@ -465,7 +465,7 @@ public sealed class ArrActionService
         node is JsonArray episodes && episodes.All(episode =>
             episode is JsonObject row && bool.TryParse(Str(row["monitored"]), out var actual) && actual != monitored);
 
-    /// <summary>Compares the requested flags, or returns null if the read could not establish their state.</summary>
+    /// <summary>Compares the requested flags, or returns null if the read could not establish one state for all of them.</summary>
     private static bool? MonitorStateMatches(ArrResolvedItem item, ArrInstanceMatch match, bool monitored, JsonNode? node)
     {
         if (item.Kind == ArrMediaKind.Season)
@@ -484,7 +484,8 @@ public sealed class ArrActionService
                 && (!bool.TryParse(Str(row["monitored"]), out var actual) || !flags.TryAdd(id, actual)))
                 return null;
         }
-        return flags.Count == match.EpisodeIds.Count ? flags.Values.All(flag => flag == monitored) : null;
+        // One changed and one not: neither done nor untouched.
+        return flags.Count == match.EpisodeIds.Count && flags.Values.Distinct().Count() == 1 ? flags.ContainsValue(monitored) : null;
     }
 
     internal Task<ArrAddOptionsDto> GetAddOptionsAsync(

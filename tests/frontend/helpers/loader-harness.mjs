@@ -78,7 +78,7 @@ export function defines(...paths) {
  *   the files of a group before it runs them: `boot.fetched` has these requests, and a file that failed there is in `boot.files` as well.
  * @param {(name: string, past: boolean) => ('page'|undefined)} [options.first] - How the two scripts before the bundle are answered ('enhanced/translations.js', 'contracts/bootstrap.js'): a proxy's
  *   web page, or themselves; `past`: only fetched, past the browser's cache.
- * @param {() => (boolean|'page')} [options.reachable] - Whether the server itself answers (its uncached address; 'page': a proxy's web page does, with success), whatever the files say: those may come from the browser's cache.
+ * @param {() => (boolean|'page'|Promise<boolean>)} [options.reachable] - Whether the server itself answers (its uncached address; 'page': a proxy's web page does, with success), whatever the files say: those may come from the browser's cache.
  * @param {boolean} [options.dev] - The script tag says dev mode.
  * @param {string} [options.tag] - Further attributes of the script tag, as the server writes them.
  * @param {boolean} [options.admin] - The signed-in users are administrators (the host's word; the payload must agree).
@@ -128,7 +128,7 @@ export function bootLoader(t, {
       if (manifest.includes(name)) return answerFile(name, request?.cache === 'reload');
       if (['enhanced/translations.js', 'contracts/bootstrap.js', 'others/splashscreen.js'].includes(name)) { first?.(name, true); return new Response(''); }
       if (path.endsWith('/bundle.js')) { if (bundle?.(new URL(address).searchParams.get('g')?.split(',') ?? null, requests.length, request?.cache === 'reload')?.fail) throw new TypeError('Failed to fetch'); return new Response(''); }
-      if (path === '/JellyfinEnhanced/cache-key') { const answer = reachable(); if (answer === 'page') return new Response('<!DOCTYPE html><title>Back soon</title>'); if (answer) return new Response('key'); throw new TypeError('Failed to fetch'); }
+      if (path === '/JellyfinEnhanced/cache-key') { const answer = await reachable(); if (answer === 'page') return new Response('<!DOCTYPE html><title>Back soon</title>'); if (answer) return new Response('key'); throw new TypeError('Failed to fetch'); }
       if (!stored) throw new Error(`Unexpected network request: ${address}`);
       earlyRequests.push({ url: address, path, authorization: request?.headers?.Authorization });
       const answer = await (early ? early(path, request) : path.endsWith('/bootstrap') ? payloadFor(stored.user ?? 'user-a')

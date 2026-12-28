@@ -157,8 +157,10 @@ export interface MenuGroup {
     readonly any?: string | undefined;
     /** The value said short ("Any of 2"), for a row too narrow for the whole. */
     readonly short?: string | undefined;
-    /** What its row says from what is set now (after an Undo). */
+    /** What its row says from what is set now (after an Undo, or another type). */
     readonly describe?: (() => { readonly value: string; readonly set: boolean; readonly short?: string | undefined }) | undefined;
+    /** Whether its body was built for something else than what is set now: it is then built anew as it opens. */
+    readonly stale?: (() => boolean) | undefined;
     /** The menu opens with this group open (the one the viewer came for). */
     readonly open?: boolean | undefined;
 }
@@ -295,8 +297,8 @@ export interface FilterMenuOptions {
     readonly roles?: (() => Picked[]) | undefined;
     /** On a genre's page: that genre's name (every title of the list is in it already). */
     readonly ownGenre?: string | undefined;
-    /** The kinds the page shows (a content rating of another kind can't narrow it); null: both. */
-    readonly kinds?: readonly FeedKind[] | null | undefined;
+    /** The kinds the page shows now (a content rating of another kind can't narrow it); null: both. */
+    readonly kinds?: (() => readonly FeedKind[] | null) | undefined;
     /** The lists matched by all of what is ticked, with no choice (a tag's page: keywords). */
     readonly fixedAll?: readonly MatchId[] | undefined;
 }

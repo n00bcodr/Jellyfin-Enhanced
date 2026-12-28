@@ -20,11 +20,11 @@ const TOGETHER = /^\/\/ je-test: with (\S+)$/m;
 /**
  * V8 settings of the workers. DOM tests allocate a lot that dies young or with its window, so both heaps start large. The
  * processes already keep every core busy, so what V8 would do on further threads only takes time from the others: it
- * collects garbage on the test's own thread, optimizes a function only after 3000 calls instead of 400, and leaves out its
- * slowest compiler (TurboFan), as optimized code rarely pays for itself in a run this short. Before V8 13 (Node 22)
- * TurboFan is the only optimizing compiler in use, so there it stays on.
+ * collects garbage on the test's own thread, optimizes hot helpers with Maglev after 400 calls (paid back across the
+ * ~50 files each longer-lived worker now runs), and leaves out its slowest compiler (TurboFan), as TurboFan rarely pays
+ * for itself in a run this short. Before V8 13 (Node 22) TurboFan is the only optimizing compiler in use, so there it stays on.
  */
-const NODE_FLAGS = [...typeScriptFlags, '--max-semi-space-size=64', '--initial-old-space-size=1500', '--single-threaded-gc', '--invocation-count-for-maglev=3000',
+const NODE_FLAGS = [...typeScriptFlags, '--max-semi-space-size=64', '--initial-old-space-size=1500', '--single-threaded-gc', '--invocation-count-for-maglev=400',
   ...(parseInt(process.versions.v8) >= 13 ? ['--no-turbofan'] : []), ...(process.env.JE_TEST_NODE_FLAGS ?? '').split(' ').filter(Boolean)];
 /** A test that is not finished after a day of virtual time waits for something that never happens. It fails at once. */
 const TIME_LIMIT = 24 * 60 * 60 * 1000;
@@ -94,7 +94,7 @@ export async function* runPool(files, { root, env, concurrency, options = {}, ti
     return unit;
   }
   const totals = Object.fromEntries(TOTALS.map(name => [name, 0]));
-  const shared = link.connect('test:frontend');
+  const shared = link.connect('test:frontend', files.length > 8 ? 'much' : 'little');
   const waiting = new Set();                                                 // shares asked for and not granted yet
   /** Calls `go` with a share of a machine, or with null when there is no work left to use it for. */
   const ask = (want, go) => {
@@ -170,12 +170,12 @@ export async function* runPool(files, { root, env, concurrency, options = {}, ti
   function lane(host) {
     lanes++;
     let current = null, child = null, used = false, unit = [], seen = new Set(), core = null, early = [];
-    const next = () => { core?.free(); core = null; return unit.length ? unit : queue[0]; };
     const take = () => {
-      const ahead = next(), mine = child;
-      if (!ahead) { child.send({}); child = null; for (const share of waiting) share.free(); return; }
+      const ahead = unit.length ? unit : queue[0], mine = child, after = core;
+      core = null;
+      if (!ahead) { after?.free(); child.send({}); child = null; for (const share of waiting) share.free(); return; }
       // A full run first starts what takes longest: this file, or all that is left here.
-      ask({ host, cpu: 1, seconds: Math.max(load(ahead), left()) / 1000 }, share => {
+      ask({ host, cpu: 1, seconds: Math.max(load(ahead), left()) / 1000, after }, share => {
         if (child !== mine) { share?.free(); return; }                       // it died while it waited
         core = share;
         if (!unit.length) unit = pick(seen);
@@ -203,7 +203,7 @@ export async function* runPool(files, { root, env, concurrency, options = {}, ti
           open--; wake();
           start(first);                                                      // if a file is still to be run here
         };
-        if (core || !memory) boot(core); else ask({ host, cpu: 1, seconds: 1000 }, boot);
+        if (core || !memory) boot(core); else ask({ host, cpu: 1, seconds: 1000, starts: true }, boot);
       });
     };
     const launch = (first, memory) => {

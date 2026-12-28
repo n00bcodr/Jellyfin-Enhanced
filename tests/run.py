@@ -83,13 +83,14 @@ def main():
         execute("inventory", [sys.executable, "tests/inventory/generate.py", "--check"])
     for suite in suites:
         if suite == "tooling":
-            execute("tooling", [sys.executable, "-m", "unittest", "discover", "-s", "tests/runner/tests", "-v"])
+            execute("tooling", [sys.executable, "tests/runner/tests/run.py"])
         elif suite == "backend":
             for target in targets:
                 results_path = artifacts / "backend" / target
                 if results_path.exists():
                     shutil.rmtree(results_path)
-                if execute("backend-" + target, ["dotnet", "test", "tests/backend/JE.Tests.csproj", "-c", "Release", "-p:JellyfinTarget=" + target, "-p:RestoreLockedMode=true", "--artifacts-path", artifacts / "build" / target, "--results-directory", results_path, "--logger", "trx", "--collect:XPlat Code Coverage"]):
+                if execute("backend-" + target, ["dotnet", "test", "tests/backend/JE.Tests.csproj", "-c", "Release", "-p:JellyfinTarget=" + target, "-p:RestoreLockedMode=true", "--artifacts-path", artifacts / "build" / target, "--results-directory", results_path, "--logger", "trx", "--collect:XPlat Code Coverage",
+                                                "--blame-hang", "--blame-hang-timeout", "5m", "--blame-hang-dump-type", "none"]):  # names a test that stands still, and ends it
                     execute("coverage-" + target, [sys.executable, "tests/runner/coverage.py", results_path])
         elif suite == "frontend":
             execute("frontend", ["npm", "run", "test:frontend:coverage"])

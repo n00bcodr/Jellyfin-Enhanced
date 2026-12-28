@@ -169,7 +169,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                     }
 
                     var seerrUserId = account.Id;
-                    var seerrList = await SeerrWatchlistReader.ReadKeysAsync(httpClient, seerrUrl, seerrUserId, config.JellyseerrApiKey, m => _logger.Warning($"{Tag} {m}"), cancellationToken);
+                    var isShort = false;
+                    Task<HashSet<string>?> OnSeerrsList() => SeerrWatchlistReader.ReadKeysAsync(httpClient, seerrUrl, seerrUserId, config.JellyseerrApiKey, m => _logger.Warning($"{Tag} {m}"), cancellationToken, (listed, titles) =>
+                    {
+                        // Not a failed run: it can stay so for good, and trying again does not help.
+                        isShort = true;
+                        _logger.Warning($"{Tag} Seerr says that the watchlist of {user.Username} has {titles} titles and lists {listed}. A title that is missing there may not have been removed, so no removal is copied for this user in this run. Seerr does not list what is on a Plex watchlist without a TMDB id: as long as such a title is on it, this stays so.");
+                    });
+                    var seerrList = await OnSeerrsList();
+                    if (isShort) continue;
                     if (seerrList == null)
                     {
                         // An unreadable list must never look like "everything was removed".
@@ -187,7 +195,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                     // here, or forgotten when it is off this list too, when a second look does not find it either.
                     if (before.Any(key => !plan.NextSynced.Contains(key) && !plan.RemoveFromSeerr.Contains(key)))
                     {
-                        var again = await SeerrWatchlistReader.ReadKeysAsync(httpClient, seerrUrl, seerrUserId, config.JellyseerrApiKey, m => _logger.Warning($"{Tag} {m}"), cancellationToken);
+                        var again = await OnSeerrsList();
+                        if (isShort) continue;
                         if (again == null)
                         {
                             _logger.Warning($"{Tag} Could not read the Seerr watchlist for {user.Username} a second time; skipping this user.");
@@ -204,6 +213,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                     foreach (var key in plan.RemoveFromSeerr)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
+                        if (!IsTakenOff(user, byKey[key].Select(title => title.Id).ToList())) { next.Add(key); continue; }
                         var (mediaType, tmdbId) = SplitKey(key);
                         if (await RemoveFromSeerr(httpClient, seerrUrl, seerrUserId, config.JellyseerrApiKey, mediaType, tmdbId, user.Username, cancellationToken))
                         {
@@ -225,7 +235,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                         foreach (var (id, data) in _userDataManager.StatesToSave(_libraryManager, user, versions.Select(title => title.Id)))
                         {
                             if (data.Likes != true || _libraryManager.FindItem(id) is not { } version) continue;
-                            outcomes.Add(_userDataManager.SaveLikes(_libraryManager, user, version, data, null, _logger));
+                            // One that was deleted and is back waits until Jellyfin has given back what they had of it.
+                            outcomes.Add(_databases.HasItsOwn(user.Id, version, DateTime.UtcNow) ? _userDataManager.SaveLikes(_libraryManager, user, version, data, null, _logger) : MarkOutcome.LeftOut);
                         }
 
                         if (outcomes.Contains(MarkOutcome.LeftOut)) { next.Add(key); continue; } // retry next run
@@ -273,6 +284,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 _logger.Warning($"{Tag} Could not look at what was synced for {user.Username}: {ex.Message}");
             }
         }
+
+        // Whether the person took a title off that is not on their list here. One that was deleted and is back is on nobody's list until
+        // Jellyfin has given back what they had of it, and what Jellyfin remembers can be from before that: so the database says it.
+        private bool IsTakenOff(User user, List<Guid> versions)
+            => versions.All(id => _libraryManager.FindItem(id) is { } version && _databases.HasItsOwn(user.Id, version, DateTime.UtcNow))
+                && _userDataManager.StatesToSave(_libraryManager, user, versions).Values.All(state => state.Likes != true);
 
         private static (string MediaType, int TmdbId) SplitKey(string key)
         {

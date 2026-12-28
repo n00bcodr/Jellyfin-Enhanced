@@ -1,6 +1,7 @@
 import type { Live } from '../../core/live';
 import type { Session } from '../../core/session';
 import type { Lifecycle } from '../../core/lifecycle';
+import type { WindowStep } from '../../core/ui/window-step';
 import type { MediaSegment, PlayingSession } from './wire';
 import type { OsdPlayback } from '../shared/osd-playback';
 import type { GroupPlayback } from '../shared/group-playback';
@@ -52,7 +53,7 @@ export interface PlayerBridge {
         api?: { jf(path: string, options: { skipCache?: boolean; signal?: AbortSignal; timeoutMs?: number }): Promise<unknown> };
         navigation?: { onNavigate(callback: () => void): () => void };
         dom: { waitForElement(selector: string, options: { timeout: number; quiet: boolean; predicate?(el: Element): boolean; signal?: AbortSignal }): Promise<Element | null> };
-        ui: { isTvLayout(): boolean; injectCss?(id: string, css: string): unknown };
+        ui: { isTvLayout(): boolean; windowStep?: WindowStep; injectCss?(id: string, css: string): unknown };
     };
     helpers: { onBodyMutation(name: string, callback: (records: MutationRecord[]) => void, options?: { priority?: number; outsideCards?: boolean }): Subscription };
     t(key: string, params?: Record<string, string | number>): string;

@@ -146,7 +146,7 @@ Add service links so you can open a title in Sonarr, Radarr, or Bazarr from Jell
 | **Show status badge for single-instance** | Off | Adds status styling for a single Sonarr/Radarr match. Visible badges also require **Show links as text**. |
 
 ??? info "Title-matching requirements"
-    The detail page must show a TMDB external link. Sonarr additionally needs TVDB; Radarr uses the movie's TMDB ID. Unmatched titles have no Sonarr/Radarr link.
+    The detail page must show at least one of Jellyfin's external links, such as TMDB, TheTVDB or IMDb. Sonarr needs the series' TVDB ID; Radarr uses the movie's TMDB ID. Unmatched titles have no Sonarr/Radarr link.
 
 ### Single Instance
 
@@ -216,7 +216,7 @@ Bazarr adds links to its movie and series overviews so you can manage subtitles.
 | **Bazarr URL Mappings** | Empty | Uses the same Jellyfin-address-to-service-address format as instance mappings. |
 
 ??? info "Bazarr link requirements and limits"
-    Bazarr has no API-key input, tag sync, Calendar source, queue, or History integration. Its detail links require administrator service links and a visible TMDB link. They open `/movies/` or `/series/`, not a specific item.
+    Bazarr has no API-key input, tag sync, Calendar source, queue, or History integration. Its detail links require administrator service links and at least one of Jellyfin's external links on the page. They open `/movies/` or `/series/`, not a specific item.
 
 ## Shoko
 

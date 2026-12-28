@@ -7,7 +7,8 @@ import { resolve } from 'node:path';
 import vm from 'node:vm';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { createHarness, deferred, englishT, jsRoot, jsonResponse, plain } from '../../helpers/harness.mjs';
-import { checkWindow, pressEnter } from '../../helpers/window-keys.mjs';
+import { checkPhoneBack, checkWindow, pressEnter } from '../../helpers/window-keys.mjs';
+import { countingServer } from '../../helpers/counting-server.mjs';
 import { liveFixture } from '../../helpers/live.mjs';
 import { ignoredProviders } from '../../../../client/src/features/shared/ignored-providers.ts';
 import { everyPageCore } from '../../helpers/every-page-core.mjs';
@@ -689,18 +690,18 @@ test('details page: the Hide button offers hiding the whole show on an episode, 
 });
 
 // ── Arr links ─────────────────────────────────────────────────────────────
-function arrHarness(t, { admin = true, plugin, config = {}, session } = {}) {
-  let observe;
+function arrHarness(t, { admin = true, plugin, config = {}, session, links = ['https://www.themoviedb.org/movie/603'], item = { Id: 'film', Type: 'Movie', Name: 'Film', ProviderIds: { Tmdb: '603' } } } = {}) {
+  let observe; const items = [];
   const h = createHarness({ url: 'http://jellyfin.test/web/index.html#!/details?id=film',
-    html: '<div id="itemDetailPage"><div class="itemExternalLinks"><a href="https://www.themoviedb.org/movie/603">TMDB</a></div></div>',
-    apiClient: { getItem: async () => ({ Id: 'film', Type: 'Movie', Name: 'Film', ProviderIds: { Tmdb: '603' } }), serverAddress: () => 'http://jellyfin.test' },
+    html: `<div id="itemDetailPage"><div class="itemExternalLinks">${links.map(link => `<a href="${link}">Link</a>`).join(', ')}</div></div>`,
+    apiClient: { getItem: async (_user, id) => { items.push(id); return item; }, serverAddress: () => 'http://jellyfin.test' },
     JE: { session, t: englishT, pluginConfig: { ArrLinksEnabled: true, ShowArrLinksAsText: true, ...config }, toast() {},
       cdn: { selfhst: path => `/cdn/${path}` }, core: { api: { plugin } },
       helpers: { isAdmin: () => admin, onViewPage(fn, options) { if (options?.immediate) fn(); return () => {}; },
         onBodyMutation: (_name, fn) => { observe = fn; return { unsubscribe() {} }; } } } });
   t.after(() => h.close());
   h.load('arr/arr-links.js');
-  return { ...h, async scan() { observe(); await new Promise(done => h.window.setTimeout(done, 120)); await flush(); } };
+  return { ...h, items, async scan() { observe?.(); /* nothing looks on for people who are no administrators */ await new Promise(done => h.window.setTimeout(done, 120)); await flush(); } };
 }
 test('arr links: one Radarr match is a plain link, several are a dropdown; non-admins get nothing', async t => {
   const one = arrHarness(t, { config: { RadarrInstances: [{ Name: 'Main', Url: 'http://radarr.lan/', Enabled: true }] },
@@ -718,6 +719,35 @@ test('arr links: one Radarr match is a plain link, several are a dropdown; non-a
   const user = arrHarness(t, { admin: false, config: { RadarrUrl: 'http://radarr' }, plugin: async () => { throw new Error('not admin'); } });
   await user.JE.initializeArrLinksScript();
   assert.equal(user.document.querySelector('.arr-link'), null);
+});
+const title = (Type, ProviderIds) => ({ Id: 'film', Type, Name: 'Title', ProviderIds });
+const everyArr = { SonarrInstances: [{ Name: 'Shows', Url: 'http://sonarr' }], RadarrInstances: [{ Name: 'Films', Url: 'http://radarr' }], BazarrUrl: 'http://bazarr' };
+for (const [what, item, links, wanted, asked] of [
+  ['a series with a TheTVDB link', title('Series', { Tvdb: '81189' }), ['https://thetvdb.com/?tab=series&id=81189'], ['http://sonarr/series/title', 'http://bazarr/series/'], ['/arr/series-slugs?tvdbId=81189']],
+  ['a series with an IMDb link', title('Series', { Imdb: 'tt1' }), ['https://www.imdb.com/title/tt1'], ['http://bazarr/series/'], []],
+  ['a film with an IMDb link', title('Movie', { Imdb: 'tt2' }), ['https://www.imdb.com/title/tt2'], ['http://bazarr/movies/'], []],
+  ['a film with a TMDB number, an IMDb link', title('Movie', { Imdb: 'tt2', Tmdb: '603' }), ['https://www.imdb.com/title/tt2'], ['http://radarr/movie/603', 'http://bazarr/movies/'], ['/arr/movie-instances?tmdbId=603']],
+  // The server refuses to look for such a number, which was shown as a failure of Radarr or Sonarr.
+  ['a film with an IMDb link, its IMDb number typed in as TMDB\'s,', title('Movie', { Imdb: 'tt2', Tmdb: 'tt2' }), ['https://www.imdb.com/title/tt2'], ['http://bazarr/movies/'], []],
+  ['a series with an IMDb link, its IMDb number typed in as TheTVDB\'s,', title('Series', { Imdb: 'tt1', Tvdb: 'tt1' }), ['https://www.imdb.com/title/tt1'], ['http://bazarr/series/'], []]
+]) test(`arr links: ${what} and none to TMDB has those that need no TMDB number`, async t => {
+  const paths = [], h = arrHarness(t, { config: everyArr, item, links, plugin: async path => {
+    paths.push(path);
+    return { matches: [path.includes('tvdbId') ? { instanceName: 'Shows', instanceUrl: 'http://sonarr', titleSlug: 'title' } : { instanceName: 'Films', instanceUrl: 'http://radarr', hasFile: true }] };
+  } });
+  await h.JE.initializeArrLinksScript(); await h.scan(); await h.scan();
+  assert.deepEqual([...h.document.querySelectorAll('.arr-link')].map(link => link.href), wanted);
+  assert.deepEqual(paths, asked);
+});
+test('arr links: nothing is asked for a title without any link, for one with tag links alone, or for people who are no administrators', async t => {
+  for (const [admin, links] of [[true, []], [false, ['https://thetvdb.com/?tab=series&id=81189']]]) {
+    const h = arrHarness(t, { admin, links, config: everyArr, item: title('Series', { Tvdb: '81189' }), plugin: async path => assert.fail(path) });
+    if (!links.length) h.document.querySelector('.itemExternalLinks').innerHTML = '<a class="arr-tag-link" href="#/list?tag=anime">anime</a>';
+    await h.JE.initializeArrLinksScript(); await h.scan();
+    if (!links.length) { h.document.querySelector('.itemExternalLinks').replaceChildren(); await h.scan(); }
+    assert.deepEqual(h.items, []);
+    assert.equal(h.document.querySelector('.arr-link'), null);
+  }
 });
 test('arr links: a browser before Chrome 88 has them too, once', async t => {
   const h = arrHarness(t, { config: { RadarrInstances: [{ Name: 'Main', Url: 'http://radarr.lan/', Enabled: true }] }, plugin: async () => ({ matches: [{ instanceName: 'Main', instanceUrl: 'http://radarr.lan/', hasFile: true }] }) });
@@ -925,6 +955,18 @@ for(const value of [null,{Id:'ep'}])test('R2 providers: absent item metadata doe
  assert.equal(calls,1,'one lifecycle trigger makes one lookup');
  reply=episode;h.scan();await flush();assert.equal(calls,2);assert.ok(h.document.querySelector('.je-detail-hide-btn'),'later lifecycle trigger can recover');
 });
+// Jellyfin's page of a season or an episode has the show, or the show and the season, in the big line above the title's own.
+for(const [type,above,own,item,wanted] of [
+ ['a season','Show','The Fall',{Type:'Season',Name:'The Fall'},'The Fall'],
+ ['an episode','Show - Season 2','5. Pilot',{Type:'Episode',Name:'Pilot'},'Pilot'],
+ ['a season that cannot be read','Show','The Fall',null,'The Fall']
+])test(`the Hide button on the page of ${type} puts its own name on the list, not that of the show`,async t=>{
+ const known={Id:'ep',SeriesId:'show',SeriesName:'Show',ProviderIds:{},...item??{Type:'Season'}};let calls=0;
+ const h=dispatcherHarness(t,async()=>{if(++calls>1&&!item)throw new Error('away');return known;});
+ h.document.querySelector('h1').outerHTML=`<h1 class="parentName">${above}</h1><h3 class="itemName infoText subtitle">${own}</h3>`;
+ h.scan();await flush();h.document.querySelector('.je-detail-hide-btn').click();await flush();
+ assert.equal(h.confirms.length,1);assert.equal(h.confirms[0].item.name,wanted);
+});
 // Undo in the message, or Unhide on the Hidden Content page, while another page is shown; then Back: Jellyfin shows the page it kept.
 test('the Hide button of a kept page says what the list says now, after a change on another page',async t=>{
  const h=dispatcherHarness(t,async()=>episode);let hidden=true;h.JE.hiddenContent.isHidden=()=>hidden;h.scan();await flush();
@@ -1081,30 +1123,13 @@ test('content warnings: picks saved earlier are sent again when another device c
  server.other(stored=>{stored.Triggers=[1];});await change({answers:true});await flush();
  await swap();assert.deepEqual(server.stored.Triggers,[2],'the same content as in the last save of this page');
 });
-/**
- * The server of the real save path: it counts the saves of this user, says with each answer how far it was, and refuses what a page made from an older
- * document. `other`: what another tab or device saves; `between`: right before the page's next save arrives. `down`: a save fails; `held`: it is on its
- * way until this is resolved; `stamps`: off, a proxy drops the header it says so in.
- */
-function countingServer(h,stored){
- const server={stored,count:0,kinds:[],between:null,down:false,held:null,stamps:true,other(change){change(server.stored);server.count++;}},stamp=()=>`b,c.0,u.${server.count}`,whole=body=>({headers:new Headers(server.stamps?{'X-JE-Live':stamp()}:{}),json:async()=>structuredClone(body)});
- h.load('enhanced/config.js');h.JE.userConfig={settings:{},shortcuts:{Shortcuts:[]},...h.JE.userConfig};h.JE.currentSettings=h.JE.loadSettings();
- h.window.ApiClient.ajax=async req=>{
-  if(req.type!=='POST'){server.kinds.push('read');return req.dataType?structuredClone(server.stored):whole(server.stored);}
-  await server.held?.promise;if(server.down)throw Error('offline');
-  const between=server.between;server.between=null;if(between)server.other(between);
-  const from=req.headers?.['X-JE-Live'];if(from&&from!==stamp()){server.kinds.push('refused');throw{status:409};}
-  server.kinds.push('saved');server.stored=JSON.parse(req.data);server.count++;return whole({success:true});
- };
- return server;
-}
 const DOCUMENT={Region:'GB',Regions:['DE'],Services:['Netflix'],SeasonProviders:true};
 async function elsewhereForm(t,document=DOCUMENT){
  const h=elsewhereHarness(t,{elsewhere:{...document}});h.JE.helpers.debounce=fn=>fn;await h.runIdle();
  const server=countingServer(h,{...document}),find=selector=>h.document.querySelector(selector);
  return {...h,server,async open(){find('.elsewhere-settings-button').click();await flush();},async save(){find('#save-settings').click();await flush();await flush();},
   region:()=>find('#region-select').value,choose(region){find('#region-select').value=region;},tags:()=>[...h.document.querySelectorAll('#services-autocomplete .selected-tag')].map(tag=>tag.dataset.value),
-  async add(name){const input=find('#services-autocomplete input');input.value=name;input.dispatchEvent(new h.window.Event('input'));await flush();[...h.document.querySelectorAll('#services-autocomplete [role=option]')].find(option=>option.textContent===name).click();},
+  async add(name){const input=find('#services-autocomplete input');input.focus();input.value=name;input.dispatchEvent(new h.window.Event('input'));await flush();[...h.document.querySelectorAll('#services-autocomplete [role=option]')].find(option=>option.textContent===name).click();},
   remove(name){[...h.document.querySelectorAll('#services-autocomplete .selected-tag')].find(tag=>tag.dataset.value===name).querySelector('button').click();}};
 }
 for(const [when,put] of [['while its settings are open here',(server,change)=>{server.other(change);}],['in the moment they are saved here',(server,change)=>{server.between=change;}]]){
@@ -1214,6 +1239,13 @@ test('the windows of Elsewhere and of the content warnings hold the keyboard and
   const d = dddHarness(t, { triggers: () => ({ Triggers: [1] }) }); await d.show(); await flush();
   const gear = d.document.querySelector('.je-ddd-gear');
   (await checkWindow(d, { opener: gear, open: d.openPicker, find: () => d.document.querySelector('.je-ddd-modal') })).back();
+});
+test('on a phone Back closes the settings of Elsewhere, and the choice of content warnings, and the page stays', async t => {
+  const h = elsewhereHarness(t); await h.runIdle();
+  await checkPhoneBack(h, { open: async () => { h.document.querySelector('.elsewhere-settings-button').click(); await flush(); }, find: () => h.document.getElementById('streaming-settings-modal') });
+  const d = dddHarness(t, { triggers: () => ({ Triggers: [1] }) }); await d.show(); await flush();
+  d.window.setTimeout = setTimeout; // (The fixture's runs everything at once.)
+  await checkPhoneBack(d, { open: d.openPicker, find: () => d.document.querySelector('.je-ddd-modal') });
 });
 test('the focus is on the button for Elsewhere\'s settings after they are saved, and stays when the answers come later', async t => {
   const h = elsewhereHarness(t); await h.runIdle();

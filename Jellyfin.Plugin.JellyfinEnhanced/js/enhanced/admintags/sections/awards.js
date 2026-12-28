@@ -49,7 +49,7 @@
       title: 'Awards',
       group: { id: 'awards' },
       writes: ['TagGroupScopes'],
-          { id: 'awardsTagsEnabled', key: 'AwardsTagsEnabled', type: 'enable', label: 'Awards ribbons for new users' },
+          { id: 'awardsTagsEnabled', key: 'AwardsTagsEnabled', type: 'enable', label: 'Awards ribbons for everyone who turns them on' },
           { id: 'awardsTagsImdb', key: 'AwardsTagsImdb', type: 'switch', label: 'IMDb Top 250' },
           { id: 'awardsTagsCertifiedFresh', key: 'AwardsTagsCertifiedFresh', type: 'switch', label: 'Certified Fresh' },
           { id: 'awardsTagsOscar', key: 'AwardsTagsOscar', type: 'switch', label: 'Oscar winners' },
@@ -66,17 +66,19 @@
       tab: "groups",
       order: 65,
       title: "Awards",
-      hint: "Ribbons from ratings and award sources. MDBList credentials stay on the main settings page. Failed lookups retry after an hour.",
+      hint: "Ribbons from ratings and award sources. While the switch is on, new users start with them and everyone else can turn them on. While it is off nobody sees them, and nothing is fetched for them. MDBList credentials stay on the main settings page. Failed lookups retry after an hour.",
       group: {
         id: "awards",
+        // Its switch is not only what new users start with: the server has no awards for anybody while it is off.
+        mark: "Each user has a switch of their own. Off here is off for everyone.",
         // The current choice, short (the description stays inside the group).
-        summary: (ctx) => A.fmt("{n} of {total} sources · refreshed every {hours} h", { n: SOURCES.filter((k) => ctx.config[k] === true).length, total: 5, hours: Number(ctx.config.AwardsTagsRefreshHours) || 24 }),
+        summary: (ctx) => ctx.config.AwardsTagsEnabled !== true ? A.fmt("Off for everyone: nothing is fetched or shown") : A.fmt("{n} of {total} sources · refreshed every {hours} h", { n: SOURCES.filter((k) => ctx.config[k] === true).length, total: 5, hours: Number(ctx.config.AwardsTagsRefreshHours) || 24 }),
         sample: () => [["status", A.fmt("Awards")]]
       },
       // "Where to show" (drawn for every group row by admin-tags.js).
       writes: ["TagGroupScopes"],
       fields: [
-        { id: "awardsTagsEnabled", key: "AwardsTagsEnabled", type: "enable", label: "Awards ribbons for new users" },
+        { id: "awardsTagsEnabled", key: "AwardsTagsEnabled", type: "enable", label: "Awards ribbons for everyone who turns them on" },
         { id: "awardsTagsImdb", key: "AwardsTagsImdb", type: "switch", label: "IMDb Top 250" },
         { id: "awardsTagsCertifiedFresh", key: "AwardsTagsCertifiedFresh", type: "switch", label: "Certified Fresh" },
         { id: "awardsTagsOscar", key: "AwardsTagsOscar", type: "switch", label: "Oscar winners" },

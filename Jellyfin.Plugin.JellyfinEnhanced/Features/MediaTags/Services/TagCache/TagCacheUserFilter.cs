@@ -35,17 +35,33 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             return WithVisibleLeaving(WithVisibleCustomTags(entry, itemId, access), access);
         }
 
-        /// <summary>The other items the facts of <paramref name="entry"/> came from: its episodes (a collection: its members and theirs) and the collections that name it.</summary>
+        /// <summary>
+        /// The other items the facts of <paramref name="entry"/> came from: its episodes (a collection: its members and theirs), the
+        /// further versions of any of them, and the collections that name it. What is not in here is told to everybody.
+        /// </summary>
         /// <param name="entry">The entry.</param>
         /// <param name="itemId">The entry's item id.</param>
         /// <param name="includeStatus">Whether the Status facts are read, and so their episodes count.</param>
         /// <returns>The item ids (N format), possibly repeated.</returns>
         private List<string> SourcesOf(TagCacheEntry entry, Guid itemId, bool includeStatus)
         {
-            var sources = new List<string>(entry.QualityEpisodeIds ?? Array.Empty<string>());
+            var sources = new List<string>();
+            void Add(TagCacheEntry of)
+            {
+                sources.AddRange(of.QualityEpisodeIds ?? Array.Empty<string>());
+                sources.AddRange(of.OtherFileIds ?? Array.Empty<string>());
+            }
+
+            Add(entry);
             // A collection's languages come from its members, and a series member's from its episodes.
             if (entry.Type == nameof(Jellyfin.Data.Enums.BaseItemKind.BoxSet))
-                sources.AddRange(sources.ToArray().SelectMany(member => _cache.TryGetValue(member, out var held) ? held.QualityEpisodeIds ?? Array.Empty<string>() : Array.Empty<string>()));
+            {
+                foreach (var member in entry.QualityEpisodeIds ?? Array.Empty<string>())
+                {
+                    if (_cache.TryGetValue(member, out var held)) Add(held);
+                }
+            }
+
             if (includeStatus)
             {
                 if (entry.LatestEpisodeId != null) sources.Add(entry.LatestEpisodeId);
@@ -119,9 +135,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// </summary>
         private ItemAccess AccessForScreen(JUser user, bool everything, HashSet<string> ids, IReadOnlyDictionary<string, TagCacheEntry> cache)
             => AccessByLibrary(user, everything, ids, cache, asked => AccessById(user, asked))
-                ?? (ItemAccess)(TryGetCurrentAccess(user.Id.ToString("N"), user, null, out var held) ? held.Ids
-                : ids.Count > AccessByIdLimit ? ResolveUserAccess(user).Ids
-                : AccessById(user, ids));
+                ?? (TryGetCurrentAccess(user.Id.ToString("N"), user, null, out var held) ? held.Opens
+                : ids.Count > AccessByIdLimit ? ResolveUserAccess(user).Opens
+                : (ItemAccess)AccessById(user, ids));
 
         /// <summary>
         /// Which of <paramref name="ids"/> the user can see when only their libraries decide (<see cref="VisibleItems.LimitedByTitle"/>),
@@ -166,16 +182,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         {
             var kept = ServerModeEnabled && !_cacheReleased;
             ItemAccess? unlimited = everything ? AccessByLibrary(user, true, ids, _cache, asked => kept ? ResolveUserAccess(user).Ids : AccessById(user, asked)) : null;
-            return unlimited ?? (kept ? ResolveUserAccess(user).Ids : AccessById(user, ids));
+            return unlimited ?? (kept ? ResolveUserAccess(user).Opens : (ItemAccess)AccessById(user, ids));
         }
 
         private ItemAccess AccessTo(JUser user, IReadOnlyCollection<string> ids) => AccessTo(user, VisibleItems.SeesEverything(_libraryManager, user), ids);
 
+        /// <summary>
+        /// Everything of the kinds the index knows that the user can see. Further files of a title count too: left out, as in
+        /// Jellyfin's lists, a file in the same folder would look closed to everybody. Grouping runs after the access rules:
+        /// with it on, two versions of one title would answer as one.
+        /// </summary>
+        private static InternalItemsQuery AccessQuery(JUser user)
+            => new(user) { IncludeItemTypes = TaggableTypes.ToArray(), Recursive = true, GroupByPresentationUniqueKey = false, IncludeOwnedItems = true };
+
         private HashSet<string> AccessById(JUser user, IEnumerable<string> ids)
         {
             var asked = ids.Select(id => Guid.TryParse(id, out var parsed) ? parsed : Guid.Empty).Where(id => id != Guid.Empty).Distinct().ToArray();
-            // Grouping runs after the access rules: with it on, two versions of one episode would answer as one.
-            return VisibleItems.Among(_libraryManager, user, asked, () => new InternalItemsQuery(user) { IncludeItemTypes = TaggableTypes.ToArray(), Recursive = true, GroupByPresentationUniqueKey = false })
+            return VisibleItems.Among(_libraryManager, user, asked, () => AccessQuery(user))
                 .Select(id => id.ToString("N")).ToHashSet();
         }
     }

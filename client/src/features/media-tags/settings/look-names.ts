@@ -36,3 +36,22 @@ export async function genreNames(getJson: GetJson, userId: string, failed?: () =
     }
     return [...names];
 }
+
+type Control = HTMLSelectElement | HTMLInputElement;
+/**
+ * The names a rule's value is chosen from arrived while its form was open: `next` is the control with them (what was
+ * chosen in it), `control` the one in the form. An open list takes them in and keeps the focus; a text box becomes the
+ * list, unless somebody is typing in it.
+ * @returns The control that is in the form now.
+ */
+export function withNames(control: Control, next: Control): Control {
+    if (control instanceof HTMLSelectElement) {
+        const { value } = next;
+        control.replaceChildren(...next.childNodes);
+        control.value = value;
+        return control;
+    }
+    if (next instanceof HTMLInputElement || control === document.activeElement) return control;
+    control.replaceWith(next);
+    return next;
+}

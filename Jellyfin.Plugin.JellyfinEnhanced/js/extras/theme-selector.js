@@ -343,6 +343,7 @@ ${line}${rest.slice(end)}`;
       };
       if (css === null) {
         select(themeIn(before));
+        takenBack?.();
         return;
       }
       if (!customCss.available()) {

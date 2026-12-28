@@ -1,10 +1,12 @@
 import type { RenderExtras } from './contract';
-import { idText, isRecord, type JsonRecord, memberRecord, members, normalizeItemId, record } from './dto';
+import { idText, isRecord, type JsonRecord, memberRecord, members, normalizeItemId, record, stringList } from './dto';
 import { neededSeriesId } from './lookup-needs';
 import { CARD_IMAGE_SELECTOR, isMediaType, logPrefix, SERVER_BATCH_LIMIT, type PipelineFns, type PipelineState, type QueuedCard } from './state';
 import type { TagRuntimeBridge } from './tag-pipeline';
 
 const FETCH_DEBOUNCE_MS = 50; // Debounce only the batch API call, not the scan
+/** How long the next cards wait for a batch that is not answered. It still can be: its cards are drawn then. */
+const BATCH_WAIT_MS = 20_000;
 // Separate, much larger threshold for yielding during batch render (see processBatch).
 const RENDER_YIELD_CHUNK = 40;
 // ── Queue Processing ───────────────────────────────────────────────
@@ -16,6 +18,14 @@ const RENDER_YIELD_CHUNK = 40;
  * @param deps - The other pipeline modules' functions, filled in by createTagPipeline before any of them runs.
  */
 export function createQueue(s: PipelineState, JE: TagRuntimeBridge, deps: PipelineFns) {
+    /** The batch that was last not waited for any longer: two are on their way at most, not counting what a page that was left (another generation) still waits for. */
+    let stalled = { generation: -1, done: Promise.resolve() };
+
+    /** Card image → the answer it shows: when that was asked for, and when it came. */
+    const answers = new WeakMap<HTMLElement, { readonly asked: number; readonly came: number }>();
+    /** Whether an earlier question, one that was given up perhaps, was answered since the card was queued. */
+    const isAnswered = (card: QueuedCard): boolean => (answers.get(card.el)?.came ?? -Infinity) >= card.queuedAt;
+
     /**
      * Debounce a drain of the request queue. No-op while a drain is running:
      * that drain picks the queued cards up itself, or, when it was cancelled
@@ -43,9 +53,24 @@ export function createQueue(s: PipelineState, JE: TagRuntimeBridge, deps: Pipeli
     }
 
 
-    function clearOld(card: QueuedCard): void {
-        card.clear?.();
-        card.clear = undefined;
+    /**
+     * The server said what a card shows: its old tags go, for the new ones to be drawn or for good.
+     * @param item - The tag data its tags are from now, if Spoiler Guard can hide it later.
+     * @param asked - When that was asked for.
+     * @returns False when the card has the answer to a newer question: this one came late, and changes nothing.
+     */
+    function settle(card: QueuedCard, item: JsonRecord | null, asked: number): boolean {
+        if ((answers.get(card.el)?.asked ?? -Infinity) > asked) return false;
+        const since = isAnswered(card);
+        card.answered = true;
+        s.failed.delete(card.el);
+        s.processedCards.add(card.el);
+        answers.set(card.el, { asked, came: performance.now() });
+        if (card.clear) card.clear();
+        // It had no tags when it was queued.
+        else if (since) deps.wipe(card.el);
+        deps.noteMadeFrom(card.el, item);
+        return true;
     }
 
 
@@ -81,15 +106,25 @@ export function createQueue(s: PipelineState, JE: TagRuntimeBridge, deps: Pipeli
                 // The transport can finish in the background, but a retired
                 // generation must not hold fresh guard/user work behind it.
                 // processBatch checks its generation after every await and before writes.
-                await Promise.race([processBatch(batch, myGeneration), cancelled]);
+                const done = processBatch(batch, myGeneration);
+                let givenUp = false, timer: ReturnType<typeof setTimeout> | undefined;
+                const late = new Promise<void>(resolve => {
+                    timer = setTimeout(() => void (stalled.generation === myGeneration ? stalled.done : Promise.resolve()).then(() => { givenUp = true; resolve(); }), BATCH_WAIT_MS);
+                });
+                await Promise.race([done, cancelled, late]).finally(() => clearTimeout(timer));
                 if (myGeneration !== s.batchGeneration) break;
+                if (givenUp) stalled = { generation: myGeneration, done: done.catch(() => {}) };
                 s.activeBatch = [];
-                // Cards still waiting for item data the batch didn't bring
-                // (failed, or no such item) show their tags without it, and none from before.
+                const unanswered: HTMLElement[] = [];
                 for (const entry of batch) {
-                    if (deps.stillShows(entry)) clearOld(entry);
+                    // Cards still waiting for item data the batch didn't bring show their tags without it.
                     if (entry.awaiting) JE.core.tagLayout?.releaseCardContext?.(entry.renderTarget, entry.awaiting);
+                    if (entry.answered || isAnswered(entry) || !deps.stillShows(entry)) continue;
+                    // It had its pause: looked at again, it is asked for again.
+                    if (givenUp) s.processedCards.delete(entry.el);
+                    if (entry.el.isConnected) unanswered.push(entry.el);
                 }
+                if (unanswered.length > 0) deps.askLater(unanswered);
             }
         } finally {
             if (s.cancelBatchWait === cancel) s.cancelBatchWait = null;
@@ -132,6 +167,7 @@ export function createQueue(s: PipelineState, JE: TagRuntimeBridge, deps: Pipeli
             if (r.isEnabled() && r.needsLatestEpisode) { needsLatestEpisode = true; break; }
         }
 
+        const askedAt = performance.now();
         try {
             // Single API call for ALL cache-miss items via POST (no URL length limit)
             const response = record(await deps.apiClient().ajax({
@@ -146,9 +182,13 @@ export function createQueue(s: PipelineState, JE: TagRuntimeBridge, deps: Pipeli
 
             // Abort if navigation happened while we were waiting for the API response
             if (!isCurrent()) return;
+            // (One that was given up does not make the pauses short again: the server is as slow as before.)
+            if (performance.now() - askedAt < BATCH_WAIT_MS) s.failures = 0;
             if (needsLatestEpisode) answered.forEach(item => deps.rememberItemFacts(memberRecord(item)));
             const items = answered.map(memberRecord);
             const stripRevision = typeof response.StripRevision === 'string' ? response.StripRevision : null;
+            // Spoiler Guard can hide these by a watched mark, which the revision does not tell: nothing is kept of them.
+            const confirm = new Set(stringList(response.Confirm).map(normalizeItemId));
             // Made under another Spoiler Guard strip than the tags on the page: every card is looked at again.
             if (deps.noteStripRevision(stripRevision)) {
                 deps.scanPage();
@@ -160,7 +200,17 @@ export function createQueue(s: PipelineState, JE: TagRuntimeBridge, deps: Pipeli
             for (const item of items) {
                 // An item without an id fails the batch here: nothing in it could be matched to a card.
                 if (item.Id === undefined || item.Id === null) throw new TypeError('A tag-data item has no id');
-                answeredItems.set(normalizeItemId(item.Id), item);
+                const id = normalizeItemId(item.Id);
+                answeredItems.set(id, item);
+                // (Now: a card elsewhere may be noted as made from it, and this page be left before its own is drawn.)
+                if (confirm.has(id)) deps.noteTagData(item, askedAt);
+            }
+
+            // Cards of theirs elsewhere, on the page kept behind this one perhaps, that were drawn from another answer.
+            if (confirm.size > 0) deps.entriesArrived([...confirm], answeredItems, new Set(batch.map(({ el }) => el)));
+            // Not there for this user, or nothing that has tags.
+            for (const [id, cards] of elMap) {
+                if (!isMediaType(answeredItems.get(id)?.Type)) for (const card of cards) if (deps.stillShows(card)) settle(card, null, askedAt);
             }
 
             // What the enabled renderers need beyond the answer: asked for in one go, before any card is drawn.
@@ -207,6 +257,12 @@ export function createQueue(s: PipelineState, JE: TagRuntimeBridge, deps: Pipeli
                 for (const entry of batchEntries) {
                     let { el, renderTarget } = entry;
                     if (!deps.stillShows(entry)) continue; // the card now shows another item
+                    // The very tags it has. (An episode's can be from its series, too.)
+                    if (entry.was && !item.SeriesId && deps.sameTagData(entry.was, item)) {
+                        delete entry.clear;
+                        settle(entry, confirm.has(itemId) ? item : null, askedAt);
+                        continue;
+                    }
                     // The queued renderTarget can go stale between scan and render
                     // (Series/Season wait on a first-episode fetch first, giving
                     // Jellyfin time to rebuild the card's subtree). Re-resolve from
@@ -216,8 +272,8 @@ export function createQueue(s: PipelineState, JE: TagRuntimeBridge, deps: Pipeli
                         if (!el.isConnected) continue; // card itself is gone
                         renderTarget = deps.resolveRenderTarget(el);
                     }
-                    const extras: RenderExtras = { firstEpisode, parentSeries, ratingParentSeries, renderTarget, stripRevision };
-                    clearOld(entry);
+                    const extras: RenderExtras = { firstEpisode, parentSeries, ratingParentSeries, renderTarget, stripRevision: confirm.has(itemId) ? null : stripRevision };
+                    if (!settle(entry, confirm.has(itemId) ? item : null, askedAt)) continue;
                     // Dropped by the layout when the card shows another item by now.
                     if (JE.core.tagLayout?.setCardContext?.(renderTarget, item, itemId, entry.cardId) === false) continue;
                     deps.drawWithRenderers(renderer => renderer.render(renderTarget, item, extras));
@@ -290,7 +346,10 @@ export function createQueue(s: PipelineState, JE: TagRuntimeBridge, deps: Pipeli
                     const extras: RenderExtras = { firstEpisode, parentSeries: null, ratingParentSeries: null, renderTarget, stripRevision: null };
                     const layout = JE.core.tagLayout;
                     if (layout?.cardIdentity && layout.cardIdentity(renderTarget) !== cardId) continue;
-                    clearOld(queued);
+                    // (Which of them Spoiler Guard can hide later nobody said.)
+                    const canBeHidden = s.tagStripRevision !== 'none';
+                    if (canBeHidden) deps.noteTagData(item, askedAt);
+                    if (!settle(queued, canBeHidden ? item : null, askedAt)) continue;
                     if (!deps.needsLibraryFacts() && layout?.setCardContext?.(renderTarget, item, itemId, cardId) === false) continue;
 
                     deps.drawWithRenderers(renderer => renderer.render(renderTarget, item, extras));

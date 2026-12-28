@@ -17,11 +17,15 @@ export interface UiHost {
     setTimeout(callback: () => void, delay: number): number;
     /** A keydown listener on window in the capture phase; the returned function removes it. */
     onKeydownCapture(listener: (event: KeyboardEvent) => void): () => void;
+    /** A listener for each step back or forward in the browser's history, and once more when it led to another address; the returned function removes it. */
+    onHistoryStep(listener: (event: Event) => void): () => void;
     toastDuration(): number | undefined;
     themeVariables(): ThemeVariables;
     contains(parent: EventTarget | null, child: EventTarget): boolean;
     isElement(target: EventTarget | null): target is Element;
 }
+/** (A page of JE's at its own address keeps the browser's events to itself and tells them by the names with `je:`.) */
+const STEPS = ['popstate', 'je:popstate', 'hashchange', 'je:hashchange'] as const;
 /** Narrow legacy bridge; unrelated feature fields remain owned by their modules. */
 export function uiBridge(): UiBridge {
     const host: Window & { JellyfinEnhanced?: UiBridge } = window;
@@ -37,6 +41,10 @@ export function browserUiHost(bridge: UiBridge): UiHost {
         onKeydownCapture: listener => {
             window.addEventListener('keydown', listener, true);
             return () => window.removeEventListener('keydown', listener, true);
+        },
+        onHistoryStep: listener => {
+            for (const step of STEPS) window.addEventListener(step, listener);
+            return () => { for (const step of STEPS) window.removeEventListener(step, listener); };
         },
         toastDuration: () => bridge.CONFIG?.TOAST_DURATION,
         themeVariables: () => bridge.themer?.getThemeVariables() ?? {},

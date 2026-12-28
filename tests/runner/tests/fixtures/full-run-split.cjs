@@ -7,7 +7,10 @@
 
 if (process.send) {
   let count = 0;
-  if (!process.argv.includes('here')) console.log(`part of ${process.env.JE_TEST_SUITE}`);
+  if (!process.argv.includes('here')) {
+    const { canBeStill } = require('../../browser/runner/still.cjs'), hears = () => { try { return Boolean(require('node:os').networkInterfaces()); } catch { return false; /* there is no socket for it */ } };
+    console.log(`part of ${process.env.JE_TEST_SUITE}${hears() === canBeStill() ? ' that hears of the network' : ''}`);
+  }
   process.on('SIGTERM', () => process.send('broken', () => process.exit(1)));
   process.on('message', piece => {
     if (piece === null) process.exit(0);
@@ -20,7 +23,7 @@ if (process.send) {
   const { JE_FIXTURE_HOSTS: hosts, JE_FIXTURE_CUT: cut } = process.env, hereBegan = hosts === '2' && !cut && new Promise(resolve => { begun = resolve; });
   const work = host => {
     working++;
-    const child = host.local ? fork(__filename, ['here']) : link.fork(host, __filename, [], { env: { JE_FIXTURE_CUT_HERE: cut } });
+    const child = host.local ? fork(__filename, ['here']) : link.fork(host, __filename, [], { still: true, env: { JE_FIXTURE_CUT_HERE: cut } });
     let piece, share;
     if (!host.local) child.stdout.on('data', text => process.stdout.write(text));
     const next = async () => {

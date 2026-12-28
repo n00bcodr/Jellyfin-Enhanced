@@ -100,6 +100,8 @@ export function createPresent(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
             } else if (group === 'genre') {
                 text = T.of(group, chip.dataset.jeGenre);
                 target = chip.querySelector('.genre-text');
+                // The name is the tooltip too, and there the Summary pill and "+N" read it.
+                if (text) chip.title = text;
             } else if (group === 'status') {
                 text = T.of(group, chip.dataset.jeStatus);
                 target = chip;
@@ -107,6 +109,11 @@ export function createPresent(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
             } else if (group === 'awards') {
                 text = T.of(group, chip.dataset.jeAward);
                 target = chip.lastElementChild;
+                // The tooltip and what a screen reader says begin with the name; the rank or the year stays behind it.
+                if (text) {
+                    chip.title = [text, ...chip.title.split(' · ').slice(1)].join(' · ');
+                    chip.setAttribute('aria-label', chip.title);
+                }
             }
             if (text && target) target.textContent = text;
         }
@@ -182,7 +189,7 @@ export function createPresent(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
                 const labels = Array.from(master.querySelectorAll<HTMLElement>('.quality-overlay-label'));
                 const resolution = labels.find((l) => l.classList.contains('resolution'))?.textContent || '';
                 const range = labels.map((l) => (l).dataset.quality || '').find((q) => s.DYNAMIC_RANGE.includes(q)) || '';
-                const text = [resolution, range ? compactQualityLabel(range) : ''].filter(Boolean).join(' ')
+                const text = [resolution, range ? JE.core.tagText?.of('quality', range) || compactQualityLabel(range) : ''].filter(Boolean).join(' ')
                     || labels[0]?.textContent || '';
                 return text ? { text } : null;
             }

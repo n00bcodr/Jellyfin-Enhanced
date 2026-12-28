@@ -26,8 +26,8 @@ public class PluginPagesConfigTests
         public Server(PluginConfiguration configuration)
         {
             _configuration = configuration;
-            Core.Paths.SetupGet(p => p.PluginConfigurationsPath).Returns(Path.Combine(Core.Root, "config"));
-            Core.Paths.SetupGet(p => p.WebPath).Returns(Path.Combine(Core.Root, "web"));
+            Core.Paths.PluginConfigurationsPath = Path.Combine(Core.Root, "config");
+            Core.Paths.WebPath = Path.Combine(Core.Root, "web");
             File = Path.Combine(Core.Root, "config", "Jellyfin.Plugin.PluginPages", "config.json");
         }
 

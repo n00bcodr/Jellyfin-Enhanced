@@ -153,6 +153,9 @@
       padding: 24px;
       position: relative;
       box-shadow: 0 8px 32px rgba(0,0,0,0.8);
+      /* All of it scrolls where the screen is lower than it, as on a phone held sideways. (Its padding, and 16px around it.) */
+      max-height: calc(100% - 64px);
+      overflow-y: auto;
     }
 
     .je-bm-library-modal-close {
@@ -608,8 +611,6 @@
     .je-replacement-modal-container {
       width: 90%;
       max-width: 650px;
-      max-height: 90vh;
-      overflow-y: auto;
       background: linear-gradient(135deg, rgba(20,20,30,0.95) 0%, rgba(25,25,35,0.95) 100%);
       border: 1px solid rgba(76,175,80,0.3);
     }

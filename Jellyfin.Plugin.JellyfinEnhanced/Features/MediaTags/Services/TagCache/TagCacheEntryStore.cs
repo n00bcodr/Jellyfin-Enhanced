@@ -141,7 +141,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             {
                 var entry = kvp.Value;
                 if (entry.LastUpdated > cursor) continue;
-                if ((entry.LatestEpisodeId != null && added.Contains(entry.LatestEpisodeId)) || CountsAdded(entry.StatusEpisodeIds) || CountsAdded(entry.QualityEpisodeIds)) restamp.Add(kvp);
+                if ((entry.LatestEpisodeId != null && added.Contains(entry.LatestEpisodeId)) || CountsAdded(entry.StatusEpisodeIds) || CountsAdded(entry.QualityEpisodeIds) || CountsAdded(entry.OtherFileIds)) restamp.Add(kvp);
             }
 
             if (restamp.Count == 0) return false;

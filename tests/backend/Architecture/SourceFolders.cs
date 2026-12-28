@@ -22,19 +22,64 @@ internal static partial class SourceFolders
     [GeneratedRegex(@"\bnamespace\s+(?<ns>[\w.]+)\s*(?<end>[;{])|\b(?:class|struct|interface|enum|record)\s+(?:(?:class|struct)\s+)?(?<name>[A-Za-z_]\w*)\s*(?<generic><[^<>{};()]*(?:<[^<>{};()]*>[^<>{};()]*)*>)?|(?<open>\{)|(?<close>\})")]
     private static partial Regex Token();
 
+    private static readonly Lazy<(string Path, string Text, int Lines)[]> CachedRaw = new(ReadRawSources);
+    private static readonly Lazy<(string Path, string Code)[]> CachedBlanked = new(() => [.. RawSources.Select(s => (s.Path, Code(s.Text)))]);
+    private static readonly Lazy<Dictionary<string, string>> CachedBlankedByPath = new(() => BlankedSources.ToDictionary(s => s.Path, s => s.Code, StringComparer.Ordinal));
     private static readonly Lazy<Dictionary<string, SortedSet<string>>> Map = new(Build);
+
+    internal static IReadOnlyList<(string Path, string Text, int Lines)> RawSources => CachedRaw.Value;
+    internal static IReadOnlyList<(string Path, string Code)> BlankedSources => CachedBlanked.Value;
+    internal static IReadOnlyDictionary<string, string> BlankedByPath => CachedBlankedByPath.Value;
 
     // Top-level type full name (reflection form, generic arity as `N) -> repo-relative source paths under the plugin.
     public static IReadOnlyDictionary<string, SortedSet<string>> TypeFiles => Map.Value;
 
-    private static string Blank(Match m) => Regex.Replace(m.Value, @"[^\n]", " ");
+    private static (string Path, string Text, int Lines)[] ReadRawSources()
+    {
+        var root = Arch.PluginSource;
+        var paths = new List<string>();
+        var dirs = new Stack<string>();
+        dirs.Push(root);
+        while (dirs.Count > 0)
+        {
+            var dir = dirs.Pop();
+            foreach (var sub in Directory.EnumerateDirectories(dir))
+            {
+                var name = Path.GetFileName(sub);
+                if (name is "bin" or "obj") continue;
+                dirs.Push(sub);
+            }
+
+            foreach (var file in Directory.EnumerateFiles(dir, "*.cs"))
+                paths.Add(Path.GetRelativePath(root, file).Replace('\\', '/'));
+        }
+
+        paths.Sort(StringComparer.Ordinal);
+        var result = new (string Path, string Text, int Lines)[paths.Count];
+        for (var i = 0; i < paths.Count; i++)
+        {
+            var path = paths[i];
+            var text = File.ReadAllText(Path.Combine(root, path), Encoding.UTF8);
+            var lines = 0;
+            using (var reader = new StringReader(text)) while (reader.ReadLine() != null) lines++;
+            result[i] = (path, text, lines);
+        }
+
+        return result;
+    }
+
+    private static string Blank(Match m) => string.Create(m.Length, m.Value, static (span, value) =>
+    {
+        for (var i = 0; i < value.Length; i++) span[i] = value[i] == '\n' ? '\n' : ' ';
+    });
 
     // The source with its comments, strings and character literals blanked, on the same lines.
     internal static string Code(string source) => Noise().Replace(source, Blank);
 
-    internal static IEnumerable<(string Namespace, string Name)> TopLevelTypes(string source)
+    internal static IEnumerable<(string Namespace, string Name)> TopLevelTypes(string source) => TopLevelTypesFromCode(Code(source));
+
+    private static IEnumerable<(string Namespace, string Name)> TopLevelTypesFromCode(string text)
     {
-        var text = Code(source);
         var depth = 0;
         var scopes = new Stack<(string Namespace, int Depth)>();
         string? fileScoped = null;
@@ -87,10 +132,9 @@ internal static partial class SourceFolders
     private static Dictionary<string, SortedSet<string>> Build()
     {
         var map = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
-        foreach (var (path, _) in FileSizeTests.SourceFiles())
+        foreach (var (path, code) in BlankedSources)
         {
-            var source = File.ReadAllText(Path.Combine(Arch.PluginSource, path), Encoding.UTF8);
-            foreach (var (ns, name) in TopLevelTypes(source))
+            foreach (var (ns, name) in TopLevelTypesFromCode(code))
             {
                 var full = ns.Length == 0 ? name : ns + "." + name;
                 if (!map.TryGetValue(full, out var files)) map[full] = files = new SortedSet<string>(StringComparer.Ordinal);

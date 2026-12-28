@@ -26,6 +26,8 @@ Run from the repository root with the runtimes described in the [setup guide](..
 - **.NET itself** is compiled ahead of time for the machine's processor too: whole runs use a copy of the installed runtime in `~/.cache/je-backend-tests` (`$XDG_CACHE_HOME`), made once per .NET version (about ten seconds, 100-250 MB) and shared by every checkout. It is safe to delete. Runs of selected tests use it when it exists; when the folder cannot be written, the installed .NET runs the tests, a little slower.
 - **The tests' files** are in memory (`/dev/shm`) when more than 3 GB of memory is free, so a busy disk does not hold up the plugin's flushed saves. They go when the run ends, also by Ctrl+C or `timeout`; the next run removes what a killed one left.
 
+- **A test that stands still.** A process that gives no sign of life for five minutes is ended and its tests fail. The log then says what its threads were doing and which tests it had in hand, and its memory is in `artifacts/backend-fast/stood-still.dmp` (hundreds of MB, only the last one is kept). `dotnet-dump analyze FILE -c "clrstack -all" -c "dumpasync --stats" -c "dumpasync" -c exit` shows the threads that are blocked and the tests that await something (`dotnet tool install --tool-path DIR dotnet-dump`). With nothing in either, the test awaits something that nobody holds any more, such as a `TaskCompletionSource` whose event has passed.
+
 `tests/runner/tests/test_backend_fast.py` tests both scripts without .NET.
 
 ## Layout

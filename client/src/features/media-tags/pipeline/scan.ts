@@ -1,7 +1,8 @@
 import type { JsonRecord } from './dto';
 import { createAfterLayout } from './after-layout';
+import { addedCardImages, getItemId, getItemType, hasTagHost, imageItemId, isHiddenCard, ownerOf } from './card-images';
 import { BATCH_IDS } from './held-entries';
-import { AROUND, type CardPlace, isInView, MEASURED_CARDS_MAX, placeCards, type ScreenSize, screenOf } from './scan-order';
+import { AROUND, type CardPlace, dropGone, isInView, MEASURED_CARDS_MAX, NOTED_CARDS, placeCards, type ScreenSize, screenOf } from './scan-order';
 import { CARD_IMAGE_SELECTOR, type CardWait, isMediaType, logPrefix, type PipelineFns, type PipelineState, type ScannedCard } from './state';
 import type { TagRuntimeBridge } from './tag-pipeline';
 
@@ -27,71 +28,8 @@ const IDLE_TIMEOUT_MS = 100;
 const LOOK_EVERY_MS = 50;
 /** A page still draws itself anew for this long after it opens (Home's rows on the way back): no sign yet that an item was edited there. */
 const OPENING_MS = 3_000;
-/** Past this many added roots the whole page is looked through instead (one pass then costs less than a query per root). */
-const ADDED_ROOTS_MAX = 256;
-/**
- * What JE itself adds to a card when it draws its tags: the tag host (resolveRenderTarget, layout ensureHost)
- * and the caption strip under the image (layout ensureOutlet), with the chips in them.
- */
-const OWN_TAG_NODES = '.je-tag-host, .je-tag-caption';
 /** How the identity observer watches one scanned card image: its artwork (the inline style), with the old value. */
 const ARTWORK_WATCH: MutationObserverInit = { attributes: true, attributeFilter: ['style'], attributeOldValue: true };
-
-/** Whether a mutation record only added JE's own tag nodes: each is a tag host or caption strip, or the record is inside one. */
-function addsOnlyOwnTagNodes(record: MutationRecord): boolean {
-    for (const node of record.addedNodes) {
-        if (node instanceof Element && node.matches(OWN_TAG_NODES)) continue;
-        return record.target instanceof Element && !!record.target.closest(OWN_TAG_NODES);
-    }
-    return true;
-}
-
-/** The card images in what a batch added to the page, each once; null when it added too many pieces to look into one by one. */
-function addedCardImages(records: readonly MutationRecord[]): Set<HTMLElement> | null {
-    const images = new Set<HTMLElement>();
-    let roots = 0;
-    for (const record of records) {
-        if (record.addedNodes.length === 0 || addsOnlyOwnTagNodes(record)) continue;
-        for (const node of record.addedNodes) {
-            if (!(node instanceof HTMLElement) || !node.isConnected) continue;
-            if (++roots > ADDED_ROOTS_MAX) return null;
-            if (node.matches(CARD_IMAGE_SELECTOR)) images.add(node);
-            if (node.firstElementChild) for (const image of node.querySelectorAll<HTMLElement>(CARD_IMAGE_SELECTOR)) images.add(image);
-        }
-    }
-    return images;
-}
-
-/** Whether a card image is in a card or list row hidden by Hidden Content. */
-function isHiddenCard(el: HTMLElement): boolean {
-    return !!el.closest('.card')?.classList.contains('je-hidden')
-        || !!el.closest('.listItem')?.classList.contains('je-hidden');
-}
-const ownerOf = (el: HTMLElement): HTMLElement => el.closest<HTMLElement>('.cardScalable') || el;
-const hasTagHost = (el: HTMLElement): boolean => Array.from(ownerOf(el).children).some((c) => c.classList.contains('je-tag-host'));
-
-/** The item id in an image URL (".../Items/<id>/Images/..."), or ''. */
-function imageItemId(style: string | null | undefined): string {
-    const match = style ? /Items\/([a-f0-9]{32})\//i.exec(style) : null;
-    return match?.[1] ? match[1].toLowerCase() : '';
-}
-
-/** The Jellyfin item id of a card image, or null when nothing names it. */
-function getItemId(el: HTMLElement): string | null {
-    // The card identifies the item; an episode can borrow a season or
-    // series poster. Keep that identity stable as lazy artwork loads.
-    const parent = el.closest('[data-id]') || el.closest('[data-itemid]');
-    const attrId = parent?.getAttribute('data-id') || parent?.getAttribute('data-itemid');
-    const itemId = attrId ? attrId.replace(/-/g, '').toLowerCase() : null;
-    if (itemId && /^[a-f0-9]{32}$/.test(itemId)) return itemId;
-    // Cards without a valid item attribute can still identify their artwork.
-    return imageItemId(el.style?.backgroundImage) || itemId;
-}
-
-/** The item type of a card image, from its card's data-type. */
-function getItemType(el: HTMLElement): string | null {
-    return el.closest('[data-type]')?.getAttribute('data-type') || null;
-}
 
 /**
  * Finding cards, drawing their tags, and card identity.
@@ -134,8 +72,12 @@ export function createScan(s: PipelineState, JE: TagRuntimeBridge, deps: Pipelin
     let pageAt = 0;
     /** Items with a card since the page was opened, and the one found last: a new card, or one jellyfin-web kept with the page and shows again. */
     const cardOnPage = new Map<string, HTMLElement>();
+    let notedCards = NOTED_CARDS;
     /** Card image → its item, and the entry its tags were drawn from last. The cards of an item on one page share it: another answer has them all drawn again. */
-    let shows = new WeakMap<HTMLElement, { readonly itemId: string; entry?: JsonRecord }>();
+    let shows = new WeakMap<HTMLElement, { readonly itemId: string; entry?: JsonRecord | null }>();
+    /** The part of a card that holds its tags → the entry these were drawn from, or the tag data if Spoiler Guard can hide it later (noteMadeFrom); null: any other tag data, or no tags. It stands until they are drawn again or taken off, whatever happens to the card meanwhile. */
+    const madeFrom = new WeakMap<HTMLElement, JsonRecord | null>();
+    const noteMadeFrom = (el: HTMLElement, item: JsonRecord | null): void => { outdated.delete(el); madeFrom.set(ownerOf(el), item); };
     let sliceScheduled = false, belowScheduled = false;
     /** While Jellyfin's first posters of a page load are not on the screen yet (holdDrawing). */
     let drawingHeld = false;
@@ -223,6 +165,7 @@ export function createScan(s: PipelineState, JE: TagRuntimeBridge, deps: Pipelin
             foundAt.set(el, now);
             noteCard(el);
         }
+        notedCards = dropGone(cardOnPage, notedCards);
         // A pageful is asked for before its cards are measured: the answer is on its way while the browser lays them out.
         if (found.length <= BATCH_IDS) askDue(found);
         deps.noteSpots(found);
@@ -307,7 +250,7 @@ export function createScan(s: PipelineState, JE: TagRuntimeBridge, deps: Pipelin
     function pageLeft(cancelled: readonly HTMLElement[]): void {
         for (const el of cancelled) s.processedCards.delete(el);
         pageAt = performance.now();
-        cardOnPage.clear();
+        cardOnPage.clear(); notedCards = NOTED_CARDS;
         forgetRechecks();
         const left = new Set([...far, ...waiting.keys(), ...onScreen, ...below, ...soon, ...cancelled]);
         for (const cards of [far, waiting, onScreen, below, soon]) cards.clear();
@@ -367,7 +310,7 @@ export function createScan(s: PipelineState, JE: TagRuntimeBridge, deps: Pipelin
         const due = new Set<string>();
         /** The last card asked for that has no tags yet, unless one on screen waits: that answer is not to be held up. */
         let last: HTMLElement | null = null;
-        let onScreenWaits = false;
+        let onScreenWaits = false, unanswered = false;
         for (const el of cards) {
             const drawn = s.processedCards.has(el);
             const itemId = drawn ? taggedItemId(el) : identify(el)?.itemId;
@@ -378,8 +321,14 @@ export function createScan(s: PipelineState, JE: TagRuntimeBridge, deps: Pipelin
                 due.add(itemId);
                 if (!drawn) last = el;
             } else {
-                const dueAt = deps.entryDueAt(itemId);
-                if (dueAt < Infinity && (deps.heldEntry(itemId)?.at ?? 0) < Math.max(foundAt.get(el) ?? 0, pageAt)) rechecks.set(itemId, dueAt);
+                const dueAt = deps.entryDueAt(itemId), known = dueAt < Infinity ? deps.heldEntry(itemId) : undefined;
+                if (known?.unanswered) unanswered = true;
+                else if (dueAt < Infinity && (known?.at ?? 0) < Math.max(foundAt.get(el) ?? 0, pageAt)) rechecks.set(itemId, dueAt);
+            }
+            if (drawn) {
+                // Hidden by now, perhaps: asked for again behind the tags it has, if that is not under way (or put off, askLater).
+                const from = outdated.has(el) ? null : madeFrom.get(ownerOf(el)), card = from && deps.isTagDataPast(from) && identify(el);
+                if (card) askBehind(card, from);
             }
             if (drawn || isQueued(el)) continue;
             far.delete(el);
@@ -394,7 +343,19 @@ export function createScan(s: PipelineState, JE: TagRuntimeBridge, deps: Pipelin
         if (last && !onScreenWaits) addFollowing(due, last);
         if (due.size > 0) void deps.askEntries(due);
         askWhenDue();
+        if (unanswered) deps.planQuestion();
+        deps.scheduleFetch();
         drawOnScreen();
+    }
+
+    /**
+     * What the server could not be asked is asked again (ask-again.ts), as if the cards near the screen had just come there.
+     * @param cards - The ones that wait for tag data; those that are not near are asked for as they come.
+     * @param now - What is due by then is asked for.
+     */
+    function lookAgain(cards: ReadonlySet<HTMLElement>, now: number): void {
+        for (const el of cards) s.processedCards.delete(el);
+        take([...cardsNearScreen()].filter((el) => el.isConnected && (cards.has(el) || deps.unansweredDueAt(taggedItemId(el) ?? '') <= now)), () => 'near');
     }
 
     /**
@@ -433,16 +394,16 @@ export function createScan(s: PipelineState, JE: TagRuntimeBridge, deps: Pipelin
         }
     }
 
+    const cardsNearScreen = (): Iterable<HTMLElement> => (nearObserver ? near : document.querySelectorAll<HTMLElement>(CARD_IMAGE_SELECTOR));
     /** The item ids of the cards near the screen. */
     function idsNearScreen(): string[] {
-        const cards = nearObserver ? near : document.querySelectorAll<HTMLElement>(CARD_IMAGE_SELECTOR);
-        return [...new Set([...cards].flatMap((el) => taggedItemId(el) ?? []))];
+        return [...new Set([...cardsNearScreen()].flatMap((el) => taggedItemId(el) ?? []))];
     }
 
     /** What the tags of an item's cards on the page were drawn from, if one has any by now. */
-    function drawnFrom(itemId: string): { readonly entry: JsonRecord } | undefined {
+    function drawnFrom(itemId: string): { readonly entry: JsonRecord | null } | undefined {
         const el = cardOnPage.get(itemId), was = el && shows.get(el);
-        return was?.itemId === itemId && was.entry ? { entry: was.entry } : undefined;
+        return was?.itemId === itemId && was.entry !== undefined ? { entry: was.entry } : undefined;
     }
 
     // ── Drawing cards ──────────────────────────────────────────────────
@@ -450,23 +411,39 @@ export function createScan(s: PipelineState, JE: TagRuntimeBridge, deps: Pipelin
     /**
      * Entries were answered: draw the cards that waited for them, and draw again the ones that show something else now.
      * @param changed - Items whose entry is not what it was.
+     * @param tagData - Tag data was answered, `changed` are the items Spoiler Guard can hide later: for their other cards.
+     * @param own - The cards it was asked for.
      */
-    function entriesArrived(changed: readonly string[] = []): void {
+    function entriesArrived(changed: readonly string[] = [], tagData?: ReadonlyMap<string, JsonRecord>, own?: ReadonlySet<HTMLElement>): void {
+        const again: HTMLElement[] = [];
         for (const [el, visible] of waiting) {
             const itemId = getItemId(el);
-            if (itemId && deps.entriesServed() && deps.drawableEntry(itemId) === undefined) continue;
-            waiting.delete(el);
-            (visible ? onScreen : soon).add(el);
+            if (itemId && deps.entriesServed() && deps.drawableEntry(itemId) === undefined) again.push(el);
+            else if (waiting.delete(el)) (visible ? onScreen : soon).add(el);
         }
+        // Answered too slowly to be drawn; those still being asked for are not due.
+        askDue(again);
         if (changed.length > 0) {
             const ids = new Set(changed);
             for (const el of document.querySelectorAll<HTMLElement>(CARD_IMAGE_SELECTOR)) {
-                if (!s.processedCards.has(el) || !ids.has(getItemId(el) ?? '')) continue;
+                // (As it was noted: out of sight, the poster of a details page is without the artwork that names its item.)
+                const itemId = shows.get(el)?.itemId;
+                if (!itemId || !ids.has(itemId) || own?.has(el)) continue;
+                const drawn = s.processedCards.has(el), owner = ownerOf(el), from = madeFrom.get(owner), close = near.has(el) || !nearObserver;
+                if (!drawn && from === undefined) continue;
+                const item = tagData?.get(itemId);
+                if (deps.isOlderTagData(item, from)) continue;
+                if (tagData && deps.sameTagData(from, item)) {
+                    if (from && item) madeFrom.set(owner, item);
+                    continue;
+                }
+                outdated.set(el, null);
+                // Not drawn in a moment (on a page kept out of sight, or to be asked for once more): what is over goes now.
+                if (!close || deps.drawableEntry(itemId) === undefined) wipe(el);
+                if (!drawn) continue;
                 // An older tag-data answer still on its way is not for this card any more.
                 release(el);
-                outdated.set(el, null);
-                if (near.has(el) || !nearObserver) onScreen.add(el);
-                else far.add(el);
+                (close ? onScreen : far).add(el);
             }
         }
         drawOnScreen();
@@ -564,36 +541,59 @@ export function createScan(s: PipelineState, JE: TagRuntimeBridge, deps: Pipelin
             if (deps.entryDue(card.itemId)) void deps.askEntries([card.itemId]);
             return;
         }
-        const note = shows.get(el);
-        if (entry && note?.itemId === card.itemId) note.entry = entry;
+        // (Not noted when it was found: Hidden Content hid it, or it was given another item while it waited.)
+        if (shows.get(el)?.itemId !== card.itemId) noteCard(el);
+        const note = shows.get(el), owner = ownerOf(el), from = madeFrom.get(owner);
+        // The server says something else of the item than what its tags are from, Spoiler Guard hides some by now perhaps:
+        // all of them go, also when it is drawn again for one setting, or for a tag type that was switched on.
+        const again = from !== undefined && from !== entry ? null : outdated.get(el);
+        // In one step with drawing it again, so the old tags never leave a gap. (Without an entry they go at once if they are
+        // from one: the user may not see the item any more. Otherwise that says nothing, and they stay until its tag data is there.)
+        if (again === null && entry === null && !deps.isEntryGone(card.itemId, from)) {
+            markProcessed(el);
+            askBehind(card);
+            return;
+        }
+        if (note) note.entry = entry;
+        madeFrom.set(owner, entry);
         // Its tags from an earlier page, if they are what would be drawn.
         if (deps.putBack(el, card.itemId)) {
             markProcessed(el);
             return;
         }
-        // In one step with drawing it again, so the old tags never leave a gap. (Without an entry they go at once: the user
-        // may not see the item any more. With the index off that says nothing, and they go as its tag data is drawn, queue.ts.)
-        const again = outdated.get(el), later = again === null && !deps.entriesServed();
-        if (!later) outdated.delete(el);
-        if (again === null && !later) JE.core.tagLayout?.clearCard(ownerOf(el));
+        outdated.delete(el);
+        if (again === null) JE.core.tagLayout?.clearCard(owner);
         markProcessed(el);
-        renderCard(card, entry, again ?? null, later);
+        renderCard(card, entry, again ?? null);
+    }
+
+    /** Take the tags off a card, and keep their place. */
+    function wipe(el: HTMLElement): void {
+        const owner = ownerOf(el);
+        JE.core.tagLayout?.clearCard(owner);
+        JE.core.tagLayout?.prepareCard(owner);
+        madeFrom.set(owner, null);
+    }
+
+    /**
+     * Ask for the tag data of a card that has tags: they stay until the server said what it shows (queue.ts).
+     * @param was - What they are from, when they are drawn again only if that is not the same any more.
+     */
+    function askBehind(card: ScannedCard, was?: JsonRecord | null): void {
+        const renderTarget = resolveRenderTarget(card.el);
+        outdated.set(card.el, null);
+        s.requestQueue.push({ ...card, renderTarget, cardId: JE.core.tagLayout?.cardIdentity?.(renderTarget) ?? '', awaiting: false, queuedAt: performance.now(),
+            was: was ?? undefined, clear: () => { wipe(card.el); } });
     }
 
     /**
      * Render one card from its server entry, or from the local caches with a tag-data request for what they lack.
      * @param again - It has tags: the renderers whose part is to be drawn again, and whatever has no place there any more.
-     * @param later - It has tags, which all go as its tag data is drawn.
      */
-    function renderCard(card: ScannedCard, serverEntry: JsonRecord | null, again: ReadonlySet<string> | null, later: boolean): void {
+    function renderCard(card: ScannedCard, serverEntry: JsonRecord | null, again: ReadonlySet<string> | null): void {
         const { el, itemId, itemType } = card;
         const renderTarget = resolveRenderTarget(el);
         const layout = JE.core.tagLayout;
-        if (later) {
-            s.requestQueue.push({ ...card, renderTarget, cardId: layout?.cardIdentity?.(renderTarget) ?? '', awaiting: false,
-                clear: () => { outdated.delete(el); layout?.clearCard(ownerOf(el)); layout?.prepareCard(renderTarget); } });
-            return;
-        }
         // Tag look rules match on the item data (library, genres, age
         // rating, series): the server entry, else what an earlier fetch
         // said. Without either, a card a rule or lock could restyle waits
@@ -626,16 +626,18 @@ export function createScan(s: PipelineState, JE: TagRuntimeBridge, deps: Pipelin
             if (renderer.renderFromCache?.(renderTarget, itemId)) drawn++;
         });
         if (drawn < asked || awaiting) {
-            s.requestQueue.push({ el, renderTarget, itemId, itemType, cardId, awaiting, reuse: card.reuse });
+            s.requestQueue.push({ el, renderTarget, itemId, itemType, cardId, awaiting, queuedAt: performance.now(), reuse: card.reuse });
         }
     }
 
     /**
      * Resolves the element tags should render into for a given card: a
      * `.je-tag-host` div inserted before the card's hover-overlay container
-     * (so Jellyfin's own overlay naturally covers tags in DOM order), falling
-     * back to `.cardScalable` or the card element itself when no overlay
-     * container exists. Never render into `.cardImageContainer` directly —
+     * (so Jellyfin's own overlay naturally covers tags in DOM order), or at the
+     * end of `.cardScalable` where a card has none (on phones and TVs). What is
+     * noted of the tags is noted under that element, and goes with it to the
+     * item's next card (kept-cards.ts). A card without a `.cardScalable`, a list
+     * row, is its own target. Never render into `.cardImageContainer` directly —
      * it triggers Jellyfin's lazy-load to reset opacity:0, breaking the image.
      * Cheap (a couple of DOM queries) and idempotent, so it's safe to call
      * again later to re-resolve a card whose subtree Jellyfin rebuilt.
@@ -645,13 +647,11 @@ export function createScan(s: PipelineState, JE: TagRuntimeBridge, deps: Pipelin
     function resolveRenderTarget(el: HTMLElement): HTMLElement {
         const scalable = el.closest<HTMLElement>('.cardScalable');
         if (!scalable) return el;
-        const overlay = scalable.querySelector('.cardOverlayContainer');
-        if (!overlay) return scalable;
         let tagHost = scalable.querySelector<HTMLElement>('.je-tag-host');
         if (!tagHost) {
             tagHost = document.createElement('div');
             tagHost.className = 'je-tag-host';
-            scalable.insertBefore(tagHost, overlay);
+            scalable.insertBefore(tagHost, scalable.querySelector('.cardOverlayContainer'));
         }
         return tagHost;
     }
@@ -665,6 +665,7 @@ export function createScan(s: PipelineState, JE: TagRuntimeBridge, deps: Pipelin
     /** Have a card drawn again: whatever is still on its way for it is not for this card any more. */
     function release(el: HTMLElement): void {
         s.processedCards.delete(el);
+        s.failed.delete(el);
         s.cardReuse.set(el, (s.cardReuse.get(el) || 0) + 1);
     }
 
@@ -772,5 +773,5 @@ export function createScan(s: PipelineState, JE: TagRuntimeBridge, deps: Pipelin
         if (released.size > 0) scan(released);
     }
 
-    return { idleYield, scheduleScan, scanIfDue, scanPage, holdDrawing, onPageAdditions, pageLeft, drawnFrom, entriesArrived, redraw, outdateAll, idsNearScreen, resolveRenderTarget, stillShows, releaseReusedCards, resetCards, adoptIdentityObserver };
+    return { idleYield, scheduleScan, scanIfDue, scanPage, holdDrawing, onPageAdditions, pageLeft, lookAgain, drawnFrom, entriesArrived, noteMadeFrom, wipe, redraw, outdateAll, idsNearScreen, resolveRenderTarget, stillShows, releaseReusedCards, resetCards, adoptIdentityObserver };
 }

@@ -4,7 +4,7 @@ import { mountPluginPage, settle } from './page-mount';
 mountPluginPage<ActivityFacade>({
     name: 'Activity',
     flag: 'ActivityFeedEnabled',
-    follows: ['ActivityFeedShowActiveStreams', 'ActivityFeedShowWatched', 'ActivityFeedShowFavorited', 'ActivityFeedShowReviewed', 'ActiveStreamsEnabled'],
+    follows: ['ActivityFeedShowActiveStreams', 'ActivityFeedShowWatched', 'ActivityFeedShowFavorited', 'ActivityFeedShowReviewed', 'ShowUserReviews', 'ActiveStreamsEnabled'],
     pageSelector: '.je-activity-standalone-page',
     containerSelector: '.jellyfinenhanced.activity',
     createContainer: () => Object.assign(document.createElement('div'), { className: 'jellyfinenhanced activity' }),

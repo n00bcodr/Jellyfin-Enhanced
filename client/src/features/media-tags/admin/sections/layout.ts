@@ -136,6 +136,8 @@ installSection((A, JE) => {
     const groupName = (g: string): string => A.fmt(word(A.WORDS.group, `${g === 'ageRating' ? 'age_rating' : g}`));
     /** The group's enable setting. */
     const enabledKey = (g: string): string => `${g === 'logos' ? 'Logo' : pascal(g)}TagsEnabled`;
+    /** What a group's row says while that is off: the server has no awards for anybody then. */
+    const offFor = (g: string): string => (g === 'awards' ? 'Off for everyone' : 'Off for new users');
     const slotWord = (layout: string, slot: string): string => A.fmt(slot === 'off' ? 'Hidden' : word(A.WORDS.slot, `${layout}_${slot}`));
 
     /** The administrator's explicit layout defaults, read from the configuration. */
@@ -298,7 +300,7 @@ installSection((A, JE) => {
                 <button type="button" class="je-ta-icon-btn" data-act="move" data-dir="-1" aria-label="${ctx.esc(A.fmt('Move {name} up', { name }))}" ${index === 0 ? 'disabled' : ''}><span class="material-icons" aria-hidden="true">arrow_upward</span></button>
                 <button type="button" class="je-ta-icon-btn" data-act="move" data-dir="1" aria-label="${ctx.esc(A.fmt('Move {name} down', { name }))}" ${index === count - 1 ? 'disabled' : ''}><span class="material-icons" aria-hidden="true">arrow_downward</span></button>
             </span>
-            <span class="je-ta-lrow-name">${ctx.esc(name)}${off ? `<small>${ctx.tx('Off for new users')}</small>` : ''}</span>
+            <span class="je-ta-lrow-name">${ctx.esc(name)}${off ? `<small>${ctx.tx(offFor(g))}</small>` : ''}</span>
             <span class="je-ta-lrow-sum">${ctx.esc(summary)}</span>
             <button type="button" class="je-ta-button je-ta-lrow-open" data-act="open" data-dir="0" aria-expanded="${open}" aria-controls="jeTaLrow-${g}" aria-label="${ctx.esc(A.fmt('Edit {group} position and limit', { group: name }))}">${ctx.tx('Edit')}<span class="material-icons" aria-hidden="true">expand_more</span></button>
             <span class="je-ta-lrow-detail" id="jeTaLrow-${g}" ${open ? '' : 'hidden'}>
@@ -568,7 +570,7 @@ installSection((A, JE) => {
             const rowOpen = openOf(ctx).get(shape) === g;
             const id = ctx.esc(`jeTaShape-${shape}-${g}`);
             return `<li class="je-ta-lrow" data-group="${ctx.esc(g)}" data-open="${rowOpen}">
-                <span class="je-ta-lrow-name">${ctx.esc(name)}${c[enabledKey(g)] !== true ? `<small>${ctx.tx('Off for new users')}</small>` : ''}</span>
+                <span class="je-ta-lrow-name">${ctx.esc(name)}${c[enabledKey(g)] !== true ? `<small>${ctx.tx(offFor(g))}</small>` : ''}</span>
                 <span class="je-ta-lrow-sum">${ctx.esc(rowSummary(view.layout, slot, view.cap(g), fixed))}</span>
                 <button type="button" class="je-ta-button je-ta-lrow-open" data-act="open" aria-expanded="${rowOpen}" aria-controls="${id}" aria-label="${ctx.esc(A.fmt('Edit {group} position and limit', { group: name }))}">${ctx.tx('Edit')}<span class="material-icons" aria-hidden="true">expand_more</span></button>
                 <span class="je-ta-lrow-detail" id="${id}" ${rowOpen ? '' : 'hidden'}>
