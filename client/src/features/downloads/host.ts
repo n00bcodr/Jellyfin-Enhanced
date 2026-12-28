@@ -30,7 +30,7 @@ export interface DownloadsPeers {
  /** The Seerr request dialog, for "Approve with options": a stand-in until its group loads, which ensureLoaded loads. */
  jellyseerrModal:SeerrRequestDialog;
  hiddenContent:{filterRequestItems<T>(items:T[]):T[]};
- jellyseerrIssueReporter:{showReportModal(id:string,title:string,type:string,a:null,b:null):void};
+ jellyseerrIssueReporter:{showReportModal(id:string,title:string,type:string,backdropUrl:string|null,item:null):void};
 }
 export interface RequestDialog {modalElement:HTMLElement;show(standIn?:RequestDialog):void;close?():void}
 export interface SeerrRequestDialog {

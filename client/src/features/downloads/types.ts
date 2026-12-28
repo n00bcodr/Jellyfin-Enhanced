@@ -24,7 +24,7 @@ export interface Item {
 }
 export interface Media {
  id?: number | undefined; tmdbId?: number | undefined; title?: string | undefined; name?: string | undefined; originalTitle?: string | undefined; originalName?: string | undefined;
- posterPath?: string | undefined; poster_path?: string | undefined; posterUrl?: string | undefined; releaseDate?: string | undefined; release_date?: string | undefined;
+ posterPath?: string | undefined; poster_path?: string | undefined; posterUrl?: string | undefined; backdropPath?: string | undefined; backdrop_path?: string | undefined; releaseDate?: string | undefined; release_date?: string | undefined;
  firstAirDate?: string | undefined; first_air_date?: string | undefined; mediaType?: string | undefined; jellyfinMediaId?: string | undefined; jellyfinMediaId4k?: string | undefined; jellyfinMediaId4K?: string | undefined;
  mediaInfo?: Media | undefined; mediaInfo4k?: Media | undefined; mediaInfo4K?: Media | undefined;
 }

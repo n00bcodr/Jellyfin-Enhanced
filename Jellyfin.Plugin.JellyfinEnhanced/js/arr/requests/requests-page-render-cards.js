@@ -448,7 +448,7 @@
             ${avatarHtml}
             <span>${escapeHtml2(reporter)}</span>
             ${issue?.createdAt ? `<span>&#8226;</span><span>${escapeHtml2(formatRelativeDate(issue.createdAt))}</span>` : ""}
-            <button class="je-issue-view-btn ${canView ? "" : "is-disabled"}" type="button" aria-label="${escapeHtml2(JE.t?.("requests_view_issue") || "View issue")}" ${canView ? `data-issue-tmdb-id="${escapeHtml2(tmdbId)}" data-issue-media-type="${escapeHtml2(mediaType)}" data-issue-title="${escapeHtml2(title)}"` : "disabled"}>
+            <button class="je-issue-view-btn ${canView ? "" : "is-disabled"}" type="button" aria-label="${escapeHtml2(JE.t?.("requests_view_issue") || "View issue")}" ${canView ? `data-issue-tmdb-id="${escapeHtml2(tmdbId)}" data-issue-media-type="${escapeHtml2(mediaType)}" data-issue-title="${escapeHtml2(title)}" data-issue-backdrop="${escapeHtml2(tmdbImage("w1280", issue?.media?.backdropPath))}"` : "disabled"}>
               <span class="material-icons" aria-hidden="true">visibility</span>
             </button>
           </div>

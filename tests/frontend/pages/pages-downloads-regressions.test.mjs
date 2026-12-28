@@ -561,3 +561,10 @@ for(const [what,answer] of Object.entries({'an empty body':{},'no list':{results
  await h.P.loadAllData();assert.equal(h.P.state.issuesError,true);
  assert.doesNotMatch(h.document.querySelector('.je-issues-section').textContent,/No issues found|jellyseerr_no_issues_yet/);
 });
+for (const [details,backdrop] of [[{backdropPath:'/back.jpg'},'https://image.tmdb.org/t/p/w1280/back.jpg'],[{},null]]) test('the issue dialog opens with the backdrop of its title: '+backdrop,async t=>{
+ const opened=[],h=setup(t,{ajax:async({url})=>/\/issue\b/.test(url)?{results:[{id:2,issueType:1,status:2,media:{mediaType:'movie',tmdbId:42}}],pageInfo:{pages:1}}:{id:42,title:'Film',...details}});
+ h.JE.jellyseerrIssueReporter={showReportModal:(...args)=>opened.push(args)};
+ await h.P.fetchIssues();h.P.state.isLoading=false;h.P.renderPage();
+ h.document.querySelector('.je-issue-view-btn').click();
+ assert.deepEqual(opened,[['42','Film','movie',backdrop,null]]);
+});
