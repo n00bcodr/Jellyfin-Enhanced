@@ -223,6 +223,11 @@
     return "";
   }
 
+  function getIssueBackdropUrl(issue) {
+    const path = issue?.media?.backdropPath;
+    return path ? `https://image.tmdb.org/t/p/w1280${path}` : "";
+  }
+
   function getIssueJellyfinMediaId(issue) {
     const media = issue?.media || {};
     return media.jellyfinMediaId
@@ -288,7 +293,7 @@
             ${avatarHtml}
             <span>${escapeHtml(reporter)}</span>
             ${issue?.createdAt ? `<span>&#8226;</span><span>${escapeHtml(formatRelativeDate(issue.createdAt))}</span>` : ""}
-            <button class="je-issue-view-btn ${canView ? "" : "is-disabled"}" type="button" aria-label="${escapeHtml(JE.t?.("requests_view_issue") || "View issue")}" ${canView ? `data-issue-tmdb-id="${escapeHtml(tmdbId)}" data-issue-media-type="${escapeHtml(mediaType)}" data-issue-title="${escapeHtml(title)}"` : "disabled"}>
+            <button class="je-issue-view-btn ${canView ? "" : "is-disabled"}" type="button" aria-label="${escapeHtml(JE.t?.("requests_view_issue") || "View issue")}" ${canView ? `data-issue-tmdb-id="${escapeHtml(tmdbId)}" data-issue-media-type="${escapeHtml(mediaType)}" data-issue-title="${escapeHtml(title)}" data-issue-backdrop="${escapeHtml(getIssueBackdropUrl(issue))}"` : "disabled"}>
               <span class="material-icons">visibility</span>
             </button>
           </div>

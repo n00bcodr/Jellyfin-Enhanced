@@ -558,8 +558,9 @@
         const tmdbId = viewIssueBtn.getAttribute('data-issue-tmdb-id');
         const mediaType = viewIssueBtn.getAttribute('data-issue-media-type');
         const title = viewIssueBtn.getAttribute('data-issue-title') || '';
+        const backdropUrl = viewIssueBtn.getAttribute('data-issue-backdrop') || null;
         if (tmdbId && mediaType && JE.jellyseerrIssueReporter?.showReportModal) {
-          JE.jellyseerrIssueReporter.showReportModal(tmdbId, title, mediaType, null, null);
+          JE.jellyseerrIssueReporter.showReportModal(tmdbId, title, mediaType, backdropUrl, null);
         }
         return;
       }

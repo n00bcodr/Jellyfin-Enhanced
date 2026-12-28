@@ -296,6 +296,7 @@
       originalTitle: details.originalTitle || issue.media?.originalTitle,
       originalName: details.originalName || issue.media?.originalName,
       posterPath: posterPath || issue.media?.posterPath,
+      backdropPath: details.backdropPath || details.backdrop_path || issue.media?.backdropPath,
       releaseDate: releaseDate || issue.media?.releaseDate,
       firstAirDate: firstAirDate || issue.media?.firstAirDate,
       tmdbId: tmdbId || issue.media?.tmdbId,

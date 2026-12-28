@@ -106,3 +106,14 @@ test('shortcut overrides that did not load cannot be rebound, disabled or reset'
   assert.equal(h.JE.state.activeShortcuts.CycleAudioTracks, 'A');
   assert.equal(h.JE.userConfig.shortcuts, null);
 });
+
+test('a bound subtitle-off shortcut selects Off without changing the cycle shortcut', t => {
+  const h = setup(t);
+  h.JE.state.activeShortcuts.TurnSubtitlesOff = 'O';
+  h.JE.turnSubtitlesOff = () => h.actions.push('subtitle-off');
+  h.JE.initializeEnhancedScript();
+  h.press(h.document.body, 'o');
+  h.press(h.document.body, 'o', { repeat: true });
+  h.press(h.document.body, 's');
+  assert.deepEqual(h.actions, ['subtitle-off', 'subtitle']);
+});
