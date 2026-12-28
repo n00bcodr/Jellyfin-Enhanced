@@ -163,7 +163,7 @@ function sameMarkup(actual, expected, message) {
 function addressOf(el, root) {
   if (el.id) return `#${el.id}`;
   if (el.name) return `[name="${el.name}"][value="${el.value}"]`;
-  const tag = el.tagName.toLowerCase();
+  const tag = el.localName + (el.localName === 'input' ? `[type="${el.type}"]` : '');
   const key = el.dataset.qualityDisplayKey ? `[data-quality-display-key="${el.dataset.qualityDisplayKey}"]` : '';
   const same = Array.from(root.querySelectorAll(`${tag}${key}`));
   return `${tag}${key}@${same.indexOf(el)}`;

@@ -493,3 +493,36 @@ test('the native poster line names the look new users\' native posters get: Corn
   await h.settle();
   assert.match(line(), /off\. Apps such as Android TV show untagged posters\./);
 });
+
+test('Layout defaults: Size and opacity lists only the tags that differ from All tags, which sets every other one', async t => {
+  const h = setup(t, { sections: ['layout-look'], config: { TagKindLooks: [{ Kind: 'genre', Scale: 80 }] } });
+  const listed = () => h.$$('.je-kind-looks-row').map((row) => row.dataset.jeKind).filter(Boolean);
+  const number = (kind, field) => h.$(`[data-je-kind="${kind}"] input[type="number"][data-je-kind-field="${field}"]`);
+  const saved = () => Object.fromEntries((h.server.TagKindLooks ?? []).map(({ Kind, ...look }) => [Kind, plain(look)]));
+  assert.deepEqual([listed(), number('', 'scale').value, number('genre', 'scale').value], [['genre'], '100', '80']);
+
+  h.change(number('', 'opacity'), '60');
+  await h.ctx.flush();
+  assert.equal(Object.keys(saved()).length, h.window.JellyfinEnhanced.core.tagLayout.TAG_KINDS.length);
+  assert.deepEqual([saved().rating, saved().genre], [{ Opacity: 60 }, { Scale: 80 }], 'a listed tag keeps its own values');
+  assert.deepEqual(listed(), ['genre']);
+
+  h.change(h.$('#jeKindLooksAdd'), 'rating');
+  assert.deepEqual([listed().sort(), number('rating', 'opacity').value], [['genre', 'rating'], '60'], 'an added tag starts as it looks now');
+  assert.ok(h.$('[data-je-kind="rating"]').contains(h.document.activeElement));
+  h.change(number('rating', 'opacity'), '3');
+  await h.ctx.flush();
+  assert.deepEqual(saved().rating, { Opacity: 10 }, 'kept in its range');
+
+  h.$('[data-je-kind="genre"] [data-je-kind-act="reset"]').click();
+  await h.ctx.flush();
+  assert.deepEqual([listed(), saved().genre], [['rating'], { Opacity: 60, Scale: 100 }], 'off the list it looks like All tags');
+
+  h.$('[data-je-kind-act="reset-all"]').click();
+  await h.ctx.flush();
+  assert.deepEqual([listed(), h.server.TagKindLooks, number('', 'opacity').value], [[], null, '100']);
+
+  h.ctx.set('TagKindLooks', [{ Kind: 'status', Opacity: 50 }]);
+  await h.settle();
+  assert.deepEqual(listed(), ['status'], 'a change made elsewhere (an undo, an import) shows');
+});

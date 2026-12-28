@@ -18,100 +18,153 @@
   // client/src/features/media-tags/settings/ui-panel-tag-kinds.ts
   var FIELDS = ["opacity", "scale"];
   var FIELD_ATTR = "data-je-kind-field";
-  function inputHtml(L, field2, value, label, esc, attr) {
-    const { min, max, step } = L.KIND_LOOK_LIMITS[field2];
-    return `<span class="je-kind-looks-value"><input type="number" inputmode="numeric" min="${Number(min)}" max="${Number(max)}" step="${Number(step)}" value="${Math.round(value)}" ${attr}="${field2}" aria-label="${esc(label)}"><span aria-hidden="true">%</span></span>`;
-  }
-  function kindLooksTableHtml(L, text, esc, shown) {
-    const rows = L.TAG_KINDS.map((kind) => {
-      const name = text.name(kind);
-      const values = shown(kind.id);
-      return `<tr data-je-kind="${esc(kind.id)}"><th scope="row">${esc(name)}</th>${FIELDS.map((field2) => `<td>${inputHtml(L, field2, values[field2], text.field(name, field2), esc, FIELD_ATTR)}</td>`).join("")}
-            <td><button type="button" class="je-kind-looks-reset" data-je-kind-act="reset" aria-label="${esc(text.reset(name))}" title="${esc(text.reset(name))}"><span class="material-icons" aria-hidden="true">restart_alt</span></button></td></tr>`;
-    }).join("");
-    const all = FIELDS.map((field2) => `<td>${inputHtml(L, field2, L.KIND_LOOK_LIMITS[field2].fallback, text.field(text.all, field2), esc, "data-je-kind-all")}</td>`).join("");
-    return `<table class="je-kind-looks-table" data-je-kind-looks>
-        <caption class="je-kind-looks-caption">${esc(text.caption)}</caption>
-        <thead><tr><th scope="col">${esc(text.kind)}</th><th scope="col">${esc(text.opacity)}</th><th scope="col">${esc(text.size)}</th><td></td></tr></thead>
-        <tbody>${rows}</tbody>
-        <tfoot><tr><th scope="row">${esc(text.all)}</th>${all}<td></td></tr>
-        <tr><td colspan="4"><span class="je-kind-looks-actions"><button type="button" data-je-kind-act="apply">${esc(text.apply)}</button><button type="button" data-je-kind-act="reset-all">${esc(text.resetAll)}</button></span></td></tr></tfoot>
-    </table>`;
-  }
+  var isField = (value) => value === "opacity" || value === "scale";
+  var same = (a, b) => FIELDS.every((field2) => a[field2] === b[field2]);
   var KIND_LOOKS_CSS = `
-    .je-kind-looks-table { width: 100%; border-collapse: collapse; font-size: 0.9em; }
-    .je-kind-looks-caption { caption-side: top; text-align: start; padding-bottom: 6px; opacity: 0.8; }
-    .je-kind-looks-table th, .je-kind-looks-table td { padding: 3px 4px; text-align: start; vertical-align: middle; font-weight: normal; }
-    .je-kind-looks-table thead th { font-weight: 600; opacity: 0.85; }
-    .je-kind-looks-table tbody tr + tr { border-top: 1px solid rgba(255, 255, 255, 0.06); }
-    .je-kind-looks-table tfoot tr:first-child { border-top: 1px solid rgba(255, 255, 255, 0.18); }
-    .je-kind-looks-table tfoot th { font-weight: 600; }
-    .je-kind-looks-value { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
-    .je-kind-looks-value input { width: 4.2em; padding: 2px 4px; box-sizing: border-box; font: inherit; color: inherit; background: rgba(0, 0, 0, 0.25); border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 4px; }
-    .je-kind-looks-reset { background: none; border: 0; color: inherit; cursor: pointer; opacity: 0.7; padding: 2px; line-height: 1; }
+    .je-kind-looks { container: je-kind-looks / inline-size; font-size: 0.9em; }
+    .je-kind-looks-caption { margin: 0 0 6px; opacity: 0.8; }
+    .je-kind-looks-row { display: grid; grid-template-columns: minmax(0, 1fr) 32px; gap: 6px 16px; align-items: center; padding: 8px 0; border-top: 1px solid rgba(128, 128, 128, 0.25); }
+    .je-kind-looks-row[data-je-kind=""] { border-top: 0; font-weight: 600; }
+    .je-kind-looks-value { grid-column: 1 / -1; display: grid; grid-template-columns: 4em minmax(0, 1fr) auto; gap: 8px; align-items: center; font-weight: normal; }
+    .je-kind-looks-value input[type="range"] { width: 100%; min-width: 0; margin: 0; accent-color: var(--je-ta-accent, var(--je-mth-accent, var(--primary-accent-color, #00a4dc))); }
+    .je-kind-looks-percent { display: flex; align-items: center; gap: 3px; }
+    .je-kind-looks .je-kind-looks-percent input[type="number"] { width: 4.2em; min-height: 32px; padding: 2px 4px; box-sizing: border-box; font: inherit; color: inherit; background: rgba(128, 128, 128, 0.15); border: 1px solid rgba(128, 128, 128, 0.5); border-radius: 4px; }
+    .je-kind-looks-reset { grid-row: 1; grid-column: 2; width: 32px; height: 32px; padding: 0; background: none; border: 0; color: inherit; cursor: pointer; opacity: 0.7; line-height: 1; }
     .je-kind-looks-reset:hover, .je-kind-looks-reset:focus-visible { opacity: 1; }
     .je-kind-looks-reset .material-icons { font-size: 18px; }
-    .je-kind-looks-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 6px; }
-    .je-kind-looks-actions button { font: inherit; color: inherit; cursor: pointer; padding: 4px 10px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.25); background: rgba(255, 255, 255, 0.06); }
+    .je-kind-looks-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding-top: 8px; border-top: 1px solid rgba(128, 128, 128, 0.25); }
+    .je-kind-looks-actions :is(button, select) { font: inherit; color: inherit; cursor: pointer; padding: 4px 10px; border-radius: 6px; border: 1px solid rgba(128, 128, 128, 0.5); background: rgba(128, 128, 128, 0.12); }
+    .je-kind-looks .je-kind-looks-actions select { flex: 0 1 220px; width: 220px; min-width: 0; }
+    .je-kind-looks-actions option { background: Canvas; color: CanvasText; }
+    @container je-kind-looks (min-width: 640px) {
+        .je-kind-looks-row { grid-template-columns: minmax(0, 0.7fr) minmax(0, 1fr) minmax(0, 1fr) 32px; padding: 4px 0; }
+        .je-kind-looks-value { grid-column: auto; }
+        .je-kind-looks-reset { grid-row: auto; grid-column: 4; }
+    }
 `;
-  function valueOf(L, input, field2) {
-    const n = input.valueAsNumber;
-    if (!Number.isFinite(n)) return void 0;
-    const { min, max } = L.KIND_LOOK_LIMITS[field2];
-    return Math.min(max, Math.max(min, Math.round(n)));
+  function valueHtml(L, text, field2, value, name, esc) {
+    const { min, max, step } = L.KIND_LOOK_LIMITS[field2];
+    const attrs = `min="${Number(min)}" max="${Number(max)}" step="${Number(step)}" value="${Math.round(value)}" ${FIELD_ATTR}="${field2}" aria-label="${esc(text.field(name, field2))}"`;
+    return `<span class="je-kind-looks-value"><span aria-hidden="true">${esc(field2 === "opacity" ? text.opacity : text.size)}</span><input type="range" ${attrs}><span class="je-kind-looks-percent"><input type="number" inputmode="numeric" ${attrs}><span aria-hidden="true">%</span></span></span>`;
   }
-  var isField = (value) => value === "opacity" || value === "scale";
-  function bindKindLooksTable(root, L, update) {
-    const tableOf = (el) => el?.closest("[data-je-kind-looks]") ?? null;
+  function commonest(values, fallback) {
+    const count = (value) => values.filter((v) => v === value).length;
+    return values.reduce((best, value) => count(value) > count(best) ? value : best, fallback);
+  }
+  function mountKindLooks(mount, L, text, esc, source) {
+    const ids = L.TAG_KINDS.map((kind) => kind.id);
+    const names = new Map(L.TAG_KINDS.map((kind) => [kind.id, text.name(kind)]));
+    let listed = /* @__PURE__ */ new Set();
+    let all = { opacity: L.KIND_LOOK_LIMITS.opacity.fallback, scale: L.KIND_LOOK_LIMITS.scale.fallback };
+    let drawn = "";
+    let busy = false;
+    const valuesNow = () => JSON.stringify(ids.map(source.shown()).map((look) => FIELDS.map((field2) => look[field2])));
+    function read() {
+      const shown = source.shown();
+      const looks = ids.map((id) => shown(id));
+      all = {
+        opacity: commonest(looks.map((look) => look.opacity), L.KIND_LOOK_LIMITS.opacity.fallback),
+        scale: commonest(looks.map((look) => look.scale), L.KIND_LOOK_LIMITS.scale.fallback)
+      };
+      listed = new Set(ids.filter((id) => !same(shown(id), all)));
+    }
+    function rowHtml(id, look) {
+      const name = names.get(id) ?? text.all;
+      const reset = id ? `<button type="button" class="je-kind-looks-reset" data-je-kind-act="reset" aria-label="${esc(text.reset(name))}" title="${esc(text.reset(name))}"><span class="material-icons" aria-hidden="true">close</span></button>` : "";
+      return `<div class="je-kind-looks-row" role="group" aria-label="${esc(name)}" data-je-kind="${esc(id)}"><span>${esc(name)}</span>${FIELDS.map((field2) => valueHtml(L, text, field2, look[field2], name, esc)).join("")}${reset}</div>`;
+    }
+    function draw() {
+      const others = ids.filter((id) => !listed.has(id));
+      const shown = source.shown();
+      mount.innerHTML = `<div class="je-kind-looks" data-je-kind-looks><p class="je-kind-looks-caption">${esc(text.caption)}</p>
+            ${rowHtml("", all)}${ids.filter((id) => listed.has(id)).map((id) => rowHtml(id, shown(id))).join("")}
+            <div class="je-kind-looks-actions"><select id="jeKindLooksAdd" aria-label="${esc(text.add)}"${others.length ? "" : " disabled"}><option value="">${esc(text.add)}</option>${others.map((id) => `<option value="${esc(id)}">${esc(names.get(id) ?? id)}</option>`).join("")}</select>
+            <button type="button" data-je-kind-act="reset-all">${esc(text.resetAll)}</button></div></div>`;
+      drawn = valuesNow();
+    }
+    function fill() {
+      const shown = source.shown();
+      mount.querySelectorAll(`input[${FIELD_ATTR}]`).forEach((input) => {
+        const field2 = input.getAttribute(FIELD_ATTR);
+        const id = input.closest("[data-je-kind]")?.getAttribute("data-je-kind");
+        if (isField(field2) && input !== document.activeElement) input.value = String((id ? shown(id) : all)[field2]);
+      });
+    }
+    function update(change, final) {
+      busy = true;
+      try {
+        source.update(change, final);
+      } finally {
+        busy = false;
+      }
+      drawn = valuesNow();
+    }
     const edit = (e) => {
       const input = e.target;
-      if (!(input instanceof HTMLInputElement) || !tableOf(input)) return;
+      if (!(input instanceof HTMLInputElement)) return;
       const field2 = input.getAttribute(FIELD_ATTR);
-      const kind = input.closest("tr")?.getAttribute("data-je-kind");
-      if (!isField(field2) || !kind) return;
-      const value = valueOf(L, input, field2);
-      if (value === void 0) return;
+      const id = input.closest("[data-je-kind]")?.getAttribute("data-je-kind");
+      if (!isField(field2) || id === null || id === void 0 || !Number.isFinite(input.valueAsNumber)) return;
+      const { min, max } = L.KIND_LOOK_LIMITS[field2];
+      const value = Math.min(max, Math.max(min, Math.round(input.valueAsNumber)));
       const final = e.type === "change";
       if (final && String(value) !== input.value) input.value = String(value);
-      update((own) => ({ ...own, [kind]: { ...own[kind], [field2]: value } }), final);
+      input.closest(".je-kind-looks-value")?.querySelectorAll(`input[${FIELD_ATTR}]`).forEach((other) => {
+        if (other !== input) other.value = String(value);
+      });
+      const changed = id ? [id] : ids.filter((kind) => !listed.has(kind));
+      if (!id) all = { ...all, [field2]: value };
+      update((own) => ({ ...own, ...Object.fromEntries(changed.map((kind) => [kind, { ...own[kind], [field2]: value }])) }), final);
+      if (final) fill();
+    };
+    const add = (e) => {
+      const select = e.target;
+      if (!(select instanceof HTMLSelectElement) || !names.has(select.value)) return;
+      const id = select.value;
+      listed.add(id);
+      draw();
+      mount.querySelector(`[data-je-kind="${id}"] input`)?.focus();
     };
     const click = (e) => {
       const button = e.target instanceof Element ? e.target.closest("button[data-je-kind-act]") : null;
-      const table = tableOf(button);
-      if (!button || !table) return;
-      const act = button.getAttribute("data-je-kind-act");
-      if (act === "reset") {
-        const kind = button.closest("tr")?.getAttribute("data-je-kind");
-        if (kind) update((own) => Object.fromEntries(Object.entries(own).filter(([id]) => id !== kind)), true);
-      } else if (act === "reset-all") {
+      if (!button) return;
+      if (button.getAttribute("data-je-kind-act") === "reset-all") {
         update(() => ({}), true);
-      } else if (act === "apply") {
-        const all = {};
-        for (const field2 of FIELDS) {
-          const input = table.querySelector(`input[data-je-kind-all="${field2}"]`);
-          const value = input instanceof HTMLInputElement ? valueOf(L, input, field2) : void 0;
-          if (value !== void 0) all[field2] = value;
-        }
-        update(() => Object.fromEntries(L.TAG_KINDS.map((kind) => [kind.id, { ...all }])), true);
+        read();
+        draw();
+        mount.querySelector('[data-je-kind-act="reset-all"]')?.focus();
+        return;
+      }
+      const id = button.closest("[data-je-kind]")?.getAttribute("data-je-kind");
+      if (!id) return;
+      update((own) => {
+        const rest = Object.fromEntries(Object.entries(own).filter(([kind]) => kind !== id));
+        return same(source.inherited(id), all) ? rest : { ...rest, [id]: { ...all } };
+      }, true);
+      listed.delete(id);
+      draw();
+      mount.querySelector("#jeKindLooksAdd")?.focus();
+    };
+    mount.addEventListener("input", edit);
+    mount.addEventListener("change", edit);
+    mount.addEventListener("change", add);
+    mount.addEventListener("click", click);
+    read();
+    draw();
+    return {
+      sync() {
+        if (busy || valuesNow() === drawn) return;
+        read();
+        draw();
+      },
+      dispose() {
+        mount.removeEventListener("input", edit);
+        mount.removeEventListener("change", edit);
+        mount.removeEventListener("change", add);
+        mount.removeEventListener("click", click);
+        mount.replaceChildren();
       }
     };
-    root.addEventListener("input", edit);
-    root.addEventListener("change", edit);
-    root.addEventListener("click", click);
-    return () => {
-      root.removeEventListener("input", edit);
-      root.removeEventListener("change", edit);
-      root.removeEventListener("click", click);
-    };
-  }
-  function syncKindLooksTable(root, shown) {
-    root.querySelectorAll("[data-je-kind-looks] tr[data-je-kind]").forEach((row) => {
-      const values = shown(row.getAttribute("data-je-kind") || "");
-      row.querySelectorAll(`input[${FIELD_ATTR}]`).forEach((input) => {
-        const field2 = input.getAttribute(FIELD_ATTR);
-        if (input instanceof HTMLInputElement && isField(field2) && input !== document.activeElement) input.value = String(values[field2]);
-      });
-    });
   }
   function hubLayout(JE) {
     const L = JE.core?.tagLayout;
@@ -124,11 +177,10 @@
     const readable = (id) => id.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase());
     return {
       caption: say("tag_kind_looks_desc"),
-      kind: say("tag_kind_looks_kind"),
       opacity: say("tag_kind_looks_opacity"),
       size: say("tag_kind_looks_size"),
       all: say("tag_kind_looks_all"),
-      apply: say("tag_kind_looks_apply_all"),
+      add: say("tag_kind_looks_add"),
       resetAll: say("tag_kind_looks_reset_all"),
       name(kind) {
         const key = kind.setting ? `panel_settings_ui_quality_tags_${kind.setting.replace(/^show|Tag$/g, "").replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase()}` : L.VOCABULARY_KEYS.group[kind.group === "ageRating" ? "age_rating" : kind.group];
@@ -139,41 +191,40 @@
       reset: (name) => say("tag_kind_looks_reset", { kind: name })
     };
   }
-  function hubShown(JE) {
-    const L = hubLayout(JE);
-    L.invalidateSettings();
-    const looks = L.normalizeSettings().kindLooks;
-    return (kind) => looks[kind] ?? { opacity: L.KIND_LOOK_LIMITS.opacity.fallback, scale: L.KIND_LOOK_LIMITS.scale.fallback };
-  }
-  function kindLooksHubHtml(JE) {
-    const L = hubLayout(JE);
-    const esc = (s) => JE.escapeHtml(s);
-    JE.core?.ui?.injectCss?.("je-kind-looks", KIND_LOOKS_CSS);
-    return `<section class="je-mth-card je-mth-kind-looks" aria-labelledby="jeMthKindLooksTitle">
-        <h4 class="je-mth-card-title" id="jeMthKindLooksTitle">${esc(JE.t("tag_kind_looks_title"))}</h4>
-        ${kindLooksTableHtml(L, hubText(JE), esc, hubShown(JE))}
-    </section>`;
-  }
   function bindKindLooksHub(hub, JE) {
     const L = hubLayout(JE);
-    const mount = hub.querySelector("[data-je-kind-looks-mount]");
-    if (mount) mount.innerHTML = kindLooksHubHtml(JE);
-    const sync = () => syncKindLooksTable(hub, hubShown(JE));
-    const off = bindKindLooksTable(hub, L, (change, final) => {
-      L.promoteLegacySettings(JE.currentSettings);
-      JE.currentSettings.tagKindLooks = L.kindLooksToWire(change(L.readKindLooks(JE.currentSettings.tagKindLooks)));
-      JE.currentSettings.tagLayoutSettingsVersion = 1;
-      L.invalidateSettings();
-      void JE.reinitializeTagLayout?.();
-      if (final) {
-        JE.saveUserSettings("settings.json", JE.currentSettings);
-        sync();
+    const place = hub.querySelector("[data-je-kind-looks-mount]");
+    if (!place) return () => {
+    };
+    const esc = (s) => JE.escapeHtml(s);
+    JE.core?.ui?.injectCss?.("je-kind-looks", KIND_LOOKS_CSS);
+    place.innerHTML = `<section class="je-mth-card je-mth-kind-looks" aria-labelledby="jeMthKindLooksTitle">
+        <h4 class="je-mth-card-title" id="jeMthKindLooksTitle">${esc(JE.t("tag_kind_looks_title"))}</h4><div></div></section>`;
+    const mount = place.querySelector("div");
+    if (!mount) return () => {
+    };
+    const usual = { opacity: L.KIND_LOOK_LIMITS.opacity.fallback, scale: L.KIND_LOOK_LIMITS.scale.fallback };
+    const list = mountKindLooks(mount, L, hubText(JE), esc, {
+      shown() {
+        L.invalidateSettings();
+        const looks = L.normalizeSettings().kindLooks;
+        return (kind) => looks[kind] ?? usual;
+      },
+      // The administrator's.
+      inherited: (kind) => L.normalizeSettings({ tagLayoutSettingsVersion: 1 }).kindLooks[kind] ?? usual,
+      update(change, final) {
+        L.promoteLegacySettings(JE.currentSettings);
+        JE.currentSettings.tagKindLooks = L.kindLooksToWire(change(L.readKindLooks(JE.currentSettings.tagKindLooks)));
+        JE.currentSettings.tagLayoutSettingsVersion = 1;
+        L.invalidateSettings();
+        void JE.reinitializeTagLayout?.();
+        if (final) JE.saveUserSettings("settings.json", JE.currentSettings);
       }
     });
-    document.addEventListener("je:tag-layout-changed", sync);
+    document.addEventListener("je:tag-layout-changed", list.sync);
     return () => {
-      off();
-      document.removeEventListener("je:tag-layout-changed", sync);
+      document.removeEventListener("je:tag-layout-changed", list.sync);
+      list.dispose();
     };
   }
 

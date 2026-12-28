@@ -53,7 +53,7 @@ import type { JsonValue } from '../../../../contracts/generated';
 import { settingsUi, type AdminTagLayout } from '../host';
 import type { Group, Layout, Shape, ShapeLook } from '../../layout/layout-rules';
 import type { CapPolicy } from '../../settings/tag-caps';
-import { bindKindLooksTable, KIND_LOOKS_CSS, type KindLooksText, kindLooksTableHtml, syncKindLooksTable } from '../../settings/ui-panel-tag-kinds';
+import { KIND_LOOKS_CSS, type KindLooksText, mountKindLooks } from '../../settings/ui-panel-tag-kinds';
 import { allAs, closest, find, findAs, focus, isDisabled } from '../dom';
 import { word } from '../format';
 import type { PageContext, SectionDef } from '../types';
@@ -256,8 +256,8 @@ installSection((A, JE) => {
     function kindText(): KindLooksText {
         const readable = (id: string) => id.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
         return {
-            caption: A.fmt('Make one kind of tag bigger, smaller or more transparent without changing the others. 100% is the usual look; Tag size above still applies to every tag. Users can set their own.'),
-            kind: A.fmt('Tag'), opacity: A.fmt('Opacity'), size: A.fmt('Size'), all: A.fmt('All tags'), apply: A.fmt('Apply to all'), resetAll: A.fmt('Reset all'),
+            caption: A.fmt('Make one kind of tag bigger, smaller or more transparent without changing the others. 100% is the usual look; Tag size above still applies to every tag. All tags sets every tag not listed under it. Users can set their own.'),
+            opacity: A.fmt('Opacity'), size: A.fmt('Size'), all: A.fmt('All tags'), add: A.fmt('Add a tag…'), resetAll: A.fmt('Reset all'),
             name: (kind) => A.fmt((kind.group === 'quality' ? word(A.WORDS.kind, kind.id) : word(A.WORDS.group, kind.group === 'ageRating' ? 'age_rating' : kind.group)) ?? readable(kind.id)),
             field: (name, field) => A.fmt(field === 'opacity' ? '{kind} opacity (%)' : '{kind} size (%)', { kind: name }),
             reset: (name) => A.fmt('Reset {kind}', { kind: name }),
@@ -270,6 +270,9 @@ installSection((A, JE) => {
         const { opacity, scale } = L().KIND_LOOK_LIMITS;
         return (kind) => ({ opacity: looks[kind]?.opacity ?? opacity.fallback, scale: looks[kind]?.scale ?? scale.fallback });
     }
+
+    /** The size and opacity list of each drawn section body. */
+    const kindLists = new WeakMap<HTMLElement, ReturnType<typeof mountKindLooks>>();
 
     /** Per page view: the group row whose controls are open. */
     const openGroups = new WeakMap<PageContext, string | null>();
@@ -340,18 +343,25 @@ installSection((A, JE) => {
             kinds.className = 'je-ta-field je-ta-field--block';
             kinds.dataset.fieldRow = 'tagKindLooks';
             kinds.dataset.jeSettingId = 'tagKindLooks';
-            kinds.innerHTML = `<span class="je-ta-switch-text"><span class="je-ta-switch-name" id="tagKindLooksLabel" data-je-label>${ctx.tx('Size and opacity per tag')}</span></span>${kindLooksTableHtml(L(), kindText(), (s) => ctx.esc(s), kindShown(ctx))}`;
+            kinds.innerHTML = `<span class="je-ta-switch-text"><span class="je-ta-switch-name" id="tagKindLooksLabel" data-je-label>${ctx.tx('Size and opacity per tag')}</span></span><div></div>`;
             body.append(kinds);
-            bindKindLooksTable(kinds, L(), (change, final) => {
-                // Typing waits for the field to be left: each stored change is one save the page can undo.
-                if (!final) return;
-                const next = L().kindLooksToWire(change(L().readKindLooks(ctx.config.TagKindLooks)));
-                ctx.set('TagKindLooks', next.length ? next.map((e) => ({ Kind: e.kind, ...(e.opacity === undefined ? {} : { Opacity: e.opacity }), ...(e.scale === undefined ? {} : { Scale: e.scale }) })) : null);
-                syncKindLooksTable(kinds, kindShown(ctx));
-            });
+            const { opacity, scale } = L().KIND_LOOK_LIMITS;
+            const usual = { opacity: opacity.fallback, scale: scale.fallback };
+            const mount = kinds.querySelector('div');
+            if (mount) kindLists.set(body, mountKindLooks(mount, L(), kindText(), (s) => ctx.esc(s), {
+                shown: () => kindShown(ctx),
+                inherited: () => usual,
+                update(change, final) {
+                    // A drag or typing waits for the field to be left: each stored change is one save the page can undo.
+                    if (!final) return;
+                    const next = L().kindLooksToWire(change(L().readKindLooks(ctx.config.TagKindLooks)))
+                        .filter((e) => (e.opacity ?? usual.opacity) !== usual.opacity || (e.scale ?? usual.scale) !== usual.scale);
+                    ctx.set('TagKindLooks', next.length ? next.map((e) => ({ Kind: e.kind, ...(e.opacity === undefined ? {} : { Opacity: e.opacity }), ...(e.scale === undefined ? {} : { Scale: e.scale }) })) : null);
+                },
+            }));
         },
         refresh(ctx, body) {
-            if (body) syncKindLooksTable(body, kindShown(ctx));
+            if (body) kindLists.get(body)?.sync();
             const layout = readState(ctx.config).layout;
             allAs(ctx.root, 'input[name="jeTaLayout"]', HTMLInputElement).forEach((r) => { r.checked = r.value === layout; });
             const desc = ctx.root.querySelector('#tagLayoutDesc');

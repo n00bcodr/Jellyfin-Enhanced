@@ -1043,3 +1043,24 @@ test('reordering groups or categories is a mode of its own (the order buttons sh
   assert.ok(root.classList.contains('je-tge--reorder-cats'));
   assert.ok(!root.classList.contains('je-tge--reorder-groups'), 'the two modes are separate');
 });
+
+test('Size and opacity: a drag shows at once without redrawing its row, and a tag taken off the list looks like All tags, whatever the administrator set', async t => {
+  const h = setup(t, { plugin: { TagKindLooks: [{ Kind: 'genre', Opacity: 40 }] } });
+  await h.open();
+  const row = kind => h.document.querySelector(`.je-kind-looks-row[data-je-kind="${kind}"]`);
+  const listed = () => [...h.document.querySelectorAll('.je-kind-looks-row')].map(el => el.dataset.jeKind).filter(Boolean);
+  const own = () => JSON.parse(JSON.stringify(h.JE.currentSettings.tagKindLooks ?? []));
+  const fire = (el, type) => el.dispatchEvent(new h.window.Event(type, { bubbles: true }));
+  assert.deepEqual(listed(), ['genre'], 'the administrator\'s value is listed');
+
+  const slider = row('genre').querySelector('input[type="range"][data-je-kind-field="opacity"]');
+  slider.value = '70';
+  fire(slider, 'input');
+  h.document.dispatchEvent(new h.window.CustomEvent('je:tag-layout-changed'));
+  assert.deepEqual([slider.isConnected, row('genre').querySelector('input[type="number"]').value, own()], [true, '70', [{ kind: 'genre', opacity: 70 }]]);
+
+  row('genre').querySelector('[data-je-kind-act="reset"]').click();
+  assert.deepEqual([listed(), own()], [[], [{ kind: 'genre', opacity: 100, scale: 100 }]]);
+  h.document.querySelector('[data-je-kind-act="reset-all"]').click();
+  assert.deepEqual([listed(), own()], [['genre'], []], 'Reset all goes back to the administrator\'s');
+});
