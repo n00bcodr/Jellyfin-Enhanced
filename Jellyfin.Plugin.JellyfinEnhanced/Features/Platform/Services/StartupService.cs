@@ -241,6 +241,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                                 _logger.Info(_tagCacheService.Count == 0 ? "[TagCache] No cache on disk; queuing the tag cache build." : "[TagCache] The cache on disk is from an earlier version; queuing the tag cache build.");
                                 _taskManager.QueueScheduledTask<BuildTagCacheTask>();
                             }
+                            else if (_tagCacheService.HasManyDueContainers)
+                            {
+                                _logger.Info("[TagCache] Many series and seasons have episodes that aired since they were read; queuing the tag cache refresh.");
+                                _taskManager.QueueScheduledTask<BuildTagCacheTask>();
+                            }
                         }
                     }
                     catch (System.Exception ex)

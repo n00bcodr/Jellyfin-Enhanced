@@ -319,13 +319,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             .Select(pair => Guid.Parse(pair.Key)).ToArray();
 
         /// <summary>
+        /// How many due series and seasons a load refreshes itself, each with its own reads of the library. More, as after a
+        /// library scan that was cut short, are left to the next reconcile, and the saved entries show until then.
+        /// </summary>
+        internal const int DueContainersInLoad = 50;
+
+        /// <summary>Whether more series and seasons are due than a load refreshes (see <see cref="DueContainersInLoad"/>).</summary>
+        internal bool HasManyDueContainers => DueStatusContainers().Length > DueContainersInLoad;
+
+        /// <summary>
         /// Refresh elapsed boundaries on snapshot load under the rebuild lock, with the scores and logos already
         /// cached. Ones due for a fetch come with the next flush, which asks the network before it takes the lock.
         /// </summary>
         private void RefreshDueStatusContainers()
         {
             var due = DueStatusContainers();
-            if (due.Length == 0) return;
+            if (due.Length is 0 or > DueContainersInLoad) return;
             if (HasRebuildWarmDemand()) foreach (var id in due) EnqueueUpdate(id);
             using var writes = BeginInPlaceWrites();
             var memo = new EpisodeScanMemo { Pending = due.ToHashSet() };

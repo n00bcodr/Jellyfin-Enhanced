@@ -255,6 +255,33 @@ public class StartupServiceTests
         Assert.Equal(2, server.QueuedBuilds);
     }
 
+    // A library scan that is cut short leaves every series it read with aired episodes its entry does not know. Thousands
+    // of them kept the startup task running for minutes, under a name that says nothing about tags.
+    [Theory]
+    [InlineData(TagCacheService.DueContainersInLoad, 0)]
+    [InlineData(TagCacheService.DueContainersInLoad + 1, 1)]
+    public async Task ManyDueSeriesAreLeftToTheTagCacheTask(int due, int queued)
+    {
+        using var server = new Server();
+        var shows = Enumerable.Range(0, due).Select(n => new MediaBrowser.Controller.Entities.TV.Series { Id = Guid.NewGuid(), Name = $"Show {n}" }).ToArray();
+        server.Items.AddRange(shows);
+        var json = JsonNode.Parse(File.ReadAllText(server.SnapshotPath))!.AsObject();
+        json["SchemaVersion"] = TagCacheService.CurrentCacheSchemaVersion; // the layout without lists beside the entries
+        foreach (var show in shows) json["Items"]![show.Id.ToString("N")] = new JsonObject { ["Type"] = "Series", ["NextEpisodePremiere"] = 1 };
+        File.WriteAllText(server.SnapshotPath, json.ToJsonString());
+        bool Due(MediaBrowser.Controller.Entities.TV.Series show) => server.Cache.TryGetEntry(show.Id, out var entry) && entry.NextEpisodePremiere != null;
+
+        await server.RunStartupAsync();
+        Assert.Equal(queued, server.QueuedBuilds);
+        Assert.True(server.Cache.TryGetEntry(server.Film.Id, out _)); // the saved tags show meanwhile
+        Assert.Equal(queued == 1 ? due : 0, shows.Count(Due));
+
+        server.Cache.ReconcileCache(null, CancellationToken.None);
+        Assert.DoesNotContain(shows, Due);
+        await server.RunStartupAsync();
+        Assert.Equal(queued, server.QueuedBuilds);
+    }
+
     [Fact]
     public async Task ManualRunKeepsUnsavedDeletionOfLastItem()
     {
