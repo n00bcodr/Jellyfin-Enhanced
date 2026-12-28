@@ -422,8 +422,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
             // Unwatched Episode of a guarded series.
             if (item is Episode spEp
-                && spEp.SeriesId != Guid.Empty
-                && spoilerState.Series.ContainsKey(spEp.SeriesId.ToString("N")))
+                && spoilerState.Series.ContainsKey(SpoilerUserResolver.SeriesIdOf(_libraryManager, spEp).ToString("N")))
             {
                 var spUd = _userDataManager.GetUserData(user, spEp);
                 return spUd?.Played != true ? SpoilerTagDataStub.Episode : SpoilerTagDataStub.None;
@@ -455,8 +454,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             // Mirrors the field-strip filter's Season strip + the image filter's
             // HasWatchedAnyEpisodeInSeason gate.
             if (item is Season spSeason
-                && spSeason.SeriesId != Guid.Empty
-                && spoilerState.Series.ContainsKey(spSeason.SeriesId.ToString("N")))
+                && spoilerState.Series.ContainsKey(SpoilerUserResolver.SeriesIdOf(_libraryManager, spSeason).ToString("N")))
             {
                 var sNum = spSeason.IndexNumber.GetValueOrDefault(int.MaxValue);
                 if (sNum > 1 && !HasWatchedAnyEpisode(spSeason, user, "tagdata-season-probe:"))

@@ -545,10 +545,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 switch (item)
                 {
                     case Episode ep:
-                        seriesId = ep.SeriesId;
+                        seriesId = SpoilerUserResolver.SeriesIdOf(_libraryManager, ep);
                         break;
                     case Season seasonItem:
-                        seriesId = seasonItem.SeriesId;
+                        seriesId = SpoilerUserResolver.SeriesIdOf(_libraryManager, seasonItem);
                         break;
                     default:
                         await next().ConfigureAwait(false);
@@ -959,12 +959,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         {
             switch (item)
             {
-                case Episode ep:
-                    return ep.SeriesId != Guid.Empty
-                        && userState.Series.ContainsKey(ep.SeriesId.ToString("N"));
-                case Season season:
-                    return season.SeriesId != Guid.Empty
-                        && userState.Series.ContainsKey(season.SeriesId.ToString("N"));
+                case Episode:
+                case Season:
+                    var seriesId = SpoilerUserResolver.SeriesIdOf(_libraryManager, item);
+                    return seriesId != Guid.Empty && userState.Series.ContainsKey(seriesId.ToString("N"));
                 case MediaBrowser.Controller.Entities.Movies.Movie movie:
                     return _resolver.IsMovieInSpoilerScope(userState, movie.Id);
                 default:
@@ -1211,7 +1209,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     // Episode Primary is the episode thumbnail (16:9). Series
                     // Backdrop is also 16:9, so ResizeToMatch's non-uniform
                     // scale stays proportional.
-                    parentId = ep.SeriesId;
+                    parentId = SpoilerUserResolver.SeriesIdOf(_libraryManager, ep);
                     parentImageType = MediaBrowser.Model.Entities.ImageType.Backdrop;
                 }
                 else if (item is Season s)
@@ -1220,7 +1218,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     // here so we feed a 2:3 source into a 2:3 target slot — a
                     // Series Backdrop would squash 16:9 → 2:3, which is what
                     // we just fixed in the inverse direction for episodes.
-                    parentId = s.SeriesId;
+                    parentId = SpoilerUserResolver.SeriesIdOf(_libraryManager, s);
                     parentImageType = MediaBrowser.Model.Entities.ImageType.Primary;
                 }
                 else if (item is MediaBrowser.Controller.Entities.Movies.Movie movie)

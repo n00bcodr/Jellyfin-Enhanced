@@ -36,6 +36,25 @@ test('subtitle styling covers primary/secondary tracks and restores exact native
   assert.equal(untouched.getAttribute('style'),'font-style: italic;');
   assert.deepEqual(h.counts(),{subscriptions:2,releases:2});
 });
+test('the selected preset decides the colors until the user picks their own',t=>{
+  const h=setup(t,'<video></video><div class="videoSubtitles"><div class="videoSubtitlesInner">Cue</div></div>');
+  const cue=h.document.querySelector('.videoSubtitlesInner');
+  // What a new user gets from the administrator's Default Subtitle Style: only the index.
+  Object.assign(h.JE.currentSettings,{selectedStylePresetIndex:3,customSubtitleTextColor:'#FFFFFFFF',customSubtitleBgColor:'#00000000',usingCustomColors:false});
+  h.JE.applySavedStylesWhenReady();
+  assert.equal(cue.style.color,'rgb(255, 255, 0)');
+  // "Apply to all users" over an earlier preset choice.
+  Object.assign(h.JE.currentSettings,{selectedStylePresetIndex:5,customSubtitleTextColor:'#FFFF00FF',customSubtitleBgColor:'#000000B2'});
+  h.JE.applySavedStylesWhenReady();
+  assert.equal(cue.style.color,'rgb(0, 0, 0)');
+  // The user's own colors win.
+  Object.assign(h.JE.currentSettings,{usingCustomColors:true,customSubtitleTextColor:'#FF0000FF'});
+  h.JE.applySavedStylesWhenReady();
+  assert.equal(cue.style.color,'rgb(255, 0, 0)');
+  // An index no preset has keeps the stored colors.
+  Object.assign(h.JE.currentSettings,{usingCustomColors:false,selectedStylePresetIndex:99});
+  assert.deepEqual(plain(h.JE.getSubtitleColors()),{textColor:'#FF0000FF',bgColor:'#000000B2'});
+});
 test('new subtitle nodes inherit chosen style and leaving playback releases observer',t=>{
   const h=setup(t,'<video></video>');
   h.JE.applySubtitleStyles('#ffff00','transparent',1.8,'sans-serif','none');

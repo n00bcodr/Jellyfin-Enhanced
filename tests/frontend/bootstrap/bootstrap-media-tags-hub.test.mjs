@@ -69,7 +69,7 @@ function setup(t, { stored = {}, plugin = {}, admin = false, observer = false, p
   let uiPane = '<section class="je-pane" data-pane="ui"><h3 class="je-pane-title">UI</h3></section>';
   if (realUi) {
     Object.assign(h.JE, { fontSizePresets: [{size:1},{size:1},{size:1}], fontFamilyPresets: [{family:'sans-serif'}],
-      subtitlePresets: [], subtitleTextEffectPresets: [], decodeSubtitleColor: () => ({swatch:'#fff',alphaValue:255}), getSubtitleTextShadow: () => 'none' });
+      subtitlePresets: [], subtitleTextEffectPresets: [], decodeSubtitleColor: () => ({swatch:'#fff',alphaValue:255}), getSubtitleTextShadow: () => 'none', getSubtitleColors: () => ({textColor:'#fff',bgColor:'#000'}) });
     h.JE.t = key => en[key] || key;
     h.load('enhanced/settingspanel/ui-panel-template.js');
     const template = h.document.createElement('template');template.innerHTML = ui.buildPanelHtml({});

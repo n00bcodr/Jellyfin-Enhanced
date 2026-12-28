@@ -144,7 +144,7 @@ With **Blur images** selected, unplayed episodes lose their original artwork and
 | Season images | Season 0 (specials) and Season 1 stay visible. Later seasons use replacement until any episode in that season is played. |
 | Movie images | Unplayed, guarded movies follow image policy. Posters and thumbnails stay visible by default. |
 | Descriptions | Nonempty descriptions become your configured placeholder, initially `Spoiler Guard activated`. Series descriptions have a separate control. |
-| Episode and season titles | Numbered protected episodes become `Season X, Episode Y`; eligible numbered seasons become `Season N`. |
+| Episode and season titles | Numbered protected episodes become `Season X, Episode Y`; eligible numbered seasons become `Season N`. One without a number shows your configured placeholder instead. |
 | Story tags and JE overlays | Story tags, genre, language, quality, logo and custom overlays follow **Hide tags**. Score overlays follow **Hide ratings**. |
 | Chapters | Protected names become `Chapter N`, keeping timestamps. Thumbnail images have separate rules. |
 | Trickplay previews | Protected preview sheets use image replacement while [**Hide trickplay seek previews**](spoiler-guard-settings.md#image-replacement-mode) is on. Saved progress can reveal whole sheets. You can opt out with [**Seek previews**](spoiler-guard-settings.md#per-user-overrides). |
@@ -281,7 +281,7 @@ Every option and default is in [Spoiler Guard settings → Auto-enable options](
 
     The **TV shows** and **Movies** scope applies to automatic modes, although first play only supports shows. Library scope applies to first play, library add, and apply-existing; it does not restrict Seerr pending intent or its promotion. Automatic writes can fail, so check refreshed state when needed. An already-loaded web session may need reload to see additions.
 
-    For library additions, batch processing starts about ten seconds after the first addition.
+    For library additions, batch processing starts about ten seconds after the first addition. The new titles are treated as guarded while they wait.
 
     Rescans do not arm existing titles. An admin can use **Apply to existing titles now…** or **Spoiler Guard: apply to existing titles** under scheduled tasks. See [automatic settings and existing-title protection](spoiler-guard-settings.md#auto-enable-options) for eligibility, saved scope, skips, preview, and cancellation.
 

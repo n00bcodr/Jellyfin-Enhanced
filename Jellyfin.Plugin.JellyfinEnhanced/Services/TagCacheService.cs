@@ -4278,13 +4278,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 // Guard filter can strip unwatched-episode entries without a
                 // library lookup per entry on every GetTagCache request.
                 string? seriesIdN = null;
-                if (item is MediaBrowser.Controller.Entities.TV.Episode tcEp)
+                if (item is MediaBrowser.Controller.Entities.TV.Episode or MediaBrowser.Controller.Entities.TV.Season)
                 {
-                    if (tcEp.SeriesId != Guid.Empty) seriesIdN = tcEp.SeriesId.ToString("N");
-                }
-                else if (item is MediaBrowser.Controller.Entities.TV.Season tcSeason)
-                {
-                    if (tcSeason.SeriesId != Guid.Empty) seriesIdN = tcSeason.SeriesId.ToString("N");
+                    var parentSeriesId = SpoilerUserResolver.SeriesIdOf(_libraryManager, item);
+                    if (parentSeriesId != Guid.Empty) seriesIdN = parentSeriesId.ToString("N");
                 }
 
                 var entry = new TagCacheEntry

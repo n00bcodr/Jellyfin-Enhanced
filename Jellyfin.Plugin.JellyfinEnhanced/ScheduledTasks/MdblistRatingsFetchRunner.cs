@@ -39,7 +39,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
         // doesn't burst many chunk calls against MDBList's rate limits.
         private static readonly TimeSpan RequestPacing = TimeSpan.FromMilliseconds(250);
 
-        public static async Task RunAsync(
+        /// <summary>Fetches what is missing or stale, see the class comment.</summary>
+        /// <returns>False when MDBList could not be read for every title it was to be asked for. Stopping at the
+        /// reserve is not a failure.</returns>
+        public static async Task<bool> RunAsync(
             ILibraryManager libraryManager,
             MdblistService mdblistService,
             Logger logger,
@@ -52,7 +55,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             {
                 logger.Warning("MDBList Ratings Fetch: could not reach MDBList to check account status (bad API key, or network issue). Skipping this run.");
                 progress?.Report(100);
-                return;
+                return false;
             }
 
             var resetTime = DateTimeOffset.FromUnixTimeSeconds(status.RateLimitResetUnixSeconds);
@@ -102,6 +105,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             var fetchedCount = 0;
             var totalCandidates = candidates.Count;
             var stopped = false;
+            var complete = true;
 
             foreach (var mediaTypeGroup in candidates.GroupBy(c => c.MediaType))
             {
@@ -131,6 +135,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                     if (batch.Status == MdblistReservedBatchStatus.QuotaUnknown)
                     {
                         logger.Warning($"MDBList Ratings Fetch: account status became unavailable after fetching {fetchedCount}/{totalCandidates} candidates; stopping. Remaining items will be picked up on the next run.");
+                        complete = false;
                         stopped = true;
                         break;
                     }
@@ -144,6 +149,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                         // aborting the whole run; NeedsFetch will pick these ids
                         // up again next run.
                         logger.Warning($"MDBList Ratings Fetch: media batch {mediaType} [{chunkNumber}] failed for {chunkIds.Count} id(s), skipping this chunk.");
+                        complete = false;
                         continue;
                     }
 
@@ -159,8 +165,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 }
             }
 
-            logger.Info($"MDBList Ratings Fetch complete: fetched {fetchedCount}/{totalCandidates} candidates.");
+            logger.Info($"MDBList Ratings Fetch {(complete ? "complete" : "incomplete")}: fetched {fetchedCount}/{totalCandidates} candidates.");
             progress?.Report(100);
+            return complete;
         }
     }
 }

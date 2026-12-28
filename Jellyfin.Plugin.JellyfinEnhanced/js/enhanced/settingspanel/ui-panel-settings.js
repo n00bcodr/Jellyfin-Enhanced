@@ -1020,9 +1020,7 @@
                         const fontFamilyIndex = JE.currentSettings.selectedFontFamilyPresetIndex ?? 0;
                         const fontFamily = JE.fontFamilyPresets[fontFamilyIndex].family;
 
-                        // Use saved custom colors
-                        const textColor = JE.currentSettings.customSubtitleTextColor || '#FFFFFFFF';
-                        const bgColor = JE.currentSettings.customSubtitleBgColor || '#00000000';
+                        const { textColor, bgColor } = JE.getSubtitleColors();
                         const textShadow = JE.getSubtitleTextShadow(bgColor);
 
                         updatePositionPreviewFont(selectedPreset, JE.fontFamilyPresets[fontFamilyIndex]);
@@ -1033,9 +1031,7 @@
                         const fontSizeIndex = JE.currentSettings.selectedFontSizePresetIndex ?? 2;
                         const fontSize = JE.fontSizePresets[fontSizeIndex].size;
 
-                        // Use saved custom colors
-                        const textColor = JE.currentSettings.customSubtitleTextColor || '#FFFFFFFF';
-                        const bgColor = JE.currentSettings.customSubtitleBgColor || '#00000000';
+                        const { textColor, bgColor } = JE.getSubtitleColors();
                         const textShadow = JE.getSubtitleTextShadow(bgColor);
 
                         updatePositionPreviewFont(JE.fontSizePresets[fontSizeIndex], selectedPreset);
@@ -1048,9 +1044,7 @@
                         const fontSize = JE.fontSizePresets[fontSizeIndex].size;
                         const fontFamily = JE.fontFamilyPresets[fontFamilyIndex].family;
 
-                        // Use saved custom colors
-                        const textColor = JE.currentSettings.customSubtitleTextColor || '#FFFFFFFF';
-                        const bgColor = JE.currentSettings.customSubtitleBgColor || '#00000000';
+                        const { textColor, bgColor } = JE.getSubtitleColors();
 
                         internal.syncSubtitlePreviewTextShadow?.(bgColor);
                         JE.applySubtitleStyles(textColor, bgColor, fontSize, fontFamily, JE.getSubtitleTextShadow(bgColor, presetIndex));

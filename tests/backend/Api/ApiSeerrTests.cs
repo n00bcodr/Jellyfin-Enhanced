@@ -849,6 +849,26 @@ public class ApiSeerrTests
     };
 
     [Theory]
+    [InlineData("[{\"tvdbId\":71663,\"nextAiring\":\"2099-04-27T01:00:00Z\"}]", 200, 1)]
+    [InlineData("[]", 200, 1)]
+    [InlineData("{}", 500, 2)] // a failed read is asked for again
+    [InlineData("{\"message\":\"unexpected\"}", 200, 2)]
+    public async Task SonarrsSeriesListIsReadOnceForLoadsInARow(string series, int status, int reads)
+    {
+        using var f = GuardedSeerr(out _);
+        Sonarr(f, "sonarr");
+        f.Reply = request => ShowReply(request, _ => IntegrationTransport.Response(series, status));
+        f.SetUser(f.OtherUserId, admin: true);
+        var first = Rows(await f.Controller.GetRequests(), "requests")[0].GetProperty("nextAirDate").GetString();
+        Assert.Equal(first, Rows(await f.Controller.GetRequests(), "requests")[0].GetProperty("nextAirDate").GetString());
+        Assert.Equal(reads, f.Calls.Count(c => c.Path == "/api/v3/series"));
+        // Another instance is never answered from this one's list.
+        Sonarr(f, "other");
+        await f.Controller.GetRequests();
+        Assert.Equal(reads + 1, f.Calls.Count(c => c.Path == "/api/v3/series"));
+    }
+
+    [Theory]
     [InlineData("[{\"tvdbId\":71663,\"nextAiring\":\"2099-04-27T01:00:00Z\"}]", "2099-04-27T01:00:00Z")]
     [InlineData("[{\"tvdbId\":71663,\"nextAiring\":\"2099-04-26T21:00:00-04:00\"}]", "2099-04-27T01:00:00Z")]
     [InlineData("[{\"tvdbId\":7,\"nextAiring\":\"2099-04-27T01:00:00Z\"}]", "2099-04-26")] // Sonarr lacks the show

@@ -9,7 +9,7 @@
       },
       "defaults": {
         "maxModules": 27,
-        "maxRawBytes": 519000,
+        "maxRawBytes": 520000,
         "maxGzipBytes": 140000
       },
       "tagsOnly": {
@@ -20,7 +20,7 @@
       "standalonePages": {
         "maxModules": 49,
         "maxRawBytes": 925000,
-        "maxGzipBytes": 218000
+        "maxGzipBytes": 219000
       }
     },
     "coreMaxRawBytes": 492000,
@@ -30,8 +30,8 @@
   "measured": {
     "manifest": {
       "modules": 216,
-      "rawBytes": 5986190,
-      "gzipBytes": 1443069
+      "rawBytes": 6003884,
+      "gzipBytes": 1448899
     },
     "scenarios": {
       "allFeaturesOn": {
@@ -47,8 +47,8 @@
           "active-streams"
         ],
         "modules": 71,
-        "rawBytes": 2077716,
-        "gzipBytes": 524612
+        "rawBytes": 2080666,
+        "gzipBytes": 525584
       },
       "defaults": {
         "groups": [
@@ -56,8 +56,8 @@
           "bookmarks-library-entry"
         ],
         "modules": 26,
-        "rawBytes": 518512,
-        "gzipBytes": 139702
+        "rawBytes": 519216,
+        "gzipBytes": 139945
       },
       "tagsOnly": {
         "groups": [
@@ -66,8 +66,8 @@
           "bookmarks-library-entry"
         ],
         "modules": 46,
-        "rawBytes": 1643981,
-        "gzipBytes": 423805
+        "rawBytes": 1646563,
+        "gzipBytes": 424612
       },
       "standalonePages": {
         "groups": [
@@ -82,16 +82,16 @@
           "calendar-page-entry"
         ],
         "modules": 47,
-        "rawBytes": 922198,
-        "gzipBytes": 217737
+        "rawBytes": 922537,
+        "gzipBytes": 218073
       }
     },
-    "coreRawBytes": 491124,
+    "coreRawBytes": 491828,
     "largestOtherGroup": {
       "id": "player",
-      "rawBytes": 271784
+      "rawBytes": 276196
     },
-    "allFeaturesOnShareOfManifestRaw": 0.3471
+    "allFeaturesOnShareOfManifestRaw": 0.3466
   },
   "history": [
     {
@@ -1028,6 +1028,104 @@
         "groupMaxRawBytes": 279000
       },
       "reason": "Core grows 1,092 bytes (490,032 -> 491,124) over the last entry: earlier commits on main plus about 600 bytes in enhanced/native-tabs.js (lowerJellyfinBackdrops and a second observed node), which runs on Home for the native tabs and so stays in core. The ceiling goes from 491,000 to 492,000 (about 0.2% headroom, as before); every other limit is unchanged."
+    },
+    {
+      "date": "2026-12-28",
+      "change": "player/subtitles.js: the selected style preset, which is all the administrator's Default Subtitle Style sets, now decides the subtitle colors (JE.getSubtitleColors)",
+      "measured": {
+        "manifest": {
+          "modules": 216,
+          "rawBytes": 6003884,
+          "gzipBytes": 1448899
+        },
+        "scenarios": {
+          "allFeaturesOn": {
+            "groups": [
+              "core",
+              "tags",
+              "tag-direct-play",
+              "tag-poster-colours",
+              "spoiler-guard",
+              "hidden-content",
+              "seerr-api",
+              "theme-selector",
+              "active-streams"
+            ],
+            "modules": 71,
+            "rawBytes": 2080666,
+            "gzipBytes": 525584
+          },
+          "defaults": {
+            "groups": [
+              "core",
+              "bookmarks-library-entry"
+            ],
+            "modules": 26,
+            "rawBytes": 519216,
+            "gzipBytes": 139945
+          },
+          "tagsOnly": {
+            "groups": [
+              "core",
+              "tags",
+              "bookmarks-library-entry"
+            ],
+            "modules": 46,
+            "rawBytes": 1646563,
+            "gzipBytes": 424612
+          },
+          "standalonePages": {
+            "groups": [
+              "core",
+              "hidden-content",
+              "hidden-content-page-entry",
+              "bookmarks-library-entry",
+              "seerr-api",
+              "seerr-styles",
+              "recommendations-entry",
+              "requests-page-entry",
+              "calendar-page-entry"
+            ],
+            "modules": 47,
+            "rawBytes": 922537,
+            "gzipBytes": 218073
+          }
+        },
+        "coreRawBytes": 491828,
+        "largestOtherGroup": {
+          "id": "player",
+          "rawBytes": 276196
+        },
+        "allFeaturesOnShareOfManifestRaw": 0.3466
+      },
+      "limits": {
+        "scenarios": {
+          "allFeaturesOn": {
+            "maxModules": 74,
+            "maxRawBytes": 2116000,
+            "maxGzipBytes": 533000
+          },
+          "defaults": {
+            "maxModules": 27,
+            "maxRawBytes": 520000,
+            "maxGzipBytes": 140000
+          },
+          "tagsOnly": {
+            "maxModules": 48,
+            "maxRawBytes": 1675000,
+            "maxGzipBytes": 432000
+          },
+          "standalonePages": {
+            "maxModules": 49,
+            "maxRawBytes": 925000,
+            "maxGzipBytes": 219000
+          }
+        },
+        "coreMaxRawBytes": 492000,
+        "allFeaturesOnMaxShareOfManifestRaw": 0.45,
+        "groupMaxRawBytes": 279000
+      },
+      "reason": "Core grows 286 bytes for the fix, and earlier commits on main had left about 70 bytes under the defaults limit. defaults goes from 519,000 to 520,000 raw bytes and standalonePages from 218,000 to 219,000 gzip bytes (0.2% and 0.4% headroom); every other limit is unchanged."
     }
   ]
 }

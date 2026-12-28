@@ -943,6 +943,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             // queue/history caches rather than waiting out their TTL.
             InvalidateArrQueueCache();
             InvalidateArrHistoryCache();
+            SonarrNextAiringCache.Clear();
         }
 
         internal static void InvalidateArrQueueCache()
@@ -10957,11 +10958,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     // Name to "Season X, Episode Y"; the stub must agree — leaking the
                     // raw Name here would defeat the title toggle.
                     string? stubName = item.Name;
-                    if (spReplaceTitle
-                        && spEp.IndexNumber.HasValue
-                        && spEp.ParentIndexNumber.HasValue)
+                    if (spReplaceTitle)
                     {
-                        stubName = $"Season {spEp.ParentIndexNumber.Value}, Episode {spEp.IndexNumber.Value}";
+                        stubName = Services.SpoilerFieldStripFilter.HiddenEpisodeName(spoilerCfg!, spEp.ParentIndexNumber, spEp.IndexNumber);
                     }
 
                     // Compute MediaStreams when SpoilerStripTags is off so quality /
@@ -11208,9 +11207,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     && item is MediaBrowser.Controller.Entities.TV.Season spSeason)
                 {
                     string? stubName = item.Name;
-                    if (spReplaceTitle && spSeason.IndexNumber.HasValue)
+                    if (spReplaceTitle)
                     {
-                        stubName = $"Season {spSeason.IndexNumber.Value}";
+                        stubName = Services.SpoilerFieldStripFilter.HiddenSeasonName(spoilerCfg!, spSeason.IndexNumber);
                     }
                     var seasonFacts = TagDataEpisodeFacts(spSeason);
                     results.Add(new
@@ -12829,6 +12828,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
         private UserSpoilerBlur? LoadSpoilerStateForTagStrip(Guid userId)
         {
+            // Titles just added count as guarded until their guards are written; read before the state, as
+            // SpoilerUserResolver.LoadUserState does.
+            var arriving = Services.SpoilerLibraryAddAutoEnabler.ArrivingTitles(_libraryManager);
+            var state = ReadSpoilerStateForTagStrip(userId);
+            return arriving.Count == 0 ? state : Services.SpoilerLibraryAddAutoEnabler.WithArriving(state ?? new UserSpoilerBlur(), arriving);
+        }
+
+        private UserSpoilerBlur? ReadSpoilerStateForTagStrip(Guid userId)
+        {
             var userKey = userId.ToString("N");
             var fileName = Services.SpoilerBlurImageFilter.SpoilerBlurFileName;
             if (!_userConfigurationManager.UserConfigurationExists(userKey, fileName))
@@ -14233,14 +14241,30 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         /// </summary>
         private async Task<Dictionary<int, DateTime>> GetSonarrNextAiringAsync(Configuration.PluginConfiguration config, CancellationToken ct)
         {
-            // ponytail: reads each instance's whole series list on every load; cache it if that gets slow.
-            var answers = await Task.WhenAll(config.GetEnabledSonarrInstances().Select(instance => FetchAndMapAsync<List<(int TvdbId, DateTime At)>>(
+            var answers = await Task.WhenAll(config.GetEnabledSonarrInstances().Select(instance => GetInstanceNextAiringAsync(instance, ct))).ConfigureAwait(false);
+            return answers.SelectMany(answer => answer)
+                .GroupBy(series => series.TvdbId)
+                .ToDictionary(group => group.Key, group => group.Min(series => series.At));
+        }
+
+        // Each instance's air times, by its fingerprint. Sonarr gives them only with its whole series list, so a
+        // read is kept for five minutes; one that failed is not kept.
+        private static readonly ConcurrentDictionary<string, (List<(int TvdbId, DateTime At)> Airing, DateTime Expires)> SonarrNextAiringCache = new();
+
+        private async Task<List<(int TvdbId, DateTime At)>> GetInstanceNextAiringAsync(ArrInstance instance, CancellationToken ct)
+        {
+            var key = ArrInstancesFingerprint(new List<ArrInstance> { instance });
+            if (SonarrNextAiringCache.TryGetValue(key, out var cached) && cached.Expires > DateTime.UtcNow) return cached.Airing;
+
+            var (read, _) = await FetchAndMapAsync<List<(int TvdbId, DateTime At)>?>(
                 instance,
                 "/api/v3/series",
                 data =>
                 {
+                    // Not a list: no answer, like a failed read.
+                    if (data is not JArray list) return null;
                     var airing = new List<(int TvdbId, DateTime At)>();
-                    foreach (var series in (data as JArray) ?? new JArray())
+                    foreach (var series in list)
                     {
                         var tvdbId = series["tvdbId"]?.Value<int?>();
                         var next = series["nextAiring"]?.Value<DateTime?>();
@@ -14249,14 +14273,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
                     return airing;
                 },
-                emptyResult: new List<(int TvdbId, DateTime At)>(),
+                emptyResult: null,
                 timeout: TimeSpan.FromSeconds(5),
                 contextLabel: "Sonarr next air times",
-                ct: ct))).ConfigureAwait(false);
+                ct: ct).ConfigureAwait(false);
+            if (read == null) return new List<(int TvdbId, DateTime At)>();
 
-            return answers.SelectMany(answer => answer.Result)
-                .GroupBy(series => series.TvdbId)
-                .ToDictionary(group => group.Key, group => group.Min(series => series.At));
+            SonarrNextAiringCache[key] = (read, DateTime.UtcNow.AddMinutes(5));
+            return read;
         }
 
         private static readonly ConcurrentDictionary<string, (bool Missing, DateTime Expires)> OrphanCheckCache = new();

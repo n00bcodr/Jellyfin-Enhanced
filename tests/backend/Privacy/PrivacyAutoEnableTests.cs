@@ -78,6 +78,57 @@ public class PrivacyAutoEnableTests
         if (expected) Assert.Equal("Series", saved!.Series[series.Id.ToString("N")].SeriesName);
     }
 
+    // A title is guarded from the moment Jellyfin reports it, not from the batch that writes the guards seconds later.
+    [Theory]
+    [InlineData(true, false, true)]   // the mode is on for every library
+    [InlineData(false, false, false)] // the mode is off
+    [InlineData(true, true, false)]   // limited to a library the title is not in
+    public async Task AnAddedTitleIsGuardedBeforeTheBatchIsWritten(bool enabled, bool otherLibraryOnly, bool expected)
+    {
+        using var f = new JE.Tests.ApiPluginFixture(); var cfg = f.Plugin.Configuration;
+        cfg.SpoilerBlurEnabled = true; cfg.SpoilerAutoEnableOnLibraryAdd = enabled;
+        cfg.SpoilerAutoEnableSeries = cfg.SpoilerAutoEnableMovies = true;
+        cfg.SpoilerAutoEnableLibraryIds = otherLibraryOnly ? Guid.NewGuid().ToString("N") : string.Empty;
+        var user = new User("test", "default", "default") { Id = Guid.NewGuid() }; user.SetPermission(PermissionKind.EnableAllFolders, true);
+        var series = new Series { Id = Guid.NewGuid(), Name = "New show" }; var movie = new Movie { Id = Guid.NewGuid(), Name = "New film" };
+        var library = new Mock<ILibraryManager>();
+        library.Setup(x => x.GetItemById(series.Id)).Returns(series); library.Setup(x => x.GetItemById(movie.Id)).Returns(movie);
+        library.Setup(x => x.GetCollectionFolders(It.IsAny<BaseItem>())).Returns(new List<Folder> { new CollectionFolder { Id = Guid.NewGuid() } });
+        var users = new Mock<IUserManager>(); users.Setup(x => x.GetUsers()).Returns(new[] { user });
+        var identities = new RequestIdentityService(Mock.Of<ISessionManager>(), users.Object, new SpoilerIdentityService(users.Object, f.Core.Logger), f.Core.Logger);
+        using var resolver = new SpoilerUserResolver(f.Core.Manager, library.Object, f.Core.Logger, identities);
+        using var service = new SpoilerLibraryAddAutoEnabler(library.Object, users.Object, f.Core.Manager, f.Core.Logger);
+        UserSpoilerBlur State() => resolver.LoadUserState(new Microsoft.AspNetCore.Http.DefaultHttpContext(), user.Id);
+
+        await service.StartAsync(CancellationToken.None);
+        try
+        {
+            Assert.Empty(State().Series); // now in the cross-request cache as well
+            foreach (var item in new BaseItem[] { series, movie })
+                library.Raise(x => x.ItemAdded += null, library.Object, new ItemChangeEventArgs { Item = item });
+            Assert.Equal(expected, State().Series.ContainsKey(series.Id.ToString("N")));
+            Assert.Equal(expected, State().Movies.ContainsKey(movie.Id.ToString("N")));
+            // Only in memory: nothing is written before the batch.
+            Assert.Empty(f.Core.Manager.GetUserConfiguration<UserSpoilerBlur>(user.Id.ToString("N"), SpoilerBlurImageFilter.SpoilerBlurFileName).Series);
+        }
+        finally { await service.StopAsync(CancellationToken.None); } // writes the batch
+
+        Assert.Empty(SpoilerLibraryAddAutoEnabler.ArrivingTitles(library.Object));
+        var saved = f.Core.Manager.GetUserConfiguration<UserSpoilerBlur>(user.Id.ToString("N"), SpoilerBlurImageFilter.SpoilerBlurFileName);
+        Assert.Equal(expected, saved.Series.ContainsKey(series.Id.ToString("N")));
+        Assert.Equal(expected, State().Series.ContainsKey(series.Id.ToString("N")));
+        Assert.Equal(expected, State().Movies.ContainsKey(movie.Id.ToString("N")));
+    }
+
+    [Fact]
+    public void ArrivingTitlesNeverChangeTheStoredState()
+    {
+        var stored = new UserSpoilerBlur(); stored.Series["a"] = new() { SeriesName = "kept" }; stored.Prefs.HideTags = false;
+        var merged = SpoilerLibraryAddAutoEnabler.WithArriving(stored, [new Series { Id = Guid.NewGuid(), Name = "New" }]);
+        Assert.Single(stored.Series); Assert.Equal(2, merged.Series.Count); Assert.False(merged.Prefs.HideTags);
+        Assert.Same(stored, SpoilerLibraryAddAutoEnabler.WithArriving(stored, []));
+    }
+
     private sealed record PendingSetup(JE.Tests.ApiPluginFixture Fixture, User Alice, User Bob, Series Series, string PendingKey, Mock<ILibraryManager> Library, SpoilerSeerrPendingPromoter Service) : IAsyncDisposable
     {
         public UserSpoilerBlur Saved(User user) => Fixture.Core.Manager.GetUserConfiguration<UserSpoilerBlur>(user.Id.ToString("N"), SpoilerBlurImageFilter.SpoilerBlurFileName)!;

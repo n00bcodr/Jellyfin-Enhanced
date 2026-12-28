@@ -501,7 +501,7 @@ Under [**Playback** → **Subtitles**](../open-in-jellyfin.md?tab=playback&card=
 | --- | --- | --- |
 | **Disable Custom Subtitle Styles by default** | Off | Starts **Disable Custom Styles** enabled. Users can override it. |
 | **Show Subtitle Sync Button in the Player** | Off | Starts **Subtitle Sync Button** enabled. Users can override it. |
-| **Default Subtitle Style** | **Clean White** | Supplies the initial **Style**. |
+| **Default Subtitle Style** | **Clean White** | Supplies the initial **Style**. It applies until a user picks another style or their own colors. |
 | **Default Subtitle Size** | **Normal** | Supplies the initial **Size**. |
 | **Default Subtitle Font** | **Default** | Supplies the initial **Font**. |
 | **Default Subtitle Text Effect** | **Auto** | Supplies the initial **Text Effect**. |

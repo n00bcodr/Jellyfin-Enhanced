@@ -181,6 +181,18 @@ public class PosterBlurFilterTests
         var result=Assert.IsType<FileContentResult>(executed.Result);Assert.Equal("image/jpeg",result.ContentType);Assert.NotEqual(bytes,result.FileContents);Blurred(bytes,result.FileContents);
         using var image=SKBitmap.Decode(result.FileContents);Assert.Equal(96,image.Width);Private(http,type=="Chapter");
     }
+    // Jellyfin lists a new episode for a moment before it fills in its series.
+    [Theory]
+    [InlineData(true)][InlineData(false)]
+    public async Task A_new_episode_without_a_series_id_is_blurred_through_its_folders(bool shared)
+    {
+        using var f=new Fixture(); var bytes=PosterBlurTests.Source(); f.AddSeriesBackdrop(bytes);
+        f.Library.Setup(l=>l.GetItemById(Guid.Empty)).Returns((BaseItem?)null);
+        f.Episode.ParentId=f.Episode.SeriesId; f.Episode.SeriesId=Guid.Empty;
+        if(shared) f.Sessions.SetupGet(s=>s.Sessions).Returns(new[]{new SessionInfo(f.Sessions.Object,NullLogger.Instance){UserId=f.UserId,RemoteEndPoint="10.0.0.5",LastActivityDate=DateTime.UtcNow}});
+        var(executed,http)=await f.Run(new FileContentResult(bytes,"image/png"),item:f.Episode.Id,ip:shared?IPAddress.Parse("10.0.0.5"):null);
+        Blurred(bytes,Assert.IsType<FileContentResult>(executed.Result).FileContents);Private(http);
+    }
     [Theory]
     [InlineData("blur")][InlineData("hide")]
     public async Task Corrupt_protected_images_fail_closed_in_both_modes(string mode)

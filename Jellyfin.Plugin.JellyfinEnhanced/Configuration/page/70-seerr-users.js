@@ -184,12 +184,20 @@
             } catch (e) {
                 resultDiv.style.display = 'block';
                 while (resultDiv.firstChild) resultDiv.removeChild(resultDiv.firstChild);
+                // ApiClient.fetch rejects with the Response itself, so the server's reasons are in its body: errors[]
+                // when Seerr refused the import or could not be reached, error for everything else.
+                let body = null;
+                if (e && typeof e.json === 'function') {
+                    try { body = await e.clone().json(); } catch (_) { /* not JSON */ }
+                }
+                const listed = body && Array.isArray(body.errors) ? body.errors : [];
+                const detailErrors = listed.length > 0 ? listed : (body && body.error ? [body.error] : []);
                 const msg = document.createElement('div');
-                msg.textContent = 'Import failed. Check Seerr configuration and API key permissions.';
+                msg.textContent = detailErrors.length > 0
+                    ? 'Import failed:'
+                    : 'Import failed. Check Seerr configuration and API key permissions.';
                 msg.style.color = '#f44336';
                 resultDiv.appendChild(msg);
-                // Show response.errors[] when the server returned 502 with structured errors.
-                const detailErrors = e && e.responseJSON && Array.isArray(e.responseJSON.errors) ? e.responseJSON.errors : [];
                 if (detailErrors.length > 0) {
                     const list = document.createElement('ul');
                     list.style.marginTop = '6px';

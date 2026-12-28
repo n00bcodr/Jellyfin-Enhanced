@@ -5,6 +5,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
@@ -31,6 +32,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
     // of spoilerblur.json per user, however many titles arrived — never one
     // write per item.
     //
+    // Until the flush has written the guards, the queued titles count as guarded
+    // for everyone (ArrivingTitles / WithArriving, in memory), so the settle
+    // delay leaves no moment in which a new title is open.
+    //
     // Only ItemAdded is hooked (not ItemUpdated): a title is armed exactly
     // once, when it is new, so a user who later switches Spoiler Guard off
     // for it is never re-armed by a metadata refresh or rescan. Titles that
@@ -55,8 +60,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
     {
         // How long after the FIRST queued event a flush runs. Long enough for
         // the burst of a season import to coalesce and for Jellyfin's metadata
-        // refresh to give the item its real name; short enough that a title
-        // is armed well before anyone browses to it.
+        // refresh to give the item its real name.
         private const int FlushSettleDelayMs = 10_000;
 
         private readonly ILibraryManager _libraryManager;
@@ -71,6 +75,78 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         private volatile bool _stopped;
 
         private readonly record struct QueuedAdd(Guid Id, bool IsSeries);
+
+        // Queued titles whose guards are not written yet. Static, like the resolver's state cache it completes.
+        private static readonly ConcurrentDictionary<Guid, Arrival> _arriving = new();
+
+        private sealed class Arrival(BaseItem item)
+        {
+            public BaseItem Item { get; } = item;
+
+            // Its libraries, once Jellyfin can tell them.
+            public List<Guid>? LibraryIds { get; set; }
+        }
+
+        /// <summary>
+        /// The titles that were just added and are about to be guarded for everyone, within the configured scope.
+        /// One whose library cannot be told yet counts as in scope.
+        /// </summary>
+        /// <param name="libraryManager">Tells a title's libraries when the scope is limited to some.</param>
+        /// <returns>The titles; empty when there are none or the mode is off.</returns>
+        internal static IReadOnlyList<BaseItem> ArrivingTitles(ILibraryManager libraryManager)
+        {
+            if (_arriving.IsEmpty) return Array.Empty<BaseItem>();
+            var cfg = JellyfinEnhanced.Instance?.Configuration;
+            if (cfg?.SpoilerBlurEnabled != true || !cfg.SpoilerAutoEnableOnLibraryAdd) return Array.Empty<BaseItem>();
+
+            var allowed = SpoilerAutoEnableFilter.GetAllowedLibraryIds(cfg);
+            var titles = new List<BaseItem>();
+            foreach (var arrival in _arriving.Values)
+            {
+                if (!SpoilerAutoEnableFilter.AllowsType(cfg, arrival.Item is Series)) continue;
+                if (allowed != null)
+                {
+                    var libraryIds = arrival.LibraryIds;
+                    if (libraryIds == null)
+                    {
+                        libraryIds = SpoilerAutoEnableFilter.GetLibraryIds(libraryManager, arrival.Item);
+                        if (libraryIds.Count > 0) arrival.LibraryIds = libraryIds;
+                    }
+
+                    if (libraryIds.Count > 0 && !SpoilerAutoEnableFilter.AllowsLibrary(allowed, libraryIds)) continue;
+                }
+
+                titles.Add(arrival.Item);
+            }
+
+            return titles;
+        }
+
+        /// <summary>A user's state with the <paramref name="arriving"/> titles guarded too. Never saved.</summary>
+        /// <param name="state">The user's stored state; left as it is.</param>
+        /// <param name="arriving">The result of <see cref="ArrivingTitles"/>, read before the state was.</param>
+        /// <returns><paramref name="state"/> itself when nothing is arriving, else a copy.</returns>
+        internal static UserSpoilerBlur WithArriving(UserSpoilerBlur state, IReadOnlyList<BaseItem> arriving)
+        {
+            if (arriving.Count == 0) return state;
+            // The setters copy the dictionaries.
+            var merged = new UserSpoilerBlur
+            {
+                Series = state.Series,
+                Movies = state.Movies,
+                Collections = state.Collections,
+                PendingTmdb = state.PendingTmdb,
+                Prefs = state.Prefs,
+            };
+            foreach (var item in arriving)
+            {
+                var key = item.Id.ToString("N");
+                if (item is Series) merged.Series.TryAdd(key, new SpoilerBlurSeriesEntry { SeriesId = key, SeriesName = item.Name ?? string.Empty });
+                else merged.Movies.TryAdd(key, new SpoilerBlurMovieEntry { MovieId = key, MovieName = item.Name ?? string.Empty });
+            }
+
+            return merged;
+        }
 
         public SpoilerLibraryAddAutoEnabler(
             ILibraryManager libraryManager,
@@ -128,6 +204,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 if (!SpoilerAutoEnableFilter.AllowsType(cfg, isSeries)) return;
                 if (_stopped) return;
 
+                _arriving[item.Id] = new Arrival(item);
                 _queue.Enqueue(new QueuedAdd(item.Id, isSeries));
                 if (Interlocked.CompareExchange(ref _flushScheduled, 1, 0) == 0)
                 {
@@ -183,6 +260,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
             if (batch.Count == 0) return;
 
+            try
+            {
+                Arm(batch);
+            }
+            finally
+            {
+                // Written, or nothing to write: from here on the stored state alone answers.
+                foreach (var queued in batch) _arriving.TryRemove(queued.Id, out _);
+            }
+        }
+
+        private void Arm(List<QueuedAdd> batch)
+        {
             // Re-check config at flush time: the admin may have switched the
             // mode off during the settle window, in which case the queued
             // adds are simply dropped.

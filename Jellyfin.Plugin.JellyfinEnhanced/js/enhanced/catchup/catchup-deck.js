@@ -271,7 +271,7 @@
       const activityModal = root.querySelector('.je-catchup-activity.open') && !root.classList.contains('docked');
       if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || state.pickerOpen || activityModal) return;
       const dir = { ArrowRight: 'right', ArrowLeft: 'left', ArrowUp: 'up', ArrowDown: 'down' }[e.key];
-      if (dir) { e.preventDefault(); fire(dir); } else if (e.key === 'Backspace' || e.key === 'z') undo();
+      if (dir) { e.preventDefault(); fire(dir); } else if (e.key === 'Backspace' || e.key === 'z' || e.key === 'Z') undo();
     };
     document.addEventListener('keydown', onKey);
 

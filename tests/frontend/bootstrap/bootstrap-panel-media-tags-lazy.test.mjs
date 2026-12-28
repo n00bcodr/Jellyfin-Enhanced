@@ -48,7 +48,7 @@ function setup(t, { loaded = false, stored = {}, phone = false, loader = true, p
       t: englishT, toast: message => toasts.push(String(message)), keyListener() {}, initializeShortcuts() {}, state: { activeShortcuts: { x: 1 } },
       themer: { getThemeVariables: () => ({ panelBg: '#000', secondaryBg: '#111', primaryAccent: '#0af', altAccent: '#222', blur: '0px', textColor: '#fff', logo: '' }) },
       fontSizePresets: [{ size: 1 }, { size: 1 }, { size: 1 }], fontFamilyPresets: [{ family: 'sans-serif' }], subtitlePresets: [], subtitleTextEffectPresets: [],
-      decodeSubtitleColor: () => ({ swatch: '#ffffff', alphaValue: 255 }), getSubtitleTextShadow: () => 'none',
+      decodeSubtitleColor: () => ({ swatch: '#ffffff', alphaValue: 255 }), getSubtitleTextShadow: () => 'none', getSubtitleColors: () => ({ textColor: '#fff', bgColor: '#000' }),
     },
     apiClient: {
       getUrl: (path, query) => `http://jellyfin.test/${String(path).replace(/^\//, '')}${query ? `?${new URLSearchParams(query)}` : ''}`,

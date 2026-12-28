@@ -7,6 +7,7 @@ using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
 using Jellyfin.Plugin.JellyfinEnhanced.Helpers;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
 
@@ -40,6 +41,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         private static readonly ConcurrentDictionary<string, (UserSpoilerBlur State, DateTime CachedAt)> _userStateCache
             = new(StringComparer.OrdinalIgnoreCase);
 
+        // Counts InvalidateUser calls, so a state read from disk just before a write is not kept after it.
+        private static long _userStateInvalidations;
+
         // F6: memoized result of the O(opted-collections × members) collection
         // walk in FindOptedInCollectionForMovie (runs 2-3× per movie image/DTO).
         // Keyed by (movieId + the SORTED set of opted collection GUIDs), because
@@ -72,6 +76,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         {
             if (string.IsNullOrEmpty(userIdN)) return;
             var key = userIdN.Replace("-", "").ToLowerInvariant();
+            Interlocked.Increment(ref _userStateInvalidations);
             _userStateCache.TryRemove(key, out _);
             // The collection-scope memo is self-invalidating (its key includes
             // the collection set), so no per-user sweep is required there.
@@ -339,6 +344,33 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             return "|" + string.Join(",", keys);
         }
 
+        /// <summary>
+        /// The series an episode, season or extra belongs to. Jellyfin lists a new episode for a moment before it
+        /// fills in its SeriesId, so an empty one is read from the folders above instead: without it a guarded
+        /// show's new episode would pass as unguarded.
+        /// </summary>
+        /// <param name="library">The library.</param>
+        /// <param name="item">The item, or null.</param>
+        /// <returns>The series id, or <see cref="Guid.Empty"/> when the item is under no series.</returns>
+        internal static Guid SeriesIdOf(ILibraryManager library, BaseItem? item)
+        {
+            // Four levels cover series / season / episode / extras folder; the bound also ends a broken parent loop.
+            for (var hops = 0; item != null && hops <= 4; hops++)
+            {
+                switch (item)
+                {
+                    case Series series: return series.Id;
+                    case Episode { SeriesId: var id } when id != Guid.Empty: return id;
+                    case Season { SeriesId: var id } when id != Guid.Empty: return id;
+                }
+
+                if (item.ParentId == Guid.Empty) break;
+                item = library.GetItemById(item.ParentId);
+            }
+
+            return Guid.Empty;
+        }
+
         // True when the movie is opted in directly OR is a member of an opted-in
         // collection. The single source of truth for movie spoiler scope.
         public bool IsMovieInSpoilerScope(UserSpoilerBlur userState, Guid movieId, MovieScopeBatch? batch = null)
@@ -416,17 +448,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 return hit;
             }
 
+            // Titles just added that the library-add batch has not written guards for yet. Read before the
+            // state: the batch writes first and drops them after, so one of the two always has the guard.
+            var arriving = SpoilerLibraryAddAutoEnabler.ArrivingTitles(_libraryManager);
+
             // 2. F7 cross-request cache — skips the disk read + parse when a
             //    recent copy exists. Invalidated by every write path.
             var now = DateTime.UtcNow;
             if (_userStateCache.TryGetValue(userIdN, out var entry)
                 && (now - entry.CachedAt) < UserStateCacheTtl)
             {
-                httpContext.Items[cacheKey] = entry.State;
-                return entry.State;
+                var known = SpoilerLibraryAddAutoEnabler.WithArriving(entry.State, arriving);
+                httpContext.Items[cacheKey] = known;
+                return known;
             }
 
             // 3. Miss — read from disk.
+            var invalidations = Interlocked.Read(ref _userStateInvalidations);
             UserSpoilerBlur state;
             try
             {
@@ -450,12 +488,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 WarnRateLimited(
                     "userstate-load:" + ex.GetType().FullName,
                     $"Spoiler Guard resolver: failed to read user state for {userId} — passing through unblurred. {ex.Message}");
-                state = new UserSpoilerBlur();
+                state = SpoilerLibraryAddAutoEnabler.WithArriving(new UserSpoilerBlur(), arriving);
                 httpContext.Items[cacheKey] = state;
                 return state;
             }
 
             _userStateCache[userIdN] = (state, now);
+            if (Interlocked.Read(ref _userStateInvalidations) != invalidations) _userStateCache.TryRemove(userIdN, out _);
             // Opportunistic prune so the cache can't grow unbounded across many
             // users over a long uptime (mirrors the IP-scan cache prune).
             if (_userStateCache.Count > 512)
@@ -466,6 +505,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                         _userStateCache.TryRemove(kvp.Key, out _);
                 }
             }
+            state = SpoilerLibraryAddAutoEnabler.WithArriving(state, arriving);
             httpContext.Items[cacheKey] = state;
             return state;
         }
