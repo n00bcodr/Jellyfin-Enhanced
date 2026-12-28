@@ -2814,7 +2814,7 @@
 <p>This adds newly created shows and movies to users' protection lists. New items are queued from any library source.</p>
 <div class="admonition note">
 <p class="admonition-title">Protection can take time</p>
-<p>Protection becomes active after each user's changes are written successfully. It is not guaranteed while the batch is waiting or processing.</p>
+<p>New titles in the saved type and library scope are treated as guarded for everyone from the moment Jellyfin reports them. After the batch, protection depends on each user's changes having been written successfully.</p>
 </div>
 <details class="note">
 <summary>Batch timing and eligibility</summary>
@@ -2982,7 +2982,7 @@
 <tr>
 <td><strong>Replace episode titles</strong></td>
 <td>On</td>
-<td>Uses <code>Season X, Episode Y</code> for numbered protected episodes, and <code>Season N</code> for eligible numbered seasons.</td>
+<td>Uses <code>Season X, Episode Y</code> for numbered protected episodes, and <code>Season N</code> for eligible numbered seasons. One without a number shows the description placeholder.</td>
 </tr>
 <tr>
 <td><strong>Hide cast on unwatched episodes</strong></td>
