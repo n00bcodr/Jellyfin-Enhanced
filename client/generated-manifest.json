@@ -1162,7 +1162,7 @@
       "manifest": "client/html-entries/admin-config.json",
       "template": "client/html/admin-config/configPage.html",
       "templateSha256": "8b3b2d988dd9057562e291832739e88b7ec200d8e2304ffacc1195d30f867569",
-      "outputSha256": "ed683e7f19908327be84832ea73f7339d69421303f883ab45d3b9234cad9567b",
+      "outputSha256": "5ec16958750e51a3701eb833893c3cbbf01da1e1fb8445186783c2184172965a",
       "scripts": [
         {
           "name": "startup",
@@ -1184,7 +1184,7 @@
           "name": "main",
           "scriptIndex": 1,
           "source": "client/src/admin/config/page-entry.ts",
-          "sha256": "dba1bccd400fe19f7fdde1339d4da1cd212a2252aff355a06879ccdc0f01e51f",
+          "sha256": "77c5691b07f5b98e1e7053b0a8833c6f04d8e7b915c028e3a0372d5fdaedd6ae",
           "inputs": {
             "client/src/admin/config/domain/config-values.ts": "563d9ed4b464e73c57c7020da8b1a5082dcbeb28d3c62129b0e69963561f1cc0",
             "client/src/admin/config/domain/config.ts": "9d01375f8e8fae1d4daba8d3b517bba38697fc32aad5926b57966703fa313e01",
@@ -1239,7 +1239,7 @@
             "client/src/admin/config/page/maintenance-switch.ts": "09fa80a1891c35517ddb3a37c74bb818d5b73acd3edc26dd312c9198efb3a2e2",
             "client/src/admin/config/page/maintenance.ts": "c585a071d8b4907d1aacc03719f078dd3a1025776699274d6b1b55654932ca45",
             "client/src/admin/config/page/mappings.ts": "6fb333bf611df664560a674c637336d5746a98bd5bdffd73db5dba2cd22a3d03",
-            "client/src/admin/config/page/media-tags-tab.ts": "6670b6014a6875b49c09922708c55e89529e3ff7e51b86621358dbdcfb3e88f4",
+            "client/src/admin/config/page/media-tags-tab.ts": "fad581986b40651aba1608597ec214faa16b6b23e667eb0a2af4b122fb84aba4",
             "client/src/admin/config/page/misc.ts": "266eb45e8a80018ab5cfb7849763369fb53d62ae1d0bb61fd5044b2a1558533f",
             "client/src/admin/config/page/overview-cards.ts": "7fb26c302c7a634f9004063806004098676e138912441adb719de9beb0ba12be",
             "client/src/admin/config/page/page.ts": "03c7d7ad55a016944fc5048c87cbd84cff646c53c216bbaaefa895e45bd2c9d6",
@@ -2337,8 +2337,8 @@
     "Jellyfin.Plugin.JellyfinEnhanced/min/js/tags/userreviewtags.js.map": "cc06acefb5d919718c3529801a74b769cb84572335a2270fc08971d0b025edbd",
     "Jellyfin.Plugin.JellyfinEnhanced/min/js/tags/userreviewtags.js": "53a661bcd2de1f9e15668f384199be4fc7af751b5cbbbc96e5a74f9d49272e4b",
     "client/html-maps/Configuration/configPage.html.startup.js.map": "887831b51d08af27b4eb341a53c5e91627f68c8a9374fb312e381fd40b614140",
-    "client/html-maps/Configuration/configPage.html.main.js.map": "75f5b0452d7fb714e8cac0600c0542b2adb6bb56d2d33f288771aa07a95ab240",
-    "Jellyfin.Plugin.JellyfinEnhanced/Configuration/configPage.html": "ed683e7f19908327be84832ea73f7339d69421303f883ab45d3b9234cad9567b",
+    "client/html-maps/Configuration/configPage.html.main.js.map": "9ca529473b12b8cba24f6091844aefda1c9dea24496501212e78ae4a188c056b",
+    "Jellyfin.Plugin.JellyfinEnhanced/Configuration/configPage.html": "5ec16958750e51a3701eb833893c3cbbf01da1e1fb8445186783c2184172965a",
     "client/html-maps/Configuration/mediaTagsPage.html.main.js.map": "a2b176a41334bd5c6ba7cbe99d32c2e601ba05725c422fe5176dfe8c410a3c5a",
     "Jellyfin.Plugin.JellyfinEnhanced/Configuration/mediaTagsPage.html": "2c4b6b35d3050185b7ed2a93b69df4aa639a7d026a7951f684d742fe7a468336",
     "client/html-maps/PluginPages/ActivityPage.html.main.js.map": "ecc7b25fa938565cfac05c383a08dc0fd781b346e3fd7e085fefae4c532994de",

@@ -197,6 +197,11 @@ export function createMediaTagsTab(m: MediaTagsTabDeps) {
                 });
             }
 
+            /** Whether the page has switched to the tab (activateTab). */
+            function jeMediaTagsShown(): boolean {
+                return page.classList.contains('je-mt-active');
+            }
+
             /**
              * Open the Media Tags tab, optionally at one of its sections and a group (or anchor) there.
              * @param {?string} [section] - One of JE_MT_SECTIONS.
@@ -207,7 +212,8 @@ export function createMediaTagsTab(m: MediaTagsTabDeps) {
             function jeOpenMediaTags(section?: string | null, group?: string | null, focus?: boolean) : Promise<MediaTagsTabContext | null> {
                 var btn = page && asHtml(page.querySelector('.jellyfin-tab-button[data-tab="' + JE_MT_TAB + '"]'));
                 // A click, as jeJumpToTab does: the tab, its saved choice, the sidebar label and the phone menu follow.
-                if (btn && !btn.classList.contains('active')) btn.click();
+                // The page's first picture marks the entry of the tab an address names before anything has switched to it (boot.ts).
+                if (btn && !jeMediaTagsShown()) btn.click();
                 return jeMountMediaTags().then(function (ctx) {
                     var known = JE_MT_SECTIONS.some(function (x) { return x[0] === section; });
                     if (ctx && known && section) ctx.openTab(section, { group: group || null, focus: !!focus });
@@ -290,7 +296,7 @@ export function createMediaTagsTab(m: MediaTagsTabDeps) {
                 // The entry itself, clicked while the tab is already open, goes back to its Overview. Heard on the way
                 // down, before the click makes the tab the active one.
                 btn.parentElement?.addEventListener('click', function (e) {
-                    if (btn?.classList.contains('active') && e.target instanceof Node && btn.contains(e.target)) void jeOpenMediaTags('overview');
+                    if (jeMediaTagsShown() && btn && e.target instanceof Node && btn.contains(e.target)) void jeOpenMediaTags('overview');
                 }, { capture: true, signal: lifecycle.signal });
                 JEAdmin.onDocument('je-media-tags-section', function (e) {
                     // The section was drawn, perhaps for the first time: its reported settings get their analytics icon.

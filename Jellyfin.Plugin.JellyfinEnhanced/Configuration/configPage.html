@@ -1620,9 +1620,12 @@
         return false;
       });
     }
+    function jeMediaTagsShown() {
+      return page.classList.contains("je-mt-active");
+    }
     function jeOpenMediaTags(section, group, focus) {
       var btn = page && asHtml(page.querySelector('.jellyfin-tab-button[data-tab="' + JE_MT_TAB + '"]'));
-      if (btn && !btn.classList.contains("active")) btn.click();
+      if (btn && !jeMediaTagsShown()) btn.click();
       return jeMountMediaTags().then(function(ctx) {
         var known = JE_MT_SECTIONS.some(function(x) {
           return x[0] === section;
@@ -1681,7 +1684,7 @@
         });
         btn.after(tree);
         btn.parentElement?.addEventListener("click", function(e) {
-          if (btn?.classList.contains("active") && e.target instanceof Node && btn.contains(e.target)) void jeOpenMediaTags("overview");
+          if (jeMediaTagsShown() && btn && e.target instanceof Node && btn.contains(e.target)) void jeOpenMediaTags("overview");
         }, { capture: true, signal: lifecycle.signal });
         JEAdmin.onDocument("je-media-tags-section", function(e) {
           JEAdmin.markAnalytics();

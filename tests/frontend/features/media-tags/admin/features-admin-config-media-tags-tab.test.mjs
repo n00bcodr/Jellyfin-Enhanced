@@ -1188,3 +1188,11 @@ test('with no docked menu to read (a phone), what must be solid follows the them
   assert.equal(page.style.getPropertyValue('--jea-page'), 'rgb(0, 33, 44)');
   assert.equal(page.style.getPropertyValue('--jea-panel'), 'rgb(13, 44, 55)');
 });
+
+test('an address that opens Media Tags switches to it as a click does: nothing of the form above it, and the address follows the section shown', async (t) => {
+  const h = boot(t, { url: `${PAGE_URL}&jeSection=media-tags&tab=server` });
+  await h.until(() => h.root.dataset.tab === 'server', 'the address opened Server');
+  assert.ok(h.page.classList.contains('je-mt-active'), 'the form\'s own hint and footer space are hidden by this class');
+  h.root.querySelector('#jeTaTab-colours').click();
+  assert.equal(new URLSearchParams(h.window.location.hash.split('?')[1]).get('tab'), 'colours');
+});
