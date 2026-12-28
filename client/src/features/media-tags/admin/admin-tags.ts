@@ -22,6 +22,7 @@
  * section modules itself, in SECTION_FILES order. It relies on the JE client
  * bundle the dashboard already runs (core/tag-layout.js and the hub's preview).
  */
+import { markAnalytics } from './analytics-marks';
 import { adminBridge, apiClient, dashboard, optionalApiClient, pageDialogs } from './host';
 import { createLifecycle, type MountState } from './mount';
 import { controlValue, fieldHtml, fieldsHtml, fieldValue, redrawList, type TextKit } from './fields';
@@ -125,7 +126,7 @@ const SEEDED_KEYS = [
     'StatusTagsJustAdded', 'StatusTagsNewRelease', 'StatusTagsTrending', 'StatusTagsSchedule', 'StatusTagsMilestones', 'StatusTagsSeriesStatus', 'StatusTagsScenes',
     'StatusTagsLeaving', 'StatusTagsDirectPlay',
     'AwardsTagsEnabled', 'AwardsTagsPosition', 'LogoTagsEnabled', 'LogoTagsPosition', 'CustomTagsEnabled', 'CustomTagsPosition',
-    'ShowRatingInPlayer', 'TagLayout', 'TagLabelDensity', 'TagScale', 'TagGap', 'TagEdgeSpacing', 'TagKindLooks', 'TagLayouts', 'TagGroupOrder', 'TagGroupCaps',
+    'TagLayout', 'TagLabelDensity', 'TagScale', 'TagGap', 'TagEdgeSpacing', 'TagKindLooks', 'TagLayouts', 'TagGroupOrder', 'TagGroupCaps',
     'LanguageTagsShowAudio', 'LanguageTagsShowSubtitles', 'LanguageTagsStyle', 'LanguageTagsCountBadge',
 ];
 
@@ -391,6 +392,7 @@ const core: AdminTagsCore = {
     PLUGIN_ID,
     sections,
     registerSection,
+    markAnalytics: (reported, badge) => markAnalytics(sections, reported, badge),
     pageFields,
     settingLabel: (key) => (pageFields().has(key) ? fieldName(sections, key) : undefined),
     seedUser,

@@ -45,7 +45,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                 serviceCollection.AddTransient<AudioLanguageTagsSyncTask>();
                 serviceCollection.AddTransient<BuildTagCacheTask>();
                 serviceCollection.AddTransient<RefreshAwardTagsTask>();
-                // Native Poster Tags (experimental, NativePosterTagsEnabled): JE's
+                // Native Poster Tags (NativePosterTagsEnabled): JE's
                 // card tags drawn into Primary images for clients that don't run
                 // the web overlays. SpoilerIdentityTagFilter stamps a "-jet"
                 // variant token into eligible image tags (NativePosterTagStamper);

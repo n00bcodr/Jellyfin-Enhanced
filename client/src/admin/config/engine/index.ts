@@ -6,6 +6,7 @@ import { drawnSections, type DrawnSections } from './drawn';
 import { MountLifecycle } from './lifecycle';
 import { initMasonry } from './masonry';
 import { wireMirrors, syncMirrors } from './mirrors';
+import { mediaTagsSurface } from '../../../host/admin-config-host';
 import { escapeHtml as esc } from '../../../core/ui/escape-html';
 import { isPerUser, listFields, propOf, sectionHtml, type FieldLists, type RenderState } from './render';
 import { MIRROR, conditionsOf, type FieldSpec, type SectionSpec, type UiValue } from './schema';
@@ -15,6 +16,12 @@ type ChangedField = { props: string[]; labels: string[] };
 
 /** Fixed markup: the icon links to the Usage Statistics card, where the administrator opts in or out. */
 const ANALYTICS_BADGE = '<a class="material-icons jea-badge jea-analytics" href="#/configurationpage?name=Jellyfin%20Enhanced&tab=admin&card=usage-statistics" aria-label="Shared in Analytics if opted in" title="Shared in Analytics if opted in">insights</a>';
+
+function analyticsBadge(): Element {
+    const holder = document.createElement('span');
+    holder.innerHTML = ANALYTICS_BADGE;
+    return holder.firstElementChild ?? holder;
+}
 
 function controlOf(id: string): HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null {
     const element = document.getElementById(id);
@@ -160,8 +167,10 @@ export function createEngine(): AdminEngine {
         all.filter(field => field.id && reported.has(propOf(original(field)))).forEach(field => {
             const control = document.getElementById(field.id);
             const label = control && (control.closest('label') ?? document.querySelector('label[for="' + field.id + '"]'));
-            if (label && !label.querySelector('.jea-analytics')) label.insertAdjacentHTML('beforeend', ANALYTICS_BADGE);
+            if (label && !label.querySelector('.jea-analytics')) label.append(analyticsBadge());
         });
+        // The Media Tags tab draws its own fields.
+        mediaTagsSurface()?.adminTags?.markAnalytics?.(reported, analyticsBadge);
     }
 
     /** Show the banner in each section with per-user fields that differ from the last loaded or applied values. */
@@ -373,7 +382,7 @@ export function createEngine(): AdminEngine {
         openCard,
         // The list comes from the server's own reporting rules, so nothing here names a setting by hand.
         markAnalytics(properties) {
-            analyticsProps = new Set(properties);
+            if (properties) analyticsProps = new Set(properties);
             applyAnalytics();
         },
     };

@@ -234,6 +234,8 @@ export interface AdminTagsCore {
     PLUGIN_ID: string;
     sections: SectionDef[];
     registerSection(def: SectionDef): void;
+    /** Put the usage report's icon, which `badge` makes, on every setting of the tab that the report sends. */
+    markAnalytics(reported: ReadonlySet<string>, badge: () => Element): void;
     pageFields(): Set<string>;
     /** What the tab calls a field; undefined for one that is not the tab's. */
     settingLabel(key: string): string | undefined;

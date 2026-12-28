@@ -1,6 +1,76 @@
 (() => {
 "use strict";
 (() => {
+  // client/src/features/media-tags/admin/dom.ts
+  function isDisabled(el) {
+    return el instanceof HTMLButtonElement || el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement ? el.disabled : false;
+  }
+  function find(scope, selector) {
+    const el = scope?.querySelector(selector);
+    return el instanceof HTMLElement ? el : null;
+  }
+  function must(scope, selector) {
+    const el = find(scope, selector);
+    if (!el) throw new Error(`Media Tags admin markup is incomplete: ${selector}`);
+    return el;
+  }
+  function all(scope, selector) {
+    return scope ? Array.from(scope.querySelectorAll(selector)).filter((el) => el instanceof HTMLElement) : [];
+  }
+  function allAs(scope, selector, type) {
+    return scope ? Array.from(scope.querySelectorAll(selector)).filter((el) => el instanceof type) : [];
+  }
+  function closest(event, selector) {
+    const target = event.target;
+    const el = target instanceof Element ? target.closest(selector) : null;
+    return el instanceof HTMLElement ? el : null;
+  }
+  function targetOf(event) {
+    return event.target instanceof HTMLElement ? event.target : null;
+  }
+  function activeElement() {
+    const el = document.activeElement;
+    return el instanceof HTMLElement ? el : null;
+  }
+  function focus(el, options) {
+    if (el instanceof HTMLElement) el.focus(options);
+  }
+
+  // client/src/features/media-tags/admin/analytics-marks.ts
+  var MARK = ".jea-analytics";
+  function mark(label, badge) {
+    if (label && !label.querySelector(MARK)) label.append(badge());
+  }
+  function beside(row, control, where, badge) {
+    if (row && control && !row.querySelector(`:scope > ${MARK}`)) control.insertAdjacentElement(where, badge());
+  }
+  function markSection(s, card, reported, badge) {
+    const own2 = (s.fields || []).filter((f) => reported.has(f.key));
+    for (const f of own2) {
+      if (f.type === "enable") {
+        beside(find(card, ".je-ta-grow-head"), find(card, ".je-ta-grow-check"), "beforebegin", badge);
+        continue;
+      }
+      const control = find(card, `[data-je-setting-id="${f.id}"]`);
+      if (!control || f.type === "custom") continue;
+      if (f.type === "switch") beside(control.closest(".je-ta-switch"), control, "afterend", badge);
+      else mark(control.closest("[data-field-row], li")?.querySelector("[data-je-label]"), badge);
+    }
+    for (const control of all(card, ".je-ta-scopes [data-je-field]")) {
+      if (reported.has(control.dataset.jeField ?? "")) beside(control.closest(".je-ta-switch"), control, "afterend", badge);
+    }
+    if (find(card, `.je-ta-grow-head > ${MARK}`)) return;
+    if (own2.some((f) => f.type === "custom") || (s.writes || []).some((key) => reported.has(key))) mark(find(card, ".je-ta-card-title, .je-ta-grow-name"), badge);
+  }
+  function markAnalytics(sections2, reported, badge) {
+    for (const root of all(document, ".je-tag-admin")) {
+      for (const s of sections2) {
+        const card = find(root, `[data-section="${s.id}"]`);
+        if (card) markSection(s, card, reported, badge);
+      }
+    }
+  }
+
   // client/src/features/media-tags/host.ts
   function settingsUi(JE2) {
     return JE2.internals?.enhancedUi;
@@ -51,41 +121,6 @@
     window.jeAnswersUnsaved = true;
     window.addEventListener("beforeunload", answer, { signal });
     window.addEventListener(UNSAVED_QUESTION, answer, { signal });
-  }
-
-  // client/src/features/media-tags/admin/dom.ts
-  function isDisabled(el) {
-    return el instanceof HTMLButtonElement || el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement ? el.disabled : false;
-  }
-  function find(scope, selector) {
-    const el = scope?.querySelector(selector);
-    return el instanceof HTMLElement ? el : null;
-  }
-  function must(scope, selector) {
-    const el = find(scope, selector);
-    if (!el) throw new Error(`Media Tags admin markup is incomplete: ${selector}`);
-    return el;
-  }
-  function all(scope, selector) {
-    return scope ? Array.from(scope.querySelectorAll(selector)).filter((el) => el instanceof HTMLElement) : [];
-  }
-  function allAs(scope, selector, type) {
-    return scope ? Array.from(scope.querySelectorAll(selector)).filter((el) => el instanceof type) : [];
-  }
-  function closest(event, selector) {
-    const target = event.target;
-    const el = target instanceof Element ? target.closest(selector) : null;
-    return el instanceof HTMLElement ? el : null;
-  }
-  function targetOf(event) {
-    return event.target instanceof HTMLElement ? event.target : null;
-  }
-  function activeElement() {
-    const el = document.activeElement;
-    return el instanceof HTMLElement ? el : null;
-  }
-  function focus(el, options) {
-    if (el instanceof HTMLElement) el.focus(options);
   }
 
   // client/src/features/media-tags/admin/values.ts
@@ -198,9 +233,9 @@
       if (!root) throw new Error("The Media Tags tab has no .je-tag-admin element");
       detectTheme(root);
       followToolbar(root);
-      const mark = saves2.sessionMark();
+      const mark2 = saves2.sessionMark();
       const live = mount2.active;
-      if (!mark.owner) {
+      if (!mark2.owner) {
         if (live) {
           mount2.active = null;
           live.ctx.dispose();
@@ -215,11 +250,11 @@
         try {
           const answer = await deps.getConfiguration(deps.pluginId);
           fresh = configOf(answer);
-          if (!fresh && saves2.sameSession(mark)) console.warn("🪼 Jellyfin Enhanced: the configuration the server returned is not a settings document");
+          if (!fresh && saves2.sameSession(mark2)) console.warn("🪼 Jellyfin Enhanced: the configuration the server returned is not a settings document");
         } catch (err) {
-          if (saves2.sameSession(mark)) console.warn("🪼 Jellyfin Enhanced: could not reload the configuration", err);
+          if (saves2.sameSession(mark2)) console.warn("🪼 Jellyfin Enhanced: could not reload the configuration", err);
         }
-        if (!saves2.sameSession(mark)) return again();
+        if (!saves2.sameSession(mark2)) return again();
         const active = mount2.active;
         if (!active) return null;
         if (fresh) active.ctx.reload(fresh);
@@ -234,7 +269,7 @@
         live.ctx.dispose();
         live.root.replaceChildren();
         delete live.root.dataset.tab;
-        if (!saves2.sameSession(mark)) return again();
+        if (!saves2.sameSession(mark2)) return again();
       }
       dashboard()?.showLoadingMsg?.();
       let config = null;
@@ -248,7 +283,7 @@
       } finally {
         dashboard()?.hideLoadingMsg?.();
       }
-      if (!saves2.sameSession(mark)) return again();
+      if (!saves2.sameSession(mark2)) return again();
       if (failure || !config) {
         console.error("🪼 Jellyfin Enhanced: could not load the Media Tags settings", failure);
         showLoadError(page, root);
@@ -456,13 +491,14 @@
     const descId = f.desc ? `${f.id}Desc` : "";
     const described = descId ? ` aria-describedby="${descId}"` : "";
     const data = `data-je-field="${esc2(f.key)}" data-je-setting-id="${esc2(f.id)}"`;
-    const label = tx2(f.label) + (f.scope === "new" ? ` ${kit2.perUserMark()}` : "");
+    const mark2 = f.scope === "new" ? kit2.perUserMark() : "";
+    const label = tx2(f.label) + (mark2 && f.type !== "switch" ? ` ${mark2}` : "");
     const desc = f.desc ? `<span class="je-ta-switch-desc" id="${descId}">${tx2(f.desc, f.descParams)}</span>` : "";
     const text = `<span class="je-ta-switch-text"><span class="je-ta-switch-name" data-je-label>${label}</span>${desc}</span>`;
     const labelled = `<span class="je-ta-switch-text"><label class="je-ta-switch-name" for="${esc2(f.id)}" data-je-label>${label}</label>${desc}</span>`;
     switch (f.type) {
       case "switch":
-        return `<label class="je-ta-switch${f.master ? " je-ta-switch--master" : ""}" data-field-row="${esc2(f.id)}"><input type="checkbox" id="${esc2(f.id)}" ${data} ${value ? "checked" : ""}${described}>${text}</label>`;
+        return `<label class="je-ta-switch${f.master ? " je-ta-switch--master" : ""}" data-field-row="${esc2(f.id)}"><input type="checkbox" id="${esc2(f.id)}" ${data} ${value ? "checked" : ""}${described}>${mark2}${text}</label>`;
       case "select":
         return `<div class="je-ta-field" data-field-row="${esc2(f.id)}">${labelled}<span class="je-ta-field-control"><select id="${esc2(f.id)}" ${data}${described}>${(f.options || []).map(([v, k]) => `<option value="${esc2(v)}" ${String(v) === String(value) ? "selected" : ""}>${optionLabel(kit2, k)}</option>`).join("")}</select></span></div>`;
       case "number":
@@ -735,11 +771,11 @@
       const name = fmt(s.title);
       const ownControls = hasOwnControls(s, groupId);
       const placement = (JE2().core?.tagLayout?.GROUPS?.some((g) => g === groupId) ? `<a class="je-ta-link je-ta-crosslink" href="#" data-je-goto="layout:placement-${esc2(groupId)}"><span class="je-ta-link-text">${tx2("{group} position and limit (Layout defaults)", { group: name })}</span><span class="material-icons" aria-hidden="true">arrow_forward</span></a>` : "") + hiddenLinkHtml(JE2().core?.tagHidden?.GROUPS, groupId, name, kit2);
-      const mark = enable ? ` ${perUserMark2()}` : "";
+      const mark2 = enable ? perUserMark2() : "";
       if (!ownControls) {
-        return `<div class="je-ta-grow" data-group="${esc2(groupId)}" data-section="${esc2(s.id)}" data-enabled="${on}" data-open="false" data-je-static><div class="je-ta-grow-head"><div class="je-ta-grow-text"><span class="je-ta-grow-name" id="jeTaSec-${esc2(s.id)}">${esc2(name)}${mark}</span><span class="je-ta-grow-sum"></span>${scopesHtml(groupId)}${placement}</div><span class="je-ta-grow-sample" aria-hidden="true"></span>` + (enable ? `<label class="je-ta-grow-check"><input type="checkbox" id="${esc2(enable.id)}" data-je-field="${esc2(enable.key)}" data-je-setting-id="${esc2(enable.id)}" ${on ? "checked" : ""} aria-label="${tx2(enable.label)}"></label>` : "") + "</div></div>";
+        return `<div class="je-ta-grow" data-group="${esc2(groupId)}" data-section="${esc2(s.id)}" data-enabled="${on}" data-open="false" data-je-static><div class="je-ta-grow-head"><div class="je-ta-grow-text"><span class="je-ta-grow-name" id="jeTaSec-${esc2(s.id)}">${esc2(name)}</span><span class="je-ta-grow-sum"></span>${scopesHtml(groupId)}${placement}</div><span class="je-ta-grow-sample" aria-hidden="true"></span>` + (enable ? `${mark2}<label class="je-ta-grow-check"><input type="checkbox" id="${esc2(enable.id)}" data-je-field="${esc2(enable.key)}" data-je-setting-id="${esc2(enable.id)}" ${on ? "checked" : ""} aria-label="${tx2(enable.label)}"></label>` : "") + "</div></div>";
       }
-      return `<div class="je-ta-grow" data-group="${esc2(groupId)}" data-section="${esc2(s.id)}" data-enabled="${on}" data-open="false"><div class="je-ta-grow-head"><div class="je-ta-grow-text"><span class="je-ta-grow-name" id="jeTaSec-${esc2(s.id)}">${esc2(name)}${mark}</span><span class="je-ta-grow-sum" id="jeTaSum-${esc2(s.id)}"></span></div><span class="je-ta-grow-sample" aria-hidden="true"></span>` + (enable ? `<label class="je-ta-grow-check"><input type="checkbox" id="${esc2(enable.id)}" data-je-field="${esc2(enable.key)}" data-je-setting-id="${esc2(enable.id)}" ${on ? "checked" : ""} aria-labelledby="jeTaSec-${esc2(s.id)}" aria-describedby="jeTaSum-${esc2(s.id)}"></label>` : "") + `<button type="button" class="je-ta-expand" aria-expanded="false" aria-controls="jeTaGroup-${esc2(groupId)}" aria-label="${tx2("Edit {name} settings", { name })}"><span class="je-ta-expand-text">${tx2("Edit")}</span><span class="material-icons" aria-hidden="true">expand_more</span></button></div><div class="je-ta-grow-body" id="jeTaGroup-${esc2(groupId)}" role="region" aria-labelledby="jeTaSec-${esc2(s.id)}" hidden>${s.hint ? `<p class="je-ta-hint">${tx2(s.hint)}</p>` : ""}` + placement + `${fieldsHtml(kit2, s.fields, config)}${scopesHtml(groupId)}<div class="je-ta-section-body"></div></div></div>`;
+      return `<div class="je-ta-grow" data-group="${esc2(groupId)}" data-section="${esc2(s.id)}" data-enabled="${on}" data-open="false"><div class="je-ta-grow-head"><div class="je-ta-grow-text"><span class="je-ta-grow-name" id="jeTaSec-${esc2(s.id)}">${esc2(name)}</span><span class="je-ta-grow-sum" id="jeTaSum-${esc2(s.id)}"></span></div><span class="je-ta-grow-sample" aria-hidden="true"></span>` + (enable ? `${mark2}<label class="je-ta-grow-check"><input type="checkbox" id="${esc2(enable.id)}" data-je-field="${esc2(enable.key)}" data-je-setting-id="${esc2(enable.id)}" ${on ? "checked" : ""} aria-labelledby="jeTaSec-${esc2(s.id)}" aria-describedby="jeTaSum-${esc2(s.id)}"></label>` : "") + `<button type="button" class="je-ta-expand" aria-expanded="false" aria-controls="jeTaGroup-${esc2(groupId)}" aria-label="${tx2("Edit {name} settings", { name })}"><span class="je-ta-expand-text">${tx2("Edit")}</span><span class="material-icons" aria-hidden="true">expand_more</span></button></div><div class="je-ta-grow-body" id="jeTaGroup-${esc2(groupId)}" role="region" aria-labelledby="jeTaSec-${esc2(s.id)}" hidden>${s.hint ? `<p class="je-ta-hint">${tx2(s.hint)}</p>` : ""}` + placement + `${fieldsHtml(kit2, s.fields, config)}${scopesHtml(groupId)}<div class="je-ta-section-body"></div></div></div>`;
     }
     function hasOwnControls(s, group) {
       const core2 = JE2().core;
@@ -1124,16 +1160,16 @@
     let stylesSeq = 0;
     async function loadPreviewStyles() {
       const seq = ++stylesSeq;
-      const mark = saves2.sessionMark();
+      const mark2 = saves2.sessionMark();
       let styles;
       try {
         const client = apiClient();
         styles = await client.ajax({ type: "GET", url: client.getUrl("/JellyfinEnhanced/tag-styles"), dataType: "json" });
       } catch (err) {
-        if (!disposed && saves2.sameSession(mark)) console.warn("🪼 Jellyfin Enhanced: could not load the Tag Styles for the preview", err);
+        if (!disposed && saves2.sameSession(mark2)) console.warn("🪼 Jellyfin Enhanced: could not load the Tag Styles for the preview", err);
         return;
       }
-      if (!saves2.sameSession(mark) || disposed || seq !== stylesSeq) return;
+      if (!saves2.sameSession(mark2) || disposed || seq !== stylesSeq) return;
       const bridge = JE2();
       const build = bridge.tagStyles?.buildCss;
       const css = typeof build === "function" ? build(styles || {}, "#jeTaPreviewBody") : "";
@@ -1164,9 +1200,9 @@
       }, 30);
     }
     async function confirmAction(question, title) {
-      const mark = saves2.sessionMark();
+      const mark2 = saves2.sessionMark();
       const ok = options.confirm ? await options.confirm(question, title) : await deps.askConfirm(question, title);
-      return !!ok && !disposed && saves2.sameSession(mark);
+      return !!ok && !disposed && saves2.sameSession(mark2);
     }
     const snackOrigins = /* @__PURE__ */ new WeakMap();
     function removeSnack(bar) {
@@ -1379,13 +1415,13 @@
       const owner = checkSession();
       return { generation: store.generation, owner };
     }
-    function sameSession(mark) {
+    function sameSession(mark2) {
       const now = checkSession();
-      return mark.generation === store.generation && now !== "" && mark.owner === now;
+      return mark2.generation === store.generation && now !== "" && mark2.owner === now;
     }
-    function sameEdits(mark) {
+    function sameEdits(mark2) {
       checkSession();
-      return mark.generation === store.generation;
+      return mark2.generation === store.generation;
     }
     const hasPending = () => store.values.size > 0 || !!store.saving || !!store.timer;
     const protectedFields = () => new Set(store.values.keys());
@@ -1453,7 +1489,7 @@
         return Promise.resolve(!store.conflicts.size);
       }
       const host2 = store.host;
-      const mark = { generation: store.generation, owner: store.owner };
+      const mark2 = { generation: store.generation, owner: store.owner };
       const changes = Object.fromEntries(sent);
       const expected = {};
       const itemEdits = sent.has(ITEM_KEY) && store.itemMode === "entries" ? new Map(store.itemEdits) : null;
@@ -1475,7 +1511,7 @@
         try {
           if (!host2) throw new Error("No Media Tags page is open to save from");
           const result = await host2.patch(changes, expected);
-          if (!sameEdits(mark)) return false;
+          if (!sameEdits(mark2)) return false;
           const answered = result && typeof result === "object" ? configOf(Reflect.get(result, "values")) : null;
           if (!answered || Array.from(sent.keys()).some((key) => !Object.prototype.hasOwnProperty.call(answered, key))) {
             throw new Error("Media Tags save returned an incomplete acknowledgement");
@@ -1516,7 +1552,7 @@
           const conflictKeys = Object.keys(rawConflicts || {});
           const conflicts = conflictKeys.length && conflictKeys.every((key) => sent.has(key)) ? rawConflicts : null;
           const unwritten = !!conflicts && Object.keys(conflicts).length > 0 || typeof rejection?.error === "string" && rejection.error.includes(ITEM_KEY);
-          if (!sameEdits(mark)) return false;
+          if (!sameEdits(mark2)) return false;
           for (const [id, edit] of itemEdits || []) {
             const pending = store.itemEdits.get(id);
             if (!pending) continue;
@@ -1532,7 +1568,7 @@
           }
           return false;
         } finally {
-          if (mark.generation === store.generation) {
+          if (mark2.generation === store.generation) {
             store.saving = null;
             store.itemFlight = null;
           }
@@ -1540,7 +1576,7 @@
       })();
       store.saving = saving;
       return saving.then((ok) => {
-        if (!sameEdits(mark)) return false;
+        if (!sameEdits(mark2)) return false;
         if (refused) return flush();
         if (!ok) setState("error");
         else if (store.values.size) return flush();
@@ -1575,7 +1611,7 @@
       return flush();
     }
     async function holdSaves(fn) {
-      const mark = sessionMark();
+      const mark2 = sessionMark();
       const previous = holdTail;
       let releaseQueue = () => {
       };
@@ -1585,7 +1621,7 @@
       holdTail = queued;
       const requireOwner = () => {
         const now = checkSession();
-        if (mark.generation !== store.generation || now && mark.owner && now !== mark.owner) {
+        if (mark2.generation !== store.generation || now && mark2.owner && now !== mark2.owner) {
           const error = new Error("Media Tags action belongs to a previous session");
           error.name = "AbortError";
           throw error;
@@ -1609,7 +1645,7 @@
         store.hold = hold;
         let active = true;
         const scope = {
-          isCurrent: () => active && sameSession(mark),
+          isCurrent: () => active && sameSession(mark2),
           throwIfStale: () => {
             if (!active) {
               const error = new Error("Media Tags action has already finished");
@@ -1617,7 +1653,7 @@
               throw error;
             }
             requireOwner();
-            if (!mark.owner || !checkSession()) throw new Error("Nothing was saved: who is signed in could not be read");
+            if (!mark2.owner || !checkSession()) throw new Error("Nothing was saved: who is signed in could not be read");
           }
         };
         try {
@@ -1824,7 +1860,6 @@
     "LogoTagsPosition",
     "CustomTagsEnabled",
     "CustomTagsPosition",
-    "ShowRatingInPlayer",
     "TagLayout",
     "TagLabelDensity",
     "TagScale",
@@ -2019,14 +2054,14 @@ ${text}`));
     return TAB_IDS.some((id) => id === section) ? section : null;
   }
   async function leaveWithPending() {
-    const mark = saves.sessionMark();
+    const mark2 = saves.sessionMark();
     if (!saves.hasPending()) return;
     const ok = await saves.flush();
-    if (ok || !saves.sameSession(mark) || onMediaTagsPage()) return;
+    if (ok || !saves.sameSession(mark2) || onMediaTagsPage()) return;
     const store = saves.store;
     const names = Array.from(new Set((store.failed.length ? store.failed : Array.from(store.values.keys())).map((k) => fieldName(sections, k)))).join(", ");
     const back = await askConfirm(fmt("These Media Tags changes could not be saved: {fields}. Go back to the Media Tags page to retry? They stay waiting there either way.", { fields: names }), fmt("Media Tags changes not saved"));
-    if (!back || !saves.sameSession(mark) || onMediaTagsPage()) return;
+    if (!back || !saves.sameSession(mark2) || onMediaTagsPage()) return;
     window.location.href = pageUrl(savedTab() ?? void 0);
   }
   var lifecycle = createLifecycle({
@@ -2059,6 +2094,7 @@ ${text}`));
     PLUGIN_ID,
     sections,
     registerSection,
+    markAnalytics: (reported, badge) => markAnalytics(sections, reported, badge),
     pageFields,
     settingLabel: (key) => pageFields().has(key) ? fieldName(sections, key) : void 0,
     seedUser,

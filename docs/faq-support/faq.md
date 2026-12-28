@@ -36,7 +36,7 @@ To use JE's web controls, your app must load the web interface served by your Je
 
 ### Does this work on Android TV or other TV platforms?
 
-Native apps do not receive JE's web controls, but enabled server features can still affect them. Examples include Spoiler Guard, hiding content from supported lists and Home rows, automatic requests, experimental Native Poster Tags, and data synchronized into Jellyfin. Each has its own switches and limits on the screens and clients it supports. See [Compatibility](../getting-started/compatibility.md).
+Native apps do not receive JE's web controls, but enabled server features can still affect them. Examples include Spoiler Guard, hiding content from supported lists and Home rows, automatic requests, Native Poster Tags, and data synchronized into Jellyfin. Each has its own switches and limits on the screens and clients it supports. See [Compatibility](../getting-started/compatibility.md).
 
 ### Is this plugin affiliated with Seerr?
 

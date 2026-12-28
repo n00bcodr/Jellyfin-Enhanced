@@ -1,8 +1,8 @@
 /**
  * @file Media Tags admin tab, Groups › Rating: where rating tags show, which
  * scores they include and in what order, the minimum score, colour by score,
- * the rating in the video player, and the state of MDBList (its own settings
- * stay with the MDBList Ratings feature on the main configuration page).
+ * and the state of MDBList (its own settings stay with the MDBList Ratings
+ * feature on the main configuration page).
  */
 /*! Lexical index of this module's declarations, in the order Shared/MediaTags/MediaTagsPageFields.cs (the field
  *  patch's allowlist), Features/Admin/Services/WhatsNewService.cs and scripts/generate_config_flag_groups.py read them
@@ -22,7 +22,6 @@ registerSection({
         { id: 'ratingTagsSources', key: 'RatingTagsSources', type: 'custom', label: 'Rating sources' },
         { id: 'ratingTagsMinScore', key: 'RatingTagsMinScore', type: 'select', label: 'Minimum score' },
         { id: 'ratingTagsColorByScore', key: 'RatingTagsColorByScore', type: 'switch', label: 'Colour by score' },
-        { id: 'showRatingInPlayer', key: 'ShowRatingInPlayer', type: 'switch', label: 'Show the rating in the video player' },
 */
 import type { RatingSourceId } from '../../types/ratings/rating-data';
 import { all, closest, find, focus, isDisabled, must } from '../dom';
@@ -113,7 +112,6 @@ installSection((A, JE) => {
             { id: 'ratingTagsSources', key: 'RatingTagsSources', type: 'custom', label: 'Rating sources' },
             { id: 'ratingTagsMinScore', key: 'RatingTagsMinScore', type: 'select', label: 'Minimum score', desc: 'Hide scores below this, on a scale of ten.', options: [['0', 'Off'], ['5', '=5'], ['6', '=6'], ['7', '=7'], ['8', '=8']], read: (v) => String(Number(v) || 0), write: (v) => Number(v) },
             { id: 'ratingTagsColorByScore', key: 'RatingTagsColorByScore', type: 'switch', label: 'Colour by score', break: true },
-            { id: 'showRatingInPlayer', key: 'ShowRatingInPlayer', type: 'switch', label: 'Show the rating in the video player', desc: 'TMDB and Rotten Tomatoes ratings before the "Ends at" time.' },
         ],
         render(ctx, body) {
             body.innerHTML = `<h4 class="je-ta-sub" id="ratingTagsSourcesLabel">${ctx.tx('Rating sources')}</h4>

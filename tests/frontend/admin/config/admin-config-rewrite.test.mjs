@@ -279,7 +279,8 @@ test('an import of users that was refused or not answered is told in the words o
   }
   // The connection broke, or a proxy in front of Jellyfin gave up: the server goes on with the import.
   const gone = new Response('<html>524</html>', { status: 524 });
-  for (const [failure, expected] of [[new TypeError('Failed to fetch'), /^Jellyfin's answer did not arrive\. The import may still be running.*If they do not appear, check the Seerr configuration and the API key\.$/], [gone, /^Jellyfin's answer did not arrive/],
+  const told = new Response('{"error":"Seerr gave no clear answer.","errors":[]}', { status: 502, headers: { 'content-type': 'application/json' } });
+  for (const [failure, expected] of [[told, /^Seerr gave no clear answer\.$/], [new TypeError('Failed to fetch'), /^Jellyfin's answer did not arrive\. The import may still be running.*If they do not appear, check the Seerr configuration and the API key\.$/], [gone, /^Jellyfin's answer did not arrive/],
     [{ status: 504, responseText: '<html>504</html>' }, /^Jellyfin's answer did not arrive/], [{ status: 504, responseText: '{"message":"upstream timed out"}' }, /^Jellyfin's answer did not arrive/],
     [{ status: 502, responseText: '{"error":"Bad Gateway"}' }, /^Jellyfin's answer did not arrive/], [{ status: 408, responseText: '' }, /^Jellyfin's answer did not arrive/], [{ status: 500, responseText: 'Error processing request.' }, /^Import failed\. Check Seerr configuration/]]) {
     h.window.ApiClient.fetch = async () => { throw failure; };

@@ -24,6 +24,9 @@
   function assetVersion() {
     return globals().jeCssVersion ?? null;
   }
+  function mediaTagsSurface() {
+    return globals().JellyfinEnhanced;
+  }
 
   // client/src/admin/config/engine/address.ts
   var PAGE_NAME = "Jellyfin Enhanced";
@@ -552,7 +555,7 @@
   function showAll(tab) {
     if (!tab) return;
     const button = document.querySelector('.jellyfin-tab-button[data-tab="' + tab.id + '"]');
-    if (button && button.nextElementSibling) button.nextElementSibling.querySelectorAll(".jea-nav-leaf.on").forEach((leaf) => leaf.classList.remove("on"));
+    if (button?.nextElementSibling && !button.nextElementSibling.hasAttribute("data-je-mt-tree")) button.nextElementSibling.querySelectorAll(".jea-nav-leaf.on").forEach((leaf) => leaf.classList.remove("on"));
     tab.classList.remove("jea-focused");
     setHash("card", null);
     tab.querySelectorAll(":scope > fieldset.jea-focus").forEach((fieldset) => fieldset.classList.remove("jea-focus"));
@@ -773,6 +776,11 @@
 
   // client/src/admin/config/engine/index.ts
   var ANALYTICS_BADGE = '<a class="material-icons jea-badge jea-analytics" href="#/configurationpage?name=Jellyfin%20Enhanced&tab=admin&card=usage-statistics" aria-label="Shared in Analytics if opted in" title="Shared in Analytics if opted in">insights</a>';
+  function analyticsBadge() {
+    const holder = document.createElement("span");
+    holder.innerHTML = ANALYTICS_BADGE;
+    return holder.firstElementChild ?? holder;
+  }
   function controlOf(id) {
     const element = document.getElementById(id);
     return element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement ? element : null;
@@ -885,8 +893,9 @@
       all.filter((field) => field.id && reported.has(propOf(original(field)))).forEach((field) => {
         const control = document.getElementById(field.id);
         const label = control && (control.closest("label") ?? document.querySelector('label[for="' + field.id + '"]'));
-        if (label && !label.querySelector(".jea-analytics")) label.insertAdjacentHTML("beforeend", ANALYTICS_BADGE);
+        if (label && !label.querySelector(".jea-analytics")) label.append(analyticsBadge());
       });
+      mediaTagsSurface()?.adminTags?.markAnalytics?.(reported, analyticsBadge);
     }
     function refresh() {
       syncMirrors();
@@ -1086,7 +1095,7 @@
       openCard,
       // The list comes from the server's own reporting rules, so nothing here names a setting by hand.
       markAnalytics(properties) {
-        analyticsProps = new Set(properties);
+        if (properties) analyticsProps = new Set(properties);
         applyAnalytics();
       }
     };

@@ -24,7 +24,8 @@ export function sectionTitle(fieldset: Element): string {
 function showAll(tab: Element | null): void {
     if (!tab) return;
     const button = document.querySelector('.jellyfin-tab-button[data-tab="' + tab.id + '"]');
-    if (button && button.nextElementSibling) button.nextElementSibling.querySelectorAll('.jea-nav-leaf.on').forEach(leaf => leaf.classList.remove('on'));
+    // Media Tags marks its open section itself.
+    if (button?.nextElementSibling && !button.nextElementSibling.hasAttribute('data-je-mt-tree')) button.nextElementSibling.querySelectorAll('.jea-nav-leaf.on').forEach(leaf => leaf.classList.remove('on'));
     tab.classList.remove('jea-focused');
     setHash('card', null);
     tab.querySelectorAll(':scope > fieldset.jea-focus').forEach(fieldset => fieldset.classList.remove('jea-focus'));

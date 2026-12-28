@@ -3,7 +3,7 @@
  * drift: every .je-pane's title becomes an entry (icon included).
  */
 import type { PanelContext, SearchHit, SearchProvider } from './context';
-import { closestTarget, queryButton, queryElement, queryElements, queryInput, querySelect } from '../shared/dom';
+import { queryButton, queryElement, queryElements, queryInput, querySelect } from '../shared/dom';
 import { paneSlug } from './panel-refresh';
 import { MEDIA_TAGS_PANE, PHONE_QUERY, PHONE_WIDTH } from './media-tags-section';
 
@@ -136,19 +136,6 @@ export function buildSectionNav({ ctx, providers, wanted, remember }: SectionNav
         if (pane) activate(pane, true);
         return !!pane;
     };
-    // "Open Media Tags" (and any other pointer) buttons in a pane.
-    help.addEventListener('click', (e) => {
-        const pointer = closestTarget(e, '[data-je-open-pane]');
-        if (!pointer) return;
-        const slug = pointer.dataset.jeOpenPane ?? '';
-        ctx.openPane(slug);
-        const pane = panes.find(p => p.dataset.pane === slug);
-        const heading = (pane && (queryElement(pane, '[role="tab"][aria-selected="true"]') || queryElement(pane, '.je-pane-title'))) || null;
-        if (heading) {
-            if (!heading.matches('button')) heading.tabIndex = -1;
-            heading.focus();
-        }
-    });
 
     // Mobile back button returns to the section list.
     const showList = () => {

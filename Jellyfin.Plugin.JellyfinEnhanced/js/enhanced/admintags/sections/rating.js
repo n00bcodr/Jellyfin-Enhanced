@@ -67,7 +67,6 @@
           { id: 'ratingTagsSources', key: 'RatingTagsSources', type: 'custom', label: 'Rating sources' },
           { id: 'ratingTagsMinScore', key: 'RatingTagsMinScore', type: 'select', label: 'Minimum score' },
           { id: 'ratingTagsColorByScore', key: 'RatingTagsColorByScore', type: 'switch', label: 'Colour by score' },
-          { id: 'showRatingInPlayer', key: 'ShowRatingInPlayer', type: 'switch', label: 'Show the rating in the video player' },
   */
   var SOURCES = ["community", "critic", "imdb", "tmdb", "rtCritic", "rtAudience", "metacritic", "letterboxd", "trakt", "myAnimeList", "metacriticUser", "rogerEbert", "mdblist"];
   var sourceOf = (value) => SOURCES.find((id) => id === value);
@@ -129,8 +128,7 @@
         { id: "ratingTagsOnNextUp", key: "RatingTagsOnNextUp", type: "custom", label: "Show in the Next Up row" },
         { id: "ratingTagsSources", key: "RatingTagsSources", type: "custom", label: "Rating sources" },
         { id: "ratingTagsMinScore", key: "RatingTagsMinScore", type: "select", label: "Minimum score", desc: "Hide scores below this, on a scale of ten.", options: [["0", "Off"], ["5", "=5"], ["6", "=6"], ["7", "=7"], ["8", "=8"]], read: (v) => String(Number(v) || 0), write: (v) => Number(v) },
-        { id: "ratingTagsColorByScore", key: "RatingTagsColorByScore", type: "switch", label: "Colour by score", break: true },
-        { id: "showRatingInPlayer", key: "ShowRatingInPlayer", type: "switch", label: "Show the rating in the video player", desc: 'TMDB and Rotten Tomatoes ratings before the "Ends at" time.' }
+        { id: "ratingTagsColorByScore", key: "RatingTagsColorByScore", type: "switch", label: "Colour by score", break: true }
       ],
       render(ctx, body) {
         body.innerHTML = `<h4 class="je-ta-sub" id="ratingTagsSourcesLabel">${ctx.tx("Rating sources")}</h4>

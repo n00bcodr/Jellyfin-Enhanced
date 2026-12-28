@@ -287,7 +287,14 @@ export function createMediaTagsTab(m: MediaTagsTabDeps) {
                     tree.appendChild(a);
                 });
                 btn.after(tree);
+                // The entry itself, clicked while the tab is already open, goes back to its Overview. Heard on the way
+                // down, before the click makes the tab the active one.
+                btn.parentElement?.addEventListener('click', function (e) {
+                    if (btn?.classList.contains('active') && e.target instanceof Node && btn.contains(e.target)) void jeOpenMediaTags('overview');
+                }, { capture: true, signal: lifecycle.signal });
                 JEAdmin.onDocument('je-media-tags-section', function (e) {
+                    // The section was drawn, perhaps for the first time: its reported settings get their analytics icon.
+                    JEAdmin.markAnalytics();
                     var id = eventDetail(e).section;
                     tree.querySelectorAll<HTMLElement>('.jea-nav-leaf').forEach(function (a) {
                         var on = a.dataset.jeMtSection === id;

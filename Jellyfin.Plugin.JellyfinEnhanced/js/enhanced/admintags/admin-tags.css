@@ -167,7 +167,7 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-ta-tab[aria-selected="true"] { background: color-mix(in srgb, var(--je-ta-accent) 18%, transparent); border-color: var(--je-ta-accent); font-weight: 600; }
 .je-ta-tab .material-icons { display: none; }
 .je-ta-tab-short { display: none; }
-.je-ta-unsaved { position: sticky; top: calc(var(--je-ta-toolbar, 0px) + 8px); z-index: 4; display: flex; align-items: center; gap: 8px; min-height: 44px; margin: -6px 0 12px; padding: 4px 6px 4px 12px; border-radius: 8px; border: 1px solid var(--je-ta-warn); background: linear-gradient(rgba(255, 209, 102, 0.12), rgba(255, 209, 102, 0.12)), var(--je-ta-page-bg); color: var(--je-ta-warn); font-size: 14px; }
+.je-ta-unsaved { position: sticky; top: calc(var(--je-ta-toolbar, 0px) + 8px); z-index: 4; display: flex; align-items: center; gap: 8px; min-height: 44px; margin: -6px 0 12px; padding: 4px 6px 4px 12px; border-radius: 8px; border: 1px solid var(--je-ta-warn); background: linear-gradient(rgba(255, 209, 102, 0.12), rgba(255, 209, 102, 0.12)), var(--jea-page, var(--je-ta-page-bg)); color: var(--je-ta-warn); font-size: 14px; }
 .je-ta-unsaved[hidden] { display: none !important; }
 .je-ta-unsaved-on .je-ta-preview { top: calc(var(--je-ta-toolbar, 0px) + 16px + 56px); }
 .je-ta-preview-why > summary { gap: 4px; list-style: none; }
@@ -222,6 +222,13 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 /* The configuration page's per-user marker (.jea-badge): same icon, size and weight as its other sections. */
 .je-ta-peruser { margin-left: .25em; font-size: 16px; font-style: normal; font-weight: 400; line-height: 1; opacity: .45; vertical-align: -3px; cursor: help; }
 .je-ta-peruser:hover { opacity: .9; }
+/* The usage report's icon (the settings engine's), as on the page's other cards. */
+.je-tag-admin .jea-analytics { margin-left: .5em; color: inherit; font-size: 16px; font-weight: 400; line-height: 1; text-decoration: none; opacity: .45; vertical-align: -3px; cursor: pointer; }
+.je-tag-admin .jea-analytics:is(:hover, :focus-visible) { opacity: .9; }
+/* Beside a switch, on its left: per-user, reported, switch. */
+.je-tag-admin :is(.je-ta-switch, .je-ta-grow-head) > :is(.jea-analytics, .je-ta-peruser) { flex: none; margin-left: 0; }
+.je-tag-admin .je-ta-switch > :is(.jea-analytics, .je-ta-peruser) { margin-top: 4px; }
+.je-ta-switch > .je-ta-switch-text { flex: 1 1 auto; }
 .je-ta-hint { margin: 0 0 10px; max-width: 80ch; font-size: 13px; line-height: 1.6; color: var(--je-ta-muted); }
 .je-ta-docs { color: inherit; text-decoration: underline; white-space: nowrap; }
 .je-ta-label { display: block; margin: 0 0 6px; font-size: 13px; font-weight: 600; }
@@ -592,7 +599,7 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
     .je-ta-preview:not(.je-ta-preview-open) .je-ta-preview-body { display: none; }
     /* Collapsed, the preview's toggle stays under the sticky tabs while the settings scroll. */
     .je-ta-unsaved-on .je-ta-preview:not(.je-ta-preview-open) { top: calc(var(--je-ta-toolbar, 0px) + 8px + 56px); }
-    .je-ta-preview:not(.je-ta-preview-open) { position: sticky; top: calc(var(--je-ta-toolbar, 0px) + 8px); z-index: 3; background: linear-gradient(var(--je-ta-surface), var(--je-ta-surface)), var(--je-ta-page-bg); }
+    .je-ta-preview:not(.je-ta-preview-open) { position: sticky; top: calc(var(--je-ta-toolbar, 0px) + 8px); z-index: 3; background: linear-gradient(var(--je-ta-surface), var(--je-ta-surface)), var(--jea-page, var(--je-ta-page-bg)); }
     .je-ta-tiles { gap: 6px; }
     .je-ta-tile { padding: 8px 2px 6px; }
     .je-ta-tile-name { font-size: 12px; }
@@ -619,12 +626,13 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
     .je-tag-admin .je-ta-icon-btn { width: 44px; height: 44px; }
     .je-ta-saved button, .je-ta-button, .je-tag-admin .je-pt-btn { min-height: 44px; }
     /* A badge's sample sits beside its name; its description takes the row's full width. */
-    .je-ta-badge { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "sample name switch" "desc desc desc"; align-items: center; gap: 4px 10px; padding: 12px 0; }
+    .je-ta-badge { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "sample name report switch" "desc desc desc desc"; align-items: center; gap: 4px 10px; padding: 12px 0; }
     .je-ta-badge > .je-ta-switch, .je-ta-badge .je-ta-switch-text { display: contents; }
     .je-ta-badge-sample { grid-area: sample; max-width: none; }
     .je-ta-badge .je-ta-switch-name { grid-area: name; }
     .je-ta-badge .je-ta-switch input[type="checkbox"] { grid-area: switch; }
     .je-ta-badge .je-ta-switch-desc { grid-area: desc; }
+    .je-tag-admin .je-ta-badge .je-ta-switch > .jea-analytics { grid-area: report; margin-top: 0; }
     .je-ta-field-control { width: 100%; }
     .je-ta-field-control select { width: 100%; }
     .je-tag-admin .je-ts-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -970,7 +978,7 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-tag-admin .je-ts-target.je-ts-target-hidden { outline: 1px dashed var(--je-ta-border-strong); outline-offset: -1px; }
 .je-tag-admin .je-ts-target-hidden .je-ts-chip-wrap > :not(.je-ts-hidden-mark) { opacity: 0.5; }
 .je-tag-admin .je-ts-target-hidden .je-ts-target-name { opacity: 0.6; }
-.je-tag-admin .je-ts-hidden-mark { position: absolute; top: -7px; right: -7px; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; background: var(--je-ta-page-bg); border: 1px solid var(--je-ta-border-strong); color: var(--je-ta-text); font-size: 11px; pointer-events: none; }
+.je-tag-admin .je-ts-hidden-mark { position: absolute; top: -7px; right: -7px; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; background: var(--jea-page, var(--je-ta-page-bg)); border: 1px solid var(--je-ta-border-strong); color: var(--je-ta-text); font-size: 11px; pointer-events: none; }
 .je-tag-admin .je-ts-target.je-ts-target-hidden.changed::after { right: auto; left: -2px; }
 .je-tag-admin .je-ts-hide-box { padding: 12px 0; border-bottom: 1px solid var(--je-border); }
 .je-tag-admin .je-ts-off-row { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; font-size: 13px; line-height: 1.45; color: var(--je-ta-text); }

@@ -204,7 +204,7 @@
     "X1 installUiPanelResize.buildPanelSizeControlsHtml.preset": 1
   },
   "client/src/features/settings-panel/ui-panel-template.ts": {
-    "X1 installUiPanelTemplate.buildPanelHtml": 127,
+    "X1 installUiPanelTemplate.buildPanelHtml": 125,
     "X1 installUiPanelTemplate.buildPanelHtml.generatePresetHTML": 6
   },
   "client/src/features/settings-panel/ui-panel.ts": {

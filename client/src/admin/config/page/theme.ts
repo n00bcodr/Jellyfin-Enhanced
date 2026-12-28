@@ -1,5 +1,5 @@
 import { cdnUrl } from '../../../host/admin-config-host';
-import { isLight, panelColour, readColour } from '../domain/theme-colours';
+import { isLight, readColour, surfaceColours } from '../domain/theme-colours';
 import type { PageModules } from './modules';
 
 /** Dependencies this module calls; members are resolved lazily, after every module exists. */
@@ -25,7 +25,7 @@ export function createTheme(m: ThemeDeps) {
 
     /**
      * Jellyfin's themes swap a whole stylesheet and share no variables, so light or dark is read from the page's
-     * background, the colour of what covers it from the theme's own menu, and the accent from the names themes use.
+     * background, the colours of what covers it from that and the theme's own menu, and the accent from the names themes use.
      * A page that is being taken away can throw here; then it stays dark, as it was before.
      */
     function follow(): void {
@@ -39,9 +39,13 @@ export function createTheme(m: ThemeDeps) {
             const accent = named('--primary-accent-color') ? undefined : ACCENTS.find(named);
             setPageProperty(page, '--primary-accent-color', accent ? `var(${accent})` : null);
 
-            const menu = document.querySelector('.MuiDrawer-paper');
-            const over = menu && readColour(getComputedStyle(menu).backgroundColor);
-            setPageProperty(page, '--jea-panel', over && background ? panelColour(over, background) : null);
+            const colourOf = (selector: string) => {
+                const element = document.querySelector(selector);
+                return element && readColour(getComputedStyle(element).backgroundColor);
+            };
+            const surfaces = background && surfaceColours(background, colourOf('.backgroundContainer'), colourOf('.MuiDrawer-paperAnchorDockedLeft'));
+            setPageProperty(page, '--jea-page', surfaces?.page ?? null);
+            setPageProperty(page, '--jea-panel', surfaces?.panel ?? null);
         } catch (error) {
             console.warn('[JE] theme detection failed, defaulting to dark:', error);
             useLightText(false);

@@ -97,12 +97,14 @@ public class ApiRequestTitleCachesTests
     }
 
     // A Sonarr that could not be read has not said "nothing airs": the next load asks it again.
-    [Fact]
-    public async Task AFailedReadOfSonarrsLibraryIsNotKept()
+    [Theory]
+    [InlineData(500, "{}")]
+    [InlineData(200, "{\"message\":\"unexpected\"}")]
+    public async Task AFailedReadOfSonarrsLibraryIsNotKept(int status, string answer)
     {
         var down = true;
         using var f = Requests(Show, request => request.RequestUri!.AbsolutePath != "/api/v3/series" ? IntegrationTransport.Response("{\"name\":\"Show\"}")
-            : down ? IntegrationTransport.Response("{}", 500) : IntegrationTransport.Response("[{\"tvdbId\":71663,\"nextAiring\":\"2099-04-27T01:00:00Z\"}]"));
+            : down ? IntegrationTransport.Response(answer, status) : IntegrationTransport.Response("[{\"tvdbId\":71663,\"nextAiring\":\"2099-04-27T01:00:00Z\"}]"));
         Assert.Null(await First(f, "nextAirDate"));
         down = false;
         Assert.Equal("2099-04-27T01:00:00Z", await First(f, "nextAirDate"));

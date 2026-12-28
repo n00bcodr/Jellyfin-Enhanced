@@ -104,6 +104,8 @@ export interface AdminTagsSectionSurface {
 }
 export interface AdminTagsSurface {
     loadSections?(version: string): Promise<void>;
+    /** Put the icon that `badge` makes on each of the tab's settings that the usage report carries. */
+    markAnalytics?(properties: ReadonlySet<string>, badge: () => Element): void;
     mountTab?(tab: HTMLElement, version: string): Promise<MediaTagsContext | null>;
     /** Runs work in the tab's save queue; the scope it hands over expires on a session change or on completion. */
     holdSaves?<T>(work: (scope: WriteScope) => Promise<T>): Promise<T>;

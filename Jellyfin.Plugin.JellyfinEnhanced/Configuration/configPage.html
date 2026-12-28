@@ -964,12 +964,24 @@
   }
   var lightness = ({ red, green, blue }) => red + green + blue;
   var isLight = (background) => lightness(background) > 450;
+  function layOver(over, under) {
+    const mix = (top, below) => Math.round(top * over.alpha + below * (1 - over.alpha));
+    return { red: mix(over.red, under.red), green: mix(over.green, under.green), blue: mix(over.blue, under.blue), alpha: 1 };
+  }
   function panelColour(over, under) {
     if (over.alpha === 0) return null;
-    const mix = (top, below) => Math.round(top * over.alpha + below * (1 - over.alpha));
-    const solid = { red: mix(over.red, under.red), green: mix(over.green, under.green), blue: mix(over.blue, under.blue), alpha: 1 };
+    const solid = layOver(over, under);
     const readable = isLight(under) ? lightness(solid) > 600 : lightness(solid) < 240;
     return readable ? "rgb(".concat(solid.red, ", ").concat(solid.green, ", ").concat(solid.blue, ")") : null;
+  }
+  var A_LITTLE_LIGHTER = { red: 255, green: 255, blue: 255, alpha: 0.05 };
+  function surfaceColours(background, tint, menu) {
+    if (background.alpha === 0) return { page: null, panel: null };
+    const ground = tint ? layOver(tint, background) : background;
+    return {
+      page: panelColour(ground, background),
+      panel: menu && menu.alpha > 0 ? panelColour(menu, background) : panelColour(layOver(A_LITTLE_LIGHTER, ground), background)
+    };
   }
 
   // client/src/admin/config/page/theme.ts
@@ -994,9 +1006,13 @@
         const named = (name) => root.getPropertyValue(name).trim() !== "";
         const accent = named("--primary-accent-color") ? void 0 : ACCENTS.find(named);
         setPageProperty(page, "--primary-accent-color", accent ? "var(".concat(accent, ")") : null);
-        const menu = document.querySelector(".MuiDrawer-paper");
-        const over = menu && readColour(getComputedStyle(menu).backgroundColor);
-        setPageProperty(page, "--jea-panel", over && background ? panelColour(over, background) : null);
+        const colourOf = (selector) => {
+          const element = document.querySelector(selector);
+          return element && readColour(getComputedStyle(element).backgroundColor);
+        };
+        const surfaces = background && surfaceColours(background, colourOf(".backgroundContainer"), colourOf(".MuiDrawer-paperAnchorDockedLeft"));
+        setPageProperty(page, "--jea-page", surfaces?.page ?? null);
+        setPageProperty(page, "--jea-panel", surfaces?.panel ?? null);
       } catch (error) {
         console.warn("[JE] theme detection failed, defaulting to dark:", error);
         useLightText(false);
@@ -1664,7 +1680,11 @@
           tree.appendChild(a);
         });
         btn.after(tree);
+        btn.parentElement?.addEventListener("click", function(e) {
+          if (btn?.classList.contains("active") && e.target instanceof Node && btn.contains(e.target)) void jeOpenMediaTags("overview");
+        }, { capture: true, signal: lifecycle.signal });
         JEAdmin.onDocument("je-media-tags-section", function(e) {
+          JEAdmin.markAnalytics();
           var id = eventDetail(e).section;
           tree.querySelectorAll(".jea-nav-leaf").forEach(function(a) {
             var on = a.dataset.jeMtSection === id;

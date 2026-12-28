@@ -187,7 +187,7 @@ function lightTheme() {
     body { margin: 0 0 0 200px; padding: 0 16px; background: none; color: inherit; }
     .skinHeader { position: fixed; top: 0; left: 0; right: 0; height: 56px; }
     .MuiDrawer-paper { position: fixed; top: 0; left: 0; bottom: 0; width: 200px; background: rgba(255, 255, 255, 0.5); }` }));
-  document.body.append(...['skinHeader', 'MuiDrawer-paper'].map(name => Object.assign(document.createElement('div'), { className: name })));
+  document.body.append(...['skinHeader', 'MuiDrawer-paper MuiDrawer-paperAnchorDockedLeft'].map(name => Object.assign(document.createElement('div'), { className: name })));
 }
 
 // A failed load or read, the page's addresses and Apply all are in the frontend suite (admin/config/).

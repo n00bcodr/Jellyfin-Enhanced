@@ -456,11 +456,11 @@
             if (!asked && isCurrent()) ask();
           });
         };
-        const pointers = `.je-panel-nav-items [data-tab="${MEDIA_TAGS_PANE}"], [data-je-open-pane="${MEDIA_TAGS_PANE}"]`;
+        const entry = `.je-panel-nav-items [data-tab="${MEDIA_TAGS_PANE}"]`;
         for (const type of ["pointerover", "pointerdown", "focusin", "input"]) {
           ctx.help.addEventListener(type, ({ target }) => {
             if (!(target instanceof Element)) return;
-            if (target.closest(pointers)) want();
+            if (target.closest(entry)) want();
             else if (target.closest("#jePanelSearch")) wantSoon();
           }, { passive: true });
         }
@@ -557,18 +557,6 @@
       if (pane) activate(pane, true);
       return !!pane;
     };
-    help.addEventListener("click", (e) => {
-      const pointer = closestTarget(e, "[data-je-open-pane]");
-      if (!pointer) return;
-      const slug = pointer.dataset.jeOpenPane ?? "";
-      ctx.openPane(slug);
-      const pane = panes.find((p) => p.dataset.pane === slug);
-      const heading = pane && (queryElement(pane, '[role="tab"][aria-selected="true"]') || queryElement(pane, ".je-pane-title")) || null;
-      if (heading) {
-        if (!heading.matches("button")) heading.tabIndex = -1;
-        heading.focus();
-      }
-    });
     const showList = () => {
       body.classList.remove("je-pane-open");
       syncLayerFocus(true);

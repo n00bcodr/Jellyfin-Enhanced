@@ -61,8 +61,8 @@ export interface AdminEngine {
     setHash(key: string, value: string | null | undefined): void;
     /** Show the card an address names on the tab of this sidebar button. */
     openCard(button: Element | null | undefined, slug: string | null | undefined): void;
-    /** Put the analytics icon on every setting whose property the usage report carries (GET usage/fields). */
-    markAnalytics(properties: readonly string[]): void;
+    /** Put the analytics icon on every setting whose property the usage report carries (GET usage/fields). Without a list: again, with the last one. */
+    markAnalytics(properties?: readonly string[]): void;
     /**
      * Listen on document only while the copy of the page that adds the listener is the live one: jellyfin-web may hold
      * several copies, and a plain listener from an older one keeps acting.

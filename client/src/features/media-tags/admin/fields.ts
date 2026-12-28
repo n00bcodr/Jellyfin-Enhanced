@@ -82,14 +82,15 @@ export function fieldHtml(kit: TextKit, f: FieldDef, config: Config): string {
     const descId = f.desc ? `${f.id}Desc` : '';
     const described = descId ? ` aria-describedby="${descId}"` : '';
     const data = `data-je-field="${esc(f.key)}" data-je-setting-id="${esc(f.id)}"`;
-    // A per-user setting in a card that is not marked as a whole carries the marker itself.
-    const label = tx(f.label) + (f.scope === 'new' ? ` ${kit.perUserMark()}` : '');
+    // A per-user setting in a card that is not marked as a whole carries the marker itself: beside its switch, else after its label.
+    const mark = f.scope === 'new' ? kit.perUserMark() : '';
+    const label = tx(f.label) + (mark && f.type !== 'switch' ? ` ${mark}` : '');
     const desc = f.desc ? `<span class="je-ta-switch-desc" id="${descId}">${tx(f.desc, f.descParams)}</span>` : '';
     const text = `<span class="je-ta-switch-text"><span class="je-ta-switch-name" data-je-label>${label}</span>${desc}</span>`;
     const labelled = `<span class="je-ta-switch-text"><label class="je-ta-switch-name" for="${esc(f.id)}" data-je-label>${label}</label>${desc}</span>`;
     switch (f.type) {
         case 'switch':
-            return `<label class="je-ta-switch${f.master ? ' je-ta-switch--master' : ''}" data-field-row="${esc(f.id)}"><input type="checkbox" id="${esc(f.id)}" ${data} ${value ? 'checked' : ''}${described}>${text}</label>`;
+            return `<label class="je-ta-switch${f.master ? ' je-ta-switch--master' : ''}" data-field-row="${esc(f.id)}"><input type="checkbox" id="${esc(f.id)}" ${data} ${value ? 'checked' : ''}${described}>${mark}${text}</label>`;
         case 'select':
             return `<div class="je-ta-field" data-field-row="${esc(f.id)}">${labelled}`
                 + `<span class="je-ta-field-control"><select id="${esc(f.id)}" ${data}${described}>${(f.options || []).map(([v, k]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${optionLabel(kit, k)}</option>`).join('')}</select></span></div>`;

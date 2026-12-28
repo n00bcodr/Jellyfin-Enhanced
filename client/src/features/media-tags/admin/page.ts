@@ -185,24 +185,24 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
         const ownControls = hasOwnControls(s, groupId);
         const placement = (JE().core?.tagLayout?.GROUPS?.some((g) => g === groupId)
             ? `<a class="je-ta-link je-ta-crosslink" href="#" data-je-goto="layout:placement-${esc(groupId)}"><span class="je-ta-link-text">${tx('{group} position and limit (Layout defaults)', { group: name })}</span><span class="material-icons" aria-hidden="true">arrow_forward</span></a>` : '') + hiddenLinkHtml(JE().core?.tagHidden?.GROUPS, groupId, name, kit);
-        const mark = enable ? ` ${perUserMark()}` : '';
+        const mark = enable ? perUserMark() : ''; // beside its switch
         if (!ownControls) {
             // As every row: name first, the sample, then the switch on the right.
             return `<div class="je-ta-grow" data-group="${esc(groupId)}" data-section="${esc(s.id)}" data-enabled="${on}" data-open="false" data-je-static>`
                 + '<div class="je-ta-grow-head">'
-                + `<div class="je-ta-grow-text"><span class="je-ta-grow-name" id="jeTaSec-${esc(s.id)}">${esc(name)}${mark}</span><span class="je-ta-grow-sum"></span>`
+                + `<div class="je-ta-grow-text"><span class="je-ta-grow-name" id="jeTaSec-${esc(s.id)}">${esc(name)}</span><span class="je-ta-grow-sum"></span>`
                 + `${scopesHtml(groupId)}${placement}</div>`
                 + '<span class="je-ta-grow-sample" aria-hidden="true"></span>'
-                + (enable ? `<label class="je-ta-grow-check"><input type="checkbox" id="${esc(enable.id)}" data-je-field="${esc(enable.key)}" data-je-setting-id="${esc(enable.id)}" ${on ? 'checked' : ''} aria-label="${tx(enable.label)}"></label>` : '')
+                + (enable ? `${mark}<label class="je-ta-grow-check"><input type="checkbox" id="${esc(enable.id)}" data-je-field="${esc(enable.key)}" data-je-setting-id="${esc(enable.id)}" ${on ? 'checked' : ''} aria-label="${tx(enable.label)}"></label>` : '')
                 + '</div></div>';
         }
         return `<div class="je-ta-grow" data-group="${esc(groupId)}" data-section="${esc(s.id)}" data-enabled="${on}" data-open="false">`
             + '<div class="je-ta-grow-head">'
             // Turning a group on or off sets new users' default; say so beside it.
-            + `<div class="je-ta-grow-text"><span class="je-ta-grow-name" id="jeTaSec-${esc(s.id)}">${esc(name)}${mark}</span><span class="je-ta-grow-sum" id="jeTaSum-${esc(s.id)}"></span></div>`
+            + `<div class="je-ta-grow-text"><span class="je-ta-grow-name" id="jeTaSec-${esc(s.id)}">${esc(name)}</span><span class="je-ta-grow-sum" id="jeTaSum-${esc(s.id)}"></span></div>`
             + '<span class="je-ta-grow-sample" aria-hidden="true"></span>'
             // Name first, controls on the right (the page's setting rows): the switch, with its own 44px target, only turns the group on or off.
-            + (enable ? `<label class="je-ta-grow-check"><input type="checkbox" id="${esc(enable.id)}" data-je-field="${esc(enable.key)}" data-je-setting-id="${esc(enable.id)}" ${on ? 'checked' : ''} aria-labelledby="jeTaSec-${esc(s.id)}" aria-describedby="jeTaSum-${esc(s.id)}"></label>` : '')
+            + (enable ? `${mark}<label class="je-ta-grow-check"><input type="checkbox" id="${esc(enable.id)}" data-je-field="${esc(enable.key)}" data-je-setting-id="${esc(enable.id)}" ${on ? 'checked' : ''} aria-labelledby="jeTaSec-${esc(s.id)}" aria-describedby="jeTaSum-${esc(s.id)}"></label>` : '')
             + `<button type="button" class="je-ta-expand" aria-expanded="false" aria-controls="jeTaGroup-${esc(groupId)}" aria-label="${tx('Edit {name} settings', { name })}"><span class="je-ta-expand-text">${tx('Edit')}</span><span class="material-icons" aria-hidden="true">expand_more</span></button>`
             + '</div>'
             + `<div class="je-ta-grow-body" id="jeTaGroup-${esc(groupId)}" role="region" aria-labelledby="jeTaSec-${esc(s.id)}" hidden>${s.hint ? `<p class="je-ta-hint">${tx(s.hint)}</p>` : ''}`

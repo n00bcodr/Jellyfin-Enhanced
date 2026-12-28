@@ -62,7 +62,7 @@
   registerSection({
       tab: 'server',
       title: 'Native poster tags',
-          { id: 'nativePosterTagsEnabled', key: 'NativePosterTagsEnabled', type: 'switch', label: 'Native poster tags (experimental)' },
+          { id: 'nativePosterTagsEnabled', key: 'NativePosterTagsEnabled', type: 'switch', label: 'Native poster tags' },
           { id: 'nativePosterTagsWebClientNames', key: 'NativePosterTagsWebClientNames', type: 'textarea', label: 'Additional excluded apps' },
   */
   var normId = (id) => String(id).replace(/-/g, "").toLowerCase();
@@ -192,7 +192,7 @@
       title: "Native poster tags",
       hint: "Each user's tags drawn into poster images, for apps that can't show the web overlays.",
       fields: [
-        { id: "nativePosterTagsEnabled", key: "NativePosterTagsEnabled", type: "switch", label: "Native poster tags (experimental)", desc: "Uses each user's own tag choices, corners and order. Users can turn it off with Show Tags in Native Clients.", master: true },
+        { id: "nativePosterTagsEnabled", key: "NativePosterTagsEnabled", type: "switch", label: "Native poster tags", desc: "Uses each user's own tag choices, corners and order. Users can turn it off with Show Tags in Native Clients.", master: true },
         { id: "nativePosterTagsWebClientNames", key: "NativePosterTagsWebClientNames", type: "textarea", label: "Additional excluded apps", desc: "Apps that already show these tags themselves, such as a wrapper around the web UI, by their name under Dashboard › Devices; one per line or comma separated. Jellyfin Web, Media Player, Desktop, WebOS and Android are always excluded.", placeholder: "One per line", when: (c) => c.NativePosterTagsEnabled === true, hideWhenOff: true }
       ],
       render(ctx, body) {

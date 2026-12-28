@@ -813,7 +813,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         /// <summary>Legacy corner fallback for Awards.</summary>
         public string AwardsTagsPosition { get; set; } = "top-left";
         public bool PeopleTagsEnabled { get; set; }
-        /// <summary>Allows experimental poster tags drawn into poster images for native clients that don't run the web overlays.</summary>
+        /// <summary>Allows poster tags drawn into poster images for native clients that don't run the web overlays.</summary>
         public bool NativePosterTagsEnabled { get; set; }
         /// <summary>
         /// Extra Jellyfin client names (one per line or comma separated) that already run the web overlays and must

@@ -123,7 +123,7 @@ test('each language of Jellyfin has JE\'s file for it, or the one nearest to it'
 });
 // The first load asked for some 27 KB of en-US.json that say what en.json says. A kind of English with words of its own needs its file, though.
 // These texts differ only because they are older: en.json has had better words since, and Weblate's copy has not caught up.
-const OLDER = { 'en-US': { maintainerr_failed: 'Maintainerr: {error}' } };
+const OLDER = { 'en-US': { maintainerr_failed: 'Maintainerr: {error}', panel_settings_ui_native_poster_tags: 'Show Tags in Native Clients (Experimental)' } };
 test('a kind of English is asked for beside en.json exactly when its file says something else', async t => {
   const read = name => readFileSync(new URL(`${name}.json`, LOCALES), 'utf8');
   const english = JSON.parse(read('en'));

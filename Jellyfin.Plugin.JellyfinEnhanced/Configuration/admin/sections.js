@@ -685,6 +685,15 @@
             label: "Show Jump to Last Position Button in the Player",
             desc: "Adds a button to the player controls that returns to the position before the last seek. Touch devices only."
           },
+          // The player reads the server's value, so there is no personal copy to mark.
+          {
+            id: "showRatingInPlayer",
+            prop: "ShowRatingInPlayer",
+            type: "toggle",
+            perUser: false,
+            label: "Show Rating in the Video Player",
+            desc: 'TMDB and Rotten Tomatoes ratings before the "Ends at" time.'
+          },
           {
             id: "showPlaybackRatingBadge",
             prop: "ShowPlaybackRatingBadge",
@@ -2942,6 +2951,7 @@
    *  { id: 'longPress2xEnabled', type: 'toggle' }
    *  { id: 'pipButtonEnabled', type: 'toggle' }
    *  { id: 'jumpBackButtonEnabled', type: 'toggle' }
+   *  { id: 'showRatingInPlayer', type: 'toggle' }
    *  { id: 'showPlaybackRatingBadge', type: 'toggle' }
    *  { id: 'pauseScreenEnabled', type: 'toggle' }
    *  { id: 'autoSkipIntro', type: 'toggle' }

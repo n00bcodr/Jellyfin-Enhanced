@@ -1,5 +1,5 @@
 {
-  "_source": "What Shared/MediaTags/MediaTagsPageFields.cs, Features/Admin/Services/WhatsNewService.cs and scripts/generate_config_flag_groups.py read from the section modules at 0e141dfae70366c87e1ccd7eedd4b368887f5d3b (the hand-written JavaScript), through tests/frontend/helpers/admin-tags-declarations.mjs. The generated modules must read the same. Since then: TagKindLooks (Default look: Size and opacity per tag). Upstream 481a10ee moved the Maintainerr URL, key and refresh interval to the Services tab's form (the *arr tab's Maintainerr card), so they left this tab. Upstream 4892bb6f added the Bitrate quality category (ShowBitrateTag, BitrateTagOrder).",
+  "_source": "What Shared/MediaTags/MediaTagsPageFields.cs, Features/Admin/Services/WhatsNewService.cs and scripts/generate_config_flag_groups.py read from the section modules at 0e141dfae70366c87e1ccd7eedd4b368887f5d3b (the hand-written JavaScript), through tests/frontend/helpers/admin-tags-declarations.mjs. The generated modules must read the same. Since then: TagKindLooks (Default look: Size and opacity per tag). Upstream 481a10ee moved the Maintainerr URL, key and refresh interval to the Services tab's form (the *arr tab's Maintainerr card), so they left this tab. Upstream 4892bb6f added the Bitrate quality category (ShowBitrateTag, BitrateTagOrder). Upstream 5e160c33 moved the rating in the video player to the Playback tab's form, so it left this tab, and native poster tags are no longer called experimental.",
   "allowed": [
     "AgeRatingTagsEnabled",
     "AgeRatingTagsPosition",
@@ -76,7 +76,6 @@
     "ShowEditionTag",
     "ShowFrameRateTag",
     "ShowLowQualitySourceTag",
-    "ShowRatingInPlayer",
     "ShowResolutionTag",
     "ShowRuntimeTag",
     "ShowSourceTag",
@@ -224,7 +223,6 @@
     "ratingTagsSources",
     "ratingTagsMinScore",
     "ratingTagsColorByScore",
-    "showRatingInPlayer",
     "tagLookRulesJson",
     "tagCacheServerMode",
     "tagCacheExcludeLibraries",
@@ -925,13 +923,6 @@
           "tab": "groups",
           "group": "rating"
         }
-      ],
-      [
-        "showRatingInPlayer",
-        {
-          "tab": "groups",
-          "group": "rating"
-        }
       ]
     ],
     "rules.js": [
@@ -1498,11 +1489,6 @@
         "RatingTagsColorByScore",
         "Rating",
         "Colour by score"
-      ],
-      [
-        "ShowRatingInPlayer",
-        "Rating",
-        "Show the rating in the video player"
       ]
     ],
     "rules.js": [
@@ -1536,7 +1522,7 @@
       [
         "NativePosterTagsEnabled",
         "Native poster tags",
-        "Native poster tags (experimental)"
+        "Native poster tags"
       ],
       [
         "NativePosterTagsWebClientNames",

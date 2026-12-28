@@ -172,11 +172,11 @@ export function createMediaTagsSection(JE: Deps, internal: EnhancedUi): MediaTag
                 whenIdle(() => { soon = false; if (!asked && isCurrent()) ask(); });
             };
             // Pointing at it comes a moment before choosing it, so the section is often there when it is shown.
-            const pointers = `.je-panel-nav-items [data-tab="${MEDIA_TAGS_PANE}"], [data-je-open-pane="${MEDIA_TAGS_PANE}"]`;
+            const entry = `.je-panel-nav-items [data-tab="${MEDIA_TAGS_PANE}"]`;
             for (const type of ['pointerover', 'pointerdown', 'focusin', 'input']) {
                 ctx.help.addEventListener(type, ({ target }) => {
                     if (!(target instanceof Element)) return;
-                    if (target.closest(pointers)) want();
+                    if (target.closest(entry)) want();
                     // The search has the other sections' hits at once; this one's join them.
                     else if (target.closest('#jePanelSearch')) wantSoon();
                 }, { passive: true });

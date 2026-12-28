@@ -407,7 +407,7 @@ Run JE's background jobs manually or choose when they run.
 
 | Task | Default trigger | Requirements and effect |
 |---|---|---|
-| **Fetch Ratings from MDBList** | None | MDBList master, Fetch switch, valid key, and available quota. Fetches missing/stale movie/series ratings in batches and updates the server cache. |
+| **Fetch Ratings from MDBList** | None | MDBList master, Fetch switch, valid key, and available quota. Fetches missing/stale movie/series ratings in batches and updates the server cache. Shows as failed when MDBList could not be read completely; what came in is kept. |
 | **Sync Ratings from MDBList to Jellyfin** | None | MDBList master, Sync switch, and usable cached data. Writes Jellyfin's rating fields locally. |
 | **Refresh Translation Cache** | Server startup | Has clients fetch their translations again: open pages at once, others when they are opened. Can be run manually. |
 | **Refresh CDN Assets** | Server startup and every 24 hours | Refreshes server-local copies of external assets; no enable switch. |

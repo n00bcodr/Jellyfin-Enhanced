@@ -125,6 +125,13 @@ function setup(t, { loaded = false, stored = {}, phone = false, loader = true, s
     panel: () => $('#jellyfin-enhanced-panel'),
     section: () => $('#jellyfin-enhanced-panel .je-pane[data-pane="media-tags"]'),
     navButton: () => $('.je-panel-nav-items [data-tab="media-tags"]'),
+    /** Show the section with focus on its placeholder's heading. */
+    focusPlaceholder() {
+      this.navButton().click();
+      const heading = this.section().querySelector('.je-pane-title');
+      heading.tabIndex = -1;
+      heading.focus();
+    },
     async open() { await h.JE.showEnhancedPanel(); await settle(); },
     /** Point at Media Tags in the section list. */
     async want() { $('.je-panel-nav-items [data-tab="media-tags"]').dispatchEvent(new h.window.Event('pointerover', { bubbles: true })); await settle(); },
@@ -370,7 +377,7 @@ test('every way to Media Tags asks for its code, once', async t => {
     'pressing it in the list': h => event(h, '.je-panel-nav-items [data-tab="media-tags"]', 'pointerdown'),
     'reaching it with the keyboard': h => h.$('.je-panel-nav-items [data-tab="media-tags"]').focus(),
     'choosing it': h => h.$('.je-panel-nav-items [data-tab="media-tags"]').click(),
-    'pointing at a button that leads to it': h => event(h, '#jeOpenMediaTags', 'pointerover'),
+    'pointing at it in the list': h => event(h, '.je-panel-nav-items [data-tab="media-tags"]', 'pointerover'),
     'the search, which finds its controls': h => h.$('#jePanelSearch').focus(),
     'the phone\'s section list': h => { const list = h.$('#jePanelSection'); list.value = 'media-tags'; list.dispatchEvent(new h.window.Event('change', { bubbles: true })); },
   };
@@ -645,7 +652,7 @@ test('when the section fails to load it says so, and "Try again" asks the loader
   // Nothing of the group arrived: the loader forgets it, so asking again requests it again.
   h.JE.loader = { ensure: ids => { h.asked.push([...ids]); return h.asked.length === 1 ? failed.promise : h.gate.promise.then(h.loadHub); }, state: () => ({}) };
   await h.open();
-  h.$('#jeOpenMediaTags').click();
+  h.focusPlaceholder();
   const section = h.section();
   assert.ok(section.contains(h.document.activeElement), 'focus is on the placeholder');
   failed.resolve();
@@ -711,11 +718,11 @@ test('when the hub\'s code ran but a tag module it reads did not (the build thro
   assert.ok(h.$('#jellyfin-enhanced-panel .je-pane[data-pane="shortcuts"]'), 'the rest of the panel stays');
 });
 
-test('focus on the placeholder (its "Open" pointer) moves to the hub\'s selected tab when it arrives', async t => {
+test('focus on the placeholder moves to the hub\'s selected tab when it arrives', async t => {
   const h = setup(t, { stored: { lastOpenedTab: 'ui' } });
   await h.open();
-  h.$('#jeOpenMediaTags').click();
-  assert.ok(h.section().contains(h.document.activeElement), 'the pointer focused the placeholder\'s heading');
+  h.focusPlaceholder();
+  assert.ok(h.section().contains(h.document.activeElement), 'focus is on the placeholder\'s heading');
   await h.arrive();
   const selected = h.$('#jeMediaTagsHub [role="tab"][aria-selected="true"]');
   assert.equal(h.document.activeElement, selected);
