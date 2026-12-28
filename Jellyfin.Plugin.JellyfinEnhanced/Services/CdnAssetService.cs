@@ -215,39 +215,51 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 ["anilist-static/icon.svg"] = ("misc.anilist-icon.svg", "image/svg+xml"),
             };
 
-        private static readonly ConcurrentDictionary<string, CdnAsset?> _bundledCache = new();
+        private static readonly ConcurrentDictionary<string, CdnAsset> _bundledCache = new();
 
         private static CdnAsset? GetBundled(string key)
         {
-            return _bundledCache.GetOrAdd(key, k =>
+            // Only ever cache assets that actually resolve. The key is built straight
+            // from the request path, and this endpoint is anonymous, so caching a miss
+            // would let any unauthenticated caller grow this dictionary without bound
+            // (one permanent entry per distinct bogus path, e.g. /cdn/ibb/<random>)
+            // until the server is restarted.
+            if (_bundledCache.TryGetValue(key, out var cached))
             {
-                string resource;
-                string contentType;
-                if (BundledFixed.TryGetValue(k, out var fixedEntry))
-                {
-                    (resource, contentType) = fixedEntry;
-                }
-                else if (k.StartsWith("mdblist-logos/", StringComparison.Ordinal) && k.EndsWith(".png", StringComparison.Ordinal))
-                {
-                    resource = k.Replace('/', '.');
-                    contentType = "image/png";
-                }
-                else
-                {
-                    return null;
-                }
+                return cached;
+            }
 
-                using var stream = typeof(CdnAssetService).Assembly.GetManifestResourceStream(BundledPrefix + resource);
-                if (stream == null)
-                {
-                    return null;
-                }
+            return ReadBundled(key) is { } asset ? _bundledCache.GetOrAdd(key, asset) : null;
+        }
 
-                using var ms = new MemoryStream();
-                stream.CopyTo(ms);
-                var bytes = ms.ToArray();
-                return new CdnAsset(bytes, contentType, "\"" + Convert.ToHexString(SHA256.HashData(bytes)) + "\"");
-            });
+        private static CdnAsset? ReadBundled(string key)
+        {
+            string resource;
+            string contentType;
+            if (BundledFixed.TryGetValue(key, out var fixedEntry))
+            {
+                (resource, contentType) = fixedEntry;
+            }
+            else if (key.StartsWith("mdblist-logos/", StringComparison.Ordinal) && key.EndsWith(".png", StringComparison.Ordinal))
+            {
+                resource = key.Replace('/', '.');
+                contentType = "image/png";
+            }
+            else
+            {
+                return null;
+            }
+
+            using var stream = typeof(CdnAssetService).Assembly.GetManifestResourceStream(BundledPrefix + resource);
+            if (stream == null)
+            {
+                return null;
+            }
+
+            using var ms = new MemoryStream();
+            stream.CopyTo(ms);
+            var bytes = ms.ToArray();
+            return new CdnAsset(bytes, contentType, "\"" + Convert.ToHexString(SHA256.HashData(bytes)) + "\"");
         }
 
         /// <summary>
