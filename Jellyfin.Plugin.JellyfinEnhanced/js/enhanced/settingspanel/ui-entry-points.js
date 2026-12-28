@@ -110,11 +110,7 @@
         nativeSettingsButton.parentElement.insertBefore(enhancedSettingsBtn, nativeSettingsButton);
     };
 
-    /**
-     * Adds the "Jellyfin Enhanced" link to the avatar dropdown (`#app-user-menu`)
-     * on Jellyfin 12's MUI toolbar, which has no sidebar to fall back to.
-     * Clones the real "Settings" item so it inherits MUI's actual classes.
-     */
+    // Clone Settings in Jellyfin 12 avatar menu to inherit MUI styling.
     JE.addUserMenuLink = () => {
         const inject = () => {
             if (document.getElementById('jellyfinEnhancedUserMenuLink')) return;
@@ -122,6 +118,10 @@
             if (!settingsLink) return;
 
             const link = settingsLink.cloneNode(true);
+            // A cloned MUI item never receives React's focus-state updates.
+            link.classList.remove('Mui-focusVisible');
+            link.addEventListener('focus', () => link.classList.add('Mui-focusVisible'));
+            link.addEventListener('blur', () => link.classList.remove('Mui-focusVisible'));
             link.id = 'jellyfinEnhancedUserMenuLink';
             link.href = '#';
 
@@ -152,10 +152,7 @@
         JE.helpers.onBodyMutation('user-menu-link', inject);
     };
 
-    /**
-     * Injects the "Jellyfin Enhanced" link into the user preferences menu (mypreferencesmenu.html).
-     * Adds it as the last item in the first vertical section (after Controls).
-     */
+    // Add Enhanced after Controls in the first preferences section.
     let userPrefsViewHookInstalled = false;
 
     JE.addUserPreferencesLink = () => {
@@ -163,15 +160,14 @@
             const menuContainer = document.querySelector('#myPreferencesMenuPage:not(.hide) .verticalSection');
             if (!menuContainer) return false;
 
-            // Check if link already exists
             if (document.querySelector('#jellyfinEnhancedUserPrefsLink')) return true;
 
-            // Create the link element matching Jellyfin's structure
             const enhancedLink = document.createElement('a', 'emby-linkbutton');
             enhancedLink.id = 'jellyfinEnhancedUserPrefsLink';
             enhancedLink.setAttribute('data-ripple', 'false');
             enhancedLink.href = '#';
-            enhancedLink.className = 'listItem-border emby-button';
+            enhancedLink.classList.add('listItem-border', 'emby-button');
+            if (menuContainer.closest('.layout-tv')) enhancedLink.classList.add('show-focus');
             enhancedLink.style.display = 'block';
             enhancedLink.style.padding = '0';
             enhancedLink.style.margin = '0';
@@ -190,21 +186,13 @@
                 JE.showEnhancedPanel();
             });
 
-            // Insert at the end of the first vertical section
             menuContainer.appendChild(enhancedLink);
             return true;
         };
 
-        // Try to add immediately
         if (addLinkToMenu()) return;
 
-        // Not visible yet. This function already runs on every body mutation
-        // batch (see the dom-observer in events.js), which covers the menu's
-        // content arriving. The remaining case is a cached menu page being
-        // re-shown by a class toggle alone, which the shared childList observer
-        // does not see: hook the view-show pipeline once for that instead of
-        // the document-wide attribute observer that used to stay attached (and
-        // fire on every class change anywhere) until the menu was first opened.
+        // The body observer misses cached pages shown by class changes alone.
         if (userPrefsViewHookInstalled) return;
         userPrefsViewHookInstalled = true;
         JE.core.navigation.onViewPage(() => {
