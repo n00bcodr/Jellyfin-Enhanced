@@ -914,7 +914,7 @@
         }
       });
     }
-    function cycleWithinSheet(container, emptyToastKey, toastVar) {
+    function cycleWithinSheet(container, emptyToastKey, toastVar, wanted) {
       const options = Array.from(container.querySelectorAll(".actionSheetMenuItem")).filter((item) => /^-?\d+$/.test(item.getAttribute("data-id") || ""));
       if (!options.some((item) => item.getAttribute("data-id") !== "-1")) {
         JE2.toast(JE2.t(emptyToastKey));
@@ -932,8 +932,11 @@
           return check && getComputedStyle(check).visibility !== "hidden";
         });
       }
-      const next = options[(currentIndex + 1) % options.length];
-      if (!next) return;
+      const next = wanted === void 0 ? options[(currentIndex + 1) % options.length] : options.find((option) => option.getAttribute("data-id") === String(wanted));
+      if (!next) {
+        closeActionSheet(container);
+        return;
+      }
       activate(
         /** @type {HTMLElement} */
         next
@@ -946,12 +949,12 @@
       const labelEl = next.querySelector(".listItemBodyText");
       JE2.toast(JE2.t("toast_" + toastVar, { [toastVar]: JE2.escapeHtml((labelEl && labelEl.textContent || "").trim()) }));
     }
-    function cycleTrackMenu(buttonSelector, emptyToastKey, toastVar) {
+    function cycleTrackMenu(buttonSelector, emptyToastKey, toastVar, wanted) {
       const lease = lifetime2.lease(getVideo2());
       const title = osdButtonTitle(buttonSelector);
       const alreadyOpen = findOpenSheetByTitle(title);
       if (alreadyOpen) {
-        cycleWithinSheet(alreadyOpen, emptyToastKey, toastVar);
+        cycleWithinSheet(alreadyOpen, emptyToastKey, toastVar, wanted);
         return;
       }
       if (pendingMenuOpen) return;
@@ -969,7 +972,7 @@
           }
           return;
         }
-        cycleWithinSheet(container, emptyToastKey, toastVar);
+        cycleWithinSheet(container, emptyToastKey, toastVar, wanted);
       }).catch((err) => {
         console.warn("🪼 Jellyfin Enhanced: track cycling failed:", err);
       }).finally(() => {
@@ -1027,7 +1030,7 @@
     lifetime2.onReset(() => {
       chosen.audio = chosen.subtitle = null;
     });
-    return function cycle(kind) {
+    return function cycle(kind, wanted) {
       const now = playing2();
       if (!now) return false;
       const tracks2 = decodeStreams(now.source).filter((stream2) => stream2.Type === (kind === "audio" ? "Audio" : "Subtitle") && stream2.Index !== void 0);
@@ -1038,8 +1041,8 @@
       const file = fileOf(now), playingIndex = now.track(kind), last = chosen[kind];
       const waiting = last?.file === file && (last.timer !== null || performance.now() - last.at < TAKEN_UP_MS);
       const order = [...kind === "subtitle" ? [-1] : [], ...tracks2.map((track2) => track2.Index)];
-      const index = order[(order.indexOf(waiting ? last.index : playingIndex) + 1) % order.length] ?? -1;
-      const track = (wanted) => tracks2.find(({ Index }) => Index === wanted);
+      const index = wanted ?? order[(order.indexOf(waiting ? last.index : playingIndex) + 1) % order.length] ?? -1;
+      const track = (number2) => tracks2.find(({ Index }) => Index === number2);
       const name = JE2.escapeHtml(nameOf(track(index)));
       JE2.toast(kind === "audio" ? JE2.t("toast_audio", { audio: name }) : JE2.t("toast_subtitle", { subtitle: name }));
       if (order.length < 2) return true;
@@ -1108,7 +1111,7 @@
       }
     }
     const trackCycleChains = { subtitle: Promise.resolve(), audio: Promise.resolve() };
-    async function cycleTrackViaApi(kind, press) {
+    async function cycleTrackViaApi(kind, press, wanted) {
       const ac = ApiClient2;
       if (!ac) return false;
       const onVideoPage = () => press.current() && (typeof JE2.isVideoPage !== "function" || JE2.isVideoPage());
@@ -1142,7 +1145,7 @@
       const current = rememberedIndex(kind, sessionId, itemId, mediaSourceId, reported);
       const effective = current !== null ? current : typeof reported === "number" ? reported : -1;
       const position = candidates.indexOf(effective);
-      const next = candidates[(position + 1) % candidates.length];
+      const next = wanted ?? candidates[(position + 1) % candidates.length];
       if (next === void 0) return false;
       const commandName = kind === "subtitle" ? "SetSubtitleStreamIndex" : "SetAudioStreamIndex";
       const itemNow = currentItemHint();
@@ -1180,11 +1183,11 @@
       return name || "#" + stream2.Index;
     }
     const cycleInPage = createTrackCycle(context2, trackDisplayName);
-    function cycleTrack(kind) {
-      if (cycleInPage(kind)) return;
+    function cycleTrack(kind, wanted) {
+      if (cycleInPage(kind, wanted)) return;
       if (!ApiClient2) {
         forgetCommanded(kind);
-        runMenuFallback(kind);
+        runMenuFallback(kind, wanted);
         return;
       }
       const hint = currentItemHint();
@@ -1206,24 +1209,25 @@
       trackCycleChains[kind] = trackCycleChains[kind].then(async () => {
         let handled = false;
         try {
-          handled = await cycleTrackViaApi(kind, press);
+          handled = await cycleTrackViaApi(kind, press, wanted);
         } catch (err) {
           console.warn("🪼 Jellyfin Enhanced: API track cycle failed", err);
         }
         if (handled || !press.current()) return;
         if (typeof JE2.isVideoPage === "function" && !JE2.isVideoPage()) return;
         forgetCommanded(kind);
-        runMenuFallback(kind);
+        runMenuFallback(kind, wanted);
       });
     }
-    function runMenuFallback(kind) {
+    function runMenuFallback(kind, wanted) {
       if (kind === "subtitle") {
-        cycleTrackMenu("button.btnSubtitles", "toast_no_subtitles_found", "subtitle");
+        cycleTrackMenu("button.btnSubtitles", "toast_no_subtitles_found", "subtitle", wanted);
       } else {
-        cycleTrackMenu("button.btnAudio", "toast_no_audio_tracks_found", "audio");
+        cycleTrackMenu("button.btnAudio", "toast_no_audio_tracks_found", "audio", wanted);
       }
     }
     JE2.cycleSubtitleTrack = () => cycleTrack("subtitle");
+    JE2.turnSubtitlesOff = () => cycleTrack("subtitle", -1);
     JE2.cycleAudioTrack = () => cycleTrack("audio");
     JE2.openTrackMenu = (selector, missingKey) => {
       if (handleOpenSheet(selector)) return;

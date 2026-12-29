@@ -93,8 +93,27 @@ test('track keys: a choice that waits is not made for the next episode, nor afte
 
 test('track keys: a film without subtitles says so; one with a single sound track names it and changes nothing', async t => {
   const h = page(t, { plays: film([track('Video', 0), track('Audio', 1)]) });
-  h.JE.cycleSubtitleTrack(); h.JE.cycleAudioTrack(); await h.wait(1000);
-  assert.deepEqual([h.toasts, h.asked, h.requests], [['toast_no_subtitles_found', 'toast_audio Audio 1'], [], []]);
+  h.JE.cycleSubtitleTrack(); h.JE.turnSubtitlesOff(); h.JE.cycleAudioTrack(); await h.wait(1000);
+  assert.deepEqual([h.toasts, h.asked, h.requests], [['toast_no_subtitles_found', 'toast_no_subtitles_found', 'toast_audio Audio 1'], [], []]);
+});
+
+// Upstream 0a221cbc: Turn Subtitles Off, a shortcut of its own beside the one that goes from track to track.
+test('subtitle off key: Off is chosen from whichever track shows, and the next track key goes on from there', async t => {
+  const plays = { ...film([track('Audio', 1), track('Subtitle', 2, { DeliveryMethod: 'External' }), track('Subtitle', 4, { DeliveryMethod: 'External' })]), subtitle: 2 }, h = page(t, { plays });
+  h.JE.turnSubtitlesOff(); assert.equal(plays.subtitle, -1);
+  h.JE.turnSubtitlesOff();
+  h.JE.cycleSubtitleTrack(); assert.equal(plays.subtitle, 2);
+  await h.wait(2000);
+  assert.deepEqual([h.asked, h.toasts, h.requests], [['subtitle -1', 'subtitle 2'], ['toast_subtitle Off', 'toast_subtitle Off', 'toast_subtitle Subtitle 2'], []]);
+});
+
+test('subtitle off key: a track that waits for its new stream is not chosen any more', async t => {
+  const plays = { ...film([track('Audio', 1), track('Subtitle', 4), track('Subtitle', 5)]), method: 'Transcode' }, h = page(t, { plays });
+  h.JE.cycleSubtitleTrack(); h.JE.turnSubtitlesOff(); await h.wait(300);
+  assert.deepEqual(h.asked, [], 'they were off, and stay off');
+  plays.subtitle = 5; await h.wait(2000);
+  h.JE.turnSubtitlesOff(); await h.wait(300);
+  assert.deepEqual(h.asked, ['subtitle -1'], 'one drawn into the picture goes too');
 });
 
 test('track keys: when the page steers another device, the server is asked as before', async t => {

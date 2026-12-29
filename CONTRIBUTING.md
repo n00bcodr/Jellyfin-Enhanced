@@ -25,7 +25,7 @@ See the [Contributing Translations](https://n00bcodr.github.io/Jellyfin-Enhanced
 
 ## 🚀 Getting Started
 
-This rewrite supports Jellyfin 12.x on .NET 10 only. `-p:JellyfinTarget=jf12` remains accepted for tooling compatibility; `jf10`, other targets, and non-.NET 10 builds fail explicitly. Older and future major hosts are unsupported.
+JE supports Jellyfin 12.x on .NET 10 only. `-p:JellyfinTarget=jf12` remains accepted for tooling compatibility; `jf10`, other targets, and non-.NET 10 builds fail explicitly. Older and future major hosts are unsupported.
 
 
 ### Project Structure

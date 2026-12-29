@@ -100,4 +100,26 @@ public class CoreShortcutBackfillTests
         Assert.True(started.Saves > 0);
         Assert.Equal(rows.Select(s => s.Name + "=" + s.Key).Order(), started.Plugin.Configuration.Shortcuts.Select(s => s.Name + "=" + s.Key).Order());
     }
+
+    // Upstream 0a221cbc brought Turn Subtitles Off after 12.20.0.0, whose settings file therefore has no row for it.
+    [Fact]
+    public void A_list_stored_by_12_20_gets_Turn_Subtitles_Off_without_a_key_once()
+    {
+        Shortcut[] stored = [.. new PluginConfiguration().Shortcuts.Where(s => s.Name != "TurnSubtitlesOff")];
+        stored.Single(s => s.Name == "CycleSubtitleTracks").Key = "Ctrl+9";
+        Shortcut[] now;
+        using (var first = new Started(ReadFrom(stored)))
+        {
+            Assert.True(first.Saves > 0);
+            now = [.. first.Plugin.Configuration.Shortcuts];
+        }
+
+        var added = Assert.Single(now.Except(stored));
+        Assert.Equal(("TurnSubtitlesOff", "", "Turn Subtitles Off", "Player"), (added.Name, added.Key, added.Label, added.Category));
+        Assert.Equal(stored, now.Where(s => s != added));
+
+        using var second = new Started(ReadFrom(now));
+        Assert.Equal(0, second.Saves);
+        Assert.Equal(now, second.Plugin.Configuration.Shortcuts);
+    }
 }

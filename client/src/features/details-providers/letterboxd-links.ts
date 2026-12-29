@@ -68,9 +68,9 @@ function startLetterboxdLinks(undo: Undo): void {
         const button = externalLink(JE.helpers, url, { title: label });
         if (JE.pluginConfig?.ShowLetterboxdLinkAsText) {
             button.textContent = label;
-            button.className = 'button-link emby-button letterboxd-link';
+            button.classList.add('button-link', 'emby-button', 'letterboxd-link');
         } else {
-            button.className = 'button-link emby-button letterboxd-link letterboxd-link-icon';
+            button.classList.add('button-link', 'emby-button', 'letterboxd-link', 'letterboxd-link-icon');
             button.style.setProperty('--je-icon-size', `${externalLinkIconSize()}px`);
         }
         return button;

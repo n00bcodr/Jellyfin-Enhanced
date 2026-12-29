@@ -376,7 +376,7 @@
     let button = visiblePage.querySelector(".je-spoiler-blur-btn");
     if (!button) {
       button = createCustomElement("button", "emby-button");
-      button.className = "button-flat detailButton emby-button je-spoiler-blur-btn";
+      button.classList.add("button-flat", "detailButton", "emby-button", "je-spoiler-blur-btn");
       button.type = "button";
       placeButton(button, container);
       const targetButton = button;

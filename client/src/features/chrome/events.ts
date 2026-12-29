@@ -48,7 +48,7 @@ export interface EventsBridge {
     isVideoPage(): boolean;
     showEnhancedPanel?(): void;
     cycleAspect?(): void; togglePlaybackInfo?(): void; toggleEpisodePreview?(): void;
-    cycleSubtitleTrack?(): void; cycleAudioTrack?(): void; openTrackMenu?(selector: string, missingKey: string): void;
+    cycleSubtitleTrack?(): void; turnSubtitlesOff?(): void; cycleAudioTrack?(): void; openTrackMenu?(selector: string, missingKey: string): void;
     resetPlaybackSpeed?(): void; adjustPlaybackSpeed?(direction: 'increase' | 'decrease'): void;
     skipIntroOutro?(): void; frameStep?(direction: 'back' | 'forward'): void;
     adjustSubtitleOffset?(deltaSeconds: number): void;
@@ -149,6 +149,8 @@ export function createEvents(ctx: EventsContext) {
             ['AudioMenu', () => { if (!document.querySelector('.actionSheet')) JE.openTrackMenu?.('button.btnAudio', 'toast_no_audio_tracks_found'); }],
             // Never on auto-repeat: each cycle is a real stream switch (transcode restarts).
             ['CycleSubtitleTracks', () => { if (!event.repeat) JE.cycleSubtitleTrack?.(); }],
+            // Ships without a key (upstream #1155).
+            ['TurnSubtitlesOff', () => { if (!event.repeat) JE.turnSubtitlesOff?.(); }],
             ['CycleAudioTracks', () => { if (!event.repeat) JE.cycleAudioTrack?.(); }],
             ['ResetPlaybackSpeed', () => JE.resetPlaybackSpeed?.()],
             ['IncreasePlaybackSpeed', () => JE.adjustPlaybackSpeed?.('increase')],

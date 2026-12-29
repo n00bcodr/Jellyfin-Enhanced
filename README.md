@@ -58,7 +58,7 @@
 4. **Restart** Jellyfin and refresh your browser (<kbd>Ctrl</kbd>+<kbd>F5</kbd>). Press <kbd>?</kbd> outside an input or textarea, or choose **Enhanced Panel** in the drawer. On Jellyfin 12, choose **Jellyfin Enhanced** in the avatar menu. If the panel opens, JE’s web tools have loaded.
 
 > [!IMPORTANT]
-> This development rewrite targets **Jellyfin 12.x only** and is not a published release. Older and future major hosts are unsupported. See [rewrite scope and status](docs/rewrite/README.md). Something not working? See the [installation guide](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/installation/installation/) and [troubleshooting](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/installation/troubleshooting/).
+> JE supports **Jellyfin 12.x**. On Jellyfin 10.11, the catalog keeps offering JE 12.19, the last release built for it. Something not working? See the [installation guide](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/installation/installation/) and [troubleshooting](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/installation/troubleshooting/).
 
 <details>
 <summary>First admin settings and defaults</summary>

@@ -119,7 +119,7 @@
           const slug = slugifyTagName(tagName);
           const route = export62(tag, server);
           const link = createCustomElement("a", "emby-linkbutton");
-          link.className = "button-link emby-button arr-tag-link";
+          link.classList.add("button-link", "emby-button", "arr-tag-link");
           link.href = `#!/${route}`;
           link.title = JE.t("arr_tag_links_tooltip", { tag });
           link.addEventListener("click", (event) => {

@@ -123,7 +123,7 @@ export const findPluginPageLink = (pluginPage: string): HTMLElement | null =>
 
 function buildLink(page: StandalonePage, open: () => void): HTMLAnchorElement {
     const item = createCustomElement('a', 'emby-linkbutton');
-    item.className = `navMenuOption lnkMediaFolder emby-button ${page.link.className}`;
+    item.classList.add('navMenuOption', 'lnkMediaFolder', 'emby-button', page.link.className);
     item.href = '#';
     const icon = document.createElement('span');
     icon.className = 'navMenuOptionIcon material-icons';

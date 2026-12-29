@@ -237,7 +237,7 @@ function createReportButton(container: Element | null, tmdbId: TmdbId, itemName:
         return null;
     }
     const button = createCustomElement('button', 'emby-button');
-    button.className = 'button-flat detailButton emby-button jellyseerr-report-issue-icon';
+    button.classList.add('button-flat', 'detailButton', 'emby-button', 'jellyseerr-report-issue-icon');
     button.type = 'button';
     button.dataset.issuesOf = titleKey(tmdbId, mediaType);
     const title = t('jellyseerr_report_issue_button');
@@ -263,7 +263,7 @@ function createUnavailableButton(container: Element | null, _itemName: string, _
     if (!container) return null;
     const why = t(UNAVAILABLE_REASONS[reason] ?? 'jellyseerr_report_unavailable_toast');
     const button = createCustomElement('button', 'emby-button');
-    button.className = 'button-flat detailButton emby-button jellyseerr-report-unavailable-icon';
+    button.classList.add('button-flat', 'detailButton', 'emby-button', 'jellyseerr-report-unavailable-icon');
     button.type = 'button';
     button.setAttribute('aria-label', why);
     button.title = why;
@@ -363,7 +363,7 @@ function holdButtonPlace(page: Element): HTMLElement | null {
     const container = findButtonContainer(page);
     if (!container) return null;
     const room = createCustomElement('button', 'emby-button');
-    room.className = 'je-report-room button-flat detailButton emby-button';
+    room.classList.add('je-report-room', 'button-flat', 'detailButton', 'emby-button');
     room.innerHTML = detailButtonContent('warning');
     placeButton(container, asRoom(room));
     return room;

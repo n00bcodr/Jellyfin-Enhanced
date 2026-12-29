@@ -235,6 +235,15 @@ test('the Seerr request dialog has a stand-in that loads the seerr group for the
   assert.equal(JE.jellyseerrModal.ensureLoaded.jeLazyGroup, undefined, 'the module replaced the stand-in');
 });
 
+// Upstream 0a221cbc: as the player's other keys.
+test('the key for no subtitles, pressed while the player is still on its way, turns them off once it is there', async t => {
+  const boot = bootLoader(t, { manifest: [...BOOT_MODULES, 'fake/player-1.js'], groups: [{ id: 'player', modules: ['fake/player-1.js'] }], modules: { 'fake/player-1.js': defines('turnSubtitlesOff') } });
+  await boot.booted();
+  assert.equal(boot.plugin.turnSubtitlesOff?.jeLazyGroup, 'player');
+  assert.equal(await boot.plugin.turnSubtitlesOff(), 'result:turnSubtitlesOff');
+  assert.deepEqual(plain(boot.calls.filter(call => call.path === 'turnSubtitlesOff')), [{ path: 'turnSubtitlesOff', args: [] }]);
+});
+
 test('a stand-in whose group does not define the function logs that it is not available', async t => {
   const boot = standIns(t, {}, { expectedConsoleErrors: [/'showEnhancedPanel' is not available \(component group 'settings' did not load\)/] });
   await boot.booted();

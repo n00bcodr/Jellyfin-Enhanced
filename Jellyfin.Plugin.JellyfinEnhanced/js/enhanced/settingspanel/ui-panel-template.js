@@ -63,6 +63,7 @@
     "SubtitleMenu",
     "AudioMenu",
     "CycleSubtitleTracks",
+    "TurnSubtitlesOff",
     "CycleAudioTracks",
     "IncreasePlaybackSpeed",
     "DecreasePlaybackSpeed",

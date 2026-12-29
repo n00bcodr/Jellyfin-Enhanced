@@ -531,6 +531,26 @@ test('Jump to % of video has a row in the shortcut grid while it is off for ever
   assert.equal(row('Jump to %'), undefined, 'as on every other page');
 });
 
+// Upstream 0a221cbc, over the list that 12.20.0.0 stored: it has no row for this shortcut.
+test('Turn Subtitles Off is in the shortcut grid without a key, also when the stored list does not know it, and gets the key set there', async t => {
+  const { DEFAULT_SHORTCUTS: all } = await domain('shortcuts.ts');
+  const stored = all.filter(s => s.Name !== 'TurnSubtitlesOff').map(s => (s.Name === 'CycleSubtitleTracks' ? { ...s, Key: 'X' } : { ...s }));
+  const h = await shown(t, { saved: { Shortcuts: stored } });
+  const rows = () => [...h.document.querySelectorAll('#shortcut-grid .je-sc-row')].map(r => r.lastElementChild.textContent);
+  const row = () => [...h.document.querySelectorAll('#shortcut-grid .je-sc-row')].find(r => /Turn Subtitles Off/.test(r.textContent));
+  const press = key => row().querySelector('.je-sc-key').dispatchEvent(new h.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  const at = rows().indexOf('Turn Subtitles Off');
+  assert.deepEqual(rows().slice(at - 1, at + 2), ['\u2022Cycle Subtitle Tracks', 'Turn Subtitles Off', 'Cycle Audio Tracks'], 'where it belongs, and not marked as changed');
+  assert.equal(row().querySelector('.je-sc-key').textContent, 'Disabled');
+  press('k');
+  assert.match(h.document.getElementById('shortcut-error-comment').textContent, /'K' is already used by the Jellyfin player/);
+  press('u');
+  await savedNow(h);
+  const sent = h.calls.patches.at(-1).Changes.Shortcuts;
+  assert.deepEqual(sent.find(s => s.Name === 'TurnSubtitlesOff'), { Name: 'TurnSubtitlesOff', Key: 'U', Label: 'Turn Subtitles Off', Category: 'Player' });
+  assert.deepEqual(sent.filter(s => s.Name !== 'TurnSubtitlesOff'), stored, 'the others stay as they were stored');
+});
+
 test('Escape leaves a key of the shortcut grid as it is', async t => {
   const h = await shown(t, {});
   const chip = () => [...h.document.querySelectorAll('#shortcut-grid .je-sc-row')].find(r => /Open Search/.test(r.textContent)).querySelector('.je-sc-key');

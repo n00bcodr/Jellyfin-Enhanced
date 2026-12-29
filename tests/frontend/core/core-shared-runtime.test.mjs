@@ -195,3 +195,16 @@ test('no client source sets is after creating an element (v0 engines never upgra
  walk(root);
  assert.deepEqual(offenders, [], 'create these with createCustomElement(tag, type) from features/shared/dom.ts');
 });
+// (Jellyfin gives a button on a TV the class that shows the focus as it is made: `className = …` afterwards takes it away.)
+test('no client source replaces the classes Jellyfin gave a button as it was made (on a TV nothing would show the focus)', () => {
+ const root = new URL('../../../client/src/', import.meta.url), offenders = [];
+ const made = /\b(\w+) = (?:createCustomElement\('\w+', 'emby-(?:link)?button'\)|externalLink\()/g;
+ for (const file of readdirSync(root, { recursive: true }).filter(name => name.endsWith('.ts'))) {
+  const text = readFileSync(new URL(file, root), 'utf8');
+  for (const { 0: found, 1: name, index } of text.matchAll(made)) {
+   const after = text.slice(index + found.length, index + found.length + 700);
+   if (new RegExp(`\\b${name}\\.className = ['"\`]`).test(after)) offenders.push(`${file}:${text.slice(0, index).split('\n').length}`);
+  }
+ }
+ assert.deepEqual(offenders.sort(), [], 'add to their classes with classList.add');
+});

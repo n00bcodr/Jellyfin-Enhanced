@@ -1434,6 +1434,7 @@
           "cycleAspect",
           "togglePlaybackInfo",
           "cycleSubtitleTrack",
+          "turnSubtitlesOff",
           "cycleAudioTrack",
           "openTrackMenu",
           "resetPlaybackSpeed",

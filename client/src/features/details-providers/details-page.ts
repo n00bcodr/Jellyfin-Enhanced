@@ -95,7 +95,7 @@ function addHideContentButton(hidden: HiddenContentFacade, itemId: string, showI
 
     const buttonLease = detailsLease(JE.session, itemId, visiblePage);
     const button = createCustomElement('button', 'emby-button');
-    button.className = 'button-flat detailButton emby-button je-detail-hide-btn';
+    button.classList.add('button-flat', 'detailButton', 'emby-button', 'je-detail-hide-btn');
     button.type = 'button';
 
     const hideLabel = label('hidden_content_hide_button', 'Hide');

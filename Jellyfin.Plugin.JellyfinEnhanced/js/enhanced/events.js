@@ -287,6 +287,10 @@
         ["CycleSubtitleTracks", () => {
           if (!event.repeat) JE.cycleSubtitleTrack?.();
         }],
+        // Ships without a key (upstream #1155).
+        ["TurnSubtitlesOff", () => {
+          if (!event.repeat) JE.turnSubtitlesOff?.();
+        }],
         ["CycleAudioTracks", () => {
           if (!event.repeat) JE.cycleAudioTrack?.();
         }],

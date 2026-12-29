@@ -27,7 +27,7 @@
   var findPluginPageLink = (pluginPage) => document.querySelector(DRAWER)?.querySelector(pluginPageLink(pluginPage)) ?? null;
   function buildLink(page, open) {
     const item = createCustomElement("a", "emby-linkbutton");
-    item.className = `navMenuOption lnkMediaFolder emby-button ${page.link.className}`;
+    item.classList.add("navMenuOption", "lnkMediaFolder", "emby-button", page.link.className);
     item.href = "#";
     const icon = document.createElement("span");
     icon.className = "navMenuOptionIcon material-icons";

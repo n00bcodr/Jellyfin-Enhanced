@@ -86,7 +86,7 @@ export function createGroupRules(JE: LoaderNamespace, pluginPagesInstalled: () =
             needed: playerWanted,
             // The player shortcuts (enhanced/events.js): one pressed while the group is still arriving is
             // carried out when it has.
-            exports: ['cycleAspect', 'togglePlaybackInfo', 'cycleSubtitleTrack', 'cycleAudioTrack', 'openTrackMenu', 'resetPlaybackSpeed', 'adjustPlaybackSpeed',
+            exports: ['cycleAspect', 'togglePlaybackInfo', 'cycleSubtitleTrack', 'turnSubtitlesOff', 'cycleAudioTrack', 'openTrackMenu', 'resetPlaybackSpeed', 'adjustPlaybackSpeed',
                 'skipIntroOutro', 'frameStep', 'adjustSubtitleOffset', 'jumpToLastPosition', 'jumpToPercentage', 'toggleSubtitleSync', 'toggleEpisodePreview']
         },
         // The settings panel is after it (js/component-groups.json).

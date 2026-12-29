@@ -1,5 +1,3 @@
-> This branch is a Jellyfin 12.x-only development rewrite, not a published release. The repository installation instructions below describe released artifacts; do not deploy this rewrite to a live server during development.
-
 # Installation Guide
 
 Install Jellyfin Enhanced (JE) through Jellyfin's plugin manager, then restart the server and reload the web client.
