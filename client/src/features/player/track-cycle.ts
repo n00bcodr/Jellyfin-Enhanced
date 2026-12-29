@@ -17,15 +17,15 @@ function isInStream(subtitle: Stream | undefined, { transcoded }: PagePlayback):
 }
 
 /**
- * The next audio or subtitle track of what plays in this page, without asking the server for anything: it is named at
- * once, and Jellyfin's player is given it as if it were chosen in its menu.
+ * The next audio or subtitle track of what plays in this page, or the one asked for, without asking the server for
+ * anything: it is named at once, and Jellyfin's player is given it as if it were chosen in its menu.
  */
 export function createTrackCycle({ JE, lifetime, playing }: Pick<PlayerContext, 'JE' | 'lifetime' | 'playing'>, nameOf: (stream: Stream | undefined) => string) {
     const chosen: Record<TrackKind, { file: string; index: number; at: number; timer: number | null } | null> = { audio: null, subtitle: null };
     lifetime.onReset(() => { chosen.audio = chosen.subtitle = null; });
 
-    /** False: nothing plays here that could be asked. */
-    return function cycle(kind: TrackKind): boolean {
+    /** @param wanted The track to choose, -1 for no subtitles; else the next one. @returns False: nothing plays here that could be asked. */
+    return function cycle(kind: TrackKind, wanted?: number): boolean {
         const now = playing();
         if (!now) return false;
         const tracks = decodeStreams(now.source).filter((stream): stream is Stream & { Index: number } =>
@@ -37,8 +37,8 @@ export function createTrackCycle({ JE, lifetime, playing }: Pick<PlayerContext, 
         const file = fileOf(now), playingIndex = now.track(kind), last = chosen[kind];
         const waiting = last?.file === file && (last.timer !== null || performance.now() - last.at < TAKEN_UP_MS);
         const order = [...(kind === 'subtitle' ? [-1] : []), ...tracks.map(track => track.Index)];
-        const index = order[(order.indexOf(waiting ? last.index : playingIndex) + 1) % order.length] ?? -1;
-        const track = (wanted: number) => tracks.find(({ Index }) => Index === wanted);
+        const index = wanted ?? order[(order.indexOf(waiting ? last.index : playingIndex) + 1) % order.length] ?? -1;
+        const track = (number: number) => tracks.find(({ Index }) => Index === number);
         const name = JE.escapeHtml(nameOf(track(index)));
         JE.toast(kind === 'audio' ? JE.t('toast_audio', { audio: name }) : JE.t('toast_subtitle', { subtitle: name }));
         if (order.length < 2) return true;

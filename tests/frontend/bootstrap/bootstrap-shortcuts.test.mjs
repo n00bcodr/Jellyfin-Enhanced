@@ -127,6 +127,18 @@ test('administrator disabling shortcuts leaves panel key available but player bi
   h.key.focus(); h.press(h.key, 'z'); assert.equal(h.saves.length, 0);
 });
 
+// Upstream 0a221cbc: it ships without a key.
+test('Turn Subtitles Off does nothing until it has a key, then acts once however long the key is held', t => {
+  const h = setup(t); h.JE.turnSubtitlesOff = () => h.actions.push('off'); h.JE.state.activeShortcuts.TurnSubtitlesOff = '';
+  h.JE.initializeEnhancedScript();
+  assert.equal(h.press(h.document.body, 'x').defaultPrevented, false);
+  h.JE.state.activeShortcuts.TurnSubtitlesOff = 'X';
+  assert.equal(h.press(h.document.body, 'x').defaultPrevented, true);
+  assert.equal(h.press(h.document.body, 'x', { repeat: true }).defaultPrevented, true);
+  h.press(h.document.body, 's');
+  assert.deepEqual(h.actions, ['off', 'subtitle']);
+});
+
 // Upstream 533614b8: [ and ] are player shortcuts that nudge the subtitle offset by 0.1 s.
 test('[ and ] nudge the subtitle offset through the player, only on the video page', t => {
   const h = setup(t); const nudges = []; let onVideo = true;
@@ -141,10 +153,10 @@ test('[ and ] nudge the subtitle offset through the player, only on the video pa
   assert.deepEqual(nudges, [0.1, -0.1]);
 });
 
-for (const action of ['DecreaseSubtitleOffset', 'IncreaseSubtitleOffset']) {
+for (const [action, stored] of [['DecreaseSubtitleOffset', '['], ['IncreaseSubtitleOffset', ']'], ['TurnSubtitlesOff', '']]) {
   test(`${action} is a player action: it cannot take a key Jellyfin's player uses, and can be rebound`, t => {
     const h = setup(t);
-    h.key.dataset.action = action; h.JE.state.activeShortcuts[action] = action.startsWith('Dec') ? '[' : ']';
+    h.key.dataset.action = action; h.JE.state.activeShortcuts[action] = stored;
     h.key.focus(); h.press(h.key, 'k');
     assert.equal(h.saves.length, 0); assert.ok(h.key.classList.contains('shake-error'));
     h.key.focus(); h.press(h.key, 'q');

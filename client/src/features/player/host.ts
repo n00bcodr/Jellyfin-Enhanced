@@ -90,7 +90,7 @@ export interface PlayerBridge {
     frameStep(direction: string): Promise<void>; attachSeekTracker(video: HTMLVideoElement): void; jumpToLastPosition(): void;
     /** Keep, and stop keeping, the seek history of a player without a `<video>` from jellyfin-web's OSD. */
     watchOsdPosition(): void; stopWatchingOsdPosition(): void;
-    skipIntroOutro(): void; cycleSubtitleTrack(): void; cycleAudioTrack(): void; cycleAspect(): void; toggleEpisodePreview(): void; togglePlaybackInfo(): Promise<void>;
+    skipIntroOutro(): void; cycleSubtitleTrack(): void; turnSubtitlesOff(): void; cycleAudioTrack(): void; cycleAspect(): void; toggleEpisodePreview(): void; togglePlaybackInfo(): Promise<void>;
     /** Opens the player's subtitle or audio menu from its shown button (closes it when it is open), or toasts `missingKey` when there is none. */
     openTrackMenu(selector: string, missingKey: string): void;
     adjustSubtitleOffset(deltaSeconds: number): void;

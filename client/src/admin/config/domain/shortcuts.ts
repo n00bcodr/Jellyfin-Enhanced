@@ -29,6 +29,7 @@ export const DEFAULT_SHORTCUTS: readonly ShortcutEntry[] = [
     { Name: "SubtitleMenu", Key: "S", Label: "Subtitle Menu", Category: "Player" },
     { Name: "AudioMenu", Key: "", Label: "Audio Menu", Category: "Player" },
     { Name: "CycleSubtitleTracks", Key: "C", Label: "Cycle Subtitle Tracks", Category: "Player" },
+    { Name: "TurnSubtitlesOff", Key: "", Label: "Turn Subtitles Off", Category: "Player" },
     { Name: "CycleAudioTracks", Key: "V", Label: "Cycle Audio Tracks", Category: "Player" },
     { Name: "IncreasePlaybackSpeed", Key: "+", Label: "Increase Playback Speed", Category: "Player" },
     { Name: "DecreasePlaybackSpeed", Key: "-", Label: "Decrease Playback Speed", Category: "Player" },

@@ -152,9 +152,10 @@ export function installTrackControls(context: PlayerContext, { cycleTrackMenu, h
      * menu fallback.
      * @param {'subtitle'|'audio'} kind
      * @param {{item: Promise<?string>, idless: boolean, video: ?HTMLVideoElement, src: string}} press
+     * @param wanted The track to choose, -1 for no subtitles; else the next one.
      * @returns {Promise<boolean>}
      */
-    async function cycleTrackViaApi(kind: TrackKind, press: TrackPress) {
+    async function cycleTrackViaApi(kind: TrackKind, press: TrackPress, wanted?: number) {
         const ac = ApiClient;
         if (!ac) return false;
         const onVideoPage = () => press.current() && (typeof JE.isVideoPage !== 'function' || JE.isVideoPage());
@@ -203,7 +204,7 @@ export function installTrackControls(context: PlayerContext, { cycleTrackMenu, h
         const current = rememberedIndex(kind, sessionId, itemId, mediaSourceId, reported);
         const effective = current !== null ? current : (typeof reported === 'number' ? reported : -1);
         const position = candidates.indexOf(effective);
-        const next = candidates[(position + 1) % candidates.length];
+        const next = wanted ?? candidates[(position + 1) % candidates.length];
         if (next === undefined) return false;
         const commandName = kind === 'subtitle' ? 'SetSubtitleStreamIndex' : 'SetAudioStreamIndex';
 
@@ -259,13 +260,14 @@ export function installTrackControls(context: PlayerContext, { cycleTrackMenu, h
     /**
      * One press: in the page when it knows what plays; else through the server, queued, with the hardened OSD menu as fallback.
      * @param {'subtitle'|'audio'} kind
+     * @param wanted The track to choose, -1 for no subtitles; else the next one.
      */
-    function cycleTrack(kind: TrackKind) {
-        if (cycleInPage(kind)) return;
+    function cycleTrack(kind: TrackKind, wanted?: number) {
+        if (cycleInPage(kind, wanted)) return;
         if (!ApiClient) {
             // No API client — menu path directly; the memory never outlives a fallback.
             forgetCommanded(kind);
-            runMenuFallback(kind);
+            runMenuFallback(kind, wanted);
             return;
         }
         // Press-time ownership, captured BEFORE queueing. Id-bearing sources
@@ -294,7 +296,7 @@ export function installTrackControls(context: PlayerContext, { cycleTrackMenu, h
         trackCycleChains[kind] = trackCycleChains[kind].then(async () => {
             let handled = false;
             try {
-                handled = await cycleTrackViaApi(kind, press);
+                handled = await cycleTrackViaApi(kind, press, wanted);
             } catch (err) {
                 console.warn('🪼 Jellyfin Enhanced: API track cycle failed', err);
             }
@@ -303,16 +305,16 @@ export function installTrackControls(context: PlayerContext, { cycleTrackMenu, h
             // Every menu fallback invalidates the optimistic memory: the menu is
             // authoritative and its selection is not observed here.
             forgetCommanded(kind);
-            runMenuFallback(kind);
+            runMenuFallback(kind, wanted);
         });
     }
 
     /** @param {'subtitle'|'audio'} kind */
-    function runMenuFallback(kind: TrackKind) {
+    function runMenuFallback(kind: TrackKind, wanted?: number) {
         if (kind === 'subtitle') {
-            cycleTrackMenu('button.btnSubtitles', 'toast_no_subtitles_found', 'subtitle');
+            cycleTrackMenu('button.btnSubtitles', 'toast_no_subtitles_found', 'subtitle', wanted);
         } else {
-            cycleTrackMenu('button.btnAudio', 'toast_no_audio_tracks_found', 'audio');
+            cycleTrackMenu('button.btnAudio', 'toast_no_audio_tracks_found', 'audio', wanted);
         }
     }
 
@@ -320,6 +322,11 @@ export function installTrackControls(context: PlayerContext, { cycleTrackMenu, h
      * Cycles through available subtitle tracks.
      */
     JE.cycleSubtitleTrack = () => cycleTrack('subtitle');
+
+    /**
+     * Turns the subtitles off, whichever track shows.
+     */
+    JE.turnSubtitlesOff = () => cycleTrack('subtitle', -1);
 
     /**
      * Cycles through available audio tracks.

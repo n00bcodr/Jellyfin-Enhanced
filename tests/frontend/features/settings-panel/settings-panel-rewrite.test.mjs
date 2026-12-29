@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHarness, deferred, jsonResponse } from '../../helpers/harness.mjs';
+import { createHarness, deferred, englishT, jsonResponse } from '../../helpers/harness.mjs';
 import { contractValue } from '../../contracts/fixtures.mjs';
 import { countingServer } from '../../helpers/counting-server.mjs';
 import { liveFixture } from '../../helpers/live.mjs';
@@ -507,14 +507,10 @@ test('a theme variable that is not a plain CSS value never reaches the opened pa
   assert.match(panel.querySelector('#releaseNotesBtn').getAttribute('style'), /color:\s*rgba\(1, 2, 3, 0\.5\)/, 'a plain colour is still used');
 });
 
-// Upstream 533614b8: the two subtitle offset shortcuts are listed in the panel's Player column.
-test('the panel lists the subtitle offset shortcuts in the Player column with their keys', t => {
-  const Shortcuts = [{ Name: 'FrameStepForward', Key: '.', Label: 'Step Forward One Frame', Category: 'Player' },
-    { Name: 'DecreaseSubtitleOffset', Key: '[', Label: 'Decrease Subtitle Offset', Category: 'Player' },
-    { Name: 'IncreaseSubtitleOffset', Key: ']', Label: 'Increase Subtitle Offset', Category: 'Player' },
-    { Name: 'JumpToLastPosition', Key: 'Z', Label: 'Jump to Last Position', Category: 'Player' }];
+/** The rows of the panel's shortcuts for this list of the administrator's: action, key, text and whether it is shown as off. */
+function shortcutRows(t, Shortcuts, translate = k => k) {
   const h = createHarness({ JE: { pluginConfig: { HelpPanelAutocloseDelay: 60000, Shortcuts }, userConfig: { settings: {}, shortcuts: { Shortcuts: [] } }, currentSettings: {},
-    state: { activeShortcuts: Object.fromEntries(Shortcuts.map(s => [s.Name, s.Key])) }, pauseScreenInstance: {}, t: k => k, toast() {} } });
+    state: { activeShortcuts: Object.fromEntries(Shortcuts.map(s => [s.Name, s.Key])) }, pauseScreenInstance: {}, t: translate, toast() {} } });
   t.after(() => h.close());
   for (const file of ['core/ui-kit.js', 'tags/rating-sources.js', 'enhanced/config.js', 'enhanced/icons.js', 'enhanced/helpers.js', 'enhanced/player/subtitles.js']) h.load(file);
   h.JE.currentSettings = h.JE.loadSettings();
@@ -522,11 +518,28 @@ test('the panel lists the subtitle offset shortcuts in the Player column with th
   for (const file of ['ui-panel-settings.js', 'ui-panel-template.js']) h.load(`enhanced/settingspanel/${file}`);
   const tpl = h.document.createElement('template');
   tpl.innerHTML = h.JE.internals.enhancedUi.buildPanelHtml({});
-  const rows = [...tpl.content.querySelectorAll('.shortcut-key')].map(key => [key.dataset.action, key.textContent, key.parentElement.parentElement.lastElementChild.textContent.trim()]);
+  return [...tpl.content.querySelectorAll('.shortcut-key')].map(key => [key.dataset.action, key.textContent, key.parentElement.parentElement.lastElementChild.textContent.trim(), key.nextElementSibling.getAttribute('aria-pressed')]);
+}
+
+// Upstream 533614b8: the two subtitle offset shortcuts are listed in the panel's Player column.
+test('the panel lists the subtitle offset shortcuts in the Player column with their keys', t => {
+  const rows = shortcutRows(t, [{ Name: 'FrameStepForward', Key: '.', Label: 'Step Forward One Frame', Category: 'Player' },
+    { Name: 'DecreaseSubtitleOffset', Key: '[', Label: 'Decrease Subtitle Offset', Category: 'Player' },
+    { Name: 'IncreaseSubtitleOffset', Key: ']', Label: 'Increase Subtitle Offset', Category: 'Player' },
+    { Name: 'JumpToLastPosition', Key: 'Z', Label: 'Jump to Last Position', Category: 'Player' }]).map(row => row.slice(0, 3));
   const at = rows.findIndex(row => row[0] === 'FrameStepForward');
   // Upstream 9d1d5e8f lists Sync Subtitles after them (it has no binding in this fixture, so it shows its name).
   assert.deepEqual(rows.slice(at, at + 5), [['FrameStepForward', '.', 'Step Forward One Frame'], ['DecreaseSubtitleOffset', '[', 'Decrease Subtitle Offset'],
     ['IncreaseSubtitleOffset', ']', 'Increase Subtitle Offset'], ['SubtitleSync', '', 'SubtitleSync'], ['JumpToLastPosition', 'Z', 'Jump to Last Position']]);
+});
+
+// Upstream 0a221cbc. The server adds it to a list that 12.20.0.0 stored; where it could not (a settings file nobody may write), the row is there all the same.
+test('the panel lists Turn Subtitles Off between the two track keys, off until it has a key, and by its name when the server\'s list lacks it', t => {
+  const cycles = [{ Name: 'CycleSubtitleTracks', Key: 'C', Label: 'Cycle Subtitle Tracks', Category: 'Player' }, { Name: 'CycleAudioTracks', Key: 'V', Label: 'Cycle Audio Tracks', Category: 'Player' }];
+  for (const [stored, shown] of [[[{ Name: 'TurnSubtitlesOff', Key: '', Label: 'Turn Subtitles Off', Category: 'Player' }], ['Disabled', 'Turn Subtitles Off', 'true']], [[], ['', 'Turn Subtitles Off', 'false']]]) {
+    const rows = shortcutRows(t, [...cycles, ...stored], englishT), at = rows.findIndex(row => row[0] === 'CycleSubtitleTracks');
+    assert.deepEqual(rows.slice(at, at + 3), [['CycleSubtitleTracks', 'C', 'Cycle Subtitle Tracks', 'false'], ['TurnSubtitlesOff', ...shown], ['CycleAudioTracks', 'V', 'Cycle Audio Tracks', 'false']]);
+  }
 });
 
 /** The subtitle preset grids the template renders, with the real preset lists' shape. */

@@ -63,6 +63,33 @@ test('compiled track commands serialize rapid presses across lagging session rep
   return [{Id:'session',DeviceId:'device',NowPlayingItem:{Id:'item',MediaStreams:[{Type:'Subtitle',Index:2,DisplayTitle:'one'},{Type:'Subtitle',Index:4,DisplayTitle:'two'}]},PlayState:{SubtitleStreamIndex:-1,MediaSourceId:'source'}}];
  }}});h.load('enhanced/player/playback.js');h.JE.cycleSubtitleTrack();h.JE.cycleSubtitleTrack();await settle();await settle();assert.deepEqual(commands.map(c=>c.Arguments.Index),['2','4']);
 });
+// Upstream 0a221cbc: the two ways a player outside this page has its subtitles turned off.
+test('compiled subtitle off is sent as track -1 from any track, and the next cycle goes on from Off', async t => {
+ const commands=[],toasts=[];const h=setup(t,{url:'http://jellyfin.test/web/index.html#!/video?id=item',JE:{t:(key,args)=>`${key} ${Object.values(args??{})}`.trim(),toast:text=>toasts.push(text)},apiClient:{deviceId:()=> 'device',ajax:async request=>{
+  if(request.type==='POST'){commands.push(JSON.parse(request.data));return {};}
+  return [{Id:'session',DeviceId:'device',NowPlayingItem:{Id:'item',MediaStreams:[{Type:'Subtitle',Index:2,DisplayTitle:'one'},{Type:'Subtitle',Index:4,DisplayTitle:'two'}]},PlayState:{SubtitleStreamIndex:4,MediaSourceId:'source'}}];
+ }}});h.load('enhanced/player/playback.js');h.JE.turnSubtitlesOff();h.JE.cycleSubtitleTrack();await settle();await settle();
+ assert.deepEqual(commands,[{Name:'SetSubtitleStreamIndex',Arguments:{Index:'-1'}},{Name:'SetSubtitleStreamIndex',Arguments:{Index:'2'}}]);
+ assert.deepEqual(toasts,['toast_subtitle Off','toast_subtitle one']);
+});
+for (const open of [true,false]) test(`compiled subtitle off takes the row Off of the player's menu when no session answers, ${open?'which is open':'which it opens'}`, async t => {
+ const toasts=[],clicked=[];const h=setup(t,{url:'http://jellyfin.test/web/index.html#!/video?id=item',html:'<video></video><button class="btnSubtitles" title="Untertitel"></button>',JE:{t:(key,args)=>`${key} ${Object.values(args??{})}`.trim(),toast:text=>toasts.push(text)},apiClient:{deviceId:()=> 'device',ajax:async()=>[]}});
+ h.window.HTMLElement.prototype.getClientRects=()=>[{}]; // jsdom lays nothing out
+ const sheet=rows=>{const box=h.document.createElement('div');box.className='dialogContainer';
+  box.innerHTML=`<div class="actionSheet"><h1 class="actionSheetTitle">Untertitel</h1><div class="actionSheetContent">${rows.map(([id,name,on])=>`<button class="actionSheetMenuItem" data-id="${id}"><span class="listItemIcon check" style="visibility:${on?'visible':'hidden'}"></span><span class="listItemBodyText">${name}</span></button>`).join('')}</div></div>`;
+  let down=false;box.addEventListener('mousedown',()=>{down=true;});
+  box.addEventListener('click',event=>{const row=event.target.closest('.actionSheetMenuItem');if(row)clicked.push(row.dataset.id);if(row||(down&&event.target===box))box.remove();});
+  h.document.body.append(box);return box;};
+ let rows=[['-1','Aus'],['2','one'],['4','two',true],['secondary','Zweite']];
+ h.JE.core.dom={waitForElement:async(selector,{predicate})=>[...h.document.querySelectorAll(selector)].find(predicate)??null};
+ h.document.querySelector('.btnSubtitles').addEventListener('click',()=>sheet(rows));
+ if(open)sheet(rows);
+ h.load('enhanced/player/playback.js');h.JE.turnSubtitlesOff();await settle();await settle();
+ assert.deepEqual([clicked,toasts],[['-1'],['toast_subtitle Aus']]);
+ // A menu without that row is closed again, and nothing is chosen in it.
+ rows=[['2','one'],['4','two',true]];if(open)sheet(rows);h.JE.turnSubtitlesOff();await settle();await settle();
+ assert.deepEqual([clicked,toasts.length,h.document.querySelector('.dialogContainer')],[['-1'],1,null]);
+});
 test('compiled track command never posts after an account transition while probing', async t => {
  const pending=deferred(), commands=[];const h=setup(t,{url:'http://jellyfin.test/web/index.html#!/video?id=item',apiClient:{deviceId:()=> 'device',ajax:request=>{if(request.type==='POST'){commands.push(request);return {};}return pending.promise;}}});
  h.load('enhanced/player/playback.js');h.JE.cycleSubtitleTrack();await settle();h.switchUser();pending.resolve([{Id:'session',DeviceId:'device',NowPlayingItem:{Id:'item',MediaStreams:[{Type:'Subtitle',Index:2}]},PlayState:{SubtitleStreamIndex:-1}}]);await settle();assert.equal(commands.length,0);

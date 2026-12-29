@@ -478,7 +478,7 @@
       wrapper.style.setProperty("--arr-menu-hover", ink(0.1));
       wrapper.style.setProperty("--arr-menu-muted", ink(0.55));
       const toggle = createCustomElement("a", "emby-linkbutton");
-      toggle.className = "button-link emby-button arr-link";
+      toggle.classList.add("button-link", "emby-button", "arr-link");
       toggle.href = "#";
       toggle.title = JE.t("arr_links_instances", { source: label, count: items.length });
       if (asText()) {

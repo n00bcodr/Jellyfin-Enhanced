@@ -17,7 +17,7 @@ Every enabled report includes these fields, even if you uncheck all three catego
 
 ??? info "How it works"
 
-    This rewrite reports build target `jf12` only. Historical analytics may still contain `jf10` records. During registration, the service returns the installation ID and secret. JE stores them in its plugin configuration.
+    JE reports build target `jf12` only. Historical analytics may still contain `jf10` records. During registration, the service returns the installation ID and secret. JE stores them in its plugin configuration.
 
 ## Feature toggle states
 

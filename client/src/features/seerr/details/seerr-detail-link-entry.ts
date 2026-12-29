@@ -54,7 +54,7 @@ function createSeerrLink(tmdbId: string, mediaType: MediaType, iconUrl: string):
     if (!target) return null;
     const { useMoreInfoModal, base } = target;
     const button = createCustomElement('a', 'emby-linkbutton');
-    button.className = 'button-link emby-button seerr-link';
+    button.classList.add('button-link', 'emby-button', 'seerr-link');
     if (linkAsText()) {
         button.textContent = 'Seerr';
     } else {

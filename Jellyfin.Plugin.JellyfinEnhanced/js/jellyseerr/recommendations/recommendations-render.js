@@ -445,7 +445,7 @@
       const shell = createRowShell();
       if (viewAllKey) {
         const link = createCustomElement("a", "emby-linkbutton");
-        link.className = "more button-flat button-flat-mini sectionTitleTextButton emby-button je-pad-left je-pad-right";
+        link.classList.add("more", "button-flat", "button-flat-mini", "sectionTitleTextButton", "emby-button", "je-pad-left", "je-pad-right");
         shell.section.appendChild(link);
         link.href = "#";
         element("h2", "sectionTitle sectionTitle-cards", link).textContent = title;

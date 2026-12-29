@@ -455,6 +455,11 @@ ${line}${rest.slice(end)}`;
                 background-color: #4CAF50;
                 color: white;
             }
+            /* The remote is on it (TV): Jellyfin's own colours for that, which the two rules above would win over. */
+            #random-theme-button.show-focus:focus {
+                background-color: var(--jf-palette-primary-main, #00a4dc);
+                color: var(--jf-palette-primary-contrastText, rgba(0, 0, 0, .87));
+            }
         `;
       document.head.appendChild(style);
       console.log(`${LOG} Custom CSS injected`);
@@ -501,7 +506,7 @@ ${line}${rest.slice(end)}`;
     }
     function createRandomButton(userId, container) {
       const button = createCustomElement("button", "emby-button");
-      button.className = "emby-button";
+      button.classList.add("emby-button");
       button.id = "random-theme-button";
       button.setAttribute("aria-label", t("theme_selector_random"));
       button.setAttribute("title", t("theme_selector_random"));

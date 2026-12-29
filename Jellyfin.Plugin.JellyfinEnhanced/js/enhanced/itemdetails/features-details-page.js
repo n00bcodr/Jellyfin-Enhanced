@@ -230,7 +230,7 @@
     if (!buttonContainer) return;
     const buttonLease = export02(JE.session, itemId, visiblePage);
     const button = createCustomElement("button", "emby-button");
-    button.className = "button-flat detailButton emby-button je-detail-hide-btn";
+    button.classList.add("button-flat", "detailButton", "emby-button", "je-detail-hide-btn");
     button.type = "button";
     const hideLabel = label("hidden_content_hide_button", "Hide");
     const hiddenLabel = label("hidden_content_already_hidden", "Hidden");

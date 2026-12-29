@@ -63,7 +63,7 @@ function installUiEntryPoints(JE: Pick<PanelBridge, 't' | 'live' | 'helpers' | '
 
             if (!jellyfinEnhancedSection.querySelector('#jellyfinEnhancedSettingsLink')) {
                 const jellyfinEnhancedLink = createCustomElement('a', 'emby-linkbutton');
-                jellyfinEnhancedLink.className = 'lnkMediaFolder navMenuOption emby-button';
+                jellyfinEnhancedLink.classList.add('lnkMediaFolder', 'navMenuOption', 'emby-button');
                 jellyfinEnhancedLink.href = '#';
                 jellyfinEnhancedLink.id = 'jellyfinEnhancedSettingsLink';
                 jellyfinEnhancedLink.innerHTML = `
@@ -144,6 +144,10 @@ function installUiEntryPoints(JE: Pick<PanelBridge, 't' | 'live' | 'helpers' | '
 
             const link = settingsLink.cloneNode(true);
             if (!(link instanceof HTMLAnchorElement)) return;
+            // MUI marks the item that has the focus, which this one may be a copy of, but knows nothing of this one.
+            link.classList.remove('Mui-focusVisible');
+            link.addEventListener('focus', () => { link.classList.add('Mui-focusVisible'); });
+            link.addEventListener('blur', () => { link.classList.remove('Mui-focusVisible'); });
             link.id = 'jellyfinEnhancedUserMenuLink';
             link.href = '#';
 
@@ -194,7 +198,9 @@ function installUiEntryPoints(JE: Pick<PanelBridge, 't' | 'live' | 'helpers' | '
             enhancedLink.id = 'jellyfinEnhancedUserPrefsLink';
             enhancedLink.setAttribute('data-ripple', 'false');
             enhancedLink.href = '#';
-            enhancedLink.className = 'listItem-border emby-button';
+            // On a TV Jellyfin shows the focus only on what has this class.
+            enhancedLink.classList.add('listItem-border', 'emby-button');
+            if (menuContainer.closest('.layout-tv')) enhancedLink.classList.add('show-focus');
             enhancedLink.style.display = 'block';
             enhancedLink.style.padding = '0';
             enhancedLink.style.margin = '0';

@@ -1814,5 +1814,11 @@
     "tv_clip_next": "Další trailer",
     "tv_clip_auto_next": "Automaticky další",
     "tv_clip_pause": "Pozastavit",
-    "tv_clip_other": "Vyberte jiný trailer"
+    "tv_clip_other": "Vyberte jiný trailer",
+    "requests_pending_badge_label": "{count} čekajících požadavků",
+    "requests_pending_badge_label_one": "{count} čekající požadavek",
+    "panel_settings_ui_request_updates": "Zobrazit aktualizace žádostí",
+    "panel_settings_ui_request_updates_desc": "Zobrazí, kolik vašich žádostí bylo schváleno, zamítnuto nebo se stalo dostupnými na kartě Žádosti, dokud ji neotevřete.",
+    "requests_updates_badge_label": "{count} aktualizací žádostí",
+    "requests_updates_badge_label_one": "{count} aktualizace žádosti"
 }

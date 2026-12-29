@@ -226,12 +226,13 @@ export function createTrackMenu(context: PlayerContext) {
     }
 
     /**
-     * Advances to the next track within one already-resolved sheet.
+     * Advances to the next track within one already-resolved sheet, or to the one asked for.
      * @param {Element} container - The sheet's .dialogContainer; all queries are scoped to it.
      * @param {string} emptyToastKey
      * @param {string} toastVar - 'subtitle' | 'audio'
+     * @param wanted The track to choose, -1 for no subtitles. A sheet without it is closed.
      */
-    function cycleWithinSheet(container: Element, emptyToastKey: string, toastVar: TrackKind) {
+    function cycleWithinSheet(container: Element, emptyToastKey: string, toastVar: TrackKind, wanted?: number) {
         // Real track rows carry a numeric data-id (the stream index; -1 is "Off").
         // Non-track rows such as "Secondary Subtitles" do not, so this needs no text match.
         const options = Array.from(container.querySelectorAll<HTMLElement>('.actionSheetMenuItem'))
@@ -260,8 +261,11 @@ export function createTrackMenu(context: PlayerContext) {
             });
         }
 
-        const next = options[(currentIndex + 1) % options.length];
-        if (!next) return;
+        const next = wanted === undefined ? options[(currentIndex + 1) % options.length] : options.find(option => option.getAttribute('data-id') === String(wanted));
+        if (!next) {
+            closeActionSheet(container);
+            return;
+        }
         activate(/** @type {HTMLElement} */ (next));
         // Recorded after activate(): if the click throws or is swallowed, an unset record
         // (falling back to the check mark) is the safe direction, not a poisoned one.
@@ -275,17 +279,18 @@ export function createTrackMenu(context: PlayerContext) {
     }
 
     /**
-     * Opens (or reuses) an OSD track menu and advances to the next track.
+     * Opens (or reuses) an OSD track menu and advances to the next track, or to the one asked for.
      * @param {string} buttonSelector - The OSD button that opens the menu.
      * @param {string} emptyToastKey - Toast key for "this menu has no tracks".
      * @param {string} toastVar - 'subtitle' | 'audio'
+     * @param wanted The track to choose, -1 for no subtitles.
      */
-    function cycleTrackMenu(buttonSelector: string, emptyToastKey: string, toastVar: TrackKind) {
+    function cycleTrackMenu(buttonSelector: string, emptyToastKey: string, toastVar: TrackKind, wanted?: number) {
         const lease = lifetime.lease(getVideo());
         const title = osdButtonTitle(buttonSelector);
         const alreadyOpen = findOpenSheetByTitle(title);
         if (alreadyOpen) {
-            cycleWithinSheet(alreadyOpen, emptyToastKey, toastVar);
+            cycleWithinSheet(alreadyOpen, emptyToastKey, toastVar, wanted);
             return;
         }
         // One open at a time. Without this, a second press before the sheet exists snapshots a
@@ -310,7 +315,7 @@ export function createTrackMenu(context: PlayerContext) {
                     }
                     return;
                 }
-                cycleWithinSheet(container, emptyToastKey, toastVar);
+                cycleWithinSheet(container, emptyToastKey, toastVar, wanted);
             })
             .catch(err => {
                 console.warn('🪼 Jellyfin Enhanced: track cycling failed:', err);
