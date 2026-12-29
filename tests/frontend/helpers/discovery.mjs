@@ -1,6 +1,6 @@
-import { readdirSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
@@ -17,6 +17,17 @@ export function discoverTests(directory = frontendRoot) {
   const files = walk(directory).sort();
   if (!files.length) throw new Error(`No frontend tests discovered under ${directory}`);
   return files;
+}
+
+/** The test files that these words name, each a path or a part of one, as the other suites take them. */
+export function namedTests(words, all = discoverTests()) {
+  return [...new Set(words.flatMap(word => {
+    const path = resolve(word);
+    if (statSync(path, { throwIfNoEntry: false })?.isFile()) return [path];
+    const found = all.filter(file => relative(repositoryRoot, file).replaceAll('\\', '/').includes(word));
+    if (!found.length) throw new Error(`No frontend test file is called "${word}", in whole or in part.`);
+    return found;
+  }))];
 }
 
 /**

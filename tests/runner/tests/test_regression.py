@@ -1,9 +1,16 @@
 """Protect regression tooling against false-green reports."""
+import ctypes
 import json
+import os
 from pathlib import Path
+import shutil
+import signal
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 import limited
 from inprocess import run_script
@@ -102,6 +109,58 @@ class RegressionToolingTests(unittest.TestCase):
         self.assertNotEqual(0, result.returncode)
         self.assertIn('Missing prerequisites', result.stderr)
         self.assertEqual('failed', json.loads(summary.read_text())[0]['status'])
+
+    def test_a_stopped_run_lets_a_suite_clean_up_and_leaves_none_of_its_programs(self):
+        # `npm` ends at once, one of its programs cleans up first, and one does not listen, like a test host.
+        npm = self.output / 'npm'
+        npm.write_text('#!/bin/bash\ncd "$(dirname "$0")"\nbash -c \'trap "echo > cleaned; exit" TERM; echo > ready-1; while :; do sleep 0.05; done\' &\n'
+                       'bash -c \'trap "" TERM; echo $$ > deaf; echo > ready-2; while :; do sleep 0.05; done\' &\necho started; wait\n')
+        npm.chmod(0o755)
+        start = 'import signal, sys; signal.signal(signal.SIGINT, signal.default_int_handler); sys.path.insert(0, "tests"); import run; run.GRACE = 2; sys.argv = sys.argv[:1] + ["frontend", "--artifacts", sys.argv[1]]; run.main()'
+        with limited.Program([sys.executable, '-c', start, self.output], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env={**os.environ, 'PATH': f'{self.output}:{os.environ["PATH"]}'}) as run:
+            while run.poll() is None and not all((self.output / name).exists() for name in ('ready-1', 'ready-2')):
+                time.sleep(0.01)
+            run.send_signal(signal.SIGINT)
+            self.assertEqual(130, run.wait(timeout=limited.HANG))
+        self.assertTrue((self.output / 'cleaned').exists())
+        state = limited.run(['ps', '-o', 'stat=', '-p', (self.output / 'deaf').read_text().strip()], capture_output=True, text=True).stdout.strip()
+        self.assertIn(state[:1], ('', 'Z'), 'still running after the run ended')
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_an_old_node_is_named_with_the_one_that_is_needed(self):
+        def said(version):
+            old = f'Object.defineProperty(process, "versions", {{ value: {{ ...process.versions, node: "{version}" }} }});'
+            return limited.run(['node', '-e', old + 'require("./tests/runner/all/machine.cjs"); console.log("loads")'], cwd=ROOT, capture_output=True, text=True)
+        for version in ('20.18.1', '22.11.0'):
+            old = said(version)
+            self.assertEqual((1, '', f'Node 22.12 or newer is needed and this is {version}: get it from https://nodejs.org.\n'), (old.returncode, old.stdout, old.stderr))
+        self.assertEqual('loads\n', said('22.12.0').stdout)
+
+    def test_a_missing_package_is_named_and_a_whole_run_does_not_start_without_it(self):
+        library, which = ctypes.CDLL, shutil.which
+
+        def load(file, *more, **named):
+            if file == 'libfontconfig.so.1':
+                raise OSError(f'{file}: cannot open shared object file')
+            return library(file, *more, **named)
+        whole = [('libfontconfig1', ['tests/backend/fast.py']), ('libfontconfig1', ['tests/run.py', 'backend', '--artifacts', self.output]),
+                 ('jq', ['tests/runner/tests/run.py']), ('jq', ['tests/run.py', 'tooling', '--artifacts', self.output])]
+        named = [('jq', ['tests/runner/tests/run.py', 'no_such_test'])]
+        started = mock.Mock(side_effect=AssertionError('something was started'))  # it would be this test again, and so on
+        with mock.patch.object(ctypes, 'CDLL', load), mock.patch.object(sys, 'platform', 'linux'), \
+             mock.patch.object(shutil, 'which', lambda name, *more, **named: None if name == 'jq' else which(name, *more, **named)):
+            for package, command in whole:
+                with self.subTest(command=command), mock.patch.object(subprocess, 'Popen', started), mock.patch.object(os, 'fork', started):
+                    result = run_script(*command)
+                    self.assertIn(f'sudo apt-get install {package}', result.stderr)
+                    self.assertNotEqual(0, result.returncode)
+                    self.assertEqual('', result.stdout)
+            for package, command in named:
+                with self.subTest(command=command):
+                    result = run_script(*command)
+                    self.assertIn(f'sudo apt-get install {package}', result.stderr)
+                    self.assertIn('Ran 0 tests', result.stdout, 'most named tests do without it')
 
     def test_mutation_manifest_cannot_target_original_checkout(self):
         original = ROOT / 'Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/PosterTags/NativeClientPolicy.cs'

@@ -24,6 +24,9 @@ Neither the client builder nor the .NET build hook downloads npm dependencies.
 | `npm run test:contract-boundary` | Prove contract regeneration recovers from DTO drift and broken client output while build/pack guards reject stale assets |
 | `npm run verify:rewrite` | Contract/client freshness, migration inventory, build and contract-boundary tests, frontend suite and Jellyfin 12 backend suite |
 
+The build writes a generated file again also when somebody edited it. It then says which source to edit, and the
+edited file is kept in `artifacts/edited/`, which git ignores.
+
 The combined gate sets `DOTNET_PROCESSOR_COUNT=2` and takes `flock` on
 `../je-v12-validation.lock` relative to the repo, which is
 `/home/jake/projects/je-v12-validation.lock` on the Lenovo. Set

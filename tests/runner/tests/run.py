@@ -17,8 +17,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-sys.path.insert(0, str(ROOT / 'tests/backend'))
+sys.path[:0] = [str(ROOT / 'tests/backend'), str(ROOT / 'tests/runner')]
 from fast_link import Link
+import needs
 
 DURATIONS = ROOT / 'node_modules/.cache/je-tooling-durations.json'  # only to start the longest first
 
@@ -75,6 +76,10 @@ def main():
     options.add_argument('names', nargs='*', help='run only tests whose full name contains one of these')
     options.add_argument('--results')
     options = options.parse_args()
+    if missing := needs.missing('jq'):
+        print(*missing, sep='\n', file=sys.stderr, flush=True)
+        if not options.names:  # most named tests do without it
+            sys.exit(1)
     link = Link('tooling')
     link.share_machine('tooling', 'little' if options.names else 'much', lambda text: print(text, flush=True))
     began = time.monotonic()

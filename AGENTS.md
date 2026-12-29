@@ -15,7 +15,7 @@ Many agents work at the same time, on machines people use.
 
 ## What always holds
 
-- **Generated files are never edited by hand:** `js/**` and `min/js/**` with their maps, `Configuration/admin/*.js` and the pages of `client/html-entries` (all in `client/generated-manifest.json`), that manifest, `client/html-maps/**`, `client/src/contracts/*.ts`, `docs/rewrite/migration-inventory.json`, `tests/docs/production-inventory.json`. `je12 regen` makes them all; commit them with their source. In a merge conflict take either side of a generated file and make it again. Written by hand in `js/` are only `locales/`, `fonts/`, `tags/*.json` and `component-scripts.json`.
+- **Generated files are never edited by hand:** `js/**` and `min/js/**` with their maps, `Configuration/admin/*.js` and the pages of `client/html-entries` (all in `client/generated-manifest.json`), that manifest, `client/html-maps/**`, `client/src/contracts/*.ts`, `docs/rewrite/migration-inventory.json`, `tests/docs/production-inventory.json`. `npm run regen` makes them all; commit them with their source. In a merge conflict take either side of a generated file and make it again. Written by hand in `js/` are only `locales/`, `fonts/`, `tags/*.json` and `component-scripts.json`.
 - **Shipped outputs stay.** Never rename or remove an output key of `client/entries/*.json`, and leave `js/component-scripts.json` (the load order) alone; new code goes into an existing output. A moved source changes only the right side of its mapping. The one exception needs the maintainer: [client/entries/README.md](client/entries/README.md).
 - **A check is never weakened to pass.** No snapshot, baseline, allow-list or failure list is raised or gets an entry (`tests/backend/Architecture/`, `tests/baselines/`, `size-baseline.json`, `tests/frontend/guards/*-baseline.json`), and `JE_UPDATE_SNAPSHOTS` is never set. They only shrink: `node tests/frontend/guards/record.mjs` lowers the guards' after a repair, and a listed failure that passes now is deleted, both in the same commit. Fix the code, or stop and report.
 - **Routes and rights are a contract.** Routes stay under `[Route("JellyfinEnhanced")]`. A new or changed route, verb or authorization is for the maintainer to approve: leave the Architecture snapshot tests and the route list of `inv` failing, check that they name only your addition, and report it.
@@ -46,15 +46,15 @@ Many agents work at the same time, on machines people use.
 
 ## Checking your work
 
-`je12` is the command of the skill of that name (`~/.claude/skills/je12/SKILL.md`), the way from a report to a finished commit.
+**If you have `je12`** (the skill `~/.claude/skills/je12/SKILL.md`), use the right column, never the left. The left one needs only this repository, [set up once](CONTRIBUTING.md#first-time-setup); there the server to try things on comes from `npm run dev`.
 
-| When | What |
-| --- | --- |
-| After each change | `je12 test`, or one test: `je12 test --only '<file>.test.mjs :: <name>'` |
-| Before a commit | `je12 regen` |
-| Before you say that it works in Jellyfin | `je12 up`, look at it (`je12 browse`), `je12 deploy --smoke`, `je12 down` |
-| Once, on the finished commit | the whole suite (`npm run test:all`) or `je12 gate final`, in the background |
-| Poster tags drawn by the server | also `je12 gate h`, with Node 26.2.0 |
+| When | Everybody | With `je12` |
+| --- | --- | --- |
+| After each change | `scripts/restructure-gates.sh quick`; one test: `node --test <file>`, `npm run test:backend <name>` | `je12 test`; one test: `je12 test --only '<file>.test.mjs :: <name>'` |
+| Before a commit | `npm run regen` | `je12 regen` |
+| Before you say that it works in Jellyfin | `npm run dev`, look at it in a browser | `je12 up`, look at it (`je12 browse`), `je12 deploy --smoke`, `je12 down` |
+| Once, on the finished commit, in the background | `npm run test:all` | the same, or `je12 gate final` |
+| Poster tags drawn by the server, with Node 26.2.0 | also `scripts/restructure-gates.sh h` | also `je12 gate h` |
 
 ## Read before you work on …
 

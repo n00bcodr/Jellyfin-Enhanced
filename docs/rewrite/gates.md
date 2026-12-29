@@ -1,7 +1,8 @@
 # Gates and checks in detail
 
-What stands behind the short rules of [AGENTS.md](../../AGENTS.md). `je12` runs all of this for you, with the locks and records it
-needs (`~/.claude/skills/je12/references/gates.md`); this page is for the day one of them fails or has to change.
+What stands behind the short rules of [AGENTS.md](../../AGENTS.md). All of it runs with what the repository has, once it is
+[set up](../../CONTRIBUTING.md#first-time-setup). Who has `je12` lets that run it, with the locks and records it needs
+(`~/.claude/skills/je12/references/gates.md`); for them this page is for the day one of the gates fails or has to change.
 
 ## The commands
 
@@ -20,14 +21,14 @@ scripts/restructure-gates.sh quick [feat…]  # the inner loop, not a merge gate
 npm run verify:rewrite                      # the rewrite's CI gate
 ```
 
-Use Node 26.2.0 for `h` and for anything that regenerates poster language tables. Generated files by hand, without `je12 regen`:
-`npm run client:build && npm run inventory:rewrite`; `npm run contracts:generate`; `python3 tests/inventory/generate.py` after moving
-or editing a controller file. More in the gate script's own head.
+Use Node 26.2.0 for `h` and for anything that regenerates poster language tables. `npm run regen` makes all generated files again:
+the contracts, the client's outputs, the migration inventory and the production inventory. More in the gate script's own head.
 
 ## The inner loop: `quick`
 
-`je12 test` runs it. The client build with its type check, the inventory, the node tests of the features the diff touches plus
-architecture and guards, changed test files, and their dotnet tests when a `.cs` file changed.
+`scripts/restructure-gates.sh quick`, which `je12 test` runs too: the client build with its type check, the inventory, the node tests of
+the features the diff touches plus architecture and guards, changed test files, and their dotnet tests when a `.cs` file changed. It
+compares with `main`, so that branch must be there and up to date.
 
 - The steps overlap (`tests/runner/quick.mjs`). A test that read a file before the build changed it runs again. An edit made while
   `quick` runs fails it: run it again.
@@ -62,7 +63,9 @@ is never added to a baseline for being flaky.
 
 ## In a real Jellyfin
 
-Before anybody claims that something works in Jellyfin it is seen there, on a lab of `je12`:
+Before anybody claims that something works in Jellyfin it is seen there. Everybody has `npm run dev`, a throwaway Jellyfin 12 with
+this checkout in it ([CONTRIBUTING.md](../../CONTRIBUTING.md#npm-run-dev)), and `python3 tests/run.py host`, which installs the built
+plugin in the newest Jellyfin 12, signs in with a browser and checks what the server answers. Who has `je12` uses its lab instead:
 
 - `je12 up` starts a Jellyfin 12.4 from the image whose digest its data names, with this tree built and installed. Its Seerr, Sonarr and
   Radarr are stand-ins, the network has no way out, and it refuses to start when a setting names a real address. A lab set up by hand

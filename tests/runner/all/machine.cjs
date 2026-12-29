@@ -7,6 +7,12 @@
 // memory it will take, if it knows. `since`: when it first asked, if not now (seconds). `tell(text)` hears how many runs are before it, again when that changes.
 //
 // Without the keeper (no Linux, no python3, JE_TEST_MACHINE=off) it may use `most`, as if it were alone.
+// The whole run, the frontend and the browser suite load this file before they do anything, so an old Node is named here.
+const [major, minor] = process.versions.node.split('.').map(Number);
+if (major < 22 || (major === 22 && minor < 12)) {
+  console.error(`Node 22.12 or newer is needed and this is ${process.versions.node}: get it from https://nodejs.org.`);
+  process.exit(1);
+}
 const { spawn } = require('node:child_process');
 const net = require('node:net');
 const path = require('node:path');

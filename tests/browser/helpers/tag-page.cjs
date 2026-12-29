@@ -176,6 +176,20 @@ async function fontFace(page, family, descriptors = '') {
   }, [family, descriptors]);
 }
 
+/**
+ * Declare the fixtures' Liberation Sans, regular and bold, as 'Fixture' and load both. For what is measured against the
+ * width of a text: `sans-serif` is another font, with other widths, on each machine.
+ */
+async function fixtureFont(page) {
+  await give(page, ['regular', 'bold']);
+  await page.evaluate(async () => {
+    const { regular, bold } = window.jeSources, style = document.createElement('style');
+    style.textContent = `@font-face { font-family: Fixture; src: url(${regular}); } @font-face { font-family: Fixture; src: url(${bold}); font-weight: 700; }`;
+    document.head.append(style);
+    await Promise.all(['12px Fixture', '700 12px Fixture'].map((font) => document.fonts.load(font)));
+  });
+}
+
 /** Run plugin scripts (paths relative to js/) in order, in one round trip. */
 const loadScripts = (page, files) => run(page, files);
 
@@ -385,4 +399,4 @@ async function openPreview(page, { width, settings, plugin = {}, css = PREVIEW_P
   }, { css: `html{opacity:0!important}${css}`, html, settings, plugin, tools: `${TOOLS}`, load, url: urlOf(['english', ...files]) });
 }
 
-module.exports = { BLANK, test, expect: base.expect, give, loadScripts, fontFace, finishTransitions, openPreview, PREVIEW_FILES, TOOLS, VIRTUAL_TIME, english, root, PREVIEW_PAGE };
+module.exports = { BLANK, test, expect: base.expect, give, loadScripts, fontFace, fixtureFont, finishTransitions, openPreview, PREVIEW_FILES, TOOLS, VIRTUAL_TIME, english, root, PREVIEW_PAGE };
