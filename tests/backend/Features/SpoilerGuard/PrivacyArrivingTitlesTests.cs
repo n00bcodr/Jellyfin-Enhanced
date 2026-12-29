@@ -143,10 +143,12 @@ public class PrivacyArrivingTitlesTests
         public static string NewTmdb() => Interlocked.Increment(ref _tmdbId).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         /// <summary>Jellyfin has saved the title: every list shows it, and nothing was reported.</summary>
-        public T Save<T>(T title, Guid? library = null)
+        /// <summary>Saves a title. The guard's own pass can run at any moment, so whoever must not see the title is named here.</summary>
+        public T Save<T>(T title, Guid? library = null, User? unseenBy = null)
             where T : BaseItem
         {
             title.Id = Guid.NewGuid();
+            if (unseenBy != null) Unseen.Add((unseenBy.Id, title.Id));
             title.Name ??= "Title";
             title.ProviderIds ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             _items[title.Id] = title;
@@ -159,9 +161,9 @@ public class PrivacyArrivingTitlesTests
         /// <summary>A film that has been in the library, and read in, for long.</summary>
         public Movie Film(string path, string? tmdb)
         {
-            var film = Save(new Movie { Path = path, DateLastRefreshed = DateTime.UtcNow });
+            var film = new Movie { Path = path, DateLastRefreshed = DateTime.UtcNow };
             if (tmdb != null) film.ProviderIds["Tmdb"] = tmdb;
-            return film;
+            return Save(film);
         }
 
         /// <summary>The file or folder of a title is gone, and a scan has seen it.</summary>
@@ -626,8 +628,7 @@ public class PrivacyArrivingTitlesTests
         Assert.Equal([old.Id.ToString("N"), unknown.Id.ToString("N")], server.Saved(server.Alice).Movies.Keys);
         Assert.Equal(["movie:" + tmdb], server.Saved(server.Alice).PendingTmdb.Keys);
 
-        var back = server.Save(new Movie { Path = "/other/Film/Film.mkv" });
-        server.Unseen.Add((server.Bob.Id, back.Id));
+        var back = server.Save(new Movie { Path = "/other/Film/Film.mkv" }, unseenBy: server.Bob);
         server.Report(back);
         server.ReadIn(back, tmdb);
         server.WritePromised();
@@ -654,8 +655,7 @@ public class PrivacyArrivingTitlesTests
         lock (server.LockOf(server.Bob))
         {
             server.Remove(old);
-            server.Save(better);
-            server.Unseen.Add((server.Bob.Id, better.Id));
+            server.Save(better, unseenBy: server.Bob);
             server.Report(better);
             Assert.Equal(server.Told(server.Bob, Guid.NewGuid()), server.Told(server.Bob, better.Id));
         }
@@ -692,18 +692,17 @@ public class PrivacyArrivingTitlesTests
         server.WritePromised();
         server.Bob.SetPreference(PreferenceKind.BlockUnratedItems, [nameof(Jellyfin.Data.Enums.UnratedItem.Movie), nameof(Jellyfin.Data.Enums.UnratedItem.Series)]);
         var tmdb = Server.NewTmdb();
-        BaseItem Make(string path)
+        BaseItem Make(string path, User? unseenBy = null)
         {
-            var title = server.Save(Title(series));
+            var title = Title(series);
             (title.Path, title.ProviderIds["Tmdb"]) = (path, tmdb);
-            return title;
+            return server.Save(title, unseenBy: unseenBy);
         }
 
         var old = Make("/a/Title/Title.mkv");
         server.Guard(server.Bob, old);
         server.Remove(old);
-        var better = Make("/b/Title/Title.mkv");
-        server.Unseen.Add((server.Bob.Id, better.Id));
+        var better = Make("/b/Title/Title.mkv", unseenBy: server.Bob);
         server.Report(better);
         server.WritePromised();
         Assert.Contains(better.Id.ToString("N"), Entries());
@@ -915,8 +914,7 @@ public class PrivacyArrivingTitlesTests
 
         void Comes()
         {
-            server.Save(better);
-            server.Unseen.Add((server.Bob.Id, better.Id));
+            server.Save(better, unseenBy: server.Bob);
             server.Report(better);
             server.WritePromised();
         }
@@ -1138,8 +1136,7 @@ public class PrivacyArrivingTitlesTests
             server.Resolver.Arriving.Replaced += changes.Add;
             server.Remove(first);
             server.NoteWritten(changes[0], key: 1, () => server.Remove(second));
-            var better = server.Save(new Movie { Path = "/films-4k/Film/Film Remux.mkv" });
-            better.ProviderIds["Tmdb"] = tmdb;
+            var better = server.Save(new Movie { Path = "/films-4k/Film/Film Remux.mkv", ProviderIds = { ["Tmdb"] = tmdb } });
             Assert.True(server.Guards(server.Alice, better), "saved");
             Assert.False(server.Guards(server.Bob, better));
         }
@@ -1202,8 +1199,8 @@ public class PrivacyArrivingTitlesTests
 
         Movie Comes(Movie film, string? number, bool isReported = true)
         {
-            server.Save(film);
             if (number != null) film.ProviderIds["Tmdb"] = number;
+            server.Save(film);
             if (isReported) server.Report(film);
             return film;
         }

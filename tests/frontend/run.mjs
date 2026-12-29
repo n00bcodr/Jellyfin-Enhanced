@@ -1,4 +1,4 @@
-// Runs the frontend suite: `node tests/frontend/run.mjs [test files] [node:test reporter and filter options]`.
+// Runs the frontend suite: `node tests/frontend/run.mjs [test files or a part of their names] [node:test reporter and filter options]`.
 // The files run in a pool of warm processes (pool/pool.mjs) on virtual time and the accelerated jsdom
 // (helpers/runtime/setup.mjs). A file can also be run on its own with plain `node --test <file>`.
 import { spawnSync } from 'node:child_process';
@@ -9,7 +9,7 @@ import { finished } from 'node:stream/promises';
 import * as builtin from 'node:test/reporters';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { discoverTests, repositoryRoot, splitFirst, testArguments, testConcurrency, testEnvironment, typeScriptFlags } from './helpers/discovery.mjs';
+import { discoverTests, namedTests, repositoryRoot, splitFirst, testArguments, testConcurrency, testEnvironment, typeScriptFlags } from './helpers/discovery.mjs';
 import featureContextHelper from './helpers/feature-context.cjs';
 import { runPool } from './pool/pool.mjs';
 
@@ -27,7 +27,9 @@ const plain = process.env.JE_TEST_POOL === '0' || tokens.some(token => token.kin
 // (scripts/restructure-gates.sh takes them from the affected map); JE_TESTS_PART=first runs only those, =rest only the
 // others. The gate runs the two parts one after the other, so a broken change fails in the first seconds.
 function selected() {
-  if (positionals.length && !plain) return positionals.map(file => resolve(file));
+  if (positionals.length && !plain) {
+    try { return namedTests(positionals); } catch (error) { console.error(error.message); process.exit(1); }
+  }
   const all = discoverTests();
   if (!process.env.JE_TESTS_FIRST || !process.env.JE_TESTS_PART) return all;
   const parts = splitFirst(all, readFileSync(process.env.JE_TESTS_FIRST, 'utf8').split('\n').filter(Boolean));

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createContext, Script } from 'node:vm';
 import { JSDOM } from 'jsdom';
-import { buildClient, checkSourcePolicy, discoverEntries, discoverHtmlEntries, repositoryRoot } from '../../scripts/client-build.mjs';
+import { buildClient, changedByHand, checkSourcePolicy, discoverEntries, discoverHtmlEntries, generatedFrom, repositoryRoot, whatWasKept } from '../../scripts/client-build.mjs';
 import { renderPage } from '../../scripts/client/html-entries.mjs';
 import { defaultTemplate, fixture, outputPath, plugin, scriptTexts, translateHtml } from './helpers/html-fixture.mjs';
 
@@ -42,6 +42,34 @@ test('replaces the marker with a classic IIFE and keeps every surrounding templa
   assert.equal(Object.keys(context).includes('page'), false, 'no module global');
   const leaked = runScript(`${text}\nglobalThis.sloppy = (function () { return this !== undefined; })();`, sandbox);
   assert.equal(leaked.sloppy, true, 'strict mode must not leak into a later script body');
+});
+
+test('a generated file that somebody edited is told with its source and kept before it is written again', async t => {
+  const f = fixture(t), path = `${plugin}/${outputPath}`, map = `client/html-maps/${outputPath}.main.js.map`;
+  assert.equal((await buildClient({ root: f.root })).edited, undefined, 'the first build finds nothing of anybody');
+  const built = f.read();
+  const source = 'client/html/pages/page.html and client/src/page.ts';
+  assert.equal(generatedFrom(f.ledger(), path), source);
+  assert.equal(generatedFrom(f.ledger(), map), source);
+  assert.equal(generatedFrom(f.ledger(), 'client/src/page.ts'), null);
+
+  f.template('<p>new</p><!-- JE_TYPED_SCRIPT:main -->');                // its source changed, itself not: nothing to keep
+  assert.equal((await buildClient({ root: f.root })).edited, undefined);
+  f.template(defaultTemplate);
+  await buildClient({ root: f.root });
+
+  f.put(path, `${built}<p>mine</p>`);
+  f.put(map, '{}');
+  assert.deepEqual(changedByHand(f.root, [path, map, 'client/src/page.ts', 'gone.js']), [{ path, source }]);
+  await assert.rejects(buildClient({ root: f.root, check: true }), /Stale or missing/);
+  assert.equal(existsSync(join(f.root, 'artifacts')), false, 'a check writes nothing');
+  const result = await buildClient({ root: f.root });
+  assert.equal(f.read(), built);
+  assert.match(result.kept, /^artifacts\/edited\/\d{17}$/);
+  assert.equal(readFileSync(join(f.root, result.kept, path), 'utf8'), `${built}<p>mine</p>`);
+  assert.deepEqual(whatWasKept(result), [`${path} was changed by hand or by a merge, but it is generated from ${source}: edit it there. It is written again; the changed one is in ${result.kept}/${path}`]);
+  assert.deepEqual(whatWasKept({}), []);
+  assert.deepEqual(whatWasKept({ kept: 'k', edited: Array.from({ length: 5 }, () => ({ path: 'a', source: 'b' })) }).slice(3), ['2 more generated files were changed too; they are in k/']);
 });
 
 test('several markers keep template order regardless of manifest order, with distinct sources', async t => {

@@ -4,7 +4,7 @@ These tests execute production JE scripts in a small deterministic **mock host p
 
 ```sh
 npm ci
-npx playwright install --with-deps chromium firefox
+npx playwright install --with-deps chromium firefox    # not on Node 26: ../docs/README.md#setup
 npm run test:browser
 npm run test:visual
 ```
@@ -115,7 +115,7 @@ The settings surfaces (`helpers/settings-surfaces.cjs`) are loaded once and `reo
 
 `JE_BROWSER_SHOTS=1` keeps the header, active-streams, theme-selector, calendar and recommendations screenshots in the results folder.
 
-The test fixture bundles Liberation Sans Regular/Bold under the SIL Open Font License (see `fonts/LICENSE`), eliminating system-font dependence for the visual fixture. Other browser tests include non-Latin text; the visual fixture uses Latin text to avoid platform-dependent CJK fallback fonts. Screenshots use pinned viewports, locale/timezone, dark color scheme, disabled transitions/animations, and loaded fixture fonts. One modal baseline per browser project captures actual production CSS.
+The test fixture bundles Liberation Sans Regular/Bold under the SIL Open Font License (see `fonts/LICENSE`), eliminating system-font dependence for the visual fixture. A test whose outcome depends on the width of a text uses it too (`fixtureFont` in `helpers/tag-page.cjs`): `sans-serif` is another font, with other widths, on each machine. Other browser tests include non-Latin text; the visual fixture uses Latin text to avoid platform-dependent CJK fallback fonts. Screenshots use pinned viewports, locale/timezone, dark color scheme, disabled transitions/animations, and loaded fixture fonts. One modal baseline per browser project captures actual production CSS.
 
 The tag, language and genre specs share `helpers/tag-page.cjs`. Import `test` and `expect` from there: `page` is one page per worker, given back empty (about:blank, no routes, listeners or storage) after each test and replaced after a failed one. Conventions for these specs:
 

@@ -7,7 +7,7 @@
     python3 tests/backend/fast.py --results out.txt     also write `<total> <passed>` and PASS|FAIL|SKIP lines, as the gates read them
     python3 tests/backend/fast.py --rebuild             force a full build first
 
-Exit code: 0 all passed, 1 a test failed or a test did not run, 2 the build failed or no test matches.
+Exit code: 0 all passed, 1 a test failed or a test did not run, 2 the build failed, this machine lacks a library, or no test matches.
 
 It builds only what changed (fast_build.py), then starts a few processes of the test assembly (Runner/FastHost.cs) and
 hands them the classes one by one, longest first. The isolation is xUnit's: a class of the `Plugin singleton`
@@ -42,6 +42,8 @@ import fast_build
 from fast_build import OUT, ROOT, RUN
 from fast_link import LOCAL, Link
 import fast_link
+sys.path.append(str(ROOT / 'tests/runner'))
+import needs
 
 DURATIONS = OUT / 'durations.json'
 SEED = ROOT / 'tests/backend/singleton-durations.json'
@@ -705,6 +707,10 @@ def main():
     end_on_signals()
     t0 = time.monotonic()
     say = lambda text: print(text, file=sys.stderr, flush=True)
+    if missing := needs.missing('fontconfig'):
+        say('\n'.join(missing))
+        if not a.patterns:  # some named tests do without it
+            return 2
     if a.elsewhere == 'work':
         with temporary_folder() as folder:
             return fast_link.work([fast_build.runtime(say, build=False), 'exec', str(RUN / 'JE.Tests.dll'), 'work'], test_environment(), ROOT, folder)

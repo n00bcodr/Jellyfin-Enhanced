@@ -27,17 +27,63 @@ See the [Contributing Translations](https://n00bcodr.github.io/Jellyfin-Enhanced
 
 JE supports Jellyfin 12.x on .NET 10 only. `-p:JellyfinTarget=jf12` remains accepted for tooling compatibility; `jf10`, other targets, and non-.NET 10 builds fail explicitly. Older and future major hosts are unsupported.
 
+### First time setup
+
+Clone the repository (your fork, if you want to open a pull request) and take one of these two ways.
+
+**Dev container.** Everything is in it, and nothing else on your machine changes. In VS Code with [Docker](https://docs.docker.com/get-started/get-docker/) and the [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers), open the folder and choose **Reopen in Container**. On GitHub, choose **Code → Codespaces**. The first start takes 5 to 10 minutes and about 7 GB of disk, later ones a few seconds. The first `npm run dev` fetches Jellyfin, another 2.5 GB.
+
+**Your own machine.** On Ubuntu 24.04 (Windows: the same lines in [WSL 2](https://learn.microsoft.com/windows/wsl/install) with Ubuntu; macOS: `brew install --cask dotnet-sdk@10 docker-desktop && brew install jq`, then the last two lines; the tests are validated on Linux only):
+
+```sh
+sudo apt-get update
+sudo apt-get install dotnet-sdk-10.0 docker.io git curl python3 jq libatomic1 libfontconfig1
+sudo usermod -aG docker "$USER"    # then sign out and in again
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh | bash    # then open a new terminal
+nvm install 22.14.0 && nvm install --default 26.2.0    # the older one only gets the browsers
+```
+
+And once in the checkout:
+
+```sh
+npm ci
+nvm exec 22.14.0 npx playwright install --with-deps chromium firefox    # for the browser tests; on Node 26 it hangs
+```
+
+From here on both ways are the same:
+
+| You want to | Type |
+|---|---|
+| see your change in Jellyfin | `npm run dev` (below) |
+| run every test and check, before a pull request | `npm run test:all` |
+| run one suite, or some tests of it by a part of their name | `npm test`, `npm run test:backend`, `npm run test:browser`; `npm test -- settings-panel-kept`, `npm run test:backend -- SpoilerGuard`, `npm run test:browser -- tag-centres` ([more](tests/README.md)) |
+| make the generated files again, before a commit | `npm run regen` |
+| build the plugin for your own server | `dotnet build -c Release Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj` puts `Jellyfin.Plugin.JellyfinEnhanced.dll` into `Jellyfin.Plugin.JellyfinEnhanced/bin/Release/net10.0/`. Put that file in the place of the installed one in Jellyfin's `plugins` folder and restart Jellyfin |
+
+#### `npm run dev`
+
+It starts a Jellyfin 12 of its own in Docker, with the plugin of your checkout, two people and a few short sample films and series in it, and prints its address and how to sign in. There `?` opens the plugin's panel, and its settings page is under Dashboard > Plugins > Jellyfin Enhanced. Save a file, and it says when to reload the page:
+
+- TypeScript and styles of the client, the settings page and the texts: a few seconds. Jellyfin goes on running.
+- C#, and what the server gives out itself (the pages in `client/html/bootstrap-pages/`, the presets of the tags): the plugin is built and Jellyfin starts again, up to half a minute.
+- A change that does not build, or a text file with a mistake in it, is reported with its line, and what worked goes on running.
+- A generated file that you edited is reported with its source, which is the one to edit. The next build writes it again and puts yours into `artifacts/edited/`.
+
+It builds only the client's files. Before a commit run `npm run regen`, which makes everything that is generated.
+
+**Ctrl+C** stops it. What you did in it (settings, watched films) stays for the next start; `npm run dev -- --reset` begins afresh, and `npm run dev -- --remove` takes its container and its data away (the image of Jellyfin, 2.5 GB, stays for the next time: `docker rmi jellyfin/jellyfin:12`). It never touches another Jellyfin, and each checkout has its own, so two can run side by side. It listens on `127.0.0.1` only, and no other website in your browser may read from it or sign in, but the passwords are in this repository: put nothing private into it. Seerr, Sonarr and Radarr are not in it.
 
 ### Project Structure
 
-Before contributing, familiarize yourself with the project structure. See the [Project Structure](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/advanced/project-structure/) documentation page for a detailed breakdown of the codebase and what each file does.
+Before contributing, familiarize yourself with the project structure. See [Project Structure](docs/advanced/project-structure.md) for a detailed breakdown of the codebase and what each file does.
 
 Key directories (the [Where things live](#where-things-live) table below maps each feature to its folders):
 - `client/src/` - TypeScript source of every shipped browser script: `features/<feature>/` (one folder per feature), `admin/config/` (the configuration page), and the platform folders `bootstrap/`, `core/`, `host/`, `pages/` and `contracts/` (generated transport types)
+- `client/html/` - The markup of the plugin's pages: `admin-config/configPage.html` is the settings page (its cards are in `client/src/admin/config/`), `bootstrap-pages/` has the others. `client/html-entries/` says which scripts go into them
 - `client/entries/` - Manifests mapping each shipped output under `Jellyfin.Plugin.JellyfinEnhanced/js/` to its source (see [its README](client/entries/README.md))
 - `Jellyfin.Plugin.JellyfinEnhanced/js/` - Build output of `npm run client:build` (`.js` and `.js.map`; do not edit), plus `component-scripts.json` (bundle load order), `component-groups.json` (which modules load together, and when), `locales/` (translation files) and `fonts/`
 - `Jellyfin.Plugin.JellyfinEnhanced/Features/<Feature>/` - One backend folder per feature: `Je<Feature>Controller.cs` (+ partials), `Services/`, `Models/`, `Events/`, `Tasks/`, `PublicApi/`
-- `Jellyfin.Plugin.JellyfinEnhanced/Shared/`, `Infrastructure/`, `Transport/`, `Configuration/` - Code several features use, host plumbing, wire records and plugin configuration
+- `Jellyfin.Plugin.JellyfinEnhanced/Shared/`, `Infrastructure/`, `Transport/`, `Configuration/` - Code several features use, host plumbing, wire records and plugin configuration. The `.html` and `.js` files in `Configuration/` and the pages in `PluginPages/` are build output too; do not edit them
 - `tests/frontend/`, `tests/backend/`, `tests/browser/` - Node, .NET and Playwright suites; `tests/frontend/architecture/` and `tests/backend/Architecture/` hold the structure guardrails
 
 Adding a client module:
@@ -45,7 +91,7 @@ Adding a client module:
 1. Write the TypeScript under `client/src/features/<feature>/` (or the platform folder that owns it), **following the naming already used in that folder**. A feature reaches another feature only through that feature's `public-api.ts` or its `FeatureContext` (`tests/frontend/architecture/` enforces this).
 2. To ship it as its own script, add a mapping to the owning manifest in `client/entries/` (output path under `js/` → source). Output directories must not contain hyphens: embedded-resource names are derived from the path, and a hyphen in a *directory* segment becomes an underscore, which makes the module unreachable at runtime. A module imported by an existing entry needs no mapping; it is bundled into that entry.
 3. A new output is registered in `js/component-scripts.json` **after** every module whose exports it reads at load time; scripts execute in manifest order. Entries starting with `//` are ordering notes and are skipped. The list is pinned: a module is added only when an upstream commit adds it and the maintainer approves it, recorded in `scripts/component-outputs-approved.json` (the upstream commit, the entry it follows, its manifest, and why); otherwise new code is bundled into an existing output. Never rename an existing output key or reorder existing entries: moving a source edits only the right-hand side of its manifest mapping.
-4. Choose the new output's group in `js/component-groups.json`. A page loads only the groups it needs: `core` (every module no group lists) on every page, the others when their feature, page or call needs them. The server serves the groups as `/JellyfinEnhanced/bundle.js?g=…` and the loader (`client/src/bootstrap/loader/`, built into `plugin.js`) decides which to load (individual files in dev mode and as a fallback). See [Component groups](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/advanced/project-structure/#component-groups).
+4. Choose the new output's group in `js/component-groups.json`. A page loads only the groups it needs: `core` (every module no group lists) on every page, the others when their feature, page or call needs them. The server serves the groups as `/JellyfinEnhanced/bundle.js?g=…` and the loader (`client/src/bootstrap/loader/`, built into `plugin.js`) decides which to load (individual files in dev mode and as a fallback). See [Component groups](docs/advanced/project-structure.md#component-groups).
    - **An existing group** is the usual answer: add the path to the `modules` of the feature's group, in manifest order.
    - **`core`** (list it nowhere) only if every page needs it, or if code in `core` or in several groups calls it synchronously, as the settings resolution and the subtitle presets do. A module left out of every group by mistake loads on every page and makes every page slower.
    - **A new group** for a new page or a feature that only some pages or settings use. Give it an `id` (up to 40 lower-case letters, digits and hyphens, starting with a letter), a `note` saying what it holds and when it loads, and its `modules`. Add `after` with the earlier groups whose exports it reads while loading, or which must have run before it can work; loading it then loads those first. Place it after them in the file.
@@ -201,9 +247,11 @@ Every controller carries `[AsSent]`, by `JeControllerBase` or itself, so that a 
    - Write clean, commented code
    - Follow existing code patterns
    - Test thoroughly
+   - Run `npm run regen`, then `npm run test:all`
 
 3. **Commit Messages**
 
+   - Commit the generated files with their source: one changed line of TypeScript also changes files in `js/`, `min/js/` and `client/generated-manifest.json`, and that is right
    - Use clear, descriptive commit messages
    - Reference issues when applicable
 
@@ -246,7 +294,7 @@ Two more workflows exist but aren't part of the PR gate: **Check Unused Translat
 
 ## 🧪 Testing
 
-After installing the prerequisites in [Regression testing](tests/README.md), run `python3 tests/run.py fast` for local feedback or `python3 tests/run.py all` for the complete suite. The full run includes disposable real Jellyfin hosts; it never uses your personal server. Automated coverage is recorded in the [coverage matrix](tests/docs/coverage-matrix.md).
+After the [first time setup](#first-time-setup), run `npm run test:all` before a pull request (4 to 7 minutes on a machine with 32 threads that did other things too). It runs every test but for four slow kinds, which the pull request runs by itself. You need them only when you change what they are about: `python3 tests/run.py host` (a real Jellyfin in Docker, never your own server, 2 minutes), `poster` (what tags look like on a picture, 4 minutes), `mutation` and `history` (faults put in on purpose, 9 and 12 minutes). [Regression testing](tests/README.md) has every command. Automated coverage is recorded in the [coverage matrix](tests/docs/coverage-matrix.md).
 
 For behavior outside automated coverage, also verify:
 

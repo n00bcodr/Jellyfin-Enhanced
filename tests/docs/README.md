@@ -6,13 +6,15 @@ This rewrite supports Jellyfin 12.x only (`jf12`, .NET 10). Tests exercise produ
 
 The complete suite is validated on native Linux. The native renderer test packages and direct container-IP access are Linux-specific; Windows, macOS, and Docker Desktop runs are not validated.
 
-Use Python 3.10+, Node.js 26.2.0 for the full suite (22.14+ suffices for frontend/browser tests), npm, a .NET 10 SDK, and the .NET 10 ASP.NET Core runtime. Install current servicing patches: an older runtime patch can fail to launch the test host even when compilation succeeds. `dotnet --list-sdks` and `dotnet --list-runtimes` show what the selected executable uses. If installing .NET in a separate directory, put its `dotnet` executable first on `PATH` and set `DOTNET_ROOT` to that directory.
+Use Python 3.10+, Node.js 26.2.0 for the full suite (22.14+ suffices for frontend/browser tests), npm, a .NET 10 SDK, and the .NET 10 ASP.NET Core runtime. The backend tests also need the library `libfontconfig1`, and the tests of the runners the program `jq`; both runners say so when they are missing. [First time setup](../../CONTRIBUTING.md#first-time-setup) has the commands for all of it, and a dev container that brings it. Install current servicing patches: an older runtime patch can fail to launch the test host even when compilation succeeds. `dotnet --list-sdks` and `dotnet --list-runtimes` show what the selected executable uses. If installing .NET in a separate directory, put its `dotnet` executable first on `PATH` and set `DOTNET_ROOT` to that directory.
 
 ```sh
 npm ci
-npx playwright install --with-deps chromium firefox
+npx playwright install --with-deps chromium firefox    # not on Node 26, see below
 python3 tests/run.py fast
 ```
+
+The pinned Playwright never finishes unpacking a browser on Node 26 ([its issue](https://github.com/microsoft/playwright/issues/40724)): it stands still at 100%. Install the browsers with an older Node, such as `nvm exec 22.14.0 npx playwright install --with-deps chromium firefox`; the tests themselves run on either.
 
 The real-host suite additionally requires a running Linux Docker engine accessible to your user. It creates an internal network, temporary configuration/media, and disposable users, builds the plugin, and installs it in the newest official Jellyfin image of the supported compatibility line (`jellyfin/jellyfin:12`, pulled fresh on every run). Each target's `report.json` records the exact image digest and Jellyfin server version that were tested. It never needs your Jellyfin server, personal library, or provider credentials. Container IP access currently requires native Linux Docker; Docker Desktop is not a validated environment.
 

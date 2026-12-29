@@ -22,7 +22,7 @@ Add `--browser` to execute Chromium against each real host after the HTTP and re
 
 ```sh
 npm ci
-npx playwright install --with-deps chromium
+npx playwright install --with-deps chromium    # not on Node 26: ../docs/README.md#setup
 python3 tests/host/run.py --target all --browser
 # Alternatively use an installed Chromium:
 JE_CHROMIUM_PATH=/usr/bin/chromium python3 tests/host/run.py --target all --browser

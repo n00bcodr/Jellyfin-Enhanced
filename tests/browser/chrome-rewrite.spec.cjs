@@ -3,9 +3,12 @@ const {test,expect,openPage,runScripts,sharedRuntime}=require('./helpers/shared-
 const {controlTime,fastForward}=require('./helpers/fast-forward.cjs');
 const path=require('node:path');
 const root=path.resolve(process.env.CHROME_JS||path.join(__dirname,'../../Jellyfin.Plugin.JellyfinEnhanced/js'));
-const open=(page,html,hash='')=>openPage(page,html,{hash,head:`<style>body{margin:0;font-family:sans-serif;background:#101010;color:#eee}
+// The bundled font: whether the header's buttons fit depends on the width of the title beside them, and sans-serif is another font on each machine.
+const open=async(page,html,hash='')=>{await openPage(page,html,{hash,head:`<style>@font-face{font-family:Fixture;src:url(/tests/browser/fonts/LiberationSans-Regular.ttf)}@font-face{font-family:Fixture;src:url(/tests/browser/fonts/LiberationSans-Bold.ttf);font-weight:700}
+ body{margin:0;font-family:Fixture;background:#101010;color:#eee}
  .headerTop{display:flex;align-items:center;height:56px;padding:0 8px;background:#202020}.headerLeft{flex-grow:1;display:flex;align-items:center}
  .headerRight{display:flex;align-items:center}.headerButton{width:40px;height:40px;margin:0 2px;border:0;background:#333;color:#fff}</style>`});
+ await page.evaluate(()=>Promise.all(['16px Fixture','700 16px Fixture'].map(font=>document.fonts.load(font))));};
 const english=require('../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json');
 const header='<div class="skinHeader"><div class="headerTop"><div class="headerLeft"><h3 class="pageTitle">Home</h3></div><div class="headerRight"><button class="headerButton" id="native-user">U</button></div></div></div>';
 

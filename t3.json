@@ -1,0 +1,8 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "iconPath": "docs/images/icon.png",
+  "scripts": [
+    { "name": "Dev", "command": "npm run dev", "icon": "play", "stopOnSettle": true },
+    { "name": "Setup Worktree", "command": "npm ci", "icon": "configure", "runOnWorktreeCreate": true }
+  ]
+}

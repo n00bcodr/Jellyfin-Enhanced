@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import * as nodeModule from 'node:module';   // as a whole: an old Node has no enableCompileCache, and loadTools says what is wrong
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -363,6 +363,32 @@ function groupLoads(root, componentScripts) {
   };
 }
 
+/** What a generated file is made of, by the build's own record: its TypeScript source, or for a page its template and scripts. */
+export function generatedFrom(ledger, path) {
+  if (!Object.hasOwn(ledger.outputs ?? {}, path)) return null;
+  const name = path.replace(/^client\/html-maps\//, '').replace(`${pluginDirectory}/`, '').replace(new RegExp(`^${minDirectory}/`), '');
+  const page = ledger.html?.find(({ output }) => name === output || name.startsWith(`${output}.`));
+  if (page) return [page.template, ...page.scripts.map(({ source }) => source)].join(' and ');
+  return ledger.entries.find(({ output }) => name === output || name === `${output}.map`)?.source ?? null;
+}
+
+/**
+ * Which of these files are generated and not as the last build left them: somebody edited them, or git merged them. A map
+ * is nothing anybody edits. Without a record that can be read (in the middle of a merge) nothing is said.
+ */
+export function changedByHand(root, paths) {
+  let ledger;
+  try { ledger = JSON.parse(readFileSync(join(root, ledgerPath), 'utf8')); } catch { return []; }
+  return paths.filter(path => !path.endsWith('.map') && Object.hasOwn(ledger.outputs ?? {}, path) && existsSync(join(root, path))
+    && createHash('sha256').update(readFileSync(join(root, path))).digest('hex') !== ledger.outputs[path]).map(path => ({ path, source: generatedFrom(ledger, path) }));
+}
+
+/** One line for each file that buildClient found changed by hand, or for the first of many. */
+export function whatWasKept({ edited = [], kept }) {
+  const lines = edited.slice(0, 3).map(({ path, source }) => `${path} was changed by hand or by a merge, but it is generated from ${source}: edit it there. It is written again; the changed one is in ${kept}/${path}`);
+  return edited.length > 3 ? [...lines, `${edited.length - 3} more generated files were changed too; they are in ${kept}/`] : lines;
+}
+
 /** Compile in memory first: invalid source never overwrites runnable legacy assets. */
 export async function buildClient({ root = repositoryRoot, check = false, typecheckOnly = false } = {}) {
   root = realpathSync(root);
@@ -494,14 +520,19 @@ export async function buildClient({ root = repositoryRoot, check = false, typech
   if (check && stale.length) {
     throw new Error(`Stale or missing generated client artifacts. Run npm run client:build and commit the outputs:\n${stale.map(([path]) => path).join('\n')}`);
   }
+  const edited = changedByHand(root, stale.map(([path]) => path)), kept = `artifacts/edited/${new Date().toISOString().replace(/\D/g, '').slice(0, 17)}`;
   if (!check) {
+    for (const { path } of edited) {                                    // never thrown away without a word
+      mkdirSync(dirname(join(root, kept, path)), { recursive: true });
+      copyFileSync(safePath(root, path), join(root, kept, path));
+    }
     for (const [path, bytes] of stale) {
       const absolute = safePath(root, path);
       mkdirSync(dirname(absolute), { recursive: true });
       writeFileSync(absolute, bytes);
     }
   }
-  return { entries: entries.length, sources: sourceCount, html: pages.length, changed: stale.length };
+  return { entries: entries.length, sources: sourceCount, html: pages.length, changed: stale.length, ...(edited.length && { edited, kept }) };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -514,6 +545,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (args.length > 1 || args.some(arg => !['--check', '--typecheck'].includes(arg))) throw new Error('Usage: node scripts/client-build.mjs [--check | --typecheck]');
     const result = await buildClient({ check: args.includes('--check'), typecheckOnly: args.includes('--typecheck') });
     console.log(`Client: ${result.sources} TypeScript sources checked; ${result.entries} mapped browser entries${result.entries ? '' : ' (temporary migration state; legacy JavaScript remains active)'}${result.html ? `; ${result.html} typed HTML pages` : ''}.`);
+    for (const line of whatWasKept(result)) console.error(line);
   } catch (error) {
     console.error(`Client build failed: ${error.message}`);
     process.exitCode = 1;

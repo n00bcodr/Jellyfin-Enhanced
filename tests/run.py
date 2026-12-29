@@ -11,6 +11,25 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests/runner"))
+import needs
+
+GRACE = 20                                              # seconds for a suite's own teardown
+
+
+def stop(process):
+    """Asks all that a suite started to end, and ends what is left of it: a test host outlives the `dotnet test` that started it."""
+    asked = time.monotonic()
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+        while time.monotonic() < asked + GRACE:
+            process.poll()                              # collects the first one, so that only running ones are found
+            os.killpg(process.pid, 0)
+            time.sleep(0.05)
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:                          # nobody is left
+        pass
+    process.wait()
 
 
 def main():
@@ -43,12 +62,7 @@ def main():
                 except KeyboardInterrupt:
                     # Forward cancellation to this suite's process tree so its
                     # own teardown can remove containers/browser fixtures.
-                    os.killpg(process.pid, signal.SIGTERM)
-                    try:
-                        process.wait(timeout=20)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(process.pid, signal.SIGKILL)
-                        process.wait()
+                    stop(process)
                     code = 130
             except OSError as error:
                 output.write(str(error))
@@ -76,6 +90,9 @@ def main():
     missing = sorted(tool for tool in required if not shutil.which(tool))
     if missing:
         prerequisite_error("Missing prerequisites: " + ", ".join(missing) + ". See tests/docs/README.md.")
+    unmet = needs.missing(*[need for suite, need in [("tooling", "jq"), ("backend", "fontconfig")] if suite in suites])
+    if unmet:
+        prerequisite_error("\n".join(unmet))
     if "npm" in required and not (ROOT / "node_modules").exists():
         prerequisite_error("Missing JavaScript dependencies. Run npm ci first.")
 

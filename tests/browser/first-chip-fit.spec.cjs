@@ -1,4 +1,4 @@
-const { test, expect, loadScripts, give, TOOLS, root } = require('./helpers/tag-page.cjs');
+const { test, expect, loadScripts, give, fixtureFont, TOOLS, root } = require('./helpers/tag-page.cjs');
 const path = require('node:path');
 const fs = require('node:fs');
 
@@ -9,10 +9,12 @@ async function setup(page) {
     .cardScalable { position:relative; width:180px; height:270px }
     .cardImageContainer { position:absolute; inset:0; border-radius:8px }
     .je-tag-host { position:absolute!important; inset:0 }
+    body { font-family:Fixture }
   </style><div class="card" data-type="Movie"><div class="cardBox"><div class="cardScalable"><a class="cardImageContainer" href="#/details?id=0123456789abcdef0123456789abcdef"></a><div class="je-tag-host"></div></div><div class="cardText">Fixture</div></div></div>`);
   await page.evaluate(TOOLS);
   await give(page, ['icons']);
   await page.evaluate(() => window.jeTest.icons());
+  await fixtureFont(page);
   await page.evaluate(() => {
     let texts;
     const en = key => (texts ??= JSON.parse(window.jeSources.english))[key];
@@ -77,7 +79,7 @@ test('linked production Language code ellipsizes inside the constrained chip',as
     L.commitGroup(h,'language',JE.core.languageTags.buildGroup([{code:'zh-Hant-TW',name:'Chinese'}]));
     JE.tagPipeline.status.renderFromServerCache(h,{Type:'Movie',DateCreated:new Date().toISOString()});
     // Narrow the card until the production regional language code needs fitting.
-    document.querySelector('.cardBox').style.width='40px';document.querySelector('.cardScalable').style.width='40px';
+    document.querySelector('.cardBox').style.width='36px';document.querySelector('.cardScalable').style.width='36px';
     window.jeTest.resized();L.flushFit();
     const c=h.querySelector('.language-chip'),a=c.parentElement,t=c.querySelector('.je-tag-fit-text');
     return {linked:a.matches('.language-link'),width:c.getBoundingClientRect().width,budget:parseFloat(a.style.getPropertyValue('--je-chip-fit-width')),

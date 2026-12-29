@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { discoverTests } from '../helpers/discovery.mjs';
+import { discoverTests, namedTests } from '../helpers/discovery.mjs';
 import { GUARDS } from './guards.mjs';
 import { baselinePath, here, ratchet, readBaseline, repoRoot } from './lib.mjs';
 
@@ -38,4 +38,11 @@ test('the ratchet fails a new key or a higher count and notes a lower one', () =
 test('tests/frontend/run.mjs discovers the guard tests', () => {
   const found = discoverTests().map(f => f.replaceAll('\\', '/'));
   for (const g of GUARDS) assert.ok(found.some(f => f.endsWith(`/guards/${g.name}.test.mjs`)), `${g.name}.test.mjs not discovered`);
+});
+
+test('tests/frontend/run.mjs takes a test file by its path or by a part of its name, and says when there is none', () => {
+  const path = 'tests/frontend/guards/guards.test.mjs', full = join(repoRoot, path), all = [full, join(repoRoot, 'tests/frontend/a/other.test.mjs')];
+  for (const words of [['guards/guards'], ['guards.test'], [full], [full, 'guards.test']]) assert.deepEqual(namedTests(words, all), [full], words.join(' '));
+  assert.deepEqual(namedTests(['tests/frontend/'], all), all);
+  assert.throws(() => namedTests(['guards.test', 'no-such-test'], all), /^Error: No frontend test file is called "no-such-test"/);
 });
