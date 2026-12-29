@@ -122,6 +122,9 @@
             if (!settingsLink) return;
 
             const link = settingsLink.cloneNode(true);
+            link.classList.remove('Mui-focusVisible');
+            link.addEventListener('focus', () => link.classList.add('Mui-focusVisible'));
+            link.addEventListener('blur', () => link.classList.remove('Mui-focusVisible'));
             link.id = 'jellyfinEnhancedUserMenuLink';
             link.href = '#';
 
@@ -171,7 +174,8 @@
             enhancedLink.id = 'jellyfinEnhancedUserPrefsLink';
             enhancedLink.setAttribute('data-ripple', 'false');
             enhancedLink.href = '#';
-            enhancedLink.className = 'listItem-border emby-button';
+            enhancedLink.classList.add('listItem-border', 'emby-button');
+            if (menuContainer.closest('.layout-tv')) enhancedLink.classList.add('show-focus');
             enhancedLink.style.display = 'block';
             enhancedLink.style.padding = '0';
             enhancedLink.style.margin = '0';
