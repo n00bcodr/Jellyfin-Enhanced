@@ -55,7 +55,7 @@ entries. Nested manifest directories are rejected to prevent accidentally ignore
 entries. Declaration files may support type checking but cannot be runtime entries. Output directory segments must be ASCII identifiers, and output filenames must have only the final `.js` dot (letters, digits, underscores and hyphens in the basename). This makes accepted names match the existing embedded-resource lookups and prevents accidental culture satellites.
 
 Source uses ES modules under `client/src`; the browser artifacts are bundled
-classic IIFEs targeting ES2020. Imports are bundled rather than exposing new
+classic IIFEs targeting ES2020 (browsers from before Chromium 80 get [a copy in ES5](#old-copies-for-browsers-from-before-chromium-80)). Imports are bundled rather than exposing new
 browser module globals. An outer IIFE scopes TypeScript's strict-mode directive,
 preserving the existing single-IIFE loader contract and adjacent legacy scripts;
 esbuild includes that wrapper in source-map offsets.
@@ -155,6 +155,32 @@ wrapper). `bundle.js.map` is built when it is first requested, not with the scri
 only a browser with developer tools open asks for it. The maps of the last two mixes
 are kept, and an address can have those of 500 scripts made in a minute, all of them
 twice over; then it gets a 429, and the tools show the script as it was sent.
+
+### Old copies, for browsers from before Chromium 80
+
+One `?.` costs a browser that does not know it the whole script. TVs from before 2022 have such a browser
+(LG webOS 3 to 6, Samsung Tizen 3 to 6.0: Chromium 38 to 79), so every served script has a copy in ES5 as well:
+
+- **Who gets it.** The script tag's `onerror` (`JellyfinEnhanced.cs`, `AskAgain`) looks whether the browser can make a
+  handler of `a?.b??c`, which never runs, and of `0`. Only when it can make the second and not the first does it ask again,
+  with `&old=1`. That loader asks for its bundles and start scripts with `old=1` too. Nothing looks at the browser's name.
+- **How it is served.** `old=1` is an address of its own on the routes that exist, under the same limits. It is sent with
+  `Cache-Control: private`: a proxy that keeps a script by its path without the query could otherwise hand it to
+  everybody. It has no source map.
+- **How it is made.** `scripts/old-scripts.mjs` makes the copies of the minified twins while the plugin is packed: they are
+  in the DLL as `old/js/**` and not in the repository. What has no equal in ES5 fails the build: a
+  regular expression with a name or with what stands before, and a computed name beside a method in one object.
+- **What such a browser lacks.** `old/js/plugin.js` is the one copy in the repository: the loader built from
+  `bootstrap/loader/old-entry.ts`, with `old-engine.ts` (functions and events) and `core/dom/older-words.ts` (styles, for
+  `old-styles.ts`) in it. No other browser gets a byte of these. What is for such browsers alone and has to stand
+  elsewhere goes behind `import.meta.oldEngine`, which is `false` in every other script.
+
+Pages of the Plugin Pages plugin (`PluginPages/*.html`) have their script in the page, so there is no second copy: it is
+built without the newer syntax, and runs from Chromium 53 on. Admin pages are as they were.
+
+When you use something newer than Chromium 38 in the client, `tests/client-build/old-scripts.test.mjs` tells you about syntax and
+`tests/frontend/architecture/older-engine-styles.test.mjs` about styles. A function or an event that is missing there is
+for you to look up: lend it in `old-engine.ts`, or ask whether it is there.
 
 ### Embedded assets are packed
 

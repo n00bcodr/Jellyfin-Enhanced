@@ -1,6 +1,6 @@
 import { playerHost } from './host';
 import { createPlayerLifetime } from './lifetime';
-import { isSafeCssColor, isSafeFontFamily } from '../shared/settings-values';
+import { isSafeCssColor, isSafeFontFamily, knownColor } from '../shared/settings-values';
 import { playerVideo } from '../shared/osd-playback';
 import { SUBTITLE_LOOKS } from '../shared/subtitle-looks';
 const { JE } = playerHost();
@@ -309,8 +309,8 @@ let subtitleObserver: import('./host').Subscription | null = null;
      */
     JE.applySubtitleStyles = (rawTextColor, rawBgColor, rawFontSize, rawFontFamily, textShadow) => {
         // These reach CSS text (the ::cue rule below): a malformed value falls back to the default.
-        const textColor = isSafeCssColor(rawTextColor) ? rawTextColor : '#FFFFFFFF';
-        const bgColor = isSafeCssColor(rawBgColor) ? rawBgColor : '#00000000';
+        const textColor = knownColor(isSafeCssColor(rawTextColor) ? rawTextColor : '#FFFFFFFF');
+        const bgColor = knownColor(isSafeCssColor(rawBgColor) ? rawBgColor : '#00000000');
         const fontSize = isSafeFontSize(rawFontSize) ? rawFontSize : 1.2;
         const fontFamily = isSafeFontFamily(rawFontFamily) ? rawFontFamily : 'inherit';
         // Store the chosen style globally for the observer to use

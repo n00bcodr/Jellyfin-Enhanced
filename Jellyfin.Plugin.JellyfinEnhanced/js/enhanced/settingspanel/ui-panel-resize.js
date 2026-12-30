@@ -77,7 +77,7 @@
   var DESKTOP_QUERY = "(min-width: 900px)";
   var KEY_STEP = 16;
   var KEY_STEP_LARGE = 64;
-  var DEFAULT_STYLE = { width: "min(1040px, 94vw)", height: "min(720px, 90vh)", maxWidth: "94vw", maxHeight: "90vh", boxSizing: "" };
+  var DEFAULT_STYLE = { width: "1040px", height: "720px", maxWidth: "94vw", maxHeight: "90vh", boxSizing: "" };
   var viewport = () => ({ width: window.innerWidth, height: window.innerHeight });
   var sizeBounds2 = () => sizeBounds(viewport());
   var clampSize2 = (width, height) => clampSize(width, height, viewport());

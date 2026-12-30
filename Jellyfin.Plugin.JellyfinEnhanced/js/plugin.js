@@ -193,7 +193,7 @@
     if (isDevMode()) return Date.now();
     return `${scriptTag()?.getAttribute("version") || liveNamespace()?.pluginVersion || Date.now()}${apart}`;
   }
-  var addressOf = (file) => `/JellyfinEnhanced/js/${file}?v=${getScriptVersion()}`;
+  var addressOf = (file) => `/JellyfinEnhanced/js/${file}?v=${getScriptVersion()}${false ? "&old=1" : ""}`;
   function scriptTagVersion() {
     return (scriptTag()?.getAttribute("version") || "").split("-")[0] ?? "";
   }
@@ -1726,7 +1726,7 @@
       ids.forEach(add);
       return current.order.filter((id) => wanted.has(id));
     }
-    const bundleUrl = (api, current, ids) => api.getUrl(`/JellyfinEnhanced/bundle.js?${current.whole ? "" : `g=${ids.join(",")}&`}v=${getScriptVersion()}`);
+    const bundleUrl = (api, current, ids) => api.getUrl(`/JellyfinEnhanced/bundle.js?${current.whole ? "" : `g=${ids.join(",")}&`}v=${getScriptVersion()}${false ? "&old=1" : ""}`);
     async function fetchBundle(api, current, ids, priority) {
       if (current.whole) resetBundleGlobals();
       const arrived = priority === "high" ? hooks.awaitsPage?.() : void 0;
@@ -2396,7 +2396,7 @@
   }
 
   // client/src/bootstrap/loader/plugin-menus.ts
-  var linkOf = (page) => `[data-plugin-pages][href$="/JellyfinEnhanced/${page.pluginPage}" i]`;
+  var linkOf = (page) => `[data-plugin-pages][href$="/JellyfinEnhanced/${page.pluginPage}"${false ? "" : " i"}]`;
   function showHomeTab() {
     document.querySelector('.emby-tabs-slider .emby-tab-button[data-index="0"]')?.click();
     if (/^#!?\/home(\.html)?\?/.test(window.location.hash)) window.location.replace(window.location.href.replace(/#.*/, "#/home"));

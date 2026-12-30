@@ -503,6 +503,11 @@ function installUiPanelMediaTags(JE: Deps): void {
         #jellyfin-enhanced-panel .je-mth-body { display: grid; grid-template-columns: minmax(0, 1fr) clamp(288px, 30cqi, 400px); gap: 16px; align-items: start; }
         #jellyfin-enhanced-panel .je-mth-panels { grid-column: 1; grid-row: 1; min-width: 0; container: je-mth-panels / inline-size; }
         #jellyfin-enhanced-panel .je-mth-preview { grid-column: 2; grid-row: 1; position: sticky; top: 8px; padding: 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.03); }
+        /* (A browser before Chromium 57: a row, since old-styles.ts cannot know which of the two is which.) */
+        @supports not (display: grid) {
+            #jellyfin-enhanced-panel .je-mth-body > .je-mth-panels { flex: 1 1 0%; }
+            #jellyfin-enhanced-panel .je-mth-body > .je-mth-preview { flex: 0 0 288px; box-sizing: border-box; }
+        }
         #jellyfin-enhanced-panel .je-mth[data-tab="server"] .je-mth-body { grid-template-columns: minmax(0, 1fr); }
         #jellyfin-enhanced-panel .je-mth[data-tab="server"] :is(.je-mth-preview, .je-mth-strip) { display: none !important; }
         #jellyfin-enhanced-panel .je-mth-panel[hidden] { display: none; }

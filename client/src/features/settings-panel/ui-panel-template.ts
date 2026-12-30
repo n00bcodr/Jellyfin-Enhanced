@@ -6,7 +6,7 @@
 import type { JsonValue } from '../../contracts/generated';
 import { panelHost, registry, settingsPanelContext, type FontFamilyPreset, type FontSizePreset, type PanelBridge, type SubtitlePreset, type TextEffectPreset } from './host';
 import type { PanelContext } from './context';
-import { entryAt, isSafeCssColor, isSafeFontFamily, numeric } from '../shared/settings-values';
+import { entryAt, isSafeCssColor, isSafeFontFamily, knownColor, numeric } from '../shared/settings-values';
 import { PLAYER_COLUMN, pluginShortcutList } from './shortcut-rules';
 
 type Deps = Pick<PanelBridge, 'internals' | 'escapeHtml' | 't' | 'icon' | 'IconName' | 'icons' | 'pluginVersion' | 'pluginConfig'
@@ -341,7 +341,7 @@ function installUiPanelTemplate(JE: Deps, featureCtx = settingsPanelContext(JE))
                                             </div>
                                         </div>
                                     </div>
-                                    <div id="subtitleColorPreview" style="display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 600; border-radius: 6px; background: rgba(0,0,0,0.3); color: ${subtitleTextColor}; background-color: ${subtitleBgColor || '#00000000'}; text-shadow: ${previewTextShadow}; padding: 12px 20px; flex: 0.5; align-self: center;">AaBbCcDd</div>
+                                    <div id="subtitleColorPreview" style="display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 600; border-radius: 6px; background: rgba(0,0,0,0.3); color: ${knownColor(subtitleTextColor)}; background-color: ${knownColor(subtitleBgColor || '#00000000')}; text-shadow: ${previewTextShadow}; padding: 12px 20px; flex: 0.5; align-self: center;">AaBbCcDd</div>
                                 </div>
                             </div>
                             <div style="margin-bottom: 16px;"><div style="font-weight: 600; margin-bottom: 8px;">${JE.t('panel_settings_subtitles_size')}</div><div id="font-size-presets-container" role="group" aria-label="${escapeHtml(JE.t('panel_settings_subtitles_size'))}" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px;">${generatePresetHTML(JE.fontSizePresets, 'font-size')}</div></div>
@@ -359,7 +359,7 @@ function installUiPanelTemplate(JE: Deps, featureCtx = settingsPanelContext(JE))
                                         <div style="position:absolute;top:50%;left:0;right:0;height:1px;background:rgba(255,255,255,0.08);transform:translateY(-50%);"></div>
                                     </div>
                                     <!-- Subtitle preview text -->
-                                    <div id="subtitlePositionPreview" style="position:absolute; transform:translateX(-50%); pointer-events:none; white-space:nowrap; font-size:${posPreviewFontPx}px; font-family:${subtitleFontFamily}; font-weight:600; color:${subtitleTextColor}; background-color:${subtitleBgColor || 'transparent'}; padding:2px 6px; border-radius:3px; text-shadow:${previewTextShadow}; left:${JE.currentSettings.subtitleHorizontalPosition ?? 50}%; bottom:${100 - numeric(JE.currentSettings.subtitleVerticalPosition, 95)}%; top:auto;">AaBbCcDd</div>
+                                    <div id="subtitlePositionPreview" style="position:absolute; transform:translateX(-50%); pointer-events:none; white-space:nowrap; font-size:${posPreviewFontPx}px; font-family:${subtitleFontFamily}; font-weight:600; color:${knownColor(subtitleTextColor)}; background-color:${knownColor(subtitleBgColor || 'transparent')}; padding:2px 6px; border-radius:3px; text-shadow:${previewTextShadow}; left:${JE.currentSettings.subtitleHorizontalPosition ?? 50}%; bottom:${100 - numeric(JE.currentSettings.subtitleVerticalPosition, 95)}%; top:auto;">AaBbCcDd</div>
                                 </div>
                                 <div id="je-subtitle-position-note" style="display:none; margin-top:6px; font-size:11px; color:#ffcf5c; text-align:center; align-items:center; justify-content:center; gap:4px;">
                                     <span class="material-icons" aria-hidden="true" style="font-size:13px;">warning</span>

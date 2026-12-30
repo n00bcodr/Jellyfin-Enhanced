@@ -20,8 +20,8 @@ type Deps = Pick<PanelBridge, 'internals' | 't' | 'escapeHtml' | 'core'>;
 const DESKTOP_QUERY = '(min-width: 900px)';
 const KEY_STEP = 16;
 const KEY_STEP_LARGE = 64;
-/** The built-in size (also the panel's inline style in ui-panel.ts). */
-const DEFAULT_STYLE = { width: 'min(1040px, 94vw)', height: 'min(720px, 90vh)', maxWidth: '94vw', maxHeight: '90vh', boxSizing: '' };
+/** The built-in size (also the panel's inline style in ui-panel.ts): in two parts each, as no browser before Chromium 79 knows `min()`. */
+const DEFAULT_STYLE = { width: '1040px', height: '720px', maxWidth: '94vw', maxHeight: '90vh', boxSizing: '' };
 
 const viewport = () => ({ width: window.innerWidth, height: window.innerHeight });
 const sizeBounds = () => boundsIn(viewport());

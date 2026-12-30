@@ -412,6 +412,10 @@
       height: 100%;
     }
 
+    @supports not (font-variant-caps: normal) {
+      .je-calendar-day-cards > .je-calendar-card { height: auto; }
+    }
+
     .je-calendar-nav-btn,
     .je-calendar-view-btn {
       background: var(--je-gray);

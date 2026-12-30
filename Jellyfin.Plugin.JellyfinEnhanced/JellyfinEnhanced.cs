@@ -643,16 +643,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
         // The browser may have kept what came in the script's place, so the address is asked past that copy first. Once the script
         // comes, its load is not looked at again (AskAgainForPage). It is known by how it begins, which no web page, text or JSON
         // does: "(() =" when it is built, "(function" in OtherBuildScript. Its type says less, as proxies change that.
+        // A browser too old for the script gets the one in older JavaScript, at once (scripts/old-scripts.mjs). It is known by what
+        // it makes of a handler in today's JavaScript, which is never run: none, where it makes one of `0` (the page's policy may allow none at all). (Chromium 38 throws, and has no fetch() until Jellyfin brings one.)
         private const string AskAgain =
-            "var t=this,n=+t.getAttribute('data-try')||0;if(n<20)setTimeout(function(){var s=document.createElement('script');"
-            + "[].forEach.call(t.attributes,function(a){s.setAttribute(a.name,a.value)});s.setAttribute('data-try',n+1);"
+            "var t=this,n=+t.getAttribute('data-try')||0,s=document.createElement('script');"
+            + "[].forEach.call(t.attributes,function(a){s.setAttribute(a.name,a.value)});"
             + "function put(){if(t.parentNode)t.parentNode.replaceChild(s,t)}"
-            + "fetch(t.src,{cache:'reload'}).then(function(r){return r.text().then(function(x){if(r.ok&&/^[(]([(]|function)/.test(x.trim()))s.removeAttribute('onload')})}).then(put,put)"
+            + "function reads(c){var p=document.createElement('p');try{p.setAttribute('onclick',c);return p.onclick}catch(e){}}"
+            + "if(!/&old=1/.test(t.src)&&reads('0')&&!reads('a?.b??c')){s.src=t.src+'&old=1';put()}"
+            + "else if(n<20)setTimeout(function(){s.setAttribute('data-try',n+1);"
+            + "if(!window.fetch)put();else fetch(t.src,{cache:'reload'}).then(function(r){return r.text().then(function(x){if(r.ok&&/^[(]([(]|function)/.test(x.trim()))s.removeAttribute('onload')})}).then(put,put)"
             + "},Math.min(30000,1000*Math.pow(2,n)))";
 
         // A proxy can answer for a Jellyfin that is down with a page or a text of its own, as a success. To the browser that is a script
-        // that has loaded, and nothing of the plugin is there then. (Nor is it in a browser too old for the script, which is
-        // therefore asked for once more and not for eight minutes.)
+        // that has loaded, and nothing of the plugin is there then. (Nor is it in a browser too old for the script. One that cannot
+        // run the older one either asks for that once more, and not for eight minutes.)
         private const string AskAgainForPage = "window.JellyfinEnhanced||this.onerror()";
 
         // The single source of truth for the client-script tag. Consumed both by the

@@ -7,7 +7,8 @@
 import type { LoaderNamespace } from '../../host/bootstrap-pages-host';
 import { FEATURE_PAGES, type FeaturePage } from './page-rules';
 
-const linkOf = (page: FeaturePage): string => `[data-plugin-pages][href$="/JellyfinEnhanced/${page.pluginPage}" i]`;
+// (Before Chrome 49 the i costs the whole rule. Every menu that is known writes the address in these letters.)
+const linkOf = (page: FeaturePage): string => `[data-plugin-pages][href$="/JellyfinEnhanced/${page.pluginPage}"${import.meta.oldEngine ? '' : ' i'}]`;
 /** Leave a tab that is about to go for Jellyfin's own first tab, as a new page would show. The address no longer names it either, nor does Back: another tab may get its number. */
 export function showHomeTab(): void {
     document.querySelector<HTMLElement>('.emby-tabs-slider .emby-tab-button[data-index="0"]')?.click();

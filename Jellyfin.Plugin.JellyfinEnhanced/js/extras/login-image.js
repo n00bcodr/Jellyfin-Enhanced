@@ -140,6 +140,7 @@
       const img = document.createElement("img");
       img.alt = `Profile picture for ${username}`;
       img.style.cssText = `
+            width: 180px; height: 180px;
             width: clamp(120px, 18vw, 180px);
             height: clamp(120px, 18vw, 180px);
             object-fit: cover;

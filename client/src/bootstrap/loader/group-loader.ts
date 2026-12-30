@@ -228,7 +228,7 @@ export function createGroupLoader(hooks: GroupLoaderHooks) {
 
     /** The address of one script holding the given groups. */
     const bundleUrl = (api: LoaderClient, current: ComponentGroups, ids: readonly string[]): string =>
-        api.getUrl(`/JellyfinEnhanced/bundle.js?${current.whole ? '' : `g=${ids.join(',')}&`}v=${getScriptVersion()}`);
+        api.getUrl(`/JellyfinEnhanced/bundle.js?${current.whole ? '' : `g=${ids.join(',')}&`}v=${getScriptVersion()}${import.meta.oldEngine ? '&old=1' : ''}`);
 
     /** Request that script and resolve with what it defined, or null when it defined nothing: it did not come, or something else came in its place. */
     async function fetchBundle(api: LoaderClient, current: ComponentGroups, ids: readonly string[], priority: BundlePriority): Promise<GroupBundles | null> {

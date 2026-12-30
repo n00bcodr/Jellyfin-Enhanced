@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Assets;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Limits;
 using Microsoft.AspNetCore.Mvc;
 
@@ -140,6 +141,94 @@ public class BundleServingTests(BundleServingTests.FirstLoads first) : IClassFix
         if (marker != null) Assert.Contains(marker, Encoding.UTF8.GetString(await response.Content.ReadAsByteArrayAsync()));
     }
 
+    // A TV whose browser cannot read today's JavaScript asks for the old copies (JellyfinEnhanced.BuildScriptTag). They come from the
+    // same addresses with a mark, so whatever keeps an answer on the way keeps the two apart, and nobody else gets one.
+    [Theory]
+    [InlineData("/JellyfinEnhanced/script?v=OWN", "js/plugin.js")]
+    [InlineData("/JellyfinEnhanced/js/contracts/bootstrap.js?v=OWN", "js/contracts/bootstrap.js")]
+    [InlineData("/JellyfinEnhanced/js/core/navigation.js?v=OWN", "js/core/navigation.js")]
+    [InlineData("/JellyfinEnhanced/bundle.js?g=core&v=OWN", "js/core/navigation.js")]
+    [InlineData("/JellyfinEnhanced/bundle.js?v=OWN", "js/core/navigation.js")]
+    public async Task AnOldBrowserGetsTheCopyInOlderJavaScriptAndNobodyElse(string path, string script)
+    {
+        using var fixture = new ApiPluginFixture();
+        using var server = BundleServer.Create(fixture);
+        using var client = server.CreateClient();
+        path = path.Replace("OWN", fixture.Plugin.ScriptCacheKey, StringComparison.Ordinal);
+        string Embedded(string folder)
+        {
+            using var reader = new StreamReader(PackedResources.Open(typeof(JePlatformController).Assembly, $"Jellyfin.Plugin.JellyfinEnhanced.{folder}{script.Replace('/', '.')}")!);
+            return reader.ReadToEnd().Trim();
+        }
+
+        async Task<(string Text, string Kept)> Ask(string address)
+        {
+            using var response = await Get(client, address);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("application/javascript", response.Content.Headers.ContentType!.MediaType);
+            return (Encoding.UTF8.GetString(await response.Content.ReadAsByteArrayAsync()), response.Headers.CacheControl!.ToString());
+        }
+
+        var today = await Ask(path);
+        var old = await Ask(path + "&old=1");
+        Assert.Contains(Embedded("old."), old.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("sourceMappingURL", old.Text, StringComparison.Ordinal);
+        // A cache on the way may leave out the query: it keeps none of these, or everybody behind it would get them.
+        Assert.Equal(("public, max-age=31536000, immutable", "max-age=31536000, private, immutable"), (today.Kept, old.Kept));
+        Assert.DoesNotContain(Embedded("old."), today.Text, StringComparison.Ordinal);
+        foreach (var other in new[] { "&old=0", "&old=true", "&old=", "&old=1&old=1", "&old=1%20" }) Assert.Equal(today, await Ask(path + other));
+    }
+
+    // Nobody signs in to ask. Asked for in turn, neither copy is put together again, and the old one counts like any other combination.
+    [Fact]
+    public void BothCopiesAreKeptAndCounted()
+    {
+        using var fixture = new ApiPluginFixture();
+        LimitsGoBy(new VirtualClock(DateTimeOffset.UnixEpoch));
+        try
+        {
+            var key = fixture.Plugin.ScriptCacheKey;
+            ServedBundle Whole(bool old) => ClientScriptBundle.GetServedBundle(key, rebuild: false, fixture.Core.Logger, "somebody", old);
+            ServedBundle Groups(bool old) => ClientScriptBundle.GetServedGroupBundle(key, ["core"], rebuild: false, fixture.Core.Logger, "somebody", old);
+            foreach (var ask in new[] { Whole, Groups })
+            {
+                var (today, old) = (ask(false), ask(true));
+                Assert.NotSame(today, old);
+                for (var i = 0; i < 3; i++)
+                {
+                    Assert.Same(today, ask(false));
+                    Assert.Same(old, ask(true));
+                }
+            }
+
+            var combinations = ClientScriptBundle.GetComponentGroups().Skip(1).Select(group => group.Id).ToArray();
+            var made = 0;
+            Assert.Throws<ClientScriptBundle.TooManyCombinationsException>(() =>
+            {
+                for (var i = 0; i < 10_000; i++, made++)
+                {
+                    ClientScriptBundle.GetServedGroupBundle("another", ClientScriptBundle.ParseGroupRequest(string.Join(',', combinations.Where((_, bit) => (i / 2 + 1 >> bit & 1) == 1)))!, rebuild: true, fixture.Core.Logger, "somebody", old: i % 2 == 1);
+                }
+            });
+            Assert.InRange(made, 1, 300);
+        }
+        finally
+        {
+            LimitsGoBy(TimeProvider.System);
+        }
+    }
+
+    // One missing script would be one feature less on such a TV, and one in today's JavaScript all of them.
+    [Fact]
+    public void EveryScriptOfAPageHasAnOldCopy()
+    {
+        var names = PackedResources.Names(typeof(JePlatformController).Assembly).ToHashSet(StringComparer.Ordinal);
+        const string Twins = "Jellyfin.Plugin.JellyfinEnhanced.min.js.";
+        var twins = names.Where(name => name.StartsWith(Twins, StringComparison.Ordinal) && name.EndsWith(".js", StringComparison.Ordinal)).ToArray();
+        Assert.True(twins.Length > 200, $"{twins.Length} twins");
+        Assert.All(twins, name => Assert.Contains(name.Replace(".min.js.", ".old.js.", StringComparison.Ordinal), names));
+    }
+
     // A page from before an update asks with its own build's key: no script of this build fits it, so it gets the few
     // lines that bring it up to date (OtherBuildScript), also for a file or group that is no more. They are kept by nobody.
     [Theory]
@@ -164,7 +253,7 @@ public class BundleServingTests(BundleServingTests.FirstLoads first) : IClassFix
             var script = await response.Content.ReadAsStringAsync();
             Assert.EndsWith($"(\"{own}\", {(first ? "true" : "false")});\n", script);
             Assert.DoesNotContain(key, script);
-            Assert.True(script.Length < 1200, $"{script.Length} characters");
+            Assert.True(script.Length < 1250, $"{script.Length} characters");
         }
     }
 
@@ -483,7 +572,7 @@ public class BundleServingTests(BundleServingTests.FirstLoads first) : IClassFix
     {
         using var fixture = new CoreFixture();
         var writerType = typeof(ClientScriptBundle).GetNestedType("ScriptWriter", System.Reflection.BindingFlags.NonPublic)!;
-        var writer = Activator.CreateInstance(writerType, 1024)!;
+        var writer = Activator.CreateInstance(writerType, 1024, false)!;
         writerType.GetMethod("AppendModule")!.Invoke(writer, new object[] { typeof(ClientScriptBundle).Assembly, "enhanced/not-embedded.js", fixture.Logger });
         var text = writer.ToString();
         Assert.Equal(

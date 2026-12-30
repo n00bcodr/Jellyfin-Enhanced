@@ -3202,6 +3202,10 @@
       "category": "js"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/old/js/plugin.js",
+      "category": "old"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/packages.jf12.lock.json",
       "category": "packages.jf12.lock.json"
     }
@@ -12774,6 +12778,26 @@
     {
       "literal": "shortcuts.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/js/plugin.js"
+    },
+    {
+      "literal": "component-groups.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/old/js/plugin.js"
+    },
+    {
+      "literal": "component-scripts.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/old/js/plugin.js"
+    },
+    {
+      "literal": "elsewhere.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/old/js/plugin.js"
+    },
+    {
+      "literal": "hidden-content.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/old/js/plugin.js"
+    },
+    {
+      "literal": "shortcuts.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/old/js/plugin.js"
     }
   ],
   "scheduled_tasks": [
@@ -12966,10 +12990,10 @@
   ],
   "counts": {
     "build_targets": 1,
-    "files": 799,
+    "files": 800,
     "routes": 256,
     "configuration_properties": 839,
-    "storage_references": 116,
+    "storage_references": 121,
     "scheduled_tasks": 17,
     "locales": 33
   }

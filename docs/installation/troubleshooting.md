@@ -61,6 +61,8 @@ Check the script requests for a failed download or a response that contains the 
 2. Check the status, response type, and response body of the script request and the `/JellyfinEnhanced/bundle.js?g=…&v=…` requests. JE makes one when the page loads and more later, as you open pages or features that need other scripts.
 3. Check browser messages for blocked scripts, browser extensions, content-security-policy errors, or failed assets.
 
+A TV or another browser from before Chromium 80 first reports a syntax error in `/JellyfinEnhanced/script`, then asks for it again with `old=1` at the end of the address. That is normal: the second answer is the copy for older browsers. If JE is missing on such a device only, check that your proxy passes the whole address on, and that the browser is [new enough](../getting-started/compatibility.md#older-browsers-and-smart-tvs).
+
 Administrator diagnostic setting, under [**Admin** → **Developer Settings**](../open-in-jellyfin.md?tab=admin&card=developer-settings):
 
 ![Developer Settings with the Dev Mode switch](../images/admin/developer.webp)

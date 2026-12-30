@@ -36,8 +36,8 @@ export function getScriptVersion(): string | number {
     return `${scriptTag()?.getAttribute('version') || liveNamespace()?.pluginVersion || Date.now()}${apart}`;
 }
 
-/** Where one of JE's own files is on the server, for this build. */
-export const addressOf = (file: string): string => `/JellyfinEnhanced/js/${file}?v=${getScriptVersion()}`;
+/** Where one of JE's own files is on the server, for this build. The loader for old browsers (old-entry.ts) has the scripts in older JavaScript. */
+export const addressOf = (file: string): string => `/JellyfinEnhanced/js/${file}?v=${getScriptVersion()}${import.meta.oldEngine ? '&old=1' : ''}`;
 
 /** The cache key's version part is what /version returns, so translations.js skips that request. */
 export function scriptTagVersion(): string {

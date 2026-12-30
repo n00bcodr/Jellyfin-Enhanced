@@ -89,12 +89,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
     /// served like the whole bundle (pre-compressed, map built on first request).
     /// Without <c>g</c> the route serves the whole manifest in the single-array
     /// format above, unchanged.
+    ///
+    /// Old copy: with <c>old=1</c> each module's content is its copy in older JavaScript,
+    /// old/js/&lt;path&gt; (scripts/old-scripts.mjs), for browsers that cannot read the others:
+    /// one script they cannot read costs them the whole file. It has no map, and is not packed
+    /// tighter later: few ask for it. It is made and kept like any combination of groups, within the
+    /// same limits, and never in the place of another one.
     /// </summary>
     internal static class ClientScriptBundle
     {
         private const string ResourcePrefix = "Jellyfin.Plugin.JellyfinEnhanced.js.";
         // scripts/client-build.mjs `minDirectory`: min/js/<path> holds the minified twin of js/<path>.
         private const string MinResourcePrefix = "Jellyfin.Plugin.JellyfinEnhanced.min.js.";
+        // scripts/old-scripts.mjs: old/js/<path> holds the twin in older JavaScript.
+        private const string OldResourcePrefix = "Jellyfin.Plugin.JellyfinEnhanced.old.js.";
         private const string ManifestResource = ResourcePrefix + "component-scripts.json";
         private const string GroupsResource = ResourcePrefix + "component-groups.json";
 
@@ -116,7 +124,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
 
         private static readonly object _lock = new();
         private static string[]? _manifest;
-        private static (string CacheKey, ServedBundle Bundle)? _cached;
+        // One for each copy: asked for in turn, they would otherwise be built anew each time.
+        private static (string CacheKey, ServedBundle Bundle)? _cached, _cachedOld;
         private static ComponentGroup[]? _groups;
         private static IReadOnlyList<BootstrapComponentGroup>? _groupsDocument;
         private static string? _groupCacheKey;
@@ -378,9 +387,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         /// <paramref name="rebuild"/> (dev mode) bypasses both caches.
         /// </summary>
         /// <exception cref="TooManyCombinationsException">The share of <paramref name="caller"/> is used up.</exception>
-        internal static ServedBundle GetServedGroupBundle(string cacheKey, IReadOnlyList<string> groupIds, bool rebuild, Logger logger, string caller = "")
+        internal static ServedBundle GetServedGroupBundle(string cacheKey, IReadOnlyList<string> groupIds, bool rebuild, Logger logger, string caller = "", bool old = false)
         {
             var combination = string.Join(',', groupIds);
+            // (No group's id has a colon.)
+            var copy = old ? "old:" : string.Empty;
             lock (_lock)
             {
                 if (rebuild || _groupCacheKey != cacheKey)
@@ -391,7 +402,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                     _groupCacheKey = cacheKey;
                 }
 
-                if (_groupCombinations.TryGetValue(combination, out var assembled))
+                if (_groupCombinations.TryGetValue(copy + combination, out var assembled))
                 {
                     return assembled;
                 }
@@ -402,26 +413,26 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 var pieces = new List<GroupPiece>(groupIds.Count);
                 foreach (var id in groupIds)
                 {
-                    if (!_groupPieces.TryGetValue(id, out var piece))
+                    if (!_groupPieces.TryGetValue(copy + id, out var piece))
                     {
                         var group = groups.FirstOrDefault(candidate => candidate.Id == id)
                             ?? throw new InvalidOperationException($"Unknown component group '{id}'.");
-                        piece = BuildGroupPiece(group, logger);
-                        _groupPieces[id] = piece;
+                        piece = BuildGroupPiece(group, old, logger);
+                        _groupPieces[copy + id] = piece;
                     }
 
                     pieces.Add(piece);
                 }
 
-                var (script, sections) = AssembleGroups(cacheKey, combination, pieces);
+                var (script, sections) = AssembleGroups(cacheKey, combination, pieces, old);
                 var bundle = new ServedGroupBundle(
-                    new ServedFile(script, keep ? ServedFile.ScriptLevels : ServedFile.QuickLevels, upgradeBrotli: keep, logger),
+                    new ServedFile(script, keep ? ServedFile.ScriptLevels : ServedFile.QuickLevels, upgradeBrotli: keep && !old, logger),
                     asking => _groupMaps.GetOrAdd(combination + "@" + cacheKey, _ =>
                     {
                         CountMap(asking, sections);
                         return new Lazy<ServedFile>(() => new ServedFile(BuildSourceMap(cacheKey, sections), ServedFile.MapLevels, upgradeBrotli: false, logger));
                     }).Value);
-                if (keep) _groupCombinations[combination] = bundle;
+                if (keep) _groupCombinations[copy + combination] = bundle;
                 return bundle;
             }
         }
@@ -445,22 +456,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         /// built when <see cref="ServedBundle.SourceMap"/> is first read.
         /// </summary>
         /// <exception cref="TooManyCombinationsException">Rebuilt more often than the share of <paramref name="caller"/> allows.</exception>
-        internal static ServedBundle GetServedBundle(string cacheKey, bool rebuild, Logger logger, string caller = "")
+        internal static ServedBundle GetServedBundle(string cacheKey, bool rebuild, Logger logger, string caller = "", bool old = false)
         {
             lock (_lock)
             {
-                if (!rebuild && _cached.HasValue && _cached.Value.CacheKey == cacheKey)
+                ref var cached = ref (old ? ref _cachedOld : ref _cached);
+                if (!rebuild && cached.HasValue && cached.Value.CacheKey == cacheKey)
                 {
-                    return _cached.Value.Bundle;
+                    return cached.Value.Bundle;
                 }
 
                 if (rebuild && !SmallCombinations.TryUse(caller, out _)) throw new TooManyCombinationsException();
-                var (script, sections) = BuildScript(cacheKey, logger);
+                var (script, sections) = BuildScript(cacheKey, logger, old);
                 var bundle = new ServedBundle(
-                    new ServedFile(script, ServedFile.ScriptLevels, upgradeBrotli: !rebuild, logger),
+                    new ServedFile(script, ServedFile.ScriptLevels, upgradeBrotli: !rebuild && !old, logger),
                     new Lazy<ServedFile>(() => new ServedFile(BuildSourceMap(cacheKey, sections), ServedFile.MapLevels, upgradeBrotli: false, logger)),
                     rebuild ? asking => CountMap(asking, sections) : null);
-                _cached = (cacheKey, bundle);
+                cached = (cacheKey, bundle);
                 return bundle;
             }
         }
@@ -489,10 +501,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         private sealed class ScriptWriter
         {
             private readonly StringBuilder _text;
+            private readonly bool _old;
 
-            public ScriptWriter(int capacity)
+            /// <param name="old">Whether the modules are written in older JavaScript.</param>
+            public ScriptWriter(int capacity, bool old)
             {
                 _text = new StringBuilder(capacity);
+                _old = old;
             }
 
             public int Line { get; private set; }
@@ -511,7 +526,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             /// <summary>
             /// Appends one manifest module wrapped in a parenthesized function (an
             /// array element), recording its source-map section: its minified twin
-            /// when there is one, else the readable file. A path that is not an
+            /// when there is one, else the readable file; its old copy or nothing in
+            /// the script for old browsers. A path that is not an
             /// embedded resource becomes a function that reports the load error,
             /// mirroring the per-file loader, which logs it and carries on.
             /// </summary>
@@ -519,7 +535,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             {
                 string? content = null;
                 var minified = false;
-                if (SafePath.IsMatch(path))
+                if (SafePath.IsMatch(path) && _old)
+                {
+                    content = ReadResource(assembly, OldResourcePrefix + path.Replace('/', '.'));
+                }
+                else if (SafePath.IsMatch(path))
                 {
                     content = ReadResource(assembly, MinResourcePrefix + path.Replace('/', '.'));
                     minified = content != null;
@@ -550,11 +570,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             public override string ToString() => _text.ToString();
         }
 
-        private static (byte[] Script, IReadOnlyList<Section> Sections) BuildScript(string cacheKey, Logger logger)
+        private static (byte[] Script, IReadOnlyList<Section> Sections) BuildScript(string cacheKey, Logger logger, bool old = false)
         {
             var scripts = GetComponentScripts();
             var assembly = Assembly.GetExecutingAssembly();
-            var writer = new ScriptWriter(2 * 1024 * 1024);
+            var writer = new ScriptWriter(2 * 1024 * 1024, old);
 
             writer.Append("/* Jellyfin Enhanced component bundle - generated from js/component-scripts.json */\n");
             writer.Append($"window.__JE_BUNDLE_TOTAL = {scripts.Count};\n");
@@ -567,7 +587,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             }
 
             writer.Append("];\n");
-            writer.Append($"//# sourceMappingURL=bundle.js.map?v={cacheKey}\n");
+            if (!old) writer.Append($"//# sourceMappingURL=bundle.js.map?v={cacheKey}\n");
 
             return (Encoding.UTF8.GetBytes(writer.ToString()), writer.Sections);
         }
@@ -576,10 +596,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         /// Builds one group's statement. Its sections' lines are relative to the
         /// statement's first line; <see cref="AssembleGroups"/> shifts them.
         /// </summary>
-        private static GroupPiece BuildGroupPiece(ComponentGroup group, Logger logger)
+        private static GroupPiece BuildGroupPiece(ComponentGroup group, bool old, Logger logger)
         {
             var assembly = Assembly.GetExecutingAssembly();
-            var writer = new ScriptWriter(256 * 1024);
+            var writer = new ScriptWriter(256 * 1024, old);
             writer.Append($"(window.__JE_BUNDLES = window.__JE_BUNDLES || {{}})[\"{group.Id}\"] = {{ total: {group.Scripts.Count}, modules: [\n");
             foreach (var path in group.Scripts)
             {
@@ -594,7 +614,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         /// Joins group statements into one script (a header line, the statements,
         /// the sourceMappingURL line) and the sections of its index source map.
         /// </summary>
-        private static (byte[] Script, IReadOnlyList<Section> Sections) AssembleGroups(string cacheKey, string combination, List<GroupPiece> pieces)
+        private static (byte[] Script, IReadOnlyList<Section> Sections) AssembleGroups(string cacheKey, string combination, List<GroupPiece> pieces, bool old)
         {
             var text = new StringBuilder(pieces.Sum(piece => piece.Text.Length) + 256);
             text.Append($"/* Jellyfin Enhanced component groups {combination} - generated from js/component-scripts.json and js/component-groups.json */\n");
@@ -607,7 +627,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 line += piece.LineCount;
             }
 
-            text.Append($"//# sourceMappingURL=bundle.js.map?g={combination}&v={cacheKey}\n");
+            if (!old) text.Append($"//# sourceMappingURL=bundle.js.map?g={combination}&v={cacheKey}\n");
             return (Encoding.UTF8.GetBytes(text.ToString()), sections);
         }
 

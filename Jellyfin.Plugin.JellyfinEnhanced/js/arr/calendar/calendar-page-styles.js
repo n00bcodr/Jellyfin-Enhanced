@@ -465,6 +465,10 @@
     .je-calendar-day-cards > .je-calendar-card {
       height: 100%;
     }
+    /* (On a TV of 2016 there is no height that this is a part of.) */
+    @supports not (font-variant-caps: normal) {
+      .je-calendar-day-cards > .je-calendar-card { height: auto; }
+    }
 
     .je-calendar-nav-btn,
     .je-calendar-view-btn {
