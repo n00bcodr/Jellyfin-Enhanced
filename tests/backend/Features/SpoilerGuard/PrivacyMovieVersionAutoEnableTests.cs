@@ -184,6 +184,23 @@ public class PrivacyMovieVersionAutoEnableTests
         Assert.Equal(Keys(uhd), server.Guarded(server.UhdOnly));
     }
 
+    // As in Jellyfin: whoever has a list of blocked libraries sees every other one, whatever is chosen beside it.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task AUserWithABlockedLibraryIsGuardedInEveryOther(bool existing, bool allFolders)
+    {
+        using var server = new Server();
+        server.UhdOnly.SetPermission(PermissionKind.EnableAllFolders, allFolders);
+        server.UhdOnly.SetPreference(PreferenceKind.BlockedMediaFolders, [Uhd]);
+        var (film, uhd) = (server.Add(Films), server.Add(Uhd));
+        if (existing) server.ApplyToExisting(); else await server.Added(film, uhd);
+        Assert.Equal(Keys(film), server.Guarded(server.UhdOnly));
+        Assert.Equal(Keys(film, uhd), server.Guarded(server.Everything));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

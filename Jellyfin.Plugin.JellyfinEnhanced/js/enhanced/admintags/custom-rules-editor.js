@@ -57,6 +57,26 @@
     return out;
   };
 
+  // client/src/features/media-tags/admin/library-filters.ts
+  var member = (value, key) => value && typeof value === "object" ? Reflect.get(value, key) : void 0;
+  async function libraryFilters(client, folders, types = []) {
+    if (!Array.isArray(folders)) throw new TypeError("The library list is not an array");
+    const libraries = folders.map((folder) => member(folder, "ItemId")).filter(Boolean).map(String);
+    const answers = await Promise.all(libraries.map((ParentId) => client.getJSON(client.getUrl("Items/Filters", { userId: client.getCurrentUserId?.(), ParentId, IncludeItemTypes: types.join(",") }))));
+    const names2 = (key) => {
+      const found = /* @__PURE__ */ new Map();
+      for (const answer of answers) {
+        const list = member(answer, key);
+        for (const value of Array.isArray(list) ? list : []) {
+          const name = String(value || "").trim();
+          if (name && !found.has(name.toLowerCase())) found.set(name.toLowerCase(), name);
+        }
+      }
+      return Array.from(found.values()).sort((a, b) => a.localeCompare(b));
+    };
+    return { genres: names2("Genres"), ratings: names2("OfficialRatings"), tags: names2("Tags") };
+  }
+
   // client/src/features/media-tags/admin/values.ts
   function isObject(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -265,7 +285,8 @@
           box.appendChild(option);
         });
       };
-      client.ajax({ type: "GET", url: client.getUrl("Items/Filters2", { UserId: userId, Recursive: true }), dataType: "json" }).then((r) => fill("customTagTagOptions", names(r, "Tags", (t) => t))).catch(() => {
+      client.getJSON(client.getUrl("Library/VirtualFolders")).then((folders) => libraryFilters(client, folders)).then(({ tags }) => fill("customTagTagOptions", tags)).catch(() => {
+        sourcesLoaded = false;
       });
       client.ajax({ type: "GET", url: client.getUrl("Items", { UserId: userId, IncludeItemTypes: "BoxSet", Recursive: true, SortBy: "SortName", EnableImages: false, EnableUserData: false }), dataType: "json" }).then((r) => fill("customTagCollectionOptions", names(r, "Items", (i) => i && typeof i === "object" ? Reflect.get(i, "Name") : void 0))).catch(() => {
       });

@@ -106,6 +106,8 @@ Normal and 4K statuses are separate. These switches expose actions; Seerr still 
 
     In More Info, unrequested series can show **Request**, follow-up requests can show **Request More**, and **Request in 4K** can be a dropdown choice or a standalone button when normal requests are unavailable.
 
+    Nobody is offered what Seerr would refuse them: somebody without Seerr's right to request films, series or 4K does not see that button, on cards and series pages either. A right given in Seerr brings the button without a reload, a few minutes after JE asks Seerr about the account again (**User ID Cache TTL**, 30 minutes unless you change it).
+
 #### Series without a TVDB match
 
 You can match a series manually when its TMDB metadata has no TVDB ID.

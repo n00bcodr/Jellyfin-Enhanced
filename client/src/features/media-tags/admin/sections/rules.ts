@@ -28,6 +28,7 @@ registerSection({
 import type { JsonValue } from '../../../../contracts/generated';
 import { pressOnce } from '../../../../core/ui/held-key';
 import { apiClient, currentUserId } from '../host';
+import { libraryFilters } from '../library-filters';
 import type { LayoutLock } from '../../layout/tag-look';
 import { activeElement, all, closest, find, findAs, focus, isDisabled, must, mustAs } from '../dom';
 import { word } from '../format';
@@ -535,7 +536,8 @@ installSection((A, JE) => {
                 }
             };
             const client = apiClient();
-            client.getJSON(client.getUrl('Library/VirtualFolders')).then((folders) => {
+            const libraries = client.getJSON(client.getUrl('Library/VirtualFolders'));
+            libraries.then((folders) => {
                 if (!ctx.isCurrent()) return;
                 if (folders && !Array.isArray(folders)) throw new TypeError('The library list is not an array');
                 const names: Record<string, string> = {};
@@ -548,14 +550,10 @@ installSection((A, JE) => {
                 updateChoices('library');
                 ctx.refresh({ controls: false });
             }).catch((err: unknown) => console.warn('🪼 Jellyfin Enhanced: could not load the library list', err));
-            // The library's genres and age ratings, for the genre choices and the age rating suggestions.
-            client.getJSON(client.getUrl('Items/Filters', { userId: client.getCurrentUserId?.(), Recursive: true, IncludeItemTypes: 'Movie,Series,Season,Episode,BoxSet,Video' })).then((filters) => {
+            // Every library's genres and age ratings, for the genre choices and the age rating suggestions.
+            libraries.then((folders) => libraryFilters(client, folders, TYPES)).then((filters) => {
                 if (!ctx.isCurrent()) return;
-                const values = (key: string): string[] => {
-                    const raw: unknown = filters && typeof filters === 'object' ? Reflect.get(filters, key) : undefined;
-                    return Array.isArray(raw) ? Array.from(new Set(raw.map((v: unknown) => String(v || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b)) : [];
-                };
-                suggestions.set(ctx, { genres: values('Genres'), ratings: values('OfficialRatings') });
+                suggestions.set(ctx, filters);
                 updateChoices('genre');
                 updateChoices('ageRating');
             }).catch((err: unknown) => console.warn('🪼 Jellyfin Enhanced: could not load the genre and age rating suggestions', err));

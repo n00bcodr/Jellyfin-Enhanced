@@ -223,7 +223,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
             // An event with neither a library item nor a root folder known from this answer is unknown:
             // shown only to a caller who sees every library (or an administrator), so a date window
             // holding only not-yet-downloaded titles cannot reveal a restricted folder's.
-            var unknownIsAccessible = callerIsAdmin || calendarUser?.HasPermission(PermissionKind.EnableAllFolders) == true;
+            var unknownIsAccessible = callerIsAdmin || (calendarUser != null && VisibleItems.SeesEveryLibrary(calendarUser));
 
             // Returns true when the filter is off, or when we have positive evidence the user can
             // access this event. "No information" follows unknownIsAccessible. A caller without a user

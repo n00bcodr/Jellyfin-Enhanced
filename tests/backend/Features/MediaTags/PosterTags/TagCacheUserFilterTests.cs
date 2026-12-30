@@ -2,6 +2,7 @@ using System.Collections;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Jellyfin.Data;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
@@ -221,9 +222,12 @@ public class TagCacheUserFilterTests
     public async Task TagsSayNothingOfAFileTheViewerMayNotOpen(Answer way)
     {
         using var f = new ApiPluginFixture();
-        Guid film = Guid.NewGuid(), beside = Guid.NewGuid(), closed = Guid.NewGuid(), part = Guid.NewGuid(), closedPart = Guid.NewGuid();
-        var series = new Series { Id = Guid.NewGuid(), Name = "Show" };
-        var season = new Season { Id = Guid.NewGuid(), Name = "Season", SeriesId = series.Id, ParentId = series.Id, IndexNumber = 1 };
+        // Ids of one letter, and below the text without its times: a random id or the clock can have a 2160 in it that tells nothing.
+        // The closed files come first where ids decide the order.
+        static Guid Id(char letter) => new(new string(letter, 32));
+        Guid film = Id('c'), beside = Id('b'), closed = Id('a'), part = Id('e'), closedPart = Id('d');
+        var series = new Series { Id = Id('f'), Name = "Show" };
+        var season = new Season { Id = Id('1'), Name = "Season", SeriesId = series.Id, ParentId = series.Id, IndexNumber = 1 };
         List<MediaSourceInfo> films = [File(film, "Film.2001.1080p.WEB-DL.mkv", 1080, "eng", "eng"), File(beside, "Film.2001.720p.Extended.mkv", 720, "fre", "fre"), File(closed, "Film.2001.2160p.REMUX.Closed.mkv", 2160, "kor", "kor")];
         List<MediaSourceInfo> parts = [File(part, "Show.S01E01.1080p.WEB-DL.mkv", 1080, "eng", "eng"), File(closedPart, "Show.S01E01.2160p.REMUX.Closed.mkv", 2160, "kor", "kor")];
         FiledEpisode Part(Guid id, Guid? of = null) => new() { Id = id, Name = "Part", SeriesId = series.Id, SeasonId = season.Id, ParentId = season.Id, ParentIndexNumber = 1, IndexNumber = 1, PrimaryVersionId = of, Sources = parts };
@@ -237,10 +241,10 @@ public class TagCacheUserFilterTests
         using var ask = new Asker(f, way, all, (user, item) => user == admin || (item.Id != closed && item.Id != closedPart), viewer, admin);
         var cache = ask.Cache;
 
-        string[] secrets = ["Closed", "kor", "2160", "REMUX", "4K", closed.ToString("N"), closedPart.ToString("N")];
+        string[] secrets = ["Closed", "kor", "2160", "REMUX", "4K", closed.ToString("N"), closed.ToString(), closedPart.ToString("N"), closedPart.ToString()];
         foreach (var item in new[] { all[0], series, season, all[5] })
         {
-            var (theirs, everything) = (await ask.Said(viewer, item), await ask.Said(admin, item));
+            var (theirs, everything) = (Regex.Replace(await ask.Said(viewer, item), "\"LastUpdated\":[0-9]+", string.Empty), await ask.Said(admin, item));
             Assert.Equal($"{item.Name}: ", $"{item.Name}: {string.Join(", ", secrets.Where(theirs.Contains))}");
             Assert.Contains("kor", everything);
             Assert.Contains("eng", theirs);

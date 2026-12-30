@@ -85,6 +85,8 @@ export interface UserStatus {
     canViewIssues?: boolean | null;
     /** Which of the user's requests Seerr approves on its own; null when the server does not know. */
     autoApprove?: AutoApprove | null;
+    /** Which requests in the user's own name are taken, by their rights in Seerr; null when the server does not know. */
+    canRequest?: AutoApprove | null;
     /** Which Seerr this is, without saying anything about its address: it changes when another address or key is saved. */
     seerr?: string;
 }

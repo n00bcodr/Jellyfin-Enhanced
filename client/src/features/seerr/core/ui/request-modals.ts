@@ -164,15 +164,17 @@ export function installRequestModals(host: SeerrCoreHost): void {
         const origin = captureOrigin(host);
         const myTurn = dialogTurn(JE);
         const label = (key: string, fallback: string) => JE.t(key) || fallback;
-        const dialogTitle = label('jellyseerr_modal_request_collection', 'Request Collection');
+        // Who may not request films sees what is in the collection, and nothing to choose or to send.
+        const mayRequest = api.mayRequest?.('movie') !== false;
+        const dialogTitle = mayRequest ? label('jellyseerr_modal_request_collection', 'Request Collection') : label('jellyseerr_card_badge_collection', 'Collection');
         const buttonText = label('jellyseerr_modal_request_selected_movies', 'Request Selected Movies');
         // On the page with the press; the movies take its place when Seerr has answered.
         let closed = false;
         const standIn = modal.create({
-            title: dialogTitle, subtitle: collectionName, bodyHtml: '', buttonText, loading: true, onSave() {}, onClose: () => { closed = true; }
+            title: dialogTitle, subtitle: collectionName, bodyHtml: '', buttonText, loading: true, onSave: mayRequest ? () => {} : undefined, onClose: () => { closed = true; }
         });
         standIn.show();
-        const showAdvanced = api.shouldShowAdvanced();
+        const showAdvanced = mayRequest && api.shouldShowAdvanced();
         // Asked for together with the movies. A failure is handled where the options are filled in.
         const advancedData = showAdvanced ? api.fetchAdvancedRequestData('movie') : null;
         advancedData?.catch(() => undefined);
@@ -215,12 +217,12 @@ export function installRequestModals(host: SeerrCoreHost): void {
             const year = movie.releaseDate ? Number(String(movie.releaseDate).slice(0, 4)) : NaN;
             const poster = tmdbImage('w92', movie.posterPath) || posterNotFound();
             return `
-                <div class="jellyseerr-collection-movie-row">
-                    <input type="checkbox"
+                <div class="jellyseerr-collection-movie-row${mayRequest ? '' : ' focusable" tabindex="0" style="grid-template-columns: 46px 1fr auto'}">
+                    ${mayRequest ? `<input type="checkbox"
                            class="jellyseerr-collection-checkbox"
                            id="movie-${escapeHtml(movie.id)}"
                            data-tmdb-id="${escapeHtml(movie.id)}"
-                           ${!requestable ? 'disabled' : !films || films.includes(movie.id) ? 'checked' : ''}>
+                           ${!requestable ? 'disabled' : !films || films.includes(movie.id) ? 'checked' : ''}>` : ''}
                     <img referrerpolicy="no-referrer" src="${escapeHtml(poster)}" alt="${escapeHtml(movie.title ?? '')}" class="jellyseerr-collection-movie-poster">
                     <label class="jellyseerr-collection-movie-details" for="movie-${escapeHtml(movie.id)}">
                         <span class="title">${escapeHtml(movie.title ?? '')}</span>
@@ -231,14 +233,14 @@ export function installRequestModals(host: SeerrCoreHost): void {
             `;
         }).join('');
         const bodyHtml = `
-            ${autoApproveNotice(JE, escapeHtml, 'movie', false)}
+            ${mayRequest ? autoApproveNotice(JE, escapeHtml, 'movie', false) : ''}
             <div class="jellyseerr-collection-list" style="max-height: 600px; overflow-y: auto;">
-                <div class="jellyseerr-collection-header-row">
+                ${mayRequest ? `<div class="jellyseerr-collection-header-row">
                     <input type="checkbox" class="jellyseerr-collection-checkbox" id="jellyseerr-select-all-movies">
                     <label class="jellyseerr-collection-header-label" for="jellyseerr-select-all-movies">${label('jellyseerr_select_all_movies', 'Select All')}</label>
                     <div></div>
                     <div></div>
-                </div>
+                </div>` : ''}
                 ${rows}
             </div>
             ${showAdvanced ? modal.createAdvancedOptionsHTML('movie', { showUser: showUser() }) : ''}
@@ -252,7 +254,7 @@ export function installRequestModals(host: SeerrCoreHost): void {
             backdropPath: backdrop,
             buttonText,
             onClose: () => { closed = true; },
-            onSave: (modalEl, _button, closeFn) => {
+            onSave: !mayRequest ? undefined : (modalEl, _button, closeFn) => {
                 if (!origin.current()) { closeFn(); return; }
                 const chosen = readAdvancedOptions(modalEl, 'movie');
                 if (!chosen) {

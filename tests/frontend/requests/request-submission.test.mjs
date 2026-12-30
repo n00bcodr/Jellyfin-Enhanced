@@ -296,6 +296,126 @@ for (const split of [false, true]) for (const code of ['no_request_permission'])
   assert.deepEqual(h.toasts.map(([text]) => text), [notRequested('Film', `jellyseerr_err_${code}`)]); assert.equal(h.events.length, 0); assert.equal(button.disabled, false); assert.equal(h.item.mediaInfo, undefined);
 });
 
+/** What Seerr takes of an account that may request only what is named here. */
+const mayRequest = (...kinds) => ({ active: true, userFound: true, reason: 'linked', canRequest: Object.fromEntries(['movie', 'tv', 'movie4k', 'tv4k'].map(kind => [kind, kinds.includes(kind)])) });
+/** What stands where the button was drawn: its words, those that can be pressed marked with "!", an arrow by its title. */
+const offers = h => [...h.document.querySelectorAll('button')].map(button => `${button.disabled ? '' : '!'}${(button.querySelector('span')?.textContent || button.title).replace('jellyseerr_btn_', '')}`);
+
+test('a card offers what the account may ask Seerr for, each kind by a right of its own, and says as before what a title is', async t => {
+  const REQUEST = '!request', IN_4K = '!request_4k';
+  for (const [may, mediaType, fourK, info, expected] of [
+    [[], 'movie', false, null, []], [[], 'movie', true, null, []], [[], 'tv', false, null, []], [[], 'tv', true, null, []], [[], 'collection', false, null, []],
+    // Films only, and series only.
+    [['movie'], 'movie', false, null, [REQUEST]], [['movie'], 'movie', true, null, [REQUEST]], [['movie'], 'tv', true, null, []], [['movie'], 'collection', false, null, ['!jellyseerr_modal_request_collection']],
+    [['tv'], 'tv', false, null, [REQUEST]], [['tv'], 'tv', true, null, [REQUEST]], [['tv'], 'movie', true, null, []], [['tv'], 'collection', false, null, []],
+    // 4K only: that is what the button asks for, when the server offers 4K at all.
+    [['movie4k'], 'movie', true, null, [IN_4K]], [['movie4k'], 'movie', false, null, []], [['tv4k'], 'tv', true, null, [IN_4K]], [['movie4k'], 'tv', true, null, []],
+    [['movie4k'], 'movie', true, { status: 5, status4k: 5 }, ['available', 'available_4k']], [['movie4k'], 'movie', true, { status: 1, status4k: 3 }, ['requested_4k']], [['movie4k'], 'movie', true, { status: 1, status4k: 5 }, ['available_4k']], [['movie4k'], 'movie', true, { status: 1, status4k: 6 }, []], [[], 'movie', true, { status: 1, status4k: 3 }, []],
+    [['movie', 'movie4k'], 'movie', true, null, [REQUEST, IN_4K]], [['tv', 'tv4k'], 'tv', true, null, [REQUEST, IN_4K]],
+    // What there is of a title is still said, only not as something to press.
+    [[], 'movie', false, { status: 2 }, ['pending']], [[], 'movie', true, { status: 5 }, ['available']], [['movie'], 'movie', true, { status: 5, status4k: 3 }, ['available', '!requested_4k']],
+    [[], 'tv', false, { status: 2 }, ['pending']], [[], 'tv', false, { status: 5 }, ['available']], [[], 'tv', false, { status: 6 }, ['blocklisted']],
+    // More of a series is a request as well.
+    [[], 'tv', false, { status: 4 }, []], [[], 'tv', false, { status: 3 }, []], [[], 'tv', false, { status: 7 }, []], [['tv'], 'tv', false, { status: 4 }, ['!request_missing']],
+  ]) {
+    const h = uiSetup(t, { config: { JellyseerrEnable4KRequests: fourK, JellyseerrEnable4KTvRequests: fourK }, get: async () => mayRequest(...may) });
+    await h.api.checkUserStatus();
+    h.item = { id: 42, mediaType, title: 'Title', ...(info ? { mediaInfo: info } : {}) };
+    h.configure();
+    assert.deepEqual(offers(h), expected, JSON.stringify({ may, mediaType, fourK, info }));
+  }
+});
+
+test('nobody loses the button by a Seerr, or a server, that does not say what they may do', async t => {
+  for (const [what, answer] of [
+    ['nothing asked yet', null], ['the account is not known to the server', { active: true, userFound: true, reason: 'linked', canRequest: null }], ['an older server', { active: true, userFound: true, reason: 'linked' }],
+    ['Seerr is away', { active: false, userFound: false, reason: 'unreachable' }],
+  ]) {
+    const h = uiSetup(t, { get: async () => answer });
+    if (answer) await h.api.checkUserStatus();
+    h.configure();
+    assert.deepEqual(offers(h), ['!request'], what);
+  }
+});
+
+test('what an account may not ask for stays so over a save and while Seerr is away, is another person\'s own, and is asked again after a while', async t => {
+  const { live, change } = liveFixture();
+  let status = mayRequest(), asked = 0;
+  const h = uiSetup(t, { live, get: async path => { if (String(path).includes('user-status')) asked++; return status; } });
+  const drawn = () => { h.configure(); const seen = offers(h); if (!h.button.isConnected) h.document.body.append(h.button); return seen; };
+  await h.api.checkUserStatus();
+  assert.deepEqual(drawn(), []);
+  change({ answers: true });
+  assert.deepEqual(drawn(), [], 'after a save, before anything was read again');
+  status = { active: false, userFound: false, reason: 'unreachable' };
+  await h.api.checkUserStatus();
+  assert.deepEqual(drawn(), [], 'Seerr is away');
+
+  h.switchUser();
+  assert.deepEqual(drawn(), ['!request'], 'nothing is known of the next person');
+  status = mayRequest();
+  await h.api.checkUserStatus();
+  assert.deepEqual(drawn(), []);
+
+  // The right is given in Seerr while the app stays open, as it does for days on a TV.
+  status = mayRequest('movie', 'tv', 'movie4k', 'tv4k');
+  const before = asked;
+  await h.api.checkUserStatus();
+  assert.equal(asked, before, 'not with each page');
+  await advance(5 * 60 * 1000);
+  // Whoever asks has the former answer at once: nothing waits for the new one.
+  assert.equal((await h.api.checkUserStatus()).canRequest.movie, false);
+  await flush();
+  assert.deepEqual([asked - before, drawn()], [1, ['!request']]);
+  await advance(5 * 60 * 1000);
+  await h.api.checkUserStatus();
+  assert.equal(asked - before, 1, 'who may do everything is not asked about again');
+});
+
+test('a Seerr that does not answer when a refused right is asked for again changes nothing', async t => {
+  let status = mayRequest('tv');
+  const h = uiSetup(t, { get: async () => { if (!status) throw Object.assign(new Error('HTTP 502'), { status: 502 }); return status; } });
+  await h.api.checkUserStatus();
+  // (The last: the server still knows whose account it is, and not any more what it may do.)
+  for (const now of [null, { active: false, userFound: false, reason: 'unreachable' }, { active: true, userFound: true, reason: 'linked', canRequestAdvanced: false, canRequest: null }]) {
+    status = now;
+    await advance(5 * 60 * 1000);
+    await h.api.checkUserStatus(); await flush();
+    const known = await h.api.checkUserStatus();
+    assert.deepEqual([known.active, known.canRequest?.tv, h.toasts], [true, true, []]);
+  }
+});
+
+test('an account of which the server cannot say what it may do takes no known refusal back, and is asked about again after a while', async t => {
+  const MINUTE = 60 * 1000, untold = { active: true, userFound: true, reason: 'linked', canRequestAdvanced: false, canRequest: null };
+  for (const known of [true, false]) {
+    const { live, change } = liveFixture();
+    let status = known ? mayRequest() : untold, asked = 0;
+    const h = uiSetup(t, { live, get: async path => { if (String(path).includes('user-status')) asked++; return status; } });
+    const drawn = () => { h.configure(); const seen = offers(h); if (!h.button.isConnected) h.document.body.append(h.button); return seen; };
+    /** As many cards and pages ask, and how often the server was asked by then. */
+    const ask = async () => { for (let card = 0; card < 5; card++) { await h.api.checkUserStatus(); await flush(); } return asked; };
+    await ask();
+    if (known) {
+      // The settings are saved while Seerr is away.
+      await advance(4 * MINUTE);
+      status = untold;
+      change({ answers: true });
+    }
+    const before = await ask();
+    assert.deepEqual([before, drawn()], known ? [2, []] : [1, ['!request']]);
+    await advance(4 * MINUTE);
+    assert.equal(await ask(), before);
+    await advance(MINUTE);
+    assert.equal(await ask(), before + 1, 'Seerr is still away');
+    assert.deepEqual(drawn(), known ? [] : ['!request']);
+    status = known ? mayRequest('movie') : mayRequest('tv');
+    await advance(5 * MINUTE);
+    assert.equal(await ask(), before + 2);
+    assert.deepEqual(drawn(), known ? ['!request'] : [], 'Seerr is back');
+  }
+});
+
 test('quota chips hide unlimited quotas and distinguish warning from restriction', t => {
   const h = uiSetup(t); const ui = h.JE.jellyseerrUI;
   assert.equal(ui.buildQuotaChip({ movie: { limit: 0, used: 500 } }, 'movie'), null);

@@ -81,14 +81,14 @@ const getUrl = (path, params) => {
 /**
  * The real API client, Seerr status helpers and More Info modules (and, with `details`, item-details.js on a
  * Series details page for SERIES, with the rows switched off). `tv` is what Seerr's TV details return, and
- * `session` is JE.session.
+ * `session` is JE.session. `canRequest`: what the account may ask Seerr for, over JE's real client of Seerr.
  */
-function setup(t, { details = false, tv = show(), jellyfinSeasons = [0, 1, 2], config = {}, session } = {}) {
+function setup(t, { details = false, tv = show(), jellyfinSeasons = [0, 1, 2], config = {}, session, canRequest } = {}) {
   const srv = Object.assign(server(tv), { jellyfinSeasons });
   const views = [];
   const h = createHarness({
     html: details ? DETAILS_PAGE : '', url: `http://jellyfin.test/web/index.html#!/details?id=${SERIES}`,
-    apiClient: { getUrl }, fetch: srv.fetch,
+    apiClient: { getUrl }, fetch: (url, init) => srv.fetch(url, init),
     globals: { requestAnimationFrame: fn => { queueMicrotask(() => fn(0)); return 1; } },
     JE: {
       ...(session ? { session } : {}),
@@ -102,6 +102,13 @@ function setup(t, { details = false, tv = show(), jellyfinSeasons = [0, 1, 2], c
   });
   t.after(() => h.close());
   for (const file of ['core/api-client.js', 'jellyseerr/seerr-status.js', ...MORE_INFO]) h.load(file);
+  if (canRequest) {
+    const stubs = { fetchTvShowDetails: srv.details }, other = srv.fetch;
+    srv.fetch = async (url, init) => (url.endsWith('/jellyseerr/user-status') ? jsonResponse({ active: true, userFound: true, canRequest }) : other(url, init));
+    delete h.JE.jellyseerrAPI;
+    h.load('jellyseerr/api.js');
+    Object.assign(h.JE.jellyseerrAPI, stubs);
+  }
   if (details) h.load('jellyseerr/item-details.js');
   return {
     ...h, srv, internal: h.JE.internals.moreInfoModal, answers: { true: 0, false: 0 },
@@ -264,6 +271,15 @@ test('details page: the season that somebody asked for since the browser kept th
     h.srv.kept = kept;
     await h.flush();
     assert.equal(!!h.button(), offered, `request ${now}`);
+  }
+});
+
+test('details page: no Request More for who may not request series, and nothing is read for it', async t => {
+  const tv = show({ seasons: [1, 2, 3], media: { 1: 5, 2: 5, 3: 1 } });
+  for (const [canRequest, offered] of [[{ movie: true, tv: false, movie4k: true, tv4k: true }, false], [{ movie: false, tv: true, movie4k: false, tv4k: false }, true]]) {
+    const h = setup(t, { details: true, tv, canRequest });
+    await h.flush();
+    assert.deepEqual([!!h.button(), h.srv.calls.anew, h.srv.other], [offered, offered ? 1 : 0, []], JSON.stringify(canRequest));
   }
 });
 

@@ -412,6 +412,50 @@ for (const [name, { open }] of Object.entries(DIALOGS)) {
   });
 }
 
+const CAN_REQUEST = { movie: false, tv: false, movie4k: false, tv4k: false };
+
+test('a collection shows somebody who may not request films what is in it, and nothing to tick or to send', async t => {
+  const parts = [{ id: 5, title: 'Film', releaseDate: '2020-01-01' }, { id: 6, title: 'Second', releaseDate: '2022-01-01', mediaInfo: { status: 5 } }];
+  for (const [canRequest, boxes, buttons, title] of [
+    [{ ...CAN_REQUEST, tv: true, movie4k: true }, 0, ['jellyseerr_modal_cancel'], 'jellyseerr_card_badge_collection'],
+    [{ ...CAN_REQUEST, movie: true }, 3, ['jellyseerr_modal_cancel', 'jellyseerr_modal_request_selected_movies'], 'jellyseerr_modal_request_collection']
+  ]) {
+    const h = setup(t, { status: { canRequest }, answers: { '/collection/8': () => ({ id: 8, name: 'Films', parts }) } });
+    await h.api.checkUserStatus();
+    const opening = h.JE.jellyseerrUI.showCollectionRequestModal(8, 'Films');
+    const look = () => [...h.dialog().querySelectorAll('.jellyseerr-modal-footer button')].map(button => button.textContent);
+    // Also while its films are being read: no button is there first and gone then.
+    assert.deepEqual(look(), buttons);
+    await opening;
+    assert.deepEqual([look(), h.dialog().querySelectorAll('input[type=checkbox]').length, h.dialog().querySelector('#jellyseerr-modal-title').textContent], [buttons, boxes, title]);
+    assert.deepEqual([...h.dialog().querySelectorAll('.jellyseerr-collection-movie-row')].map(row => [row.querySelector('.title').textContent, row.querySelector('.jellyseerr-season-status').textContent]),
+      [['Film', 'jellyseerr_season_status_not_requested'], ['Second', 'jellyseerr_btn_available']]);
+    assert.equal(h.dialog().querySelector('.jellyseerr-advanced-options') !== null, boxes > 0);
+    // (A remote goes through the films all the same.)
+    assert.equal(h.dialog().querySelectorAll('.jellyseerr-collection-movie-row.focusable[tabindex="0"]').length, boxes ? 0 : 2);
+  }
+});
+
+test('a button drawn before it was known what the account may do opens no window of seasons that Seerr would refuse, and says why', async t => {
+  for (const [canRequest, is4k, opens] of [
+    [{ ...CAN_REQUEST, movie: true }, false, false], [{ ...CAN_REQUEST, tv: true }, true, false], [{ ...CAN_REQUEST, tv: true }, false, true], [{ ...CAN_REQUEST, tv4k: true }, true, true], [null, false, true]
+  ]) {
+    const h = setup(t, { status: { canRequest } });
+    await h.api.checkUserStatus();
+    await h.JE.jellyseerrUI.showSeasonSelectionModal(42, 'tv', 'Show', null, is4k);
+    assert.deepEqual([!!h.dialog(), h.toasts.map(([text]) => text)], opens ? [true, []] : [false, ['jellyseerr_err_no_request_permission']], JSON.stringify({ canRequest, is4k }));
+  }
+});
+
+test('an administrator who may request for others in Seerr, and not for themselves, still can where the window lets them choose who', async t => {
+  for (const [admin, canSetRequestUser, JellyseerrShowAdvanced, opens] of [[true, true, true, true], [true, true, false, false], [true, false, true, false], [false, true, true, false]]) {
+    const h = setup(t, { admin, status: { canRequest: CAN_REQUEST, canSetRequestUser }, config: { JellyseerrShowAdvanced } });
+    await h.api.checkUserStatus();
+    await h.JE.jellyseerrUI.showSeasonSelectionModal(42, 'tv', 'Show', null, false);
+    assert.equal(!!h.dialog(), opens, JSON.stringify({ admin, canSetRequestUser, JellyseerrShowAdvanced }));
+  }
+});
+
 test('after a refusal the window opens with the chosen server again, and what was chosen on it goes to no other one', async t => {
   let broken = null;
   const details = id => () => {

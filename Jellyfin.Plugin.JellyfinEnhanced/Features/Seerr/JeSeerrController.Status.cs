@@ -290,7 +290,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             {
                 active = true, userFound = true, jellyseerrUserId = jellyseerrUserId, reason = "linked",
                 canRequestAdvanced = CanRequestAdvanced(isAdmin, seerrUser), canSetRequestUser = CanSetRequestUser(seerrUser),
-                canViewIssues = CanViewIssues(isAdmin, seerrUser), autoApprove = AutoApproveFor(seerrUser), seerr = SeerrServices.SeerrOf(config)
+                canViewIssues = CanViewIssues(isAdmin, seerrUser), autoApprove = AutoApproveFor(seerrUser),
+                canRequest = CanRequestFor(isAdmin, seerrUser), seerr = SeerrServices.SeerrOf(config)
             };
 
         /// <summary>
@@ -325,6 +326,26 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 tv = Has(JellyseerrPermission.AUTO_APPROVE | JellyseerrPermission.AUTO_APPROVE_TV),
                 movie4k = Has(JellyseerrPermission.AUTO_APPROVE_4K | JellyseerrPermission.AUTO_APPROVE_4K_MOVIE),
                 tv4k = Has(JellyseerrPermission.AUTO_APPROVE_4K | JellyseerrPermission.AUTO_APPROVE_4K_TV)
+            };
+        }
+
+        /// <summary>
+        /// Which requests in the user's own name are taken, so that a page need not offer what is refused. Seerr asks for
+        /// a right of its own for each kind, also of who manages requests there; only its administrators need none. The
+        /// proxy passes a request on for a Jellyfin administrator, else for who may request something that is not in 4K.
+        /// Null when the Seerr user is not known, so nothing is claimed.
+        /// </summary>
+        private static object? CanRequestFor(bool isAdmin, JellyseerrUser? user)
+        {
+            if (user == null) return null;
+            bool Has(JellyseerrPermission p) => JellyseerrPermissionHelper.HasAnyPermission(user.Permissions, JellyseerrPermission.ADMIN | p);
+            var passedOn = isAdmin || Has(JellyseerrPermission.REQUEST | JellyseerrPermission.REQUEST_MOVIE | JellyseerrPermission.REQUEST_TV);
+            return new
+            {
+                movie = Has(JellyseerrPermission.REQUEST | JellyseerrPermission.REQUEST_MOVIE),
+                tv = Has(JellyseerrPermission.REQUEST | JellyseerrPermission.REQUEST_TV),
+                movie4k = passedOn && Has(JellyseerrPermission.REQUEST_4K | JellyseerrPermission.REQUEST_4K_MOVIE),
+                tv4k = passedOn && Has(JellyseerrPermission.REQUEST_4K | JellyseerrPermission.REQUEST_4K_TV)
             };
         }
 

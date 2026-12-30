@@ -80,6 +80,8 @@ async function open(tmdbId: TmdbId, rawType: string, known?: unknown): Promise<v
     };
     try {
         const { answer, now } = askDetails(tmdbId, mediaType);
+        // What this account may request says which buttons there are. Nothing waits for it: unknown, they are there.
+        void JE.jellyseerrAPI?.checkUserStatus?.();
         // The streaming row follows the user's Seerr streaming region (read once per user).
         const region = JE.pluginConfig?.ElsewhereUseSeerrRegion && JE.pluginConfig.JellyseerrEnabled ? JE.jellyseerrAPI?.getStreamingRegion?.() : undefined;
         const seed = openingDetails(known, tmdbId, mediaType);

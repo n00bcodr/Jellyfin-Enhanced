@@ -76,9 +76,12 @@ public class PrivacySpoilerCollectionScopeTests
         private IEnumerable<Guid> Listed(InternalItemsQuery q)
             => Access.Concat(_versions).Where(id => (q.IncludeOwnedItems || !_versions.Contains(id)) && Sees(q.User, id));
 
+        // As in Jellyfin, a list of blocked libraries counts before the chosen ones.
         private bool Sees(User? user, Guid id)
-            => user?.GetPreferenceValues<Guid>(PreferenceKind.EnabledFolders) is not { Length: > 0 } enabled
-                || (Folders.TryGetValue(id, out var folder) && enabled.Contains(folder));
+            => user?.GetPreferenceValues<Guid>(PreferenceKind.BlockedMediaFolders) is { Length: > 0 } blocked
+                ? !Folders.TryGetValue(id, out var closed) || !blocked.Contains(closed)
+                : user?.GetPreferenceValues<Guid>(PreferenceKind.EnabledFolders) is not { Length: > 0 } enabled
+                    || (Folders.TryGetValue(id, out var folder) && enabled.Contains(folder));
 
         public Mock<ILibraryManager> Library { get; } = new();
 

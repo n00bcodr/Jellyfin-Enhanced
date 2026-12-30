@@ -797,7 +797,7 @@ Use these routes to check connectivity and user linkage, test connection setting
 | Method | Path | Access | Inputs → response |
 |---|---|---|---|
 | GET | `jellyseerr/status` | Authenticated | `{"active":true}`; reachability only, cached 30 seconds, including negative results. |
-| GET | `jellyseerr/user-status` | Authenticated/caller | `active`, `userFound`, `reason`; linked results also contain string `jellyseerrUserId`, boolean `canRequestAdvanced`, `canSetRequestUser` (whether Seerr takes the caller's requests for somebody else; `null` when the Seerr user is not known), `canViewIssues` (whether the caller may read issues; `null` when the Seerr user is not known) and `autoApprove` (`{movie,tv,movie4k,tv4k}` booleans: which requests Seerr approves without a manager, by the caller's Seerr permissions; `null` when the Seerr user is not known) and `seerr` (which Seerr this is, to be sent along with a choice made in it, see `jellyseerr/request`; another value once another address or API key is saved); `no-store`. |
+| GET | `jellyseerr/user-status` | Authenticated/caller | `active`, `userFound`, `reason`; linked results also contain string `jellyseerrUserId`, boolean `canRequestAdvanced`, `canSetRequestUser` (whether Seerr takes the caller's requests for somebody else; `null` when the Seerr user is not known), `canViewIssues` (whether the caller may read issues; `null` when the Seerr user is not known) and `autoApprove` (`{movie,tv,movie4k,tv4k}` booleans: which requests Seerr approves without a manager, by the caller's Seerr permissions; `null` when the Seerr user is not known), `canRequest` (the same four: which requests in the caller's own name are taken, `POST jellyseerr/request`; `null` when the Seerr user is not known) and `seerr` (which Seerr this is, to be sent along with a choice made in it, see `jellyseerr/request`; another value once another address or API key is saved); `no-store`. |
 | GET | `jellyseerr/validate` | Administrator | Query `url`, header `X-Arr-ApiKey` → `{"ok":true}`. |
 | POST | `jellyseerr/trigger-recently-added-scan` | Administrator | Query `url`, header `X-Arr-ApiKey`, no body needed → `{"ok":true}`. |
 | GET | `jellyseerr/permission-audit` | Administrator | Array of `{jellyfinUsername,jellyfinUserId,linked,permissions,issues}`. |
@@ -811,7 +811,7 @@ Use these routes to check connectivity and user linkage, test connection setting
 User-status ordinarily returns `200` with reasons `disabled`, `no_user`, `blocked`, `unlinked`, `unreachable`, or `linked`; status does not establish linking. It can use cached user results. For example:
 
 ```json
-{"active":true,"userFound":true,"reason":"linked","jellyseerrUserId":"7","canRequestAdvanced":false,"canSetRequestUser":false,"canViewIssues":false,"autoApprove":{"movie":false,"tv":false,"movie4k":false,"tv4k":false},"seerr":"5B0E3C9A71D2F846"}
+{"active":true,"userFound":true,"reason":"linked","jellyseerrUserId":"7","canRequestAdvanced":false,"canSetRequestUser":false,"canViewIssues":false,"autoApprove":{"movie":false,"tv":false,"movie4k":false,"tv4k":false},"canRequest":{"movie":true,"tv":true,"movie4k":false,"tv4k":false},"seerr":"5B0E3C9A71D2F846"}
 ```
 
 ```bash

@@ -13,11 +13,10 @@ public class ApiSeerrUserStatusTests
     private static async Task<JsonElement> Status(SeerrFixture f)
         => JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(await f.Controller.GetJellyseerrUserStatus()).Value);
 
-    private static string AutoApprove(JsonElement status)
-    {
-        var a = status.GetProperty("autoApprove");
-        return string.Join(",", new[] { "movie", "tv", "movie4k", "tv4k" }.Where(k => a.GetProperty(k).GetBoolean()));
-    }
+    private static string AutoApprove(JsonElement status) => Kinds(status.GetProperty("autoApprove"));
+
+    private static string Kinds(JsonElement kinds)
+        => string.Join(",", new[] { "movie", "tv", "movie4k", "tv4k" }.Where(k => kinds.GetProperty(k).GetBoolean()));
 
     [Theory]
     [InlineData(JellyseerrPermission.REQUEST, "")]
@@ -36,6 +35,33 @@ public class ApiSeerrUserStatusTests
         Assert.Equal(expected, AutoApprove(first));
         // The second answer comes from the user caches (the path the page-load bootstrap shares): the same.
         Assert.Equal(expected, AutoApprove(await Status(f)));
+    }
+
+    // As Seerr 3.5.1 decides on a request (server/entity/MediaRequest.ts): films, series and 4K each have a right of their own,
+    // only its administrators need none, and who manages requests is refused like everybody else. For somebody who is no
+    // administrator of Jellyfin the proxy wants a right for the regular copy first, also for a request in 4K.
+    [Theory]
+    [InlineData(JellyseerrPermission.NONE, "", "")]
+    [InlineData(JellyseerrPermission.VOTE | JellyseerrPermission.AUTO_APPROVE | JellyseerrPermission.REQUEST_ADVANCED, "", "")]
+    [InlineData(JellyseerrPermission.REQUEST, "movie,tv", "movie,tv")]
+    [InlineData(JellyseerrPermission.REQUEST_MOVIE, "movie", "movie")]
+    [InlineData(JellyseerrPermission.REQUEST_TV, "tv", "tv")]
+    [InlineData(JellyseerrPermission.REQUEST | JellyseerrPermission.REQUEST_4K, "movie,tv,movie4k,tv4k", "movie,tv,movie4k,tv4k")]
+    [InlineData(JellyseerrPermission.REQUEST_TV | JellyseerrPermission.REQUEST_4K_MOVIE, "tv,movie4k", "tv,movie4k")]
+    [InlineData(JellyseerrPermission.REQUEST_MOVIE | JellyseerrPermission.REQUEST_4K_TV, "movie,tv4k", "movie,tv4k")]
+    [InlineData(JellyseerrPermission.REQUEST_4K, "", "movie4k,tv4k")]
+    [InlineData(JellyseerrPermission.MANAGE_REQUESTS | JellyseerrPermission.MANAGE_USERS, "", "")]
+    [InlineData(JellyseerrPermission.ADMIN, "movie,tv,movie4k,tv4k", "movie,tv,movie4k,tv4k")]
+    public async Task TheStatusSaysWhichRequestsAreTaken(JellyseerrPermission permissions, string viewer, string administrator)
+    {
+        foreach (var (admin, expected) in new[] { (false, viewer), (true, administrator) })
+        {
+            using var f = new SeerrFixture { Permissions = permissions };
+            f.SetUser(f.UserId, admin);
+            Assert.Equal(expected, Kinds((await Status(f)).GetProperty("canRequest")));
+            // The second answer comes from the user caches (the path the page-load bootstrap shares).
+            Assert.Equal(expected, Kinds((await Status(f)).GetProperty("canRequest")));
+        }
     }
 
     [Fact]
@@ -122,5 +148,6 @@ public class ApiSeerrUserStatusTests
         Assert.False(status.TryGetProperty("autoApprove", out _));
         Assert.False(status.TryGetProperty("canViewIssues", out _));
         Assert.False(status.TryGetProperty("canSetRequestUser", out _));
+        Assert.False(status.TryGetProperty("canRequest", out _));
     }
 }

@@ -1072,6 +1072,7 @@
         if (status?.reason === "unreachable") requestMoreAgain.later(itemId);
         return;
       }
+      if (api.mayRequest?.("tv") === false) return;
       const { tmdbId, type, unanswered } = await getTmdbIdFromItem(itemId, signal);
       if (stale()) return;
       if (unanswered) requestMoreAgain.later(itemId);

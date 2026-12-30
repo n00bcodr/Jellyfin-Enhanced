@@ -1443,6 +1443,7 @@
     };
     try {
       const { answer, now } = askDetails(tmdbId, mediaType);
+      void JE.jellyseerrAPI?.checkUserStatus?.();
       const region = JE.pluginConfig?.ElsewhereUseSeerrRegion && JE.pluginConfig.JellyseerrEnabled ? JE.jellyseerrAPI?.getStreamingRegion?.() : void 0;
       const seed = openingDetails(known, tmdbId, mediaType);
       if (seed) opening = showModal(seed, mediaType, true);

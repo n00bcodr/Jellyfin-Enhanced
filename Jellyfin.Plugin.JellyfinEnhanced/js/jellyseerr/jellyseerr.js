@@ -558,6 +558,10 @@
     function onRequestButton(button) {
       const api = JE.jellyseerrAPI;
       if (!api || !isViewCurrent(host, button)) return;
+      if (button.dataset.action === "request4k") {
+        onPopupItem(button, button);
+        return;
+      }
       const mediaType = button.dataset.mediaType;
       const tmdbId = button.dataset.tmdbId;
       const collectionId = button.dataset.collectionId;

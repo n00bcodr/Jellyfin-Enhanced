@@ -44,6 +44,26 @@
     return String(client.getCurrentUserId?.());
   }
 
+  // client/src/features/media-tags/admin/library-filters.ts
+  var member = (value, key) => value && typeof value === "object" ? Reflect.get(value, key) : void 0;
+  async function libraryFilters(client, folders, types = []) {
+    if (!Array.isArray(folders)) throw new TypeError("The library list is not an array");
+    const libraries = folders.map((folder) => member(folder, "ItemId")).filter(Boolean).map(String);
+    const answers = await Promise.all(libraries.map((ParentId) => client.getJSON(client.getUrl("Items/Filters", { userId: client.getCurrentUserId?.(), ParentId, IncludeItemTypes: types.join(",") }))));
+    const names = (key) => {
+      const found = /* @__PURE__ */ new Map();
+      for (const answer of answers) {
+        const list2 = member(answer, key);
+        for (const value of Array.isArray(list2) ? list2 : []) {
+          const name = String(value || "").trim();
+          if (name && !found.has(name.toLowerCase())) found.set(name.toLowerCase(), name);
+        }
+      }
+      return Array.from(found.values()).sort((a, b) => a.localeCompare(b));
+    };
+    return { genres: names("Genres"), ratings: names("OfficialRatings"), tags: names("Tags") };
+  }
+
   // client/src/features/media-tags/admin/dom.ts
   function isDisabled(el) {
     return el instanceof HTMLButtonElement || el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement ? el.disabled : false;
@@ -581,7 +601,8 @@
           }
         };
         const client = apiClient();
-        client.getJSON(client.getUrl("Library/VirtualFolders")).then((folders) => {
+        const libraries = client.getJSON(client.getUrl("Library/VirtualFolders"));
+        libraries.then((folders) => {
           if (!ctx.isCurrent()) return;
           if (folders && !Array.isArray(folders)) throw new TypeError("The library list is not an array");
           const names = {};
@@ -594,13 +615,9 @@
           updateChoices("library");
           ctx.refresh({ controls: false });
         }).catch((err) => console.warn("🪼 Jellyfin Enhanced: could not load the library list", err));
-        client.getJSON(client.getUrl("Items/Filters", { userId: client.getCurrentUserId?.(), Recursive: true, IncludeItemTypes: "Movie,Series,Season,Episode,BoxSet,Video" })).then((filters) => {
+        libraries.then((folders) => libraryFilters(client, folders, TYPES)).then((filters) => {
           if (!ctx.isCurrent()) return;
-          const values = (key) => {
-            const raw = filters && typeof filters === "object" ? Reflect.get(filters, key) : void 0;
-            return Array.isArray(raw) ? Array.from(new Set(raw.map((v) => String(v || "").trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b)) : [];
-          };
-          suggestions.set(ctx, { genres: values("Genres"), ratings: values("OfficialRatings") });
+          suggestions.set(ctx, filters);
           updateChoices("genre");
           updateChoices("ageRating");
         }).catch((err) => console.warn("🪼 Jellyfin Enhanced: could not load the genre and age rating suggestions", err));

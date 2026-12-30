@@ -11,11 +11,11 @@ const LOST = Object.assign(new Error('no answer'), { name: 'AbortError' });
 const film = (id, more = {}) => ({ id, mediaType: 'movie', title: `Film ${id}`, ...more });
 
 /** Cards on a page over a Seerr whose answers the test gives: `sent` holds each request with its `resolve` and `reject`. */
-function page(t, { config = {}, details = async () => ({}) } = {}) {
+function page(t, { config = {}, details = async () => ({}), account = { active: true, userFound: true } } = {}) {
   const sent = [], reads = [], taps = [];
   const h = requestDialogs(t, { core: {
     api: {
-      fetch: async url => { const path = String(url).split('/jellyseerr')[1]; reads.push(path); return /^\/(movie|tv)\/\d+$/.test(path) ? details(path) : {}; },
+      fetch: async url => { const path = String(url).split('/jellyseerr')[1]; reads.push(path); return path === '/user-status' ? account : /^\/(movie|tv)\/\d+$/.test(path) ? details(path) : {}; },
       plugin: (path, options) => { const answer = deferred(); sent.push({ path, body: plain(options.body), ...answer }); return answer.promise; },
     },
     ui: { isTvLayout: () => false, addTouchTapListener() {}, addDelegatedTouchTapListener(_root, resolve, onTap) { taps.push({ resolve, onTap }); } },
@@ -114,6 +114,30 @@ test('the regular and the 4K copy are asked for beside each other, and only the 
   assert.deepEqual([h.sent.length, fourK.length], [2, 1], 'neither waits for the other');
   fourK[0].reject(REFUSED); await settle();
   assert.deepEqual([h.button(card).disabled, arrow().disabled], [true, false]);
+});
+
+test('who may ask Seerr for 4K only presses that on the card itself: asked for once, taken back with a refusal, and says so when Seerr has it', async t => {
+  const h = page(t, { config: { JellyseerrEnable4KRequests: true, JellyseerrEnable4KTvRequests: true }, account: { active: true, userFound: true, canRequest: { movie: false, tv: false, movie4k: true, tv4k: true } } });
+  h.load('jellyseerr/jellyseerr.js');
+  await h.api.checkUserStatus();
+  const card = h.card(film(1)), offered = () => [...card.querySelectorAll('.jellyseerr-overview button')].map(button => [button.textContent, button.disabled]);
+  assert.deepEqual(offered(), [['jellyseerr_btn_request_4k', false]]);
+  h.button(card).click();
+  assert.deepEqual(offered(), [['jellyseerr_btn_requested_4k', true]]);
+  h.button(card).click(); await settle();
+  assert.deepEqual(h.sent.map(({ body }) => body), [{ mediaType: 'movie', mediaId: 1, is4k: true }]);
+  h.sent[0].reject(REFUSED); await settle();
+  assert.deepEqual(offered(), [['jellyseerr_btn_request_4k', false]]);
+  h.button(card).focus();
+  h.button(card).click(); await settle();
+  h.sent[1].resolve({ id: 9, status: 2 }); await settle();
+  assert.deepEqual(offered(), [['jellyseerr_btn_requested_4k', true]]);
+  assert.ok(card.contains(h.document.activeElement), 'a remote is still on the card');
+
+  // Of a series that opens its seasons, for 4K.
+  const series = h.card({ id: 42, mediaType: 'tv', name: 'Show' });
+  h.button(series).click(); await settle();
+  assert.equal(h.dialogs().at(-1).querySelector('#jellyseerr-modal-title').textContent, 'jellyseerr_modal_title - 4K');
 });
 
 test('another person who signs in meanwhile finds the cards as they were, and hears of nothing', async t => {

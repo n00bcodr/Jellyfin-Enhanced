@@ -54,6 +54,8 @@ export function installRequestClicks(host: SeerrCoreHost): void {
     function onRequestButton(button: HTMLButtonElement): void {
         const api = JE.jellyseerrAPI;
         if (!api || !isViewCurrent(host, button)) return;
+        // (The one button of who may ask for 4K only.)
+        if (button.dataset.action === 'request4k') { onPopupItem(button, button); return; }
         const mediaType = button.dataset.mediaType;
         const tmdbId = button.dataset.tmdbId;
         const collectionId = button.dataset.collectionId;

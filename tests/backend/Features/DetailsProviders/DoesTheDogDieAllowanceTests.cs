@@ -46,7 +46,7 @@ public class DoesTheDogDieAllowanceTests
                 Requests.Add(request.RequestUri!.PathAndQuery);
                 var key = request.Headers.GetValues("X-API-KEY").Single();
                 var response = Status != 200 ? IntegrationTransport.Response("{}", Status)
-                    : request.RequestUri.AbsolutePath.EndsWith("/items", StringComparison.Ordinal) ? IntegrationTransport.Response("[{\"id\":7,\"itemTypeName\":\"Movie\"}]")
+                    : request.RequestUri.AbsolutePath.EndsWith("/items", StringComparison.Ordinal) ? IntegrationTransport.Response("[{\"id\":7,\"itemTypeId\":15,\"itemTypeName\":\"Movie\"}]")
                     : request.RequestUri.AbsolutePath.EndsWith("/items/7", StringComparison.Ordinal) ? IntegrationTransport.Response("{\"name\":\"Film\",\"topicItemStats\":[{\"topicId\":1,\"topicName\":\"a dog dies\",\"yesSum\":9,\"noSum\":1}]}")
                     : IntegrationTransport.Response("{}", 500);
                 response.Headers.Add("x-ratelimit-remaining-month", Remaining[key].ToString());

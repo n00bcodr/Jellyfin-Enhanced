@@ -29,6 +29,25 @@ export function installButtons(host: SeerrCoreHost): void {
         }
     }
 
+    const may = (mediaType: string, is4k?: boolean): boolean => JE.jellyseerrAPI?.mayRequest?.(mediaType, is4k) !== false;
+    /** What there is of the 4K copy already, or '' when it can be asked for. */
+    function said4k(item: SeerrMediaItem): string {
+        const display = resolve4kDisplayStatus(item.mediaInfo);
+        if (display === DISPLAY.AVAILABLE) return 'jellyseerr_btn_available_4k';
+        return display === DISPLAY.PENDING || display === DISPLAY.REQUESTED || display === DISPLAY.PROCESSING ? 'jellyseerr_btn_requested_4k' : '';
+    }
+    /** The 4K arrow: for who may ask for that copy, else only where it says what there is of it. */
+    const showsArrow = (item: SeerrMediaItem): boolean => may(item.mediaType, true) || !!said4k(item);
+    /** For who may not ask for the regular copy: one button for the 4K copy where they may ask for that (request-clicks.ts), else none. */
+    function offer4kOnly(button: HTMLButtonElement, item: SeerrMediaItem, enabled: boolean | undefined): void {
+        if (!enabled || !may(item.mediaType, true) || resolve4kDisplayStatus(item.mediaInfo) === DISPLAY.BLOCKED) { button.remove(); return; }
+        const said = said4k(item), available = said === 'jellyseerr_btn_available_4k';
+        button.dataset.action = 'request4k';
+        button.innerHTML = `${said ? icons()[available ? 'available' : 'requested'] : icons().request}<span>${JE.t(said || 'jellyseerr_btn_request_4k')}</span>`;
+        button.className = `jellyseerr-request-button jellyseerr-button-${available ? 'available' : said ? 'pending' : 'request'}`;
+        button.disabled = !!said;
+    }
+
     function configureRequestButton(button: HTMLButtonElement, value: unknown, isJellyseerrActive: boolean, jellyseerrUserFound: boolean): void {
         const previous = requestHandlers.get(button);
         if (previous) {
@@ -36,6 +55,7 @@ export function installButtons(host: SeerrCoreHost): void {
             requestHandlers.delete(button);
         }
         internals.clearDownloadProgressHover?.(button);
+        delete button.dataset.action;
         if (!isJellyseerrActive) {
             button.innerHTML = `<span>${JE.t('jellyseerr_btn_offline')}</span>${icons().cloud_off}`;
             button.disabled = true;
@@ -71,6 +91,7 @@ export function installButtons(host: SeerrCoreHost): void {
     }
 
     function configureCollectionButton(button: HTMLButtonElement, item: SeerrMediaItem): void {
+        if (!may('movie')) { button.remove(); return; }
         bindViewOrigin(host, button);
         button.dataset.searchResultItem = JSON.stringify(item);
         button.dataset.mediaType = 'collection';
@@ -113,6 +134,8 @@ export function installButtons(host: SeerrCoreHost): void {
 
     function configureTvShowButton(button: HTMLButtonElement, overallStatus: number | null | undefined, seasonAnalysis: SeasonAnalysis | null, item: SeerrMediaItem): void {
         bindViewOrigin(host, button);
+        const mayRequest = may('tv'), says = overallStatus === MEDIA.PENDING || overallStatus === MEDIA.AVAILABLE || overallStatus === MEDIA.BLOCKED;
+        if (!mayRequest && !says) { offer4kOnly(button, item, JE.pluginConfig?.JellyseerrEnable4KTvRequests); return; }
         const setButton = (text: string, icon: string, className: string, disabled = false, summary: string | null | undefined = seasonAnalysis?.statusSummary) => {
             button.innerHTML = `${icon || ''}<span>${text}</span>`;
             if (summary) button.innerHTML += `<div class="jellyseerr-season-summary">${summary}</div>`;
@@ -121,7 +144,7 @@ export function installButtons(host: SeerrCoreHost): void {
         };
         const total = seasonAnalysis?.total ?? 0;
         switch (overallStatus) {
-            case MEDIA.PENDING: setButton(JE.t('jellyseerr_btn_pending'), icons().pending, 'jellyseerr-button-pending'); break;
+            case MEDIA.PENDING: setButton(JE.t('jellyseerr_btn_pending'), icons().pending, 'jellyseerr-button-pending', !mayRequest); break;
             case MEDIA.PROCESSING: setButton(JE.t('jellyseerr_btn_request'), icons().request, 'jellyseerr-button-request'); break;
             case MEDIA.DELETED:
                 setButton(JE.t((seasonAnalysis?.availableCount ?? 0) > 0 ? 'jellyseerr_btn_request_more' : 'jellyseerr_btn_request'), icons().request, 'jellyseerr-button-request');
@@ -139,7 +162,7 @@ export function installButtons(host: SeerrCoreHost): void {
                 setButton(JE.t('jellyseerr_btn_request'), icons().request, 'jellyseerr-button-request', false,
                     total > 1 ? JE.t('jellyseerr_seasons_available', { count: total }) : null);
         }
-        if (JE.pluginConfig?.JellyseerrEnable4KTvRequests && !button.closest('.jellyseerr-button-group')) {
+        if (JE.pluginConfig?.JellyseerrEnable4KTvRequests && showsArrow(item) && !button.closest('.jellyseerr-button-group')) {
             const group = document.createElement('div');
             group.className = 'jellyseerr-button-group';
             const main = button.cloneNode(true);
@@ -186,10 +209,11 @@ export function installButtons(host: SeerrCoreHost): void {
         const status = item.mediaInfo ? item.mediaInfo.status : 1;
         // A 4K download says nothing about a deleted non-4K copy.
         const downloads = status === MEDIA.DELETED ? (item.mediaInfo?.downloadStatus?.length ?? 0) > 0 : hasDownloads(item);
-        if (JE.pluginConfig?.JellyseerrEnable4KRequests && !button.closest('.jellyseerr-button-group')) {
+        const config = getButtonConfig(resolveDisplayStatus(status, downloads));
+        if (!config.disabled && !may('movie')) { offer4kOnly(button, item, JE.pluginConfig?.JellyseerrEnable4KRequests); return; }
+        if (JE.pluginConfig?.JellyseerrEnable4KRequests && showsArrow(item) && !button.closest('.jellyseerr-button-group')) {
             const group = document.createElement('div');
             group.className = 'jellyseerr-button-group';
-            const config = getButtonConfig(resolveDisplayStatus(status, downloads));
             const main = document.createElement('button');
             bindViewOrigin(host, main);
             main.className = `jellyseerr-request-button jellyseerr-split-main ${config.cssClass}`;
@@ -209,7 +233,6 @@ export function installButtons(host: SeerrCoreHost): void {
             }
             return;
         }
-        const config = getButtonConfig(resolveDisplayStatus(status, downloads));
         const icon = config.iconKey ? icons()[config.iconKey] : '';
         if (config.showSpinner) {
             button.innerHTML = `${icon}<span>${JE.t(config.labelKey)}</span><span class="jellyseerr-button-spinner"></span>`;

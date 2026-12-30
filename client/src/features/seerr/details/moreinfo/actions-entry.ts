@@ -19,6 +19,11 @@ const DOWNLOAD_ICON = '<span class="material-icons" aria-hidden="true">download<
 const requestIcon = (): string => JE.jellyseerrUI?.icons?.request || DOWNLOAD_ICON;
 const FOUR_K_LABEL = 'Request in 4K';
 
+/** Whether a request of that kind is offered: not when it is known that Seerr would refuse it to this account. */
+const may = (mediaType: MediaType, is4k = false): boolean => JE.jellyseerrAPI?.mayRequest?.(mediaType, is4k) !== false;
+
+const fourKOn = (mediaType: MediaType): boolean => !!(mediaType === 'tv' ? JE.pluginConfig?.JellyseerrEnable4KTvRequests : JE.pluginConfig?.JellyseerrEnable4KRequests);
+
 /** Asks for a movie with one press: the window and the page's cards show it as requested at once (core/ask.ts). */
 function requestMovie(details: JsonRecord, is4k: boolean, context: ActionContext): void {
     const api = JE.jellyseerrAPI;
@@ -203,11 +208,12 @@ function beginRender(modal: MoreInfoModalElement): ActionContext {
 function renderMovieActions(details: JsonRecord, media: MediaState, mount: HTMLElement | null, context: ActionContext): void {
     const seerrStatus = JE.seerrStatus;
     if (!seerrStatus) return;
-    const show4k = !!JE.pluginConfig?.JellyseerrEnable4KRequests;
-    const canRequest = seerrStatus.isRequestable(seerrStatus.effectiveMediaStatus(media.status, media.jellyfinId), media.downloads.length > 0);
-    const canRequest4k = seerrStatus.isRequestable(seerrStatus.effectiveMediaStatus(media.status4k, media.jellyfinId4k), media.downloads4k.length > 0);
+    const canRequest = may('movie') && seerrStatus.isRequestable(seerrStatus.effectiveMediaStatus(media.status, media.jellyfinId), media.downloads.length > 0);
+    const free4k = seerrStatus.isRequestable(seerrStatus.effectiveMediaStatus(media.status4k, media.jellyfinId4k), media.downloads4k.length > 0);
+    // (Without the right to ask for it: only what there is of the 4K copy is said.)
+    const show4k = fourKOn('movie') && (may('movie', true) || !free4k);
     if (!canRequest) {
-        if (show4k && canRequest4k && mount) {
+        if (show4k && free4k && mount) {
             mount.appendChild(buildSingle4kButton(details, context));
             void maybeRenderMoreInfoQuotaChip(mount, 'movie', context);
         }
@@ -221,14 +227,19 @@ function renderMovieActions(details: JsonRecord, media: MediaState, mount: HTMLE
 function renderTvActions(details: JsonRecord, media: MediaState, mount: HTMLElement | null, context: ActionContext): void {
     const seerrStatus = JE.seerrStatus;
     if (!seerrStatus) return;
-    const show4k = !!JE.pluginConfig?.JellyseerrEnable4KTvRequests;
     const effective = seerrStatus.effectiveMediaStatus(media.status, media.jellyfinId);
     const effective4k = seerrStatus.effectiveMediaStatus(media.status4k, media.jellyfinId4k);
     const canRequest4k = seerrStatus.isRequestable(effective4k, media.downloads4k.length > 0);
+    // (As for a film.)
+    const show4k = fourKOn('tv') && (may('tv', true) || !canRequest4k);
     const append = (actions: HTMLElement | null) => {
         if (actions && mount) mount.appendChild(actions);
         void maybeRenderMoreInfoQuotaChip(mount, 'tv', context);
     };
+    if (!may('tv')) {
+        if (show4k && canRequest4k) append(sibling(internal, 'buildSingleTv4kButton')(details, context));
+        return;
+    }
     if (seerrStatus.isRequestable(effective, media.downloads.length > 0)) {
         append(sibling(internal, 'buildTvActions')(details, show4k, context));
         return;
@@ -334,8 +345,9 @@ function renderOpening(details: JsonRecord, modal: MoreInfoModalElement): void {
         poster.style.backgroundSize = 'cover';
         poster.style.backgroundImage = `url("${tmdbImage('w400', details.posterPath)}")`;
     }
-    const actions = modal.querySelector('[data-mount="je-actions"]');
-    if (actions) actions.innerHTML = '<span class="je-skel-badge" style="width:9em;height:2.6em"></span>';
+    const actions = modal.querySelector('[data-mount="je-actions"]'), type = modal.dataset.mediaType === 'tv' ? 'tv' : 'movie';
+    // (No place is held for a button that does not come.)
+    if (actions && (may(type) || (fourKOn(type) && may(type, true)))) actions.innerHTML = '<span class="je-skel-badge" style="width:9em;height:2.6em"></span>';
 }
 
 internal.renderOpening = renderOpening;
