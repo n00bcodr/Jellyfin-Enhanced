@@ -39,7 +39,8 @@ async function page(t, { series = false, config = {}, answer = async () => offer
   return {
     ...h, asked, reads, posts, toasts, events, find, modal,
     panel: () => find('.streaming-lookup-container').textContent,
-    logos: () => [...h.document.querySelectorAll('.streaming-lookup-container img')].map(logo => logo.alt),
+    // Those somebody sees: the panel's place has some too, until the answer is there.
+    logos: () => [...h.document.querySelectorAll('.streaming-lookup-container img')].filter(logo => !logo.closest('[style*="visibility: hidden"]')).map(logo => logo.alt),
     isOpen: () => modal()?.style.display === 'flex' && !!modal().querySelector('#save-settings'),
     open() { find('.elsewhere-settings-button').click(); },
     country: () => modal().querySelector('#region-select').value,

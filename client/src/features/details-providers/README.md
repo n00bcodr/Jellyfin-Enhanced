@@ -28,7 +28,7 @@ Sources are relative to this folder; outputs are relative to `Jellyfin.Plugin.Je
 
 `item-ahead.ts` (on every page: `every-page-entry.ts` holds it and `random-button.ts`) sends one request (`item-page/{itemId}`) for everything the server already knows about an item: when the address changes to its page, or sooner, when the user points at a link to it. Each part still asks its own route; core's API answers from there (`manager.usePrepared`), and only what the answer does not hold is sent.
 
-Every part places itself through `onDetailsDrawn` (`client/src/features/shared/details-drawn.ts`): once Jellyfin has drawn the page, before the browser paints it. A part that waits for an outside service leaves room for its answer (the content warnings show their heading meanwhile), or comes where nothing below it moves. `features-details-drawn.test.mjs` holds all of them to that.
+Every part places itself through `onDetailsDrawn` (`client/src/features/shared/details-drawn.ts`): once Jellyfin has drawn the page, before the browser paints it. A part that waits for an outside service leaves room for its answer (the content warnings show their heading meanwhile; the streaming panel is there unseen with three unnamed services, and a lower answer takes less), or comes where nothing below it moves. `features-details-drawn.test.mjs` holds all of them to that.
 
 ## While the page stays open
 

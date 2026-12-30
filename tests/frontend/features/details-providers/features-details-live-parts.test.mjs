@@ -20,7 +20,6 @@ function seen(h) {
   const lines = [], hidden = element => /visibility: hidden|display: none/.test(element.getAttribute('style') ?? '');
   const look = (element, depth) => {
     if (hidden(element)) return;
-    if (element.matches('.streaming-lookup-container')) element.style.minHeight = '';
     const attributes = [...element.attributes].map(({ name, value }) => value ? `${name}=${value}` : name).filter(text => text !== 'style' && text !== 'class').sort().join(' ');
     const text = [...element.childNodes].filter(node => node.nodeType === 3).map(node => node.data.trim()).join('');
     lines.push(`${' '.repeat(depth)}<${element.localName} ${attributes}> ${text}`);

@@ -53,19 +53,23 @@ test('the features of an item\'s page listen to what changes only while such a p
 });
 test('a slow outside service holds nothing else back, and its place is there from the start', async t => {
   const slow = deferred(), outside = path => /\/tmdb\//.test(path);
-  const h = setup(t, { ...everything, answer: path => outside(path) ? slow.promise.then(() => answerTo(path)) : Promise.resolve(answerTo(path)) });
+  // As TMDB has it: with a link, which has the title lower than plain text.
+  const linked = path => { const said = answerTo(path); return path.endsWith('/watch/providers') ? { results: { US: { ...said.results.US, link: 'https://www.themoviedb.org/movie/42/watch' } } } : said; };
+  const h = setup(t, { ...everything, answer: path => outside(path) ? slow.promise.then(() => linked(path)) : Promise.resolve(answerTo(path)) });
   await settle(2000); h.draw(); await h.beforePaint();
   for (const selector of ['.je-awards-section', '.je-mdblist-ratings-section', '.je-ddd-section', '.arr-link', '.letterboxd-link', '.seerr-link', '.mediaInfoItem-fileSize']) assert.ok(h.page.querySelector(selector), selector);
   const dates = () => [...h.row.querySelectorAll('.mediaInfoItem-releaseDate')].map(chip => `${chip.style.visibility || 'seen'} ${chip.style.minWidth}`.trim());
   assert.deepEqual(dates(), ['hidden 7em', 'hidden 7em'], 'room for a film\'s two dates');
   const panel = h.page.querySelector('.streaming-lookup-container'), reviews = h.page.querySelector('.tmdb-reviews-section');
   assert.equal(panel.firstElementChild.style.visibility, 'hidden', 'the panel\'s place, empty');
-  panel.getBoundingClientRect = () => ({ height: 136.4 }); await advance(20);
-  assert.equal(panel.style.minHeight, '136.4px', 'a lower answer moves nothing either');
+  // As high as an answer that names services under any theme, for it is built like one; and nothing of it outlives the answer.
+  const build = () => [...new Set([...panel.querySelectorAll('*')].map(part => `${part.localName} ${part.style.padding} ${part.style.margin} ${part.style.display}`))], room = build();
+  assert.ok(panel.querySelector('img')); await advance(20); assert.equal(panel.style.minHeight, '', 'no height that is left when a lower answer comes');
   assert.equal(reviews.querySelectorAll('.tmdb-review-card').length, 1, 'the users\' reviews do not wait for TMDB\'s');
   slow.resolve(); await settle();
   assert.equal(h.page.querySelector('.streaming-lookup-container'), panel); assert.notEqual(panel.firstElementChild.style.visibility, 'hidden');
   assert.match(panel.textContent, /Netflix/); assert.equal(panel.children.length, 1);
+  assert.deepEqual(build(), room, 'nothing below it moves');
   assert.ok(h.row.querySelector('.je-release-date-digital')); assert.deepEqual(dates(), ['seen', 'hidden 7em'], 'the one it has, and nothing moves up');
   assert.equal(h.page.querySelector('.tmdb-reviews-section'), reviews, 'the same section'); assert.equal(reviews.querySelectorAll('.tmdb-review-card').length, 2);
 });
