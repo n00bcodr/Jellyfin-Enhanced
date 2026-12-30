@@ -530,6 +530,12 @@
       render();
       return section;
     }
+    function buildWaiting() {
+      const section = buildSection({ ItemId: void 0, Topics: [] }, /* @__PURE__ */ new Set());
+      section.classList.add("je-ddd-waiting");
+      section.lastElementChild?.replaceWith(JE.core.ui.skeletonGrid(4, { minWidth: "12em", height: "2em", label: JE.t("ddd_picker_loading") }));
+      return section;
+    }
     function getCatalog() {
       catalogPromise ?? (catalogPromise = JE.core.api.plugin("/ddd/topics", { cacheKey: "ddd:topics" }).then(decodeDddCatalog).catch((e) => {
         catalogPromise = null;
@@ -705,7 +711,7 @@
           if (lease.current()) removeSection(page);
           return;
         }
-        const none = export13(page, `.${SECTION_CLASS}`, () => buildSection({ ItemId: void 0, Topics: [] }, /* @__PURE__ */ new Set()), (section) => insertSection(page, section), opening);
+        const none = export13(page, `.${SECTION_CLASS}`, buildWaiting, (section) => insertSection(page, section), opening, true);
         const reading2 = loadPicked();
         const entry = await fetchEntry(target.mediaType, target.tmdbId);
         if (!entry) {
@@ -726,8 +732,8 @@
       }
     }
     injectCss();
-    undo(export32(JE.helpers, (page, opening) => {
-      void processPage(page, opening);
+    undo(export32(JE.helpers, (page) => {
+      void processPage(page, true);
     }));
     undo(() => {
       revision++;
@@ -762,6 +768,7 @@
                 .layout-tv .je-ddd-section:not([open]) > :not(summary) { display: none; } /* as .tmdb-reviews-section: a TV remote */
                 .je-ddd-section > summary { cursor: pointer; display: flex; align-items: center; gap: .5em; }
                 .je-ddd-section > summary::-webkit-details-marker { display: none; }
+                .je-ddd-waiting > summary { opacity: .6; cursor: progress; }
                 .je-ddd-gear { margin-left: auto; opacity: .75; cursor: pointer; font-size: 1.2em; padding: .2em; border-radius: 50%; }
                 .je-ddd-gear:hover { opacity: 1; background: rgba(255,255,255,.1); }
                 .je-ddd-section .expand-icon { transition: transform .2s ease-in-out; }

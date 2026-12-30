@@ -69,7 +69,7 @@ test('a slow outside service holds nothing else back, and its place is there fro
   assert.ok(h.row.querySelector('.je-release-date-digital')); assert.deepEqual(dates(), ['seen', 'hidden 7em'], 'the one it has, and nothing moves up');
   assert.equal(h.page.querySelector('.tmdb-reviews-section'), reviews, 'the same section'); assert.equal(reviews.querySelectorAll('.tmdb-review-card').length, 2);
 });
-test('awards, ratings and content warnings that take their time have their place too, which stays when there are none', async t => {
+test('awards, ratings and content warnings that take their time have their place too; only what was never seen stays when there are none', async t => {
   const OUTSIDE = /^\/(awards|mdblist-ratings|ddd)\//, SECTIONS = ['.je-awards-section', '.je-mdblist-ratings-section', '.je-ddd-section'];
   for (const [found, late] of [[true, true], [false, true], [false, false]]) {
     const slow = deferred(), give = path => OUTSIDE.test(path) && !found ? { Found: false, Confirmed: true } : answerTo(path);
@@ -78,17 +78,19 @@ test('awards, ratings and content warnings that take their time have their place
     const order = () => [...h.page.querySelector('.itemExternalLinks').parentElement.children].map(element => element.className);
     await settle(2000); h.draw(); await h.beforePaint();
     if (!late) { assert.deepEqual(look(), [null, null, null], 'known before the browser paints: no room is left'); continue; }
-    assert.deepEqual(look(), ['hidden', 'hidden', 'hidden']); const before = order();
+    assert.deepEqual(look(), ['hidden', 'hidden', 'seen']); const before = order().filter(name => found || !/je-ddd/.test(name));
     await advance(20); slow.resolve(); await settle();
-    assert.deepEqual(look(), found ? ['seen', 'seen', 'seen'] : ['hidden', 'hidden', 'hidden']); assert.deepEqual(order(), before);
+    assert.deepEqual(look(), found ? ['seen', 'seen', 'seen'] : ['hidden', 'hidden', null]); assert.deepEqual(order().map(name => name.replace(' je-ddd-waiting', '')), before.map(name => name.replace(' je-ddd-waiting', '')));
   }
 });
 test('content warnings that take their time show their heading from the start, which says nothing yet, and leave when there are none', async t => {
-  for (const contentWarningsExpanded of [false, true]) for (const answer of [answerTo('/ddd/'), { Found: false, Confirmed: true }, new Error('no answer')]) {
-    const slow = deferred(), h = setup(t, { ...everything, settings: { ...everything.settings, contentWarningsExpanded },
+  // `late`: on a page that is open already as the feature starts, as the first one after JE's start can be.
+  for (const late of [false, true]) for (const contentWarningsExpanded of [false, true]) for (const answer of [answerTo('/ddd/'), { Found: false, Confirmed: true }, new Error('no answer')]) {
+    const slow = deferred(), h = setup(t, { ...everything, config: { ...everything.config, DoesTheDogDieEnabled: !late }, settings: { ...everything.settings, contentWarningsExpanded },
       answer: path => path.startsWith('/ddd/') ? slow.promise.then(() => { if (answer instanceof Error) throw answer; return answer; }) : Promise.resolve(answerTo(path)) });
     const section = () => h.page.querySelector('.je-ddd-section'), order = () => [...section().parentElement.children].indexOf(section());
     h.draw(); await settle(2000);
+    if (late) { assert.equal(section(), null); h.JE.initialized = true; h.change({ config: { DoesTheDogDieEnabled: true } }); await settle(); }
     const waiting = section(), place = order();
     assert.notEqual(waiting.style.visibility, 'hidden', 'an empty space'); assert.match(waiting.querySelector('summary').textContent, /ddd_title|Content Warnings/);
     assert.equal(waiting.open, contentWarningsExpanded);
@@ -113,7 +115,7 @@ test('the room for what has yet to come has no link: on a TV, where Jellyfin has
   const h = setup(t, { ...everything, answer: path => OUTSIDE.test(path) ? slow.promise.then(() => path.startsWith('/mdblist-ratings/') ? ratings : answerTo(path)) : Promise.resolve(answerTo(path)) });
   const panel = () => h.page.querySelector('.streaming-lookup-container'), rooms = () => ['.je-awards-section', '.je-mdblist-ratings-section', '.je-ddd-section'].map(part => h.page.querySelector(part));
   h.draw(); h.page.querySelector('.itemExternalLinks').replaceChildren(); await settle(); h.show(); await settle();
-  assert.deepEqual(rooms().map(room => room.style.visibility), ['hidden', 'hidden', 'hidden']);
+  assert.deepEqual(rooms().map(room => room.style.visibility), ['hidden', 'hidden', '']);
   assert.deepEqual(h.asked.filter(path => /\/(movie|tv)\/0\b/.test(path)), [], 'what is asked about a title nobody has');
   assert.equal(panel(), null, 'no panel about another title');
   assert.deepEqual(rooms().flatMap(room => [...room.querySelectorAll('a[href]')].map(link => link.href)), []);
