@@ -106,7 +106,13 @@
     if (typeof value !== "string") return false;
     const v = value.trim();
     if (!/^(?:#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|[a-z]+|(?:rgba?|hsla?)\([\d\s.,%/+-]*\))$/i.test(v)) return false;
-    return typeof CSS === "undefined" || typeof CSS.supports !== "function" || CSS.supports("color", v);
+    return /^#(.{4}|.{8})$/.test(v) || typeof CSS === "undefined" || typeof CSS.supports !== "function" || CSS.supports("color", v);
+  }
+  function knownColor(color) {
+    const known = !/^#([\da-f]{4}|[\da-f]{8})$/i.test(color) || typeof CSS === "undefined" || typeof CSS.supports !== "function" || CSS.supports("color", color);
+    if (known) return isSafeCssColor(color) ? color : "";
+    const all = color.length < 9 ? color.slice(1).replace(/./g, "$&$&") : color.slice(1);
+    return `rgba(${parseInt(all.slice(0, 2), 16)},${parseInt(all.slice(2, 4), 16)},${parseInt(all.slice(4, 6), 16)},${Math.round(parseInt(all.slice(6), 16) / 255 * 1e3) / 1e3})`;
   }
 
   // client/src/features/settings-panel/language-options.ts
@@ -747,13 +753,13 @@
         if (styleContainer) markChosen(styleContainer, null);
         const preview = document.getElementById("subtitleColorPreview");
         if (preview) {
-          preview.style.color = textColor;
-          preview.style.backgroundColor = bgColor;
+          preview.style.color = knownColor(textColor);
+          preview.style.backgroundColor = knownColor(bgColor);
         }
         const posPreviewEl = document.getElementById("subtitlePositionPreview");
         if (posPreviewEl) {
-          posPreviewEl.style.color = textColor;
-          posPreviewEl.style.backgroundColor = bgColor;
+          posPreviewEl.style.color = knownColor(textColor);
+          posPreviewEl.style.backgroundColor = knownColor(bgColor);
         }
         syncPreviewTextShadow(bgColor);
         JE.applySavedStylesWhenReady();
@@ -985,13 +991,13 @@
             bgAlphaSlider.value = String(decodedBg.alphaValue);
           }
           if (preview) {
-            preview.style.color = selectedPreset2.textColor;
-            preview.style.backgroundColor = selectedPreset2.bgColor;
+            preview.style.color = knownColor(selectedPreset2.textColor);
+            preview.style.backgroundColor = knownColor(selectedPreset2.bgColor);
           }
           const posPreviewEl = document.getElementById("subtitlePositionPreview");
           if (posPreviewEl) {
-            posPreviewEl.style.color = selectedPreset2.textColor;
-            posPreviewEl.style.backgroundColor = selectedPreset2.bgColor;
+            posPreviewEl.style.color = knownColor(selectedPreset2.textColor);
+            posPreviewEl.style.backgroundColor = knownColor(selectedPreset2.bgColor);
           }
           const fontSize2 = requirePreset(fontSizeAt(JE.currentSettings.selectedFontSizePresetIndex), "size");
           const fontFamily2 = requirePreset(fontFamilyAt(JE.currentSettings.selectedFontFamilyPresetIndex), "font");

@@ -253,7 +253,7 @@
     if (typeof value !== "string") return false;
     const v = value.trim();
     if (!/^(?:#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|[a-z]+|(?:rgba?|hsla?)\([\d\s.,%/+-]*\))$/i.test(v)) return false;
-    return typeof CSS === "undefined" || typeof CSS.supports !== "function" || CSS.supports("color", v);
+    return /^#(.{4}|.{8})$/.test(v) || typeof CSS === "undefined" || typeof CSS.supports !== "function" || CSS.supports("color", v);
   }
 
   // client/src/features/player/subtitle-sync/lines.ts

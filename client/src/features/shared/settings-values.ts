@@ -47,7 +47,15 @@ export function isSafeCssColor(value: unknown): value is string {
     if (typeof value !== 'string') return false;
     const v = value.trim();
     if (!/^(?:#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|[a-z]+|(?:rgba?|hsla?)\([\d\s.,%/+-]*\))$/i.test(v)) return false;
-    return typeof CSS === 'undefined' || typeof CSS.supports !== 'function' || CSS.supports('color', v);
+    return /^#(.{4}|.{8})$/.test(v) || typeof CSS === 'undefined' || typeof CSS.supports !== 'function' || CSS.supports('color', v);
+}
+
+/** A stored colour for CSS text, or nothing: `#rrggbbaa` in words that a browser from before Chrome 62 (an older TV) knows too, every other as it is. */
+export function knownColor(color: string): string {
+    const known = !/^#([\da-f]{4}|[\da-f]{8})$/i.test(color) || typeof CSS === 'undefined' || typeof CSS.supports !== 'function' || CSS.supports('color', color);
+    if (known) return isSafeCssColor(color) ? color : '';
+    const all = color.length < 9 ? color.slice(1).replace(/./g, '$&$&') : color.slice(1);
+    return `rgba(${parseInt(all.slice(0, 2), 16)},${parseInt(all.slice(2, 4), 16)},${parseInt(all.slice(4, 6), 16)},${Math.round(parseInt(all.slice(6), 16) / 255 * 1000) / 1000})`;
 }
 
 /** Whether a font-family list may go into CSS text: names, spaces, commas, dots, hyphens and paired single quotes. */

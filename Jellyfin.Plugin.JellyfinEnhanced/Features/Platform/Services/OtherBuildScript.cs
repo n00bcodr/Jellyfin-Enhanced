@@ -27,7 +27,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             (function (key, first) {
                 var tag = document.querySelector('script[plugin="Jellyfin Enhanced"]'), right = document.createElement('script');
                 if (!tag || !tag.src || tag.getAttribute('version') === key || window.__JE_OTHER_BUILD) return;
-                right.src = tag.src.split('?')[0] + '?v=' + key;
+                right.src = tag.src.split('?')[0] + '?v=' + key + (/&old=1/.test(tag.src) ? '&old=1' : '');
                 if (first) {
                     right.setAttribute('plugin', 'Jellyfin Enhanced');
                     right.setAttribute('version', key);

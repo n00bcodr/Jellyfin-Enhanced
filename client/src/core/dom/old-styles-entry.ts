@@ -1,6 +1,8 @@
 import { followStyles } from './old-styles';
-import { domBridge } from '../../host/dom-host';
+import type { OlderWords } from './older-words';
+import { domBridge, type DomBridge } from '../../host/dom-host';
 import { oldEngine } from '../../host/old-engine';
 
-const dom = domBridge().core?.dom, engine = oldEngine();
-if (dom && engine) followStyles(dom, document, engine);
+/** `olderWords`: from the loader for browsers before Chromium 80 (bootstrap/loader/old-entry.ts), which no other browser has. */
+const core: DomBridge['core'] & { olderWords?: OlderWords } | undefined = domBridge().core, engine = oldEngine();
+if (core?.dom && engine) followStyles(core.dom, document, { ...engine, older: core.olderWords });

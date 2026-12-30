@@ -552,7 +552,8 @@ To change only the settings you just edited for everyone, use **Apply the above*
 | Jellyfin web UI | Full web integration when loading this server's web interface. |
 | Official Android and iOS apps | Web integration through their embedded web UI; player capabilities depend on the app and playback mode. |
 | Jellyfin Desktop | Injected features when it loads this server's web interface. Consult [desktop releases](https://github.com/jellyfin/jellyfin-desktop/releases) for that project's release information. |
-| TV and other native clients | Enabled server features: Spoiler Guard, hidden-content/home-row filtering, automatic Seerr requests, watchlist sync, metadata ratings, audio-language/*arr tag sync, Native Poster Tags and maintenance restrictions. |
+| LG and Samsung TVs | Web integration in the TV's browser and in LG's Jellyfin app, on LG TVs from 2016 on and Samsung TVs from 2017 on. Most Jellyfin apps for Samsung TVs bring their own web interface, which JE can't add to. |
+| Android TV and other native clients | Enabled server features: Spoiler Guard, hidden-content/home-row filtering, automatic Seerr requests, watchlist sync, metadata ratings, audio-language/*arr tag sync, Native Poster Tags and maintenance restrictions. |
 
 Player enhancements require the Jellyfin web player. PiP and some controls depend on browser/client support; bundled web clients and external players can limit injected features. Configure server features from the web interface. Native clients may show server messages if they support them. See [compatibility and requirements](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/getting-started/compatibility/).
 
@@ -580,7 +581,7 @@ Under **Pages**, enable each page and its desired delivery; placement switches s
 <details>
 <summary><b>Does it work on my TV?</b></summary>
 
-Server features work when enabled: Spoiler Guard, hidden-content and home-row filtering, automatic requests, watchlist synchronization, ratings and audio-language/*arr tags saved into Jellyfin, Native Poster Tags and maintenance restrictions. Injected controls need a client loading this server's web interface, and player enhancements need its web player. Configure server features from the web interface; native clients' cached images may need refreshing. See the [compatibility guide](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/getting-started/compatibility/).
+On LG TVs from 2016 on and Samsung TVs from 2017 on, JE's buttons, pages and tags work in the TV's browser, and in LG's Jellyfin app. Older models start slower and look simpler. In other TV apps, server features work when enabled: Spoiler Guard, hidden-content and home-row filtering, automatic requests, watchlist synchronization, ratings and audio-language/*arr tags saved into Jellyfin, Native Poster Tags and maintenance restrictions. Injected controls need a client loading this server's web interface, and player enhancements need its web player. Configure server features from the web interface; native clients' cached images may need refreshing. See the [compatibility guide](https://n00bcodr.github.io/Jellyfin-Enhanced/latest/getting-started/compatibility/).
 
 </details>
 

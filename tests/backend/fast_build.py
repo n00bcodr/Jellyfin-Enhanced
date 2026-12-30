@@ -70,11 +70,11 @@ PLUGIN, TESTS = 'Jellyfin.Plugin.JellyfinEnhanced', 'tests/backend'
 # project directory -> (artifacts folder, assembly)
 PROJECTS = {PLUGIN: ('JellyfinEnhanced', 'Jellyfin.Plugin.JellyfinEnhanced'), TESTS: ('JE.Tests', 'JE.Tests')}
 TREES = [PLUGIN, TESTS, 'tests/fixtures', 'images/mdblist-logos']
-FILES = ['scripts/pack-embedded.mjs']
+FILES = ['scripts/pack-embedded.mjs', 'scripts/old-scripts.mjs']
 # Files MSBuild, NuGet and the compiler look for in a project's folder and every folder above it.
 AMBIENT = {'directory.build.props', 'directory.build.targets', 'directory.build.rsp', 'directory.packages.props', 'directory.solution.props',
            'msbuild.rsp', 'nuget.config', 'global.json', '.editorconfig', '.globalconfig', 'packages.config'}
-STRUCTURE = re.compile(r'(\.(csproj|props|targets|rsp|config|globalconfig|editorconfig|ruleset)|\.lock\.json|/global\.json|/pack-embedded\.mjs|/fast_(build|sources)\.py)$', re.I)
+STRUCTURE = re.compile(r'(\.(csproj|props|targets|rsp|config|globalconfig|editorconfig|ruleset)|\.lock\.json|/global\.json|/(pack-embedded|old-scripts)\.mjs|/fast_(build|sources)\.py)$', re.I)
 PROPERTIES = ['-c', 'Release', '-p:JellyfinTarget=jf12', f'--artifacts-path={OUT}', '-p:RestoreLockedMode=true',
               f'-p:CustomAfterMicrosoftCommonTargets={ROOT / TESTS / "Runner/fast-build.targets"}',
               '-p:_JEClientPluginDirectory=checked-by-client-check', '-p:ProvideCommandLineArgs=true', '-p:RunAnalyzers=false', '-p:EnableSourceLink=false',
@@ -236,8 +236,10 @@ def lists_every_source(inputs):
 
 
 def packed_assets():
+    """The files the packing reads. The old copy of a script is made of its minified twin (scripts/old-scripts.mjs), the loader's of its own file."""
     listing = OUT / 'obj/JellyfinEnhanced/release/je-packed/files.txt'
-    return {os.path.join(PLUGIN, line.strip().replace('\\', '/')) for line in listing.read_text().splitlines() if line.strip()}
+    paths = [line.strip().replace('\\', '/') for line in listing.read_text().splitlines() if line.strip()]
+    return {os.path.join(PLUGIN, path if not path.startswith('old/') or (ROOT / PLUGIN / path).exists() else 'min/' + path[4:]) for path in paths}
 
 
 def compile_inputs(inputs):

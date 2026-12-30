@@ -55,11 +55,11 @@ function setup(t, { width = 1400, height = 900, stored = null, storage } = {}) {
   if (storage) Object.defineProperty(window, 'localStorage', { configurable: true, value: storage });
   else if (stored !== null) window.localStorage.setItem(STORE, stored);
 
-  // The panel's box from its inline style: px, or the built-in min(…) default.
+  // The panel's box from its inline style: px, and no more than its max-width and max-height.
   const length = (value, viewport) => {
     if (value.endsWith('px')) return parseFloat(value);
-    const m = /^min\((\d+)px, (\d+)v[wh]\)$/.exec(value);
-    if (m) return Math.min(+m[1], viewport * m[2] / 100);
+    const [, share, less = 0] = /^(\d+)v[wh]$/.exec(value) ?? /^calc\((\d+)v[wh] - (\d+)px\)$/.exec(value) ?? [];
+    if (share) return viewport * share / 100 - less;
     throw new Error(`unexpected length ${value}`);
   };
   window.Element.prototype.getClientRects = function () { return [{ width: 1, height: 1 }]; };
@@ -68,7 +68,7 @@ function setup(t, { width = 1400, height = 900, stored = null, storage } = {}) {
     if (this.id !== 'jellyfin-enhanced-panel') return baseRect.call(this);
     // The panel has a 1px border: a content-box size measures 2px larger.
     const border = this.style.boxSizing === 'border-box' ? 0 : 2;
-    const w = length(this.style.width, view.width) + border, hh = length(this.style.height, view.height) + border;
+    const [w, hh] = [['Width', view.width], ['Height', view.height]].map(([side, viewport]) => Math.min(length(this.style[side.toLowerCase()], viewport), length(this.style[`max${side}`], viewport)) + border);
     const moved = this.style.transform === 'none';
     const left = moved ? parseFloat(this.style.left) : (view.width - w) / 2;
     const top = moved ? parseFloat(this.style.top) : (view.height - hh) / 2;
@@ -140,8 +140,8 @@ test('desktop: the size group, presets and grip show; nothing stored means the b
   assert.equal(h.grip().getAttribute('aria-label'), 'panel_size_grip');
   assert.equal(h.edge('x'), null, 'no resize zone over the scrollbar');
   assert.equal(h.edge('y').hidden, false);
-  assert.equal(h.panel().style.width, 'min(1040px, 94vw)');
-  assert.equal(h.panel().style.height, 'min(720px, 90vh)');
+  assert.equal(h.panel().style.width, '1040px');
+  assert.equal(h.panel().style.height, '720px');
   assert.deepEqual(h.size(), [1042, 722]);
   assert.equal(h.stored(), null);
 });
@@ -333,7 +333,7 @@ test('below 900px the controls and grip are hidden and the built-in size applies
   assert.equal(h.grip().hidden, true);
   assert.equal(h.edge('x'), null);
   assert.equal(h.edge('y').hidden, true);
-  assert.equal(h.panel().style.width, 'min(1040px, 94vw)');
+  assert.equal(h.panel().style.width, '1040px');
   h.pointer(h.grip(), 'pointerdown', 10, 10);
   assert.equal(h.panel().classList.contains('je-panel-resizing'), false);
   h.key(h.grip(), 'ArrowRight');
@@ -343,7 +343,7 @@ test('below 900px the controls and grip are hidden and the built-in size applies
   assert.deepEqual(h.size(), [1260, 810]);
   h.resizeWindow(899, 900);
   assert.equal(h.grip().hidden, true);
-  assert.equal(h.panel().style.width, 'min(1040px, 94vw)');
+  assert.equal(h.panel().style.width, '1040px');
 });
 
 test('focus containment holds with the new controls: Tab wraps from the grip to the first preset and back', async t => {

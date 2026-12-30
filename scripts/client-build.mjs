@@ -16,6 +16,11 @@ export const minDirectory = 'min';
  * twin of these (JePlatformController.Assets.cs `GetScriptResource`), except in dev mode.
  */
 export const startScripts = ['js/plugin.js', 'js/contracts/bootstrap.js', 'js/enhanced/translations.js', 'js/others/splashscreen.js', 'js/extras/login-image.js'];
+/**
+ * plugin.js for browsers that cannot read today's JavaScript: the same loader with what they lack in front, asking for the
+ * old copies of the others. scripts/old-scripts.mjs writes it, and those copies, in older JavaScript while the plugin is packed.
+ */
+export const oldLoader = { output: 'old/js/plugin.js', source: 'client/src/bootstrap/loader/old-entry.ts', of: 'js/plugin.js' };
 // TypeScript 6 is only a parser here (entry manifests, the source policy, typed HTML pages, shared modules); the type
 // check is tsc-rs's (scripts/typecheck-tool.mjs).
 const versions = { typescript: '6.0.3', esbuild: '0.28.2' };
@@ -241,6 +246,8 @@ async function bundle(esbuild, root, options, generated = () => false) {
     target: 'es2020',
     sourcesContent: true,
     legalComments: 'inline',
+    // A constant, so what is for old browsers alone falls out of every other script.
+    define: { 'import.meta.oldEngine': 'false' },
     write: false,
     logLevel: 'silent',
     metafile: true,
@@ -431,13 +438,22 @@ export async function buildClient({ root = repositoryRoot, check = false, typech
       : { sourcesContent: false }),
     ...withoutCssComments(shared.options(entry.output)),
   }, shared.generated)));
+  const old = entries.some(entry => entry.output === oldLoader.of) ? started([bundle(esbuild, root, {
+    entryPoints: [oldLoader.source],
+    outfile: `${pluginDirectory}/${oldLoader.output}`,
+    charset: 'ascii',
+    minify: true,
+    define: { 'import.meta.oldEngine': 'true' },
+    ...withoutCssComments(shared.options(oldLoader.of)),
+  }, shared.generated)]) : [];
   const htmlBundles = started(pages.flatMap(page => page.markers.map(marker => bundle(esbuild, root, {
     entryPoints: [page.scripts[marker.name]],
     // Not written. At the root, esbuild's map sources are repository-relative.
     outfile: 'je-inline-html.js',
     // ServerContentPage rewrites every ${ in the fetched page, and ASCII makes the
     // script independent of how the page's bytes are decoded.
-    supported: { 'template-literal': false },
+    // A page of the Plugin Pages plugin also opens on a TV whose browser is older than Chromium 80 (scripts/old-scripts.mjs).
+    supported: { 'template-literal': false, ...(page.output.startsWith('PluginPages/') && Object.fromEntries(['optional-chain', 'nullish-coalescing', 'optional-catch-binding', 'object-rest-spread', 'async-await', 'exponent-operator'].map(what => [what, false]))) },
     charset: 'ascii',
     sourcemap: 'external',
   }))));
@@ -467,6 +483,10 @@ export async function buildClient({ root = repositoryRoot, check = false, typech
       if (artifacts.has(twin)) throw new Error(`Duplicate generated artifact: ${twin}`);
       artifacts.set(twin, output.contents);
     }
+  }
+  for (const { outputFiles } of await Promise.all(old)) {
+    safePath(root, `${pluginDirectory}/${oldLoader.output}`);
+    artifacts.set(`${pluginDirectory}/${oldLoader.output}`, outputFiles[0].contents);
   }
   shared.verify();
   const htmlLedger = [];
