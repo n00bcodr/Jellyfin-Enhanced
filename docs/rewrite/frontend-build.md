@@ -172,7 +172,8 @@ One `?.` costs a browser that does not know it the whole script. TVs from before
   everybody. It has no source map.
 - **How it is made.** `scripts/old-scripts.mjs` makes the copies of the minified twins while the plugin is packed: they are
   in the DLL as `old/js/**` and not in the repository. What has no equal in ES5 fails the build: a
-  regular expression with a name or with what stands before, and a computed name beside a method in one object.
+  regular expression with a name or with what stands before, and a computed name beside a method in one object. Under
+  `npm run dev` an old browser gets the copies from when Jellyfin last started.
 - **What such a browser lacks.** `old/js/plugin.js` is the one copy in the repository: the loader built from
   `bootstrap/loader/old-entry.ts`, with `old-engine.ts` (functions and events) and `core/dom/older-words.ts` (styles, for
   `old-styles.ts`) in it. No other browser gets a byte of these. What is for such browsers alone and has to stand

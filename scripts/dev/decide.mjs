@@ -49,7 +49,7 @@ export function whatIsNeeded(paths) {
       continue;
     }
     const file = path.startsWith(PLUGIN) ? path.slice(PLUGIN.length) : null;
-    if (file?.startsWith('min/')) continue;                             // made of the same source as its twin in js/, which counts
+    if (/^(min|old)\//.test(file ?? '')) continue;                      // made of the same source as its twin in js/, which counts
     if (file && /^js\/([^/]+|tags\/[^/]+)\.json$/.test(file)) needs.client = true;   // the build reads the lists of scripts and the tags' data
     if (file && FOR_PAGES.test(file) && !SERVER_READS_TOO.test(file)) needs.page = true;
     else needs.server = true;

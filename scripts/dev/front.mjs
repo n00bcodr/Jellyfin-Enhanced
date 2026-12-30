@@ -42,7 +42,8 @@ export function fromCheckout(root, url) {
     return page ? files(`Configuration/${page}`) : null;
   }
   const path = /^\/JellyfinEnhanced\/([\w./-]+)$/.exec(address)?.[1];
-  if (!path || path.split('/').includes('..')) return null;
+  // (Copies for old browsers are made while the plugin is packed: they are Jellyfin's to give, as they were when it started.)
+  if (!path || path.split('/').includes('..') || new URLSearchParams(query).get('old') === '1') return null;
   if (path === 'script') {
     const script = files('js/plugin.js');
     return script && { ...script, body: Buffer.concat([Buffer.from(FORGET_TEXTS), script.body]) };
