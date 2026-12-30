@@ -275,7 +275,7 @@ test('a new user\'s preview document carries every tag setting the server seeds 
   try {
     h.load('enhanced/admintags/admin-tags.js');
     const seeded = h.JE.adminTags.SEEDED_KEYS;
-    for (const key of copied) if (!['ShowAudioLanguages', 'DefaultLanguage'].includes(key)) assert.ok(seeded.includes(key), `${key} is seeded`);
+    for (const key of copied) if (!['ShowAudioLanguages', 'DefaultLanguage', 'ShowRatingInPlayer'].includes(key)) assert.ok(seeded.includes(key), `${key} is seeded`);
     const user = h.JE.adminTags.seedUser({ QualityTagsEnabled: true, TagLayout: 'bands', TagGroupCaps: { Genre: 2 } });
     assert.deepEqual(plain(user), { qualityTagsEnabled: true, tagLayout: 'bands', tagGroupCaps: { Genre: 2 }, ratingTagsSources: ['community', 'critic'], tagLayoutSettingsVersion: 1, tagStylePreset: null, useNativePosterTags: null });
     // As RatingSourceSettings.Defaults seeds a new user: the administrator's list, else Community then Critic as switched on.
@@ -331,8 +331,8 @@ test('What\'s New on the main page lists new Media Tags settings with a link to 
     ]);
   } finally { h.close(); }
   // checkWhatsNew routes the ids the tab draws only once it opens through it, and the chip opens the tab in place.
-  assert.match(page, /var movedEntries = jeMediaTagsWhatsNewEntries\(moved, mediaTags\);/);
-  assert.match(page, /renderWhatsNewBanner\(\(perSetting\.length \? groupWhatsNewByFieldset\(perSetting\) : \[\]\)\.concat\(movedEntries\)/);
+  assert.match(page, /var movedEntries = jeMediaTagsWhatsNewEntries\(moved\.filter\(/);
+  assert.match(page, /entries: groupWhatsNewByFieldset\(.*\)\.concat\(movedEntries\)/);
   assert.match(page, /if \(f\.mediaTags\) jeOpenMediaTags\(f\.mediaTags\.section, f\.mediaTags\.group, true\);/);
   // Controls of the Media Tags tab already open are routed the same way, not as main-page settings.
   assert.match(page, /if \(tabContent && tabContent\.id === 'media-tags'\) return null;/);

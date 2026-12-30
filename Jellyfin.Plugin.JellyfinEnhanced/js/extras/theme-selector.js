@@ -74,8 +74,9 @@
     // too, so only that line is ever added, replaced or removed.
 
     // One thing that may stand before the style rules: space, a comment, or an @charset, @layer or @import
-    // statement. Strings are read whole, as font URLs carry semicolons.
-    const HEAD_ITEM = /\s+|\/\*[\s\S]*?(?:\*\/|$)|<!--|-->|@(?:charset|layer|import)\b(?:\/\*(?:[^*]|\*(?!\/))*\*\/|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\((?:"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\([^()]*\)|[^()"'])*\)|(?!\/\*)[^;"'(){}\\])*(?:;|$)/iy;
+    // statement. Strings are read whole, as font URLs carry semicolons. The CSS <!-- and --> tokens, which
+    // may stand there too, are skipped by readStatements as plain strings.
+    const HEAD_ITEM = /\s+|\/\*[\s\S]*?(?:\*\/|$)|@(?:charset|layer|import)\b(?:\/\*(?:[^*]|\*(?!\/))*\*\/|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\((?:"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\([^()]*\)|[^()"'])*\)|(?!\/\*)[^;"'(){}\\])*(?:;|$)/iy;
 
     // An unconditional import of a Jellyfish colour sheet, from the plugin's CDN route or from jsDelivr.
     const COLOR_IMPORT = /^@import\s*(?:url\(\s*)?["']?[^"'()\s]*(?:\/JellyfinEnhanced\/cdn\/jellyfish|\/n00bcodr\/Jellyfish(?:@[^/"']+)?)\/colors\/([a-z]+\.css)["']?\s*\)?\s*;?$/i;
@@ -91,8 +92,17 @@
      */
     const readStatements = (css) => {
         const statements = [];
-        HEAD_ITEM.lastIndex = 0;
-        for (let match = HEAD_ITEM.exec(css); match && match[0]; match = HEAD_ITEM.exec(css)) {
+        let at = 0;
+        while (at < css.length) {
+            const marker = css.startsWith('<!--', at) ? 4 : css.startsWith('-->', at) ? 3 : 0;
+            if (marker) {
+                at += marker;
+                continue;
+            }
+            HEAD_ITEM.lastIndex = at;
+            const match = HEAD_ITEM.exec(css);
+            if (!match || !match[0]) break;
+            at = HEAD_ITEM.lastIndex;
             const text = match[0];
             if (text[0] !== '@') continue;
             const isImport = /^@import/i.test(text);
@@ -101,7 +111,7 @@
             const file = COLOR_IMPORT.exec(text)?.[1].toLowerCase() ?? null;
             statements.push({
                 start: match.index,
-                end: HEAD_ITEM.lastIndex,
+                end: at,
                 isImport,
                 file: Object.values(THEMES).includes(file) ? file : null,
                 open: !text.endsWith(';')

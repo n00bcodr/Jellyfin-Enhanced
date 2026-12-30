@@ -10,6 +10,7 @@
         var _jeHistory = [];      // the changes saved during this visit, oldest first: { id, media, fields: { name: { from, to } } }
         var _jeNextId = 1;
         var _jeHeld = [];         // names of the settings waiting for Apply
+        var _jeAwaited = {};      // waiting values put back while the list that shows them is still loading
         var _jeProblem = '';      // why the last change was not saved
         var _jeBusy = 0;
         var _jeQueue = Promise.resolve();
@@ -35,12 +36,36 @@
             return next;
         }
 
-        /** Called when the controls show the stored configuration: later differences are the administrator's. */
-        async function jeBaseline(config) {
-            const shown = await buildConfigFromForm(jeCopy(config), { refused: [], warnings: [] });
-            _jeStored = jeCopy(config);
-            _jeShown = jeCopy(shown);
-            _jeHeld = [];
+        // Changes waiting for Apply outlive this page: jellyfin-web discards it when the administrator goes elsewhere by a
+        // button or Back. They are kept in memory only, as they can hold keys.
+        function jeKeep(names, built) {
+            window.jeKeptChanges = !names.length ? null : {
+                user: ApiClient.getCurrentUserId(),
+                values: jeCopy(Object.fromEntries(names.map((name) => [name, built[name]]))),
+                base: jeCopy(Object.fromEntries(names.map((name) => [name, _jeStored[name]])))
+            };
+        }
+
+        /** What this administrator left waiting for Apply, or null. */
+        function jeKept() {
+            const kept = window.jeKeptChanges;
+            return kept && kept.user === ApiClient.getCurrentUserId() ? kept : null;
+        }
+
+        /**
+         * Called when the controls show the stored configuration, with the `kept` changes over it: later differences are
+         * the administrator's.
+         */
+        async function jeBaseline(config, kept) {
+            const values = kept ? kept.values : {};
+            const base = kept ? kept.base : {};
+            const shown = await buildConfigFromForm({ ...jeCopy(config), ...jeCopy(values) }, { refused: [], warnings: [] });
+            // The kept changes were made against `base`: if the server moved on since, applying them asks first.
+            _jeStored = { ...jeCopy(config), ...jeCopy(base) };
+            _jeShown = { ...jeCopy(shown), ...jeCopy(base) };
+            _jeHeld = Object.keys(values);
+            _jeAwaited = Object.fromEntries(['MaintenanceModeAffectedUsers', 'JellyseerrImportBlockedUsers']
+                .filter((name) => name in values).map((name) => [name, values[name]]));
             _jeProblem = '';
             jeMarkSaved();
             jeRenderChanges();
@@ -51,7 +76,8 @@
             enforceTabExclusivity();
             const stored = await ApiClient.getPluginConfiguration(pluginId);
             const notes = { refused: [], warnings: [] };
-            const built = await buildConfigFromForm(jeCopy(stored), notes);
+            // A list still loading answers with the value it is given: the one put back, not the stored one.
+            const built = await buildConfigFromForm({ ...jeCopy(stored), ...jeCopy(_jeAwaited) }, notes);
             if (!form.isConnected) return { stored, built, notes, names: [] };
             // A control can follow the server by itself (a maintenance window ending): that is then what it shows.
             Object.keys(built).filter((name) => !jeSame(built[name], _jeShown[name]) && jeSame(built[name], stored[name])).forEach((name) => {
@@ -90,7 +116,12 @@
             const changes = Object.fromEntries(names.map((name) => [name, built[name] === undefined ? null : built[name]]));
             const expected = Object.fromEntries(names.filter((name) => _jeStored[name] !== undefined).map((name) => [name, _jeStored[name]]));
             const result = await jeSend(changes, expected);
-            if (!result) { await loadConfig(); return null; }
+            if (!result) {
+                // Keeping the other change drops this one.
+                if (names.some((name) => JE_HELD.test(name))) jeKeep([]);
+                await loadConfig();
+                return null;
+            }
             const values = result.values || {};
             const fields = {};
             names.forEach((name) => {
@@ -145,7 +176,10 @@
             if (!_jeShown || !form.isConnected) return false;
             try {
                 const { stored, built, notes, names } = await jeCollect();
+                // Left meanwhile: what the page held can no longer be read.
+                if (!form.isConnected) return false;
                 _jeHeld = names.filter((name) => JE_HELD.test(name));
+                jeKeep(_jeHeld, built);
                 let problems = notes.refused;
                 const auto = names.filter((name) => !JE_HELD.test(name));
                 if (auto.length) {
@@ -169,10 +203,11 @@
             return jeRun(jeSavePending);
         }
 
-        // Load the page again, after whatever is being saved.
-        function jeReload() {
+        // Load the page again, after whatever is being saved. What waits for Apply is put back, unless it is discarded.
+        function jeReload(discard) {
             const next = _jeQueue.then(async () => {
                 if (_jeSaveTimer) await jeSavePending();
+                if (discard === true) jeKeep([]);
                 await loadConfig();
             });
             _jeQueue = next.catch(() => {});
@@ -204,6 +239,8 @@
                     notes.warnings.forEach((warning) => Dashboard.alert(warning));
                     if (!await jeCommit(held, stored, built)) return;
                     _jeHeld = [];
+                    _jeAwaited = {};
+                    jeKeep([]);
                     if (held.some((name) => /^Maintenance/.test(name))) await applyMaintenance({ ...stored, ...Object.fromEntries(held.map((n) => [n, built[n]])) });
                 } catch (err) {
                     console.error('[JE] Could not apply the changes:', err);
@@ -302,6 +339,8 @@
         // are only dropped once the administrator changes the list.
         async function jeListArrived(name) {
             if (!_jeShown) return;
+            // It shows a change put back after returning to the page, which still differs from what is stored.
+            if (name in _jeAwaited) { delete _jeAwaited[name]; return; }
             const built = await buildConfigFromForm(jeCopy(_jeStored), { refused: [], warnings: [] });
             if (_jeShown) _jeShown[name] = jeCopy(built[name]);
         }
@@ -512,7 +551,7 @@
         page.querySelector('#jeChangesToggle').addEventListener('click', () => jeOpenHistory(!_jeListOpen));
         page.querySelector('#jePanelClose').addEventListener('click', () => jeOpenHistory(false));
         page.querySelector('#jeApplyBtn').addEventListener('click', jeApplyHeld);
-        page.querySelector('#jeDiscardBtn').addEventListener('click', jeReload);
+        page.querySelector('#jeDiscardBtn').addEventListener('click', () => jeReload(true));
         JEAdmin.onDocument('keydown', (e) => {
             // A dialog or a shortcut being recorded takes Escape first.
             if (e.key === 'Escape' && _jeListOpen && !e.defaultPrevented && !document.querySelector('.jea-dialog')) jeOpenHistory(false);

@@ -35,6 +35,8 @@
           this.fetchAbort = null;
           this.observer = null;
           this.prevFocused = null;
+          this.shownItemId = null;
+          this.extensionClickListener = null;
 
           // Pause screen delay state
           this.pauseScreenDelayMs = (JE.currentSettings.pauseScreenDelaySeconds ?? 5) * 1000;
@@ -50,6 +52,7 @@
           this.overlayPlot = null;
           this.overlayDetails = null;
           this.overlayDisc = null;
+          this.overlayExtensions = null;
           this.overlayBackdrop = null;
           this.progressWrap = null;
           this.progressBar = null;
@@ -94,6 +97,7 @@
           this.injectStyles();
           this.createOverlay();
           this.setupKeyboardAccessibility();
+          this.setupExtensionInput();
           this.setupVideoObserver();
         }
 
@@ -246,6 +250,22 @@
               filter: brightness(80%);
             }
 
+            /* Slot for other plugins: takes the disc's place while it holds anything */
+            #pause-screen-extensions {
+              position: absolute;
+              top: 50vh;
+              right: var(--pause-screen-disc-right);
+              transform: translateY(-50%);
+              box-sizing: border-box;
+              width: var(--pause-screen-disc-w);
+              max-height: 70vh;
+              overflow-y: auto;
+              font-size: var(--pause-screen-text-size);
+              z-index: 1;
+            }
+            #pause-screen-extensions:empty { display: none; }
+            #pause-screen-extensions:not(:empty) ~ #pause-screen-disc { display: none; }
+
             @keyframes pause-screen-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
             /* Progress UI */
@@ -366,6 +386,7 @@
               #pause-screen-disc {
                 display: none; /* Hide disc on mobile layouts */
               }
+              #pause-screen-extensions { display: none; } /* No room beside the centred text */
             }
 
             /* Mobile Landscape */
@@ -382,6 +403,7 @@
               }
               #pause-screen-plot { height: 35vh; }
               #pause-screen-disc { display: block; } /* Show disc again in landscape */
+              #pause-screen-extensions { display: block; font-size: .85rem; }
             }
 
             /* Reduced motion: stop spin */
@@ -450,6 +472,10 @@
           this.overlayDisc = document.createElement("img");
           this.overlayDisc.id = "pause-screen-disc";
 
+          // Filled by other plugins, see docs/advanced/pause-screen-extensions.md
+          this.overlayExtensions = document.createElement("div");
+          this.overlayExtensions.id = "pause-screen-extensions";
+
           const closeButton = document.createElement("button");
           closeButton.id = "pause-screen-close-btn";
           closeButton.innerHTML = "&times;";
@@ -468,6 +494,7 @@
 
           this.overlay.appendChild(this.focusStart);
           this.overlay.appendChild(this.overlayContent);
+          this.overlay.appendChild(this.overlayExtensions);
           this.overlay.appendChild(this.overlayDisc);
           this.overlay.appendChild(this.focusEnd);
 
@@ -532,6 +559,43 @@
           return false;
         }
 
+        /**
+         * Whether a key press on another plugin's control in the slot belongs to that control:
+         * every key in a field, Space and Enter on anything else that can be pressed.
+         * @param {KeyboardEvent} e
+         * @returns {boolean}
+         */
+        isExtensionKey(e) {
+          if (!this.overlayExtensions.contains(e.target)) return false;
+          // The real target when the plugin uses an open shadow root.
+          const target = e.composedPath()[0];
+          if (target.closest('input, select, textarea, [contenteditable]:not([contenteditable="false"])')) return true;
+          return (e.code === 'Space' || e.code === 'Enter') && !!target.closest('button, a[href], summary, [role="button"]');
+        }
+
+        /**
+         * Keeps keys and scrolling meant for the slot's content from Jellyfin's player, which
+         * listens on document: Space would resume, letters are shortcuts, the wheel is volume.
+         */
+        setupExtensionInput() {
+          const slot = this.overlayExtensions;
+          slot.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
+          slot.addEventListener('keydown', (e) => {
+            if (this.isExtensionKey(e)) e.stopPropagation();
+          });
+          // In Firefox, Jellyfin drops (on document) a click unless its target was the last thing
+          // it saw pressed, which is not so for keys, submitted forms and labels. Show it a press
+          // first, on window; the slot's content never gets that press.
+          this.extensionClickListener = (e) => {
+            if (!slot.contains(e.target)) return;
+            for (const type of ['pointerdown', 'pointerup']) {
+              slot.addEventListener(type, (press) => press.stopPropagation(), { capture: true, once: true });
+              e.target.dispatchEvent(new Event(type, { bubbles: true }));
+            }
+          };
+          window.addEventListener('click', this.extensionClickListener, true);
+        }
+
         setupKeyboardAccessibility() {
           // Space/Enter resumes when overlay visible
           this.keyboardListener = (e) => {
@@ -539,6 +603,7 @@
             if (e.target && typeof e.target.closest === 'function' && e.target.closest('[data-je-own-keys]')) return;
             if (this.overlay.getAttribute('aria-hidden') === 'false') {
               if (JE.core.ui.isTvLayout() && this.handleRemoteKey(e)) return;
+              if (this.isExtensionKey(e)) return;
               if (e.code === 'Space' || e.code === 'Enter') {
                 e.preventDefault();
                 e.stopPropagation(); // stop Jellyfin binding
@@ -806,7 +871,20 @@
           };
         }
 
+        /**
+         * Tells other plugins that the pause screen opened or closed.
+         * @param {string} type Event name.
+         */
+        announce(type) {
+          document.dispatchEvent(new CustomEvent(type, {
+            detail: { itemId: this.shownItemId, container: this.overlayExtensions }
+          }));
+        }
+
         showOverlay() {
+            // Interaction restarts the idle timer while the overlay is up, so this runs again
+            // on an open overlay: it must not take the focus back or announce it twice.
+            if (this.overlay.getAttribute('aria-hidden') === 'false') return;
             if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
                 this.overlayDisc.style.animation = 'none';
             } else {
@@ -816,9 +894,14 @@
             document.documentElement.classList.add('pause-screen-active');
             this.overlay.setAttribute('aria-hidden', 'false');
             this.overlayContent.focus();
+            // Each opening starts with an empty slot, so nothing from another title is left in it.
+            this.overlayExtensions.replaceChildren();
+            this.shownItemId = this.currentItemId;
+            this.announce('je:pause-screen-shown');
             }
 
         hideOverlay(dismissed = false) {
+            const wasOpen = this.overlay.getAttribute('aria-hidden') === 'false';
             document.documentElement.classList.remove('pause-screen-active');
             this.overlay.setAttribute('aria-hidden', 'true');
             if (dismissed) {
@@ -827,6 +910,7 @@
             if (this.prevFocused && document.contains(this.prevFocused)) {
                 this.prevFocused.focus();
             }
+            if (wasOpen) this.announce('je:pause-screen-hidden');
         }
         clearDisplayData() {
           this.overlayPlot.textContent = "";
@@ -1078,6 +1162,7 @@
             document.removeEventListener('keydown', this.keyboardListener, { capture: true });
             this.keyboardListener = null;
           }
+          window.removeEventListener('click', this.extensionClickListener, true);
           if (this.overlay) this.clearState();
           if (this.observer) { this.observer.unsubscribe(); this.observer = null; }
 

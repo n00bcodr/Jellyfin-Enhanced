@@ -58,7 +58,7 @@ for (const c of CASES) {
     const chips = await page.evaluate(() => [...document.querySelectorAll('.je-tag-slot:not([data-je-slot="hover"]) .quality-overlay-label')].map((el) => {
       const r = el.getBoundingClientRect();
       return { label: el.dataset.quality, image: el.classList.contains('je-quality-image-box'), width: r.width, height: r.height, text: el.textContent,
-        background: getComputedStyle(el).backgroundImage, border: getComputedStyle(el).borderTopColor };
+        background: getComputedStyle(el).backgroundImage, size: getComputedStyle(el).backgroundSize, border: getComputedStyle(el).borderTopColor };
     }));
     // A band that runs out of room hides its last chips (their count shows instead): measure the drawn ones.
     const drawn = chips.filter((ch) => ch.width > 0);
@@ -72,6 +72,7 @@ for (const c of CASES) {
     for (const ch of images) {
       expect(ch.width, JSON.stringify(ch)).toBeCloseTo(ch.height * (ch.label === '4K' ? 3 : 2), 0);
       expect(ch.background).toContain('http://je.test/JellyfinEnhanced/quality-tag-image/');
+      expect(ch.size, 'fills the box, so no pixel stays open at an edge').toBe('100% 100%');
       expect(ch.border).toBe('rgba(0, 0, 0, 0)');
       expect(ch.text.length, 'the text stays for readers').toBeGreaterThan(0);
     }

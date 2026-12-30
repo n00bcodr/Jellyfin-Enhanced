@@ -251,13 +251,13 @@ You can show scores in the web video player's controls and an age-classification
 
 **How to use:**
 
-1. Configure score chips on the Media Tags admin tab (**Groups** → **Rating**, which also holds **Show the rating in the video player**).
-2. Configure the playback-start classification badge under [**Playback** → **Player Behaviour**](../open-in-jellyfin.md?tab=playback&card=player-behaviour).
-3. Save the playback setting on the main page; Media Tags edits save automatically. Refresh the web client.
+1. Open [**Playback** → **Player Behaviour**](../open-in-jellyfin.md?tab=playback&card=player-behaviour) in the plugin settings.
+2. Turn on **Show Rating in the Video Player** for score chips, **Show Age Rating When Playback Starts** for the classification badge, or both. Changes save automatically.
+3. Refresh the web client.
 
 | Setting | Default | What it does |
 |---|---|---|
-| **Show Rating in Video Player** | On | Shows community and critic score chips near the time information in the on-screen controls, before **Ends at** |
+| **Show Rating in the Video Player** | On | Shows community and critic score chips near the time information in the on-screen controls, before **Ends at** |
 | **Show Age Rating When Playback Starts** | Off | When an official classification is available, shows it with up to three recognized advisory tags and up to three genres when playback starts |
 
 Neither setting requires poster Rating Tags or Age Rating Tags. Poster scope switches do not control player score chips.

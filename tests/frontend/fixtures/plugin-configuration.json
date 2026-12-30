@@ -148,6 +148,12 @@
       "Category": "Player"
     },
     {
+      "Name": "TurnSubtitlesOff",
+      "Key": "",
+      "Label": "Turn Subtitles Off",
+      "Category": "Player"
+    },
+    {
       "Name": "CycleAudioTracks",
       "Key": "V",
       "Label": "Cycle Audio Tracks",
@@ -486,6 +492,7 @@
   "AutoMovieRequestCustomProfileId": 0,
   "AutoMovieRequestCustomRootFolder": "",
   "AutoMovieRequestFallbackOn4k": true,
+  "AutoMovieRequestSkipIf4k": false,
   "AutoRequestRemovalEnabled": false,
   "AddRequestedMediaToWatchlist": false,
   "SyncJellyseerrWatchlist": false,
@@ -535,6 +542,10 @@
   "ShowDownloadsInRequests": true,
   "DownloadsFilterByUserRequests": true,
   "DownloadsShowHistory": true,
+  "DownloadsTabBadgeEnabled": false,
+  "DownloadsTabBadgeAccent": false,
+  "DownloadsStatusBadgeEnabled": false,
+  "DownloadsStatusBadgeAccent": false,
   "DownloadsHistoryAdminOnly": false,
   "CalendarPageEnabled": false,
   "CalendarUseCustomTabs": false,

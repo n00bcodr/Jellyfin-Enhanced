@@ -126,6 +126,13 @@
         return bgColor === 'transparent' || bgColor === '#00000000' ? AUTO_SHADOW : 'none';
     };
 
+    /** Colors in effect: the selected preset's (all an admin default sets), or the user's own. */
+    JE.getSubtitleColors = () => {
+        const s = JE.currentSettings;
+        return (!s.usingCustomColors && JE.subtitlePresets[s.selectedStylePresetIndex])
+            || { textColor: s.customSubtitleTextColor || '#FFFFFFFF', bgColor: s.customSubtitleBgColor || '#00000000' };
+    };
+
     /**
      * Splits a stored subtitle color into a swatch (for <input type="color">)
      * and a 0-255 alpha slider value. Not every stored value is 8-digit hex —
@@ -364,8 +371,7 @@
             return;
         }
 
-        const textColor = JE.currentSettings.customSubtitleTextColor || '#FFFFFFFF';
-        const bgColor = JE.currentSettings.customSubtitleBgColor || '#00000000';
+        const { textColor, bgColor } = JE.getSubtitleColors();
         const textShadow = JE.getSubtitleTextShadow(bgColor);
 
         const fontSizePreset = JE.fontSizePresets[JE.currentSettings.selectedFontSizePresetIndex ?? 2];

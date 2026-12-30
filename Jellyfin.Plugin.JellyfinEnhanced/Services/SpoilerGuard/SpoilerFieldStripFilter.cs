@@ -629,11 +629,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 }
                 if (parent is MediaBrowser.Controller.Entities.TV.Episode ep)
                 {
-                    seriesId = ep.SeriesId;
+                    seriesId = SpoilerUserResolver.SeriesIdOf(_libraryManager, ep);
                 }
                 else if (parent is MediaBrowser.Controller.Entities.TV.Season s)
                 {
-                    seriesId = s.SeriesId;
+                    seriesId = SpoilerUserResolver.SeriesIdOf(_libraryManager, s);
                     watchedCheck = false; // Season any-watched check is too costly here; over-strip.
                 }
                 else
@@ -651,22 +651,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     {
                         extraSeriesId = sid;
                     }
-                    else if (parent.ParentId != Guid.Empty)
+                    else
                     {
-                        // Walk up the parent chain until we find a Series.
-                        var ancestor = _libraryManager.GetItemById(parent.ParentId);
-                        var hops = 0;
-                        while (ancestor != null && hops < 4)
-                        {
-                            if (ancestor is MediaBrowser.Controller.Entities.TV.Series ser)
-                            {
-                                extraSeriesId = ser.Id;
-                                break;
-                            }
-                            if (ancestor.ParentId == Guid.Empty) break;
-                            ancestor = _libraryManager.GetItemById(ancestor.ParentId);
-                            hops++;
-                        }
+                        extraSeriesId = SpoilerUserResolver.SeriesIdOf(_libraryManager, parent);
                     }
                     if (extraSeriesId == Guid.Empty) return false;
                     seriesId = extraSeriesId;
@@ -781,8 +768,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             var seriesId = item.SeriesId;
             if (seriesId == null || seriesId.Value == Guid.Empty)
             {
-                // Episode DTOs SHOULD always carry SeriesId. Silent return
-                // on null hides a Jellyfin DTO-shape regression.
+                // Just added: Jellyfin has not filled it in yet.
+                seriesId = SpoilerUserResolver.SeriesIdOf(_libraryManager, _libraryManager.GetItemById(item.Id));
+            }
+            if (seriesId.Value == Guid.Empty)
+            {
+                // An Episode under no series at all. Silent return
+                // on that hides a Jellyfin DTO-shape regression.
                 if (item.Type == Jellyfin.Data.Enums.BaseItemKind.Episode)
                 {
                     _resolver.WarnRateLimited(
@@ -1083,6 +1075,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             return string.IsNullOrWhiteSpace(stripped) ? "Spoiler Guard activated" : stripped;
         }
 
+        /// <summary>
+        /// What a guarded episode is called while its title is hidden. One without a season or episode number has nothing
+        /// neutral to be named after, so it gets the placeholder instead of keeping its title.
+        /// </summary>
+        /// <param name="cfg">The plugin configuration (its placeholder text).</param>
+        /// <param name="season">The season number, if known.</param>
+        /// <param name="number">The episode number, if known.</param>
+        /// <returns>The name to show.</returns>
+        internal static string HiddenEpisodeName(PluginConfiguration cfg, int? season, int? number)
+            => season is { } s && number is { } n ? $"Season {s}, Episode {n}" : SanitizePlaceholder(cfg.SpoilerOverviewPlaceholder);
+
+        /// <summary>As <see cref="HiddenEpisodeName"/>, for a guarded season.</summary>
+        /// <param name="cfg">The plugin configuration (its placeholder text).</param>
+        /// <param name="number">The season number, if known.</param>
+        /// <returns>The name to show.</returns>
+        internal static string HiddenSeasonName(PluginConfiguration cfg, int? number)
+            => number is { } n ? $"Season {n}" : SanitizePlaceholder(cfg.SpoilerOverviewPlaceholder);
+
         // SearchHintResult shape is different from BaseItemDto: each
         // SearchHint carries Id, Name, IndexNumber, ParentIndexNumber,
         // Type (BaseItemKind enum), Series (series-name string), but
@@ -1122,13 +1132,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 if (isEpisodeHint)
                 {
                     if (actualItem is not MediaBrowser.Controller.Entities.TV.Episode ep) continue;
-                    if (ep.SeriesId == Guid.Empty) continue;
-                    if (!userState.Series.ContainsKey(ep.SeriesId.ToString("N"))) continue;
+                    var hintSeriesId = SpoilerUserResolver.SeriesIdOf(_libraryManager, ep);
+                    if (hintSeriesId == Guid.Empty || !userState.Series.ContainsKey(hintSeriesId.ToString("N"))) continue;
                     if (ResolvePlayedServerSide(users, userId, hint.Id)) continue;
 
-                    if (ShouldStrip(cfg.SpoilerReplaceTitle, userState.Prefs?.ReplaceEpisodeTitles) && hint.IndexNumber.HasValue && hint.ParentIndexNumber.HasValue)
+                    if (ShouldStrip(cfg.SpoilerReplaceTitle, userState.Prefs?.ReplaceEpisodeTitles))
                     {
-                        hint.Name = $"Season {hint.ParentIndexNumber.Value}, Episode {hint.IndexNumber.Value}";
+                        hint.Name = HiddenEpisodeName(cfg, hint.ParentIndexNumber, hint.IndexNumber);
                     }
                 }
                 else
@@ -1426,25 +1436,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             }
 
             // Title replacement — "The Death of X" → "Season 2, Episode 6"
-            // for Episodes; for Seasons, replace with "Season N" only when
-            // IndexNumber is set. On by default (admins can relax it) — the
+            // for Episodes, "Season N" for Seasons, and the placeholder for
+            // either without a number. On by default (admins can relax it) — the
             // trade-off is that some clients use Name in navigation tooltips,
             // breadcrumbs, and "now playing" overlays where the synthesized
             // title can look jarring.
             if (replaceTitle)
             {
-                if (item.Type == Jellyfin.Data.Enums.BaseItemKind.Episode
-                    && item.IndexNumber.HasValue
-                    && item.ParentIndexNumber.HasValue)
+                if (item.Type == Jellyfin.Data.Enums.BaseItemKind.Episode)
                 {
-                    item.Name = $"Season {item.ParentIndexNumber.Value}, Episode {item.IndexNumber.Value}";
+                    item.Name = HiddenEpisodeName(cfg, item.ParentIndexNumber, item.IndexNumber);
                     item.SortName = null;
                     item.OriginalTitle = null;
                 }
-                else if (item.Type == Jellyfin.Data.Enums.BaseItemKind.Season
-                    && item.IndexNumber.HasValue)
+                else if (item.Type == Jellyfin.Data.Enums.BaseItemKind.Season)
                 {
-                    item.Name = $"Season {item.IndexNumber.Value}";
+                    item.Name = HiddenSeasonName(cfg, item.IndexNumber);
                     item.SortName = null;
                     item.OriginalTitle = null;
                 }

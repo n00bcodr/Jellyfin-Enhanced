@@ -126,7 +126,7 @@ This adds newly created shows and movies to users' protection lists. New items a
 
 !!! note "Protection can take time"
 
-    Protection becomes active after each user's changes are written successfully. It is not guaranteed while the batch is waiting or processing.
+    New titles in the saved type and library scope are treated as guarded for everyone from the moment Jellyfin reports them. After the batch, protection depends on each user's changes having been written successfully.
 
 ??? note "Batch timing and eligibility"
 
@@ -212,7 +212,7 @@ Choose which information to hide while you browse protected titles. These admin 
 | **Hide taglines** | On | Removes eligible taglines. |
 | **Hide ratings** | On | Clears community and critic scores and suppresses their JE card overlays. |
 | **Hide air date** | On | Clears eligible premiere dates. |
-| **Replace episode titles** | On | Uses `Season X, Episode Y` for numbered protected episodes, and `Season N` for eligible numbered seasons. |
+| **Replace episode titles** | On | Uses `Season X, Episode Y` for numbered protected episodes, and `Season N` for eligible numbered seasons. One without a number shows the description placeholder. |
 | **Hide cast on unwatched episodes** | On | Filters eligible cast lists, including applicable non-episode items. |
 | **Cast hiding scope** | **Guest stars only (recommended)** | Removes only guest-star entries. **Entire cast (regulars + guest stars)** removes every person entry, including crew. |
 | **Hide reviews on Spoiler Guard series** | On | Suppresses JE's web Reviews panel on guarded series and child pages, and directly guarded movies. |

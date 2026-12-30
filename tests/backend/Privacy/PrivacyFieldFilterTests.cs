@@ -102,6 +102,34 @@ public class PrivacyFieldFilterTests
         Assert.Equal("Secret plot", other.Overview);
     }
 
+    [Theory]
+    [InlineData(null, null)][InlineData(2, null)][InlineData(null, 3)]
+    public async Task AGuardedEpisodeWithoutANumberDoesNotKeepItsTitle(int? season, int? number)
+    {
+        using var f = new Fixture();
+        var episode = f.Episode(); episode.ParentIndexNumber = season; episode.IndexNumber = number;
+        var watched = f.Episode(true); watched.ParentIndexNumber = season; watched.IndexNumber = number;
+        await f.Invoke(new QueryResult<BaseItemDto> { Items = [episode, watched], TotalRecordCount = 2 });
+        Assert.Equal("Spoiler Guard activated", episode.Name);
+        Assert.Null(episode.OriginalTitle); Assert.Null(episode.SortName);
+        Assert.Equal("Secret ending", watched.Name);
+
+        // The user's own opt-out still shows it.
+        var state = new UserSpoilerBlur(); state.Series[f.Series.ToString("N")] = new(); state.Prefs.ReplaceEpisodeTitles = false;
+        f.Save(state);
+        var shown = f.Episode(); shown.ParentIndexNumber = season; shown.IndexNumber = number;
+        await f.Invoke(shown);
+        Assert.Equal("Secret ending", shown.Name);
+    }
+
+    [Fact]
+    public void ASeasonWithoutANumberGetsThePlaceholder()
+    {
+        var config = new PluginConfiguration { SpoilerOverviewPlaceholder = "Hidden" };
+        Assert.Equal("Hidden", SpoilerFieldStripFilter.HiddenSeasonName(config, null));
+        Assert.Equal("Season 0", SpoilerFieldStripFilter.HiddenSeasonName(config, 0));
+    }
+
     [Fact]
     public async Task HomeScreenSectionsRowsStripGuardedUnwatchedEpisodes()
     {
@@ -341,6 +369,48 @@ public class PrivacyFieldFilterTests
         Assert.Equal("Season 2, Episode 3", alsoHidden.Name); Assert.Null(alsoHidden.MatchedTerm);
         Assert.Equal("Secret ending", watched.Name); Assert.Equal("Secret", watched.MatchedTerm);
         f.Users.Verify(u => u.GetUserById(f.User), Times.Once);
+    }
+
+    // Jellyfin lists a new episode for a moment before it fills in its series: read from the folders above.
+    [Theory]
+    [InlineData(true)][InlineData(false)]
+    public async Task ANewEpisodeWithoutASeriesIdIsMatchedThroughItsFolders(bool guarded)
+    {
+        using var f = new Fixture(); var viewer = Viewer(f);
+        var series = new MediaBrowser.Controller.Entities.TV.Series { Id = guarded ? f.Series : Guid.NewGuid() };
+        var season = new MediaBrowser.Controller.Entities.TV.Season { Id = Guid.NewGuid(), ParentId = series.Id, IndexNumber = 2 };
+        var episode = new MediaBrowser.Controller.Entities.TV.Episode { Id = Guid.NewGuid(), ParentId = season.Id };
+        foreach (var item in new MediaBrowser.Controller.Entities.BaseItem[] { series, season, episode }) f.Library.Setup(l => l.GetItemById(item.Id)).Returns(item);
+        f.Data.Setup(d => d.GetUserData(viewer, episode)).Returns(new MediaBrowser.Controller.Entities.UserItemData { Key = "episode", Played = false });
+
+        var dto = f.Episode(); dto.Id = episode.Id; dto.SeriesId = null; dto.ParentIndexNumber = null;
+        await f.Invoke(dto);
+        Assert.Equal(guarded ? "Spoiler Guard activated" : "Secret ending", dto.Name);
+        Assert.Equal(guarded, dto.Overview != "Secret plot");
+
+        var hint = new MediaBrowser.Model.Search.SearchHint { Id = episode.Id, Type = BaseItemKind.Episode, Name = "Secret ending" };
+        await f.Invoke(new MediaBrowser.Model.Search.SearchHintResult(new[] { hint }, 1), "Search", "GetSearchHints");
+        Assert.Equal(guarded ? "Spoiler Guard activated" : "Secret ending", hint.Name);
+    }
+
+    [Fact]
+    public void AnItemUnderNoSeriesHasNoSeriesId()
+    {
+        var library = new Mock<ILibraryManager>();
+        var loop = new MediaBrowser.Controller.Entities.Folder { Id = Guid.NewGuid() }; loop.ParentId = loop.Id;
+        library.Setup(l => l.GetItemById(loop.Id)).Returns(loop);
+        Assert.Equal(Guid.Empty, SpoilerUserResolver.SeriesIdOf(library.Object, null));
+        Assert.Equal(Guid.Empty, SpoilerUserResolver.SeriesIdOf(library.Object, new MediaBrowser.Controller.Entities.TV.Episode { ParentId = Guid.NewGuid() }));
+        Assert.Equal(Guid.Empty, SpoilerUserResolver.SeriesIdOf(library.Object, new MediaBrowser.Controller.Entities.TV.Episode { ParentId = loop.Id }));
+    }
+
+    [Fact]
+    public async Task ASearchHintWithoutAnEpisodeNumberDoesNotKeepItsTitle()
+    {
+        using var f = new Fixture(); var viewer = Viewer(f);
+        var hint = new MediaBrowser.Model.Search.SearchHint { Id = LibraryEpisode(f, viewer, false), Type = BaseItemKind.Episode, Name = "Secret ending", MatchedTerm = "Secret", ParentIndexNumber = 2 };
+        await f.Invoke(new MediaBrowser.Model.Search.SearchHintResult(new[] { hint }, 1), "Search", "GetSearchHints");
+        Assert.Equal("Spoiler Guard activated", hint.Name);
     }
 
     // Unchanged: a failed viewer read fails closed for that item and is not remembered, so the next

@@ -38,6 +38,18 @@ public class PrivacySpoilerStripTests
         Assert.False(otherStripped);
     }
 
+    [Fact]
+    public void ANewEpisodeWithoutASeriesIdGetsTheGuardedStub()
+    {
+        var library = new Mock<ILibraryManager>(); var user = new User("test", "default", "default") { Id = Guid.NewGuid() };
+        var series = new Series { Id = Guid.NewGuid() }; library.Setup(x => x.GetItemById(series.Id)).Returns(series);
+        var stripper = new SpoilerTagDataStripper(library.Object, Mock.Of<IUserDataManager>(), null!);
+        var state = new UserSpoilerBlur(); state.Series[series.Id.ToString("N")] = new();
+        var policy = SpoilerTagDataStripper.CreatePolicy(new PluginConfiguration { SpoilerBlurEnabled = true, SpoilerStripTags = true }, state)!;
+        Assert.Equal(SpoilerTagDataStub.Episode, stripper.GetTagDataStub(policy, user, new Episode { Id = Guid.NewGuid(), ParentId = series.Id }));
+        Assert.Equal(SpoilerTagDataStub.None, stripper.GetTagDataStub(policy, user, new Episode { Id = Guid.NewGuid() }));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

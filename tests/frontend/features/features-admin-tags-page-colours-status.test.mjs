@@ -345,3 +345,28 @@ test('Scenes-only admin preview follows saved server defaults without changing p
   assert.equal(movie()?.textContent, 'Post-credits');
   assert.equal(h.JE.currentSettings, own);
 });
+
+test('the preview shows the custom tag rules on this page with their icons, and the sample label only while there are none', async t => {
+  // The page's configuration has the rules as they are stored: without the ids the public configuration adds.
+  const h = setup(t, { config: { CustomTagsEnabled: true, CustomTagRules: [{ Match: 'tag', Value: 'strm', Label: 'Strm', Icon: 'cloud' }] } });
+  h.load('tags/customtags.js');
+  h.load('enhanced/settingspanel/ui-panel-tag-preview.js');
+  await h.settle();
+  h.ctx.dispose();
+  const mount = async () => {
+    const ctx = h.A.createPage(h.root, h.server);
+    h.cleanup.push(() => ctx.dispose());
+    await h.settle();
+    return ctx;
+  };
+  const chips = () => [...h.root.querySelectorAll('[data-sample="movie"] .custom-tag')]
+    .map(chip => [chip.querySelector('.custom-tag-text').textContent, chip.querySelector('.custom-tag-icon')?.textContent ?? null]);
+  const ctx = await mount();
+  assert.deepEqual(chips(), [['Strm', 'cloud']]);
+  assert.deepEqual(Object.keys(h.server.CustomTagRules[0]).sort(), ['Icon', 'Label', 'Match', 'Value'], 'the preview\'s ids stay out of the configuration');
+  ctx.dispose();
+  h.server.CustomTagRules = [];
+  await mount();
+  assert.equal(chips().length, 1);
+  assert.notEqual(chips()[0][0], 'Strm');
+});

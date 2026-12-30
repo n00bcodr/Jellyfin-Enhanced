@@ -357,6 +357,9 @@ JEAdmin.define({
               desc: 'Adds a Picture-in-Picture button to the player controls on touch devices where the player has none (browser support required).' },
             { id: 'jumpBackButtonEnabled', prop: 'JumpBackButtonEnabled', type: 'toggle', perUser: true, label: 'Show Jump to Last Position Button in the Player',
               desc: 'Adds a button to the player controls that returns to the position before the last seek. Touch devices only.' },
+            // The player reads the server's value, so there is no personal copy to mark.
+            { id: 'showRatingInPlayer', prop: 'ShowRatingInPlayer', type: 'toggle', perUser: false, label: 'Show Rating in the Video Player',
+              desc: 'TMDB and Rotten Tomatoes ratings before the "Ends at" time.' },
             { id: 'showPlaybackRatingBadge', prop: 'ShowPlaybackRatingBadge', type: 'toggle', label: 'Show Age Rating When Playback Starts',
               desc: 'Briefly shows the age rating in a corner of the player when a video starts, followed by a line of any content-advisory tags (such as violence or strong language) and a line of its genres.' },
             { id: 'pauseScreenEnabled', prop: 'PauseScreenEnabled', type: 'toggle', perUser: true, label: 'Enable Custom Pause Screen',
@@ -562,6 +565,14 @@ JEAdmin.define({
                     'Shows a bounded history of recently imported (or failed-to-import) Sonarr/Radarr downloads beneath Requests, so items that vanish from the active queue after finishing are still visible.', { default: true }),
                 T('downloadsHistoryAdminOnly', 'DownloadsHistoryAdminOnly', 'Restrict Download History to Admins',
                     'When enabled, only Jellyfin administrators and Trusted users see the Download History section. Other users won\'t see it at all.', { showIf: 'downloadsShowHistory' }),
+                T('downloadsTabBadgeEnabled', 'DownloadsTabBadgeEnabled', 'Show Pending Count on the Requests Tab',
+                    'Shows the number of requests waiting for approval on the Requests tab of the Home page. Only people who can approve requests (Jellyfin administrators and Seerr users with Admin or Manage Requests) see it. Needs the Requests tab (native or Custom Tabs).'),
+                T('downloadsTabBadgeAccent', 'DownloadsTabBadgeAccent', 'Colour the Requests Tab While Requests Are Waiting',
+                    'Also colours the Requests tab with the theme accent while at least one request is waiting.', { showIf: 'downloadsTabBadgeEnabled' }),
+                T('downloadsStatusBadgeEnabled', 'DownloadsStatusBadgeEnabled', 'Show Request Updates on the Requests Tab',
+                    'Shows each user how many of their own requests were approved, declined or became available since they last opened the Requests page. Opening the page clears it. People who see the pending count keep that number instead. Users can turn it off for themselves in their Enhanced settings. Needs the Requests tab (native or Custom Tabs).'),
+                T('downloadsStatusBadgeAccent', 'DownloadsStatusBadgeAccent', 'Colour the Requests Tab While There Are Updates',
+                    'Also colours the Requests tab with the theme accent until the user opens the page.', { showIf: 'downloadsStatusBadgeEnabled' }),
                 T('downloadsPagePollingEnabled', 'DownloadsPagePollingEnabled', 'Enable Auto-Refresh',
                     'Periodically refresh the Requests page so download progress updates without manual reload.', { default: true }),
                 { id: 'downloadsPollIntervalSeconds', prop: 'DownloadsPollIntervalSeconds', type: 'number', min: 30, max: 300, default: 30, label: 'Poll Interval (seconds)',
@@ -697,7 +708,7 @@ JEAdmin.define({
                         '<li><strong>Download History:</strong> the History section, even with <em>Restrict Download History to Admins</em> on.</li>' +
                       '</ul>' +
                       'Everything else stays admin-only.</div>' +
-                      '<div id="trustedUsersContainer" style="max-height: 200px; overflow-y: auto;"><span class="je-loading-text">Loading users...</span></div>' +
+                      '<div id="trustedUsersContainer" class="je-user-grid"><span class="je-loading-text">Loading users...</span></div>' +
                     '</div>' +
                   '</details>' +
                   '<input id="trustedUsers" type="hidden" value=""/>' }
@@ -769,7 +780,7 @@ JEAdmin.define({
                   desc: 'Disables all keyboard shortcuts, and hides the "Shortcuts" tab in the Enhanced Panel.' },
                 { type: 'note', html: '<strong>Users can customize their own settings from the Enhanced Panel:</strong> press <code>?</code> (default shortcut), long-press the profile picture in the top-right corner, use the "Jellyfin Enhanced" link in the sidebar, or open it from the playback controls menu (mobile only).' },
                 { type: 'html', html: '<div class="fieldDescription je-sc-help">Click a key, then press the new key combination (for example <kbd>Shift+A</kbd>). <b>Delete</b> disables the shortcut for every user, <b>Backspace</b> restores its default. Users can still change their own keys from their Enhanced Panel.</div>'
-                    + '<div id="shortcut-error-comment" style="display: none; color: #ff6b6b; margin-top:5px;"></div>'
+                    + '<div id="shortcut-error-comment" style="display: none; color: var(--je-bad-text); margin-top:5px;"></div>'
                     + '<div id="shortcut-grid"></div>' }
             ]
         }
@@ -942,6 +953,8 @@ JEAdmin.define({
               desc: '<strong>Default:</strong> Seerr uses its default Radarr server and quality profile.<br/><strong>Original:</strong> Uses the same quality profile as the movie being watched (falls back to default if not found).<br/><strong>Custom:</strong> Always uses the specific Radarr server, quality profile, and root folder selected below.' },
             { id: 'autoMovieRequestFallbackOn4k', prop: 'AutoMovieRequestFallbackOn4k', type: 'toggle', default: true, label: 'Use default instead of 4K fallback',
               desc: 'Only applies when Quality Profile Mode is set to "Original". If the watched movie was requested with a 4K profile, the auto-request will use Seerr\'s default profile instead. This prevents requests from failing or requiring manual approval for users who don\'t have 4K request permissions in Seerr. Disable this if all your users have 4K request access and you want to preserve the original 4K profile.' },
+            { id: 'autoMovieRequestSkipIf4k', prop: 'AutoMovieRequestSkipIf4k', type: 'toggle', default: false, label: 'Skip movies already in 4K',
+              desc: 'When enabled, the next movie is not requested if Seerr already has it in 4K, or has an open 4K request for it. Applies to every Quality Profile Mode. Leave this off if you want both a 4K and a non-4K copy.' },
             { type: 'custom', html:
               '<div id="autoMovieRequestCustomSettings" class="jea-custom-box" style="display:none;">' +
                 '<div class="inputContainer jea-row"><label class="inputLabel" for="autoMovieRequestServer">Radarr Server</label><select id="autoMovieRequestServer" name="autoMovieRequestServer" class="jea-input"></select></div>' +
@@ -949,7 +962,7 @@ JEAdmin.define({
                 '<div class="inputContainer jea-row"><label class="inputLabel" for="autoMovieRequestRootFolder">Root Folder</label><select id="autoMovieRequestRootFolder" name="autoMovieRequestRootFolder" class="jea-input"></select></div>' +
                 '<div class="je-setting-description" data-desc-for="autoMovieRequestRootFolder"><div class="fieldDescription">These settings are only used when Quality Profile Mode is set to "Custom".</div></div>' +
               '</div>' },
-            { type: 'note', html: 'Only works for movies that are part of a TMDB collection (e.g., <a class="je-bold-link" href="https://www.themoviedb.org/collection/86311" target="_blank">The Avengers Collection</a>, <a class="je-bold-link" href="https://www.themoviedb.org/collection/10" target="_blank">Star Wars Collection</a>).<br/>Automatically requests the next movie in the collection based on release order.<br/>Movies already available or requested are skipped.' }
+            { type: 'note', html: 'Only works for movies that are part of a TMDB collection (e.g., <a class="je-bold-link" href="https://www.themoviedb.org/collection/86311" target="_blank">The Avengers Collection</a>, <a class="je-bold-link" href="https://www.themoviedb.org/collection/10" target="_blank">Star Wars Collection</a>).<br/>Automatically requests the next movie in the collection based on release order.<br/>Movies already available or requested are skipped. A copy that exists only in 4K does not count for a non-4K request unless "Skip movies already in 4K" is on.' }
         ]
     },
 
@@ -1062,9 +1075,9 @@ JEAdmin.define({
         items: [
             { type: 'note', html: 'Automated TV show collection management and monitoring. Add one instance per Sonarr server.' },
             { type: 'custom', html: '<div id="sonarrInstancesList"></div>'
-                + '<div class="je-arr-action-row"><button id="addSonarrInstance" class="jea-btn" type="button">+ Add Sonarr instance</button>'
-                + '<button type="button" id="validateSonarrMappingsBtn" class="jea-btn">Validate Mappings</button>'
-                + '<button id="importSonarrFromSeerr" class="jea-btn" type="button">Import from Seerr</button></div>'
+                + '<div class="je-arr-action-row je-arr-instance-actions"><button id="addSonarrInstance" class="jea-btn je-arr-add" type="button">+ Add Sonarr instance</button>'
+                + '<button id="importSonarrFromSeerr" class="jea-btn" type="button">Import from Seerr</button>'
+                + '<button type="button" id="validateSonarrMappingsBtn" class="jea-btn">Validate Mappings</button></div>'
                 + '<div id="sonarrSeerrImportPicker" class="je-arr-seerr-import-picker" style="display:none;"></div>'
                 + '<div id="sonarrMappingsValidationResult"></div>' }
         ]
@@ -1074,9 +1087,9 @@ JEAdmin.define({
         items: [
             { type: 'note', html: 'Automated movie collection management and monitoring. Add one instance per Radarr server.' },
             { type: 'custom', html: '<div id="radarrInstancesList"></div>'
-                + '<div class="je-arr-action-row"><button id="addRadarrInstance" class="jea-btn" type="button">+ Add Radarr instance</button>'
-                + '<button type="button" id="validateRadarrMappingsBtn" class="jea-btn">Validate Mappings</button>'
-                + '<button id="importRadarrFromSeerr" class="jea-btn" type="button">Import from Seerr</button></div>'
+                + '<div class="je-arr-action-row je-arr-instance-actions"><button id="addRadarrInstance" class="jea-btn je-arr-add" type="button">+ Add Radarr instance</button>'
+                + '<button id="importRadarrFromSeerr" class="jea-btn" type="button">Import from Seerr</button>'
+                + '<button type="button" id="validateRadarrMappingsBtn" class="jea-btn">Validate Mappings</button></div>'
                 + '<div id="radarrSeerrImportPicker" class="je-arr-seerr-import-picker" style="display:none;"></div>'
                 + '<div id="radarrMappingsValidationResult"></div>' }
         ]

@@ -504,18 +504,6 @@
                 if (pane) activate(pane, true);
                 return !!pane;
             };
-            // "Open Media Tags" (and any other pointer) buttons in a pane.
-            help.addEventListener('click', (e) => {
-                const pointer = e.target.closest?.('[data-je-open-pane]');
-                if (!pointer) return;
-                ctx.openPane(pointer.dataset.jeOpenPane);
-                const pane = panes.find(p => p.dataset.pane === pointer.dataset.jeOpenPane);
-                const heading = pane?.querySelector('[role="tab"][aria-selected="true"]') || pane?.querySelector('.je-pane-title');
-                if (heading) {
-                    if (!heading.matches('button')) heading.tabIndex = -1;
-                    heading.focus();
-                }
-            });
 
             // Mobile back button returns to the section list.
             const backButton = help.querySelector('#jePanelBack');
@@ -716,7 +704,7 @@
             internal.wireMediaTagsHub(ctx);
             ctx.refreshSearch();
             if (hadFocus) {
-                // Where a pointer to the section puts focus (buildSectionNav).
+                // Focus moves on from the placeholder to the selected tab.
                 const heading = section.querySelector('[role="tab"][aria-selected="true"]') || section.querySelector('.je-pane-title');
                 if (heading) {
                     if (!heading.matches('button')) heading.tabIndex = -1;

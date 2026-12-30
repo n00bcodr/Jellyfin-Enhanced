@@ -4,7 +4,7 @@ Use Jellyfin Enhanced (JE)'s API to manage bookmarks, reviews, and personal sett
 
 To use these APIs from a custom Jellyfin client, you need an HTTP client and a Jellyfin credential. You do not need the injected JE scripts.
 
-This reference covers the 248 method/path entries in plugin version **12.14.0.0**. Use the endpoint tables to check access requirements, inputs, responses, and limits.
+This reference covers the 251 method/path entries in plugin version **12.14.0.0**. Use the endpoint tables to check access requirements, inputs, responses, and limits.
 
 Paths in endpoint tables are relative to `/JellyfinEnhanced/`. Braces mark path parameters; replace them before making a request. The catch-all routes serve only the resources described below.
 
@@ -472,6 +472,7 @@ The table below gives the `UserSettings` **model defaults** used when properties
 | `WatchProgressTimeFormat` | String | `"hours"` |
 | `ShowFileSizes` | Boolean | `false` |
 | `ShowItemBitrate` | Boolean | `false` |
+| `RequestsStatusBadgeEnabled` | Boolean | `true` |
 | `ItemBitrateMode` | String (`video`, `total`) | `"video"` |
 | `ShowAudioLanguages` | Boolean | `false` |
 | `UseNativePosterTags` | Nullable boolean | `null` |
@@ -1181,7 +1182,7 @@ Use these own/admin routes to retrieve data visible to the target account. Missi
 | **Apply to** (Tag Styles) | `"both"` | `TagStyleTarget`; `both`, `web`, or `native`. |
 | **Preset** (Tag Styles) | `"default"` | `TagStylePreset`; `default`, `glass`, `outline`, `dark`, `light`, `mono` or `poster`. |
 | **Let users pick their own preset** | `false` | `TagStylesAllowUserPreset`; honours each user's `TagStylePreset` (below). |
-| **Enable Native Poster Tags (Experimental)** | `false` | `NativePosterTagsEnabled`; delivery toggle, rather than a preview prerequisite. |
+| **Enable Native Poster Tags** | `false` | `NativePosterTagsEnabled`; delivery toggle, rather than a preview prerequisite. |
 
 | Method | Path | Access | Request → response |
 |---|---|---|---|
@@ -1580,7 +1581,7 @@ Neither configuration endpoint exposes provider API keys. `TmdbEnabled` and `Mdb
     | `ArrLinksEnabled`, `ShowArrLinksAsText`, `ArrLinksShowStatusSingle`, `ArrSearchEnabled`, `ArrSearchManageEnabled`, `ArrProgressActive`, `ArrArrivalActive`, `ArrTagsSyncEnabled`, `ArrTagsShowAsLinks`, `AudioLanguageTagSyncEnabled`, `AudioLanguageTagShowAsLinks`, `LetterboxdEnabled` | Boolean |
     | `ShowLetterboxdLinkAsText`, `MetadataIconsEnabled`, `ShokoConfigured`, `UseIcons`, `ColoredRatingsEnabled`, `ThemeSelectorEnabled`, `ColoredActivityIconsEnabled`, `PluginIconsEnabled`, `EnableLoginImage` | Boolean |
     | `ActiveStreamsEnabled`, `ActiveStreamsAllUsers`, `AnalyticsEnabled`, `AnalyticsShareUsageCounts`, `DownloadsPageEnabled`, `DownloadsPageShowIssues`, `ShowDownloadsInRequests`, `DownloadsUsePluginPages` | Boolean |
-    | `DownloadsUseCustomTabs`, `DownloadsUseNativeTab`, `DownloadsPagePollingEnabled`, `DownloadsFilterByUserRequests`, `DownloadsShowHistory`, `DownloadsHistoryAdminOnly`, `CalendarPageEnabled`, `CalendarUseCustomTabs` | Boolean |
+    | `DownloadsUseCustomTabs`, `DownloadsUseNativeTab`, `DownloadsPagePollingEnabled`, `DownloadsFilterByUserRequests`, `DownloadsShowHistory`, `DownloadsHistoryAdminOnly`, `DownloadsTabBadgeEnabled`, `DownloadsTabBadgeAccent`, `DownloadsStatusBadgeEnabled`, `DownloadsStatusBadgeAccent`, `CalendarPageEnabled`, `CalendarUseCustomTabs` | Boolean |
     | `CalendarUsePluginPages`, `CalendarUseNativeTab`, `CalendarHighlightFavorites`, `CalendarHighlightWatchedSeries`, `CalendarFilterByLibraryAccess`, `CalendarShowOnlyRequested`, `CalendarForceOnlyRequested`, `RecommendationsPageEnabled` | Boolean |
     | `RecommendationsUseCustomTabs`, `RecommendationsUseNativeTab`, `ActivityFeedEnabled`, `ActivityFeedUseCustomTabs`, `ActivityFeedUseNativeTab`, `ActivityFeedShowWatched`, `ActivityFeedShowFavorited`, `ActivityFeedShowReviewed` | Boolean |
     | `ActivityFeedShowActiveStreams`, `HiddenContentEnabled`, `HiddenContentUsePluginPages`, `HiddenContentUseCustomTabs`, `HiddenContentUseNativeTab`, `HiddenContentAdmin`, `CatchUpEnabled`, `CatchUpUsePluginPages` | Boolean |
@@ -1689,6 +1690,10 @@ These reads require authentication. Queue/history are administrator-visible with
 | **Filter Downloads by User Requests** | `true` | `DownloadsFilterByUserRequests`; filters non-admin queue/history by caller's linked Seerr requests. |
 | **Show Download History Section** | `true` | `DownloadsShowHistory`; controls history availability. |
 | **Restrict Download History to Admins** | `false` | `DownloadsHistoryAdminOnly`; hides history from viewers. |
+| **Show Pending Count on the Requests Tab** | `false` | `DownloadsTabBadgeEnabled`; the number of requests waiting for approval, for approvers. |
+| **Colour the Requests Tab While Requests Are Waiting** | `false` | `DownloadsTabBadgeAccent`; colours the tab while that number is above zero. |
+| **Show Request Updates on the Requests Tab** | `false` | `DownloadsStatusBadgeEnabled`; the number of the user's own requests that changed status since they last opened the page. |
+| **Colour the Requests Tab While There Are Updates** | `false` | `DownloadsStatusBadgeAccent`; colours the tab while that number is above zero. |
 | **Poll Interval (seconds)** | `30` | `DownloadsPollIntervalSeconds`; also cache TTL, clamped `5..300` seconds. |
 
 | Method | Path | Parameters → response |
@@ -1696,6 +1701,9 @@ These reads require authentication. Queue/history are administrator-visible with
 | GET | `arr/queue` | No parameters → `{items,errors}`. Returns `499` when the client disconnects during the upstream reads. |
 | GET | `arr/history` | `take=20` clamped `1..50`, `skip=0` minimum 0 → `{items,totalPages,visible}`. Returns `499` when the client disconnects during the upstream reads. |
 | GET | `arr/requests` | `take=20` clamped `1..200`, `skip=0` minimum 0, optional `filter`, `userOnly=false`, optional `fields` → `{requests,totalPages,totalResults,canApproveRequests}`. Each full request row carries `canRemove` (`fields=keys` rows carry only `type` and `tmdbId`). |
+| GET | `arr/requests/pending-count` | No parameters. Needs the Requests page and **Show Pending Count on the Requests Tab** on. Approvers (administrators; Seerr Admin or Manage Requests when the Requests page would list every request for them and they have no rating limit) get `{canApprove:true,count}` from Seerr's request count, cached 20 s and dropped by approve, decline and remove; `count` is `null` when Seerr cannot be reached. Everyone else gets `{canApprove:false,count:0}`; `canApprove:null` means no Seerr user was found (not linked, or the lookup failed), and the client asks up to three times. |
+| GET | `arr/requests/status-changes` | No parameters. Needs the Requests page and **Show Request Updates on the Requests Tab** on. `{tracked:true,count}`: how many of the caller's own requests were approved, declined or became available since they last opened the page. The first call records the current statuses and answers 0. `count` is `null` when Seerr cannot be reached. `{tracked:false,count:0}` when off; `tracked:null` means no Seerr user was found. |
+| POST | `arr/requests/status-changes/seen` | No body. Records the caller's own requests as seen (`requests-seen.json`) → the same shape with `count:0`, or `count:null` when Seerr could not be reached and nothing was recorded. |
 | GET | `arr/requests/{requestId}/options` | Seerr request ID. Manager only (`403` otherwise) → `{id,type,is4k,status,serverId,profileId,rootFolder,languageProfileId,tags,userId,seasons}`. |
 | POST | `arr/requests/{requestId}/approve` | Seerr request ID. Manager only. Optional body `{serverId,profileId,rootFolder,tags,userId,languageProfileId}` edits the request before approving; omitted fields keep their values, and only administrators may change `userId` → `{success:true}`. |
 | POST | `arr/requests/{requestId}/decline` | Seerr request ID, no body → `{success:true}`. |
@@ -1857,7 +1865,7 @@ Activity merges recent watched/favorited entries with user reviews into library 
 | Method | Path | Access | Contract |
 |---|---|---|---|
 | GET | `activity` | Existing caller | `limit=50`, clamped `1..200` → `{items:[<activity>]}`, `no-store`. |
-| GET | `whats-new` | Administrator | `{pluginVersion,newSettings,mediaTags}`. `mediaTags` maps each new setting that lives on the configuration page's Media Tags tab to `{page,tab,group}` (`page` the older page's name, now forwarded to the tab; `tab` its section of that tab, and its group on Groups, else `null`). |
+| GET | `whats-new` | Administrator | `{pluginVersion,newSettings,releaseDates,mediaTags}`. `releaseDates` maps each release named in `newSettings` to its date (`yyyy-MM-dd`). `mediaTags` maps each new setting that lives on the configuration page's Media Tags tab to `{page,tab,group}` (`page` the older page's name, now forwarded to the tab; `tab` its section of that tab, and its group on Groups, else `null`). |
 | POST | `whats-new/dismiss` | Administrator | No body → empty `200`; acknowledges server-wide state. |
 
 ```bash
@@ -1876,7 +1884,7 @@ On Jellyfin 12, an entry stored against an alternate version that Jellyfin hides
 
 Watched records can represent partial playback; `Completed` distinguishes completion and `Progress` retains the highest observed fraction.
 
-What's New `newSettings` maps setting-control IDs to the plugin version in which each was first detected; absent state returns null `pluginVersion` and `{}`.
+What's New `newSettings` maps setting-control IDs to the release that added each one, or an empty string when no release has it yet (a development build); absent state returns null `pluginVersion` and `{}`.
 
 ## Catch Up API
 
@@ -2130,7 +2138,7 @@ These are resource URLs, separate from Jellyfin web hash navigation or placement
 
 ## Full Endpoint Index
 
-The endpoint tables above enumerate all 248 controller method/path entries, including the three catch-all templates. Each group documents effective access, inputs, response shape, and limits; shared proxy rows intentionally retain the configured upstream service's JSON contract.
+The endpoint tables above enumerate all 251 controller method/path entries, including the three catch-all templates. Each group documents effective access, inputs, response shape, and limits; shared proxy rows intentionally retain the configured upstream service's JSON contract.
 
 For implementation details, [JellyfinEnhancedController.cs](https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs) implements all indexed routes except `catchup/*`, which is in [CatchUpController.cs](https://github.com/n00bcodr/Jellyfin-Enhanced/blob/main/Jellyfin.Plugin.JellyfinEnhanced/Controllers/CatchUpController.cs). These upstream source links may advance beyond this versioned reference.
 

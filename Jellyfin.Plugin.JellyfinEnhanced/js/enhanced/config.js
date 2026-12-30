@@ -239,7 +239,7 @@
             randomButtonEnabled: true,
             randomIncludeMovies: true, randomIncludeShows: true, randomUnwatchedOnly: false,
             randomScopeCurrentContainer: false, randomSourceId: '',
-            showWatchProgress: false, showFileSizes: false, showItemBitrate: false, showAudioLanguages: true, removeContinueWatchingEnabled: false,
+            showWatchProgress: false, showFileSizes: false, showItemBitrate: false, requestsStatusBadgeEnabled: true, showAudioLanguages: true, removeContinueWatchingEnabled: false,
             watchProgressMode: 'percentage',
             itemBitrateMode: 'video',
             watchProgressTimeFormat: 'hours',

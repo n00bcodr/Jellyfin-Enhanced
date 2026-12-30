@@ -199,6 +199,7 @@ Jellyfin.Plugin.JellyfinEnhanced/
 │   │   ├── sections.js                 # Every settings card
 │   │   ├── sections.css
 │   │   └── per-user.js                 # Generated list of settings users also hold personally
+│   ├── whats-new-releases.json
 │   └── whats-new-seed.json
 ├── Controllers/
 │   ├── JellyfinEnhancedController.cs  # Most plugin endpoints
@@ -280,10 +281,11 @@ This table maps server settings, per-user documents and the configuration UI to 
 | `Configuration/TagLookSettings.cs` | Tag look rules and per-item locks: models and validation (`TagLookValidation`) for `settings.json` and the administrator's default rules. |
 | `Configuration/CustomTagRuleSet.cs` | Custom tag rules (`CustomTagRule`): save-time normalisation (`CustomTagRuleSet`), rule ids, the icon list, and the matcher (`CustomTagMatcher`) the tag cache, `tag-data` and native posters share. |
 | `Configuration/UserConfigurationManager.cs` | Server file storage, locking, writes, shared stores and migration of historical user-ID directory variants. |
+| `Configuration/whats-new-releases.json` | Which release added each admin control, with its date, for the What's New notice. Written by `scripts/update_whats_new_releases.py` when a release is built; do not add unreleased settings by hand. |
 | `Configuration/whats-new-seed.json` | Fallback baseline for detecting new admin controls; this is a historical baseline, not current defaults or a feature count. |
 | `js/enhanced/config.js` | Resolves effective values from server-stored user settings, admin defaults and client fallbacks; serializes per-user saves to the server in order. It does not store user settings in localStorage. |
 
-Per-user files live under `<PluginsPath>/configurations/Jellyfin.Plugin.JellyfinEnhanced/<normalized-user-id>/`. IDs are lowercase with hyphens removed. Bootstrap loads `settings.json`, `shortcuts.json`, `bookmark.json`, `elsewhere.json` and `hidden-content.json`; Spoiler Guard additionally uses `spoilerblur.json`, and Content Warnings stores its trigger picks in `ddd-triggers.json`, loaded on demand rather than at bootstrap.
+Per-user files live under `<PluginsPath>/configurations/Jellyfin.Plugin.JellyfinEnhanced/<normalized-user-id>/`. IDs are lowercase with hyphens removed. Bootstrap loads `settings.json`, `shortcuts.json`, `bookmark.json`, `elsewhere.json` and `hidden-content.json`; Spoiler Guard additionally uses `spoilerblur.json`, and Content Warnings stores its trigger picks in `ddd-triggers.json`, loaded on demand rather than at bootstrap. `requests-seen.json` holds the statuses a user last saw their own Seerr requests in, for the badge on the Requests tab; only the server reads it.
 
 Shared `reviews.json` and `activity.json` live in the parent plugin configuration directory, as do `catchup-log.jsonl` and its rotated `catchup-log.1.jsonl`. `UserConfigurationManager` owns the shared review/activity stores; `CatchUpLogService` owns the Catch Up log.
 
@@ -369,7 +371,7 @@ These indexes group client modules and relevant supporting server files by web f
 | `tag-layout.js` | Poster tag layouts (`JE.core.tagLayout`): resolves the user's layout, slots, group order, caps and label density (with the migration for settings saved before layouts), keeps one controller per card and presents each group's chips in slots, the caption outlet, the summary pill, quality dots and the hover scrim. `JE.reinitializeTagLayout()` re-presents every card; Status Tags supply translated compact labels through `data-je-compact`. `resolveLayout()` picks each card's look: lock, then first matching rule, then the default. It also decides which cards rest in flow (asked of the browser in idle time, never while a card is drawn) and, in Chromium-based browsers, moves each group container that used to be contained to the whole pixel it was painted from (`--je-snap-x` / `--je-snap-y`, measured in the same idle pass and again when a card's size changes). |
 | `tag-look.js` | Tag look rules and locks (`JE.core.tagLook`): normalization, condition matching, card facts from cache entries, saving rules, locking and unlocking. |
 | `ui-kit.js` | HTML escaping, toasts, deduplicated CSS injection and scroll-friendly direct/delegated tap listeners. |
-| `page-chrome.js` | The title row with a refresh button and the empty and error states the list pages share (Activity, Requests). Its own `page-chrome` group, loaded only along with a page that uses it. |
+| `page-chrome.js` | The title row every JE page shares (its sidebar icon, name, optional count, its controls and a refresh button) and the empty and error states (Activity, Requests, Calendar, Bookmarks, Hidden Content, Recommendations, Catch Up, Leaving soon). Its own `page-chrome` group, loaded only along with a page that uses it. |
 
 ### Enhanced UI: `js/enhanced/`
 
@@ -387,7 +389,7 @@ These indexes group client modules and relevant supporting server files by web f
 | `hiddencontent/` | Seventeen modules covering data, saving, filtering, hide controls, dialogs, panel wiring and the management page's stand-in before it loads (entry), state, admin operations, cards, rendering, navigation and mounting. |
 | `homeremoval/` | `features-remove-home.js` and `features-remove-multiselect.js`: Continue Watching / Next Up removal and multi-select. |
 | `itemdetails/` | `features-details-media-info.js`, `features-release-dates.js`, `features-details-page.js`: media information, file sizes, audio languages, release dates and detail-page orchestration. |
-| `player/` | `playback.js` supplies speed, seeking and track cycling; `osd-playback.js` reads the position and seeks through jellyfin-web's OSD for players without a `<video>` (Jellyfin Desktop's mpv); `auto-skip.js` consumes its player state for media-segment skipping; `subtitles.js` handles styles/presets; `pausescreen.js` supplies the pause overlay; `osd-rating.js` shows Jellyfin community/critic scores; `playback-rating-badge.js` supplies the playback-start age-rating/genre card; `subtitle-sync.js` syncs subtitles to a chosen line: it lists the playing subtitle track's lines (the server's `Stream.js` JSON) to search, jump to, or sync through jellyfin-web's subtitle offset control (`JE.setSubtitleOffset` in `playback.js`). |
+| `player/` | `playback.js` supplies speed, seeking and track cycling; `osd-playback.js` reads the position and seeks through jellyfin-web's OSD for players without a `<video>` (Jellyfin Desktop's mpv); `auto-skip.js` consumes its player state for media-segment skipping; `subtitles.js` handles styles/presets; `pausescreen.js` supplies the pause overlay, with a slot and events [for other plugins](pause-screen-extensions.md); `osd-rating.js` shows Jellyfin community/critic scores; `playback-rating-badge.js` supplies the playback-start age-rating/genre card; `subtitle-sync.js` syncs subtitles to a chosen line: it lists the playing subtitle track's lines (the server's `Stream.js` JSON) to search, jump to, or sync through jellyfin-web's subtitle offset control (`JE.setSubtitleOffset` in `playback.js`). |
 | `admintags/` | The configuration page's Media Tags tab, loaded by `Configuration/page/05-media-tags-tab.js` when the tab first opens (not listed in `component-scripts.json`): `admin-tags.js` (section registry, declarative fields, auto-save, `holdSaves` for the page's whole-configuration writes, sections, addresses, preview hand-over), `admin-tags.css`, `tag-styles-editor.js` (the Tag Styles editor) and `sections/*.js`, one module per section or Groups panel. See [Admin Media Tags tab](admin-media-tags.md). |
 | `settingspanel/` | Thirteen modules: `ui-entry-points.js`, `ui-release-notes.js`, `ui-panel-template.js`, `ui-panel-shortcut-editor.js`, `ui-panel-settings.js`, `ui-panel-tag-editor.js` (the Media Tags group editor), `ui-panel-hidden-content.js`, `ui-panel-language.js`, `ui-panel-tag-looks.js` (tag look rules and locked items), `ui-panel-tag-preview.js` (the Media Tags live preview: sample cards drawn by the layout controller; also used by the Media Tags admin tab with a seeded new-user document), `ui-panel-tag-portable.js` (Media Tags presets, import and export: the Layout tab's Presets and Import & export cards, and the dialogs and file/clipboard helpers the Media Tags admin tab reuses), `ui-panel-media-tags.js` (the Media Tags section: tabs, Layout/Status badges/Colours/Server tabs, the phone preview strip and its search entries), `ui-panel.js` (the panel host: dialog, section nav, settings search). The shell orchestrates section wiring after its producers; the Media Tags section's wiring (its five modules, `ui-panel-tag-editor.js`, `ui-panel-tag-looks.js`, `ui-panel-tag-preview.js`, `ui-panel-tag-portable.js` and `ui-panel-media-tags.js`, component group `settings-media-tags`) runs at open when that code is loaded, otherwise when it arrives (see [Component groups](#component-groups)). |
 | `spoilerguard/` | Twelve modules: `ids.js`, `state.js`, `image-refresh.js`, `snooze.js`, `dialog.js`, `identity.js`, `styles.js`, `settings-tab.js`, `seerr-toggle.js`, `detail-button.js`, `watched-refresh.js`, `index.js`. The final module publishes `JE.spoilerBlur`; server filters perform image/metadata protection. |
@@ -456,7 +458,7 @@ Administrator settings under [**\*arr** → **Shoko**](../open-in-jellyfin.md?ta
 | **Parodies** | Off | Includes parodies (`ShokoShowParodies`). |
 | **Other** | Off | Includes other episode types (`ShokoShowOther`). |
 
-`arr/requests/` has nine modules: `requests-page-styles.js`, `requests-page-entry.js` (the page's stand-in before it loads), `requests-page-data.js`, `requests-page-render-helpers.js`, `requests-page-render-cards.js`, `requests-page-render.js`, `requests-page-actions.js`, `requests-page-init.js`, `requests-custom-tab.js`. They implement the combined requests, downloads, issues and import-history page backed by Seerr and *arr integrations. See [Seerr Features](../seerr/seerr-features.md) for the page's user-visible behavior.
+`arr/requests/` has ten modules: `requests-page-styles.js`, `requests-page-entry.js` (the page's stand-in before it loads), `requests-page-data.js`, `requests-page-render-helpers.js`, `requests-page-render-cards.js`, `requests-page-render.js`, `requests-page-actions.js`, `requests-page-init.js`, `requests-custom-tab.js`, `requests-tab-badge.js` (the pending count and the request-updates count on the Requests tab). They implement the combined requests, downloads, issues and import-history page backed by Seerr and *arr integrations. See [Seerr Features](../seerr/seerr-features.md) for the page's user-visible behavior.
 
 ### Web tags: `js/tags/`
 
@@ -496,7 +498,7 @@ See [Tag Styles and CSS](../enhanced/tags-server.md#tag-styles-and-css) and [Nat
 | **Apply to** | `TagStyleTarget` |
 | **Preset** | `TagStylePreset` |
 | **Let users pick their own preset** | `TagStylesAllowUserPreset` |
-| **Enable Native Poster Tags (Experimental)** | `NativePosterTagsEnabled` |
+| **Enable Native Poster Tags** | `NativePosterTagsEnabled` |
 | **Additional Excluded Clients** | `NativePosterTagsWebClientNames` |
 
 The editor stores `TagStyleOverrides=""` until a group or tag colour is saved, then a version 2 document of presets, groups and labels (`TagStyleApplyScope` is retired). Native rendering uses the same validated styles and preset palettes.
@@ -655,7 +657,7 @@ Per-user setting in the Enhanced panel:
 
 | Setting | Default | What it does |
 |---|---|---|
-| **Show Tags in Native Clients (Experimental)** | On when unset (`UseNativePosterTags=null`) | Personal preference, subject to the administrator master gate. |
+| **Show Tags in Native Clients** | On when unset (`UseNativePosterTags=null`) | Personal preference, subject to the administrator master gate. |
 
 | File or directory | Responsibility |
 |---|---|
@@ -816,6 +818,7 @@ Use this index to find validation and asset-generation scripts and their mainten
 
 | Repository-root script | Inputs/outputs and maintenance contract |
 |---|---|
+| `scripts/update_whats_new_releases.py` | With a version, files the settings no release has yet under it in `Configuration/whats-new-releases.json` (part of building a release); without one, lists them. |
 | `scripts/generate_config_flag_groups.py` | Regenerates `docs/advanced/config-flag-groups.json` from admin configuration markup; docs CI runs it before building. |
 | `scripts/validate-translations.js` | Validates locale JSON against `js/locales/en.json`; see [Contributing Translations](../faq-support/contributing-translations.md). |
 | `scripts/material-symbols/subset.py` | Builds the two Material Symbols subsets from bundled full fonts. Add every new runtime icon name to `ICONS`, install fonttools/Brotli, regenerate and include both subset outputs. Literal scanning cannot cover dynamically constructed names. |

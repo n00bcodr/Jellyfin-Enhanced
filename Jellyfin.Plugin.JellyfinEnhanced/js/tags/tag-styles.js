@@ -58,7 +58,7 @@
      * @param {string} body
      * @returns {void}
      */
-    // One element id, as `#tagStylePreview`: no combinators, lists or braces.
+    // One element id, as `#jeTaPreviewBody`: no combinators, lists or braces.
     const SCOPE_ID = /^#[A-Za-z_][A-Za-z0-9_-]*$/;
     // Page-wide rules leave out chips inside an element with this attribute:
     // a preview that draws other styles with its own scoped sheet (the Media
@@ -141,7 +141,7 @@
      * @param {Object} styles - `{quality, age, ageDefault, rating, genre, status, language, awards, logos, custom}`
      *   (`genre` is keyed by label like `quality`: `*`, then canonical genres).
      * @param {string} [scope] - The id selector of one element every rule is
-     *   limited to (`#tagStylePreview` for the config page's live preview);
+     *   limited to (`#jeTaPreviewBody` for the config page's live preview);
      *   omitted, the rules style the whole page. Anything but a single `#id`
      *   is refused, so a caller can never widen the rules to other elements.
      *   Unscoped rules skip chips inside `[data-je-tag-styles-scope]`.

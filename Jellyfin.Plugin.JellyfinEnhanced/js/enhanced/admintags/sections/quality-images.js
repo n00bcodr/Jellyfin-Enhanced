@@ -7,7 +7,8 @@
  * administrator only); nothing here is a configuration field. Replacing or
  * removing an image can be undone from the bar at the bottom. The tags are
  * grouped by the category the server gives them (resolution, dynamic range,
- * video codec ...), each group collapsible; until the administrator asks for
+ * video codec ...), each group
+ * collapsed until it is opened or a search finds something in it; until the administrator asks for
  * all of them, only the common tags and those with an image show. The filter
  * always searches every tag.
  */
@@ -43,15 +44,15 @@
 
     /**
      * Each page view's state: the labels the server listed (null until it answers), a filter, whether every tag
-     * shows and which groups are collapsed.
-     * @type {WeakMap<Object, {labels: Array<{Label: string, Slug: string, Category?: string, Rank?: number|null, Version: string|null, Width: number|null, Height: number|null}>|null, failed: boolean, filter: string, limits: Object|null, busy: Set<string>, showAll: boolean, closed: Set<string>}>}
+     * shows and which groups were opened.
+     * @type {WeakMap<Object, {labels: Array<{Label: string, Slug: string, Category?: string, Rank?: number|null, Version: string|null, Width: number|null, Height: number|null}>|null, failed: boolean, filter: string, limits: Object|null, busy: Set<string>, showAll: boolean, opened: Set<string>}>}
      */
     const states = new WeakMap();
 
     /** @param {Object} ctx @returns {ReturnType<typeof states.get> & {}} */
     const stateOf = (ctx) => {
         let state = states.get(ctx);
-        if (!state) states.set(ctx, state = { labels: null, failed: false, filter: '', limits: null, busy: new Set(), showAll: false, closed: new Set() });
+        if (!state) states.set(ctx, state = { labels: null, failed: false, filter: '', limits: null, busy: new Set(), showAll: false, opened: new Set() });
         return state;
     };
 
@@ -230,9 +231,21 @@
             if (entry.Width && entry.Height) { img.width = entry.Width; img.height = entry.Height; }
             preview.appendChild(img);
         } else {
+            // The chip as it looks now: the colours the editor above shows, the text an administrator set, dimmed when hidden.
             const chip = document.createElement('span');
             chip.className = 'je-qti-text';
-            chip.textContent = entry.Label;
+            chip.textContent = (typeof JE.core?.tagText?.of === 'function' && JE.core.tagText.of('quality', entry.Label)) || entry.Label;
+            const colours = A.chipColour?.(entry.Label);
+            if (colours) {
+                chip.classList.add('je-qti-text--coloured');
+                if (colours.background) chip.style.background = colours.background;
+                if (colours.text) chip.style.color = colours.text;
+                if (colours.border) chip.style.borderColor = colours.border;
+            }
+            if (JE.core?.tagHidden?.hides?.('quality', entry.Label)) {
+                chip.classList.add('je-qti-text--hidden');
+                chip.title = A.fmt('Hidden for everyone');
+            }
             preview.appendChild(chip);
         }
 
@@ -336,11 +349,11 @@
             details.className = 'je-qti-group';
             details.dataset.qtiGroup = group.key;
             // A search opens every group it found something in.
-            details.open = !!filter || !state.closed.has(group.key);
+            details.open = !!filter || state.opened.has(group.key);
             details.addEventListener('toggle', () => {
                 if (filter) return;
-                if (details.open) state.closed.delete(group.key);
-                else state.closed.add(group.key);
+                if (details.open) state.opened.add(group.key);
+                else state.opened.delete(group.key);
             });
             const summary = document.createElement('summary');
             summary.className = 'je-qti-group-toggle';
@@ -390,6 +403,8 @@
                 state.showAll = !state.showAll;
                 draw(ctx);
             });
+            // A colour edit above redraws the chips of the slots without an image.
+            ctx.root.addEventListener('je-tag-colours', () => { if (ctx.isCurrent()) draw(ctx); }, { signal: ctx.signal });
             draw(ctx);
             ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl(API), dataType: 'json' }).then((list) => {
                 if (!ctx.isCurrent()) return;

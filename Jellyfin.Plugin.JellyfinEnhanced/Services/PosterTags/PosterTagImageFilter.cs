@@ -270,12 +270,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags
         private bool IsGuardedNow(HttpContext http, BaseItem item, Guid userId)
         {
             if (JellyfinEnhanced.Instance?.Configuration?.SpoilerBlurEnabled != true) return false;
-            var seriesId = item switch
-            {
-                Episode episode => episode.SeriesId,
-                Season season => season.SeriesId,
-                _ => Guid.Empty,
-            };
+            var seriesId = item is Episode or Season ? SpoilerUserResolver.SeriesIdOf(_libraryManager, item) : Guid.Empty;
             return _stripper.IsGuarded(
                 _spoilerResolver.LoadUserState(http, userId),
                 item.Id,

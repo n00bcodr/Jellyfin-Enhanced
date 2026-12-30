@@ -414,6 +414,7 @@ Request the next collection movie based on playback.
 | **Only request if released** | On | Skips a movie with a valid future release date. Missing/unparseable dates do not block a request. |
 | **Quality Profile Mode:** | **Default** | **Default** lets Seerr choose. **Original** copies settings from the watched movie's first Seerr request. **Custom** sends the configured selections below. A 4K Radarr server is requested as a 4K request. |
 | **Use default instead of 4K fallback** | On | In **Original**, falls back to Seerr defaults when the copied request was 4K. Turn off to preserve those 4K settings. |
+| **Skip movies already in 4K** | Off | Skips the next movie when Seerr has it in 4K, or has a pending or processing 4K request for it, in every **Quality Profile Mode**. While off, only a 4K request is held back by a 4K copy, so a second, non-4K copy can be requested. |
 | **Radarr Server:** | Unset | Destination used only in **Custom**. A server marked **(4K)** is requested as a 4K request. |
 | **Quality Profile:** | Unset | Profile used only in **Custom**. |
 | **Root Folder:** | Empty | Folder used only in **Custom**. |
@@ -511,6 +512,10 @@ Show active downloads and recent import history alongside requests.
 | **Filter Downloads by User Requests** | On | Limits queue/history for non-admins to content they requested through Seerr. Without usable Seerr linkage or matching requests, their results can be empty. |
 | **Show Download History Section** | On | Adds paginated recent import history. |
 | **Restrict Download History to Admins** | Off | Restricts history to Jellyfin administrators, enforced by the server. |
+| **Show Pending Count on the Requests Tab** | Off | Shows how many requests wait for approval as a number on the Requests tab. Jellyfin administrators see it, and so do Seerr users with Admin or Manage Requests when **Filter Downloads by User Requests** is off, they have no rating limit, and the Requests page lists every request for them (the number must match that list). It needs the native or Custom Tabs tab. Recounted every Poll Interval (even with Auto-Refresh off) while Home or the header link is shown, and at once after you approve, decline or remove a request. |
+| **Colour the Requests Tab While Requests Are Waiting** | Off | Shown when the count is on. Also colours the tab label with the theme accent while the number is above zero. |
+| **Show Request Updates on the Requests Tab** | Off | Shows each user how many of their own requests were approved, declined or became available since they last opened the Requests page. Opening the page clears it. People who see the pending count keep that number instead. Each user can turn it off under **UI Settings** in their Enhanced panel (**Show Request Updates**). It needs the native or Custom Tabs tab and is recounted every Poll Interval. |
+| **Colour the Requests Tab While There Are Updates** | Off | Shown when the updates count is on. Also colours the tab label with the theme accent until the user opens the page. |
 
 !!! warning "Download visibility"
 

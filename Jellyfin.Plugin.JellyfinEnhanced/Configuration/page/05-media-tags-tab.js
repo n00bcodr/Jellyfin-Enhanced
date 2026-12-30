@@ -156,7 +156,14 @@
                     tree.appendChild(a);
                 });
                 btn.after(tree);
+                // The entry itself, clicked while the tab is already open, goes back to its Overview. Heard on the way
+                // down, before the click makes the tab the active one.
+                btn.parentElement.addEventListener('click', function (e) {
+                    if (btn.contains(e.target) && btn.classList.contains('active')) jeOpenMediaTags('overview');
+                }, true);
                 JEAdmin.onDocument('je-media-tags-section', function (e) {
+                    // Drawn (or drawn again): its reported settings get their analytics icon.
+                    JEAdmin.markAnalytics();
                     var id = e.detail && e.detail.section;
                     tree.querySelectorAll('.jea-nav-leaf').forEach(function (a) {
                         var on = a.dataset.jeMtSection === id;

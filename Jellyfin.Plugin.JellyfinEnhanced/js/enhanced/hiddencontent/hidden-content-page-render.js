@@ -19,22 +19,16 @@
   const createPageContainer = (...args) => internal.createPageContainer(...args);
 
   /**
-   * Creates the page header with title and item count.
+   * Creates the page header (the title row every JE page shares) with the item count.
    * @param {number} totalCount Total number of hidden items.
-   * @returns {HTMLElement} The header element.
+   * @returns {{el: HTMLElement, actions: HTMLElement}} The header and its right-hand side.
    */
   function createPageHeader(totalCount) {
-    const header = document.createElement("div");
-    header.className = "je-hidden-content-header";
-    const title = document.createElement("h1");
-    title.className = "je-hidden-content-title";
-    title.textContent = JE.t('hidden_content_manage_title');
-    const countSpan = document.createElement("span");
-    countSpan.className = "je-hidden-content-count";
-    countSpan.textContent = `(${totalCount})`;
-    title.appendChild(countSpan);
-    header.appendChild(title);
-    return header;
+    return JE.core.ui.pageHeader({
+      title: JE.t('hidden_content_manage_title'),
+      icon: 'visibility_off',
+      count: totalCount,
+    });
   }
 
   /**
@@ -310,9 +304,9 @@
     // Show whose list is displayed as a chip INSIDE the header (not a separate banner), so toggling
     // admin view doesn't push the toolbar/grid up and down — the header is always present.
     if (viewingOther) {
-      header.appendChild(createAdminViewingBadge());
+      header.actions.appendChild(createAdminViewingBadge());
     }
-    container.appendChild(header);
+    container.appendChild(header.el);
 
     const toolbar = createToolbar();
     container.appendChild(toolbar.element);

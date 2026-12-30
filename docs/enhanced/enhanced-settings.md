@@ -96,6 +96,7 @@ The stock bindings are below. Actions marked *Player* only work in the video pla
 | **Subtitle Menu** | ++s++ | Player. Opens the subtitle menu. |
 | **Audio Menu** | Unassigned | Player. Opens the audio track menu. Assign a key to use it. |
 | **Cycle Subtitle Tracks** | ++c++ | Player. Cycles tracks, including **Off**. |
+| **Turn Subtitles Off** | Unassigned | Player. Selects **Off** directly, whichever track is showing. Assign a key to use it. |
 | **Cycle Audio Tracks** | ++v++ | Player. Cycles audio tracks, without an Off option. |
 | **Increase Playback Speed** | ++plus++ | Player. Steps up through 0.25×, 0.5×, 0.75×, 1×, 1.25×, 1.5×, 1.75× and 2×. |
 | **Decrease Playback Speed** | ++minus++ | Player. Steps down through those speeds. |
@@ -402,7 +403,7 @@ Use the admin configuration page to turn server features on and set starting pre
 
     **Overview** contains **Service Status**, **Optional Dependencies**, **Features**, and **Quick Actions**. Status/feature cards take you to their configuration. **Re-test all service connections** runs service checks. Connection and URL-mapping tests are also available in their integration sections. **Clear all client tag caches** is a cache action, described in [Tags & Badges](tags.md).
 
-    **What's new in v{version}:** or **What's new since you last checked:** links to newly detected settings, with **New in v{version}** badges and release links. **Dismiss** acknowledges the shared server baseline; it does not enable features. Undismissed additions keep their first-detected version across releases.
+    **New in v{version}** or, across several releases, **New since you last checked** links to newly detected settings, with the release date, release links and **New in v{version}** badges. Several releases are listed as one dropdown each, newest first. **Dismiss** acknowledges the shared server baseline; it does not enable features. Each addition is labelled with the release that added it, also when you skipped releases. In a development build, settings no release has yet say **Not released yet**.
 
     A fresh installation establishes the current baseline. Existing plugin data can trigger the bundled 12.2.0.0 baseline when no acknowledgment exists. This is settings discovery rather than a complete release history.
 
@@ -486,7 +487,7 @@ Player rating chips have a separate admin server control under [**Media Tags** �
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| **Show Rating in Video Player** | On | Adds community/critic rating chips beside the player's time information. Uses the server setting and has no personal-panel toggle. |
+| **Show Rating in the Video Player** | On | Adds community/critic rating chips beside the player's time information. Uses the server setting and has no personal-panel toggle. |
 
 Under [**Playback** → **Auto-Skip**](../open-in-jellyfin.md?tab=playback&card=auto-skip), choose starting preferences for **Auto-Skip Settings**:
 
@@ -501,7 +502,7 @@ Under [**Playback** → **Subtitles**](../open-in-jellyfin.md?tab=playback&card=
 | --- | --- | --- |
 | **Disable Custom Subtitle Styles by default** | Off | Starts **Disable Custom Styles** enabled. Users can override it. |
 | **Show Subtitle Sync Button in the Player** | Off | Starts **Subtitle Sync Button** enabled. Users can override it. |
-| **Default Subtitle Style** | **Clean White** | Supplies the initial **Style**. |
+| **Default Subtitle Style** | **Clean White** | Supplies the initial **Style**. It applies until a user picks another style or their own colors. |
 | **Default Subtitle Size** | **Normal** | Supplies the initial **Size**. |
 | **Default Subtitle Font** | **Default** | Supplies the initial **Font**. |
 | **Default Subtitle Text Effect** | **Auto** | Supplies the initial **Text Effect**. |
@@ -786,9 +787,9 @@ Server cache settings, library exclusions, browser fallback persistence, **Clear
 
 The controls under [**Display** → **Audio Language Tags**](../open-in-jellyfin.md?tab=display&card=audio-language-tags) and the **Sync Audio Language Tags to Jellyfin** task are covered in [Tags & Badges](tags.md).
 
-#### Native Poster Tags (Experimental)
+#### Native Poster Tags { #native-poster-tags-experimental }
 
-The admin [**Media Tags**](../open-in-jellyfin.md?jeSection=media-tags) tab's controls and personal **Show Tags in Native Clients (Experimental)** are covered in [Tags & Badges](tags.md), including eligible clients, exclusions, and refresh requirements.
+The admin [**Media Tags**](../open-in-jellyfin.md?jeSection=media-tags) tab's controls and personal **Show Tags in Native Clients** are covered in [Tags & Badges](tags.md), including eligible clients, exclusions, and refresh requirements.
 
 ### Settings in other areas
 

@@ -19,7 +19,7 @@ const card = n => `<div class="card" data-id="${ID(n)}" data-type="Movie"><div c
  * changes pixels where translucent things overlap, whatever the containers' positions: that is the
  * compositor's doing, and not what this pins.)
  */
-async function open(page, settings, css = '', sized = true, standards = false) {
+async function open(page, settings, css = '', sized = true, standards = false, rests = true) {
   if (sized) await page.setViewportSize({ width: 900, height: 420 });
   // (`standards`: with a doctype, as Jellyfin's pages have. Without one :hover does not match here.)
   await page.setContent(`${standards ? '<!doctype html>' : ''}<style>
@@ -69,7 +69,7 @@ async function open(page, settings, css = '', sized = true, standards = false) {
     };
     window.draw();
   });
-  await settled(page);
+  if (rests) await settled(page);
 }
 
 /** Every pass has run: the fit, the resting layout (idle) and the whole-pixel pass, and the frames after them are painted. */
@@ -491,4 +491,55 @@ test('Bands: cards fitted before an icon font arrived are fitted again when it h
   expect(served).toBe(1);
   expect(early.filter((state, i) => state !== fresh[i]).length, 'cards whose fit the word spoilt').toBeGreaterThan(3);
   expect(late).toEqual(fresh);
+});
+
+test('Flush chips cover the artwork up to the card\'s edge at any card size', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'the page is zoomed there: a screenshot pixel is not a layout pixel');
+  test.setTimeout(60000);
+  // Black chips on white artwork, on a dark page: across a chip's touching edge, any light pixel is artwork left open.
+  await open(page, { tagLayout: 'corners', tagEdgeSpacing: 'flush',
+    tagLayouts: { corners: { groups: [{ group: 'quality', slot: 'br' }, { group: 'rating', slot: 'tr' }, { group: 'ageRating', slot: 'bl' }, { group: 'status', slot: 'tl' }] } } }, `
+    .cardImageContainer { background: #fff !important }
+    .je-tag-host :is(#over, .quality-overlay-label, .rating-tag, .age-rating-tag, .status-tag) { background: #000 !important; color: #000 !important; box-shadow: none !important; text-shadow: none !important }
+    .je-tag-host :is(#over, .quality-overlay-label, .rating-tag, .age-rating-tag, .status-tag) * { visibility: hidden !important }`, true, false, false);
+  const uncovered = [];
+  let edges = 0;
+  for (const [width, height] of [[181.34375, 272.015625], [177.5, 266.25], [184.21875, 276.328125], [190.59375, 285.890625], [169.8125, 254.71875], [186.6875, 280.03125], [173.28125, 259.921875], [195.4375, 293.15625]]) {
+    await page.addStyleTag({ content: `.card { width: ${width}px !important } .cardScalable { height: ${height}px !important }` });
+    await page.waitForFunction(() => new Promise(r => setTimeout(() => r(JellyfinEnhanced.core.tagLayout.snapStats().waiting === 0), 300)));
+    await page.evaluate(() => { const L = JellyfinEnhanced.core.tagLayout; L.flushFit(); L.flushSnap(); });
+    const png = (await shot(page)).toString('base64');
+    const result = await page.evaluate(async (png) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height });
+      const g = canvas.getContext('2d');
+      g.drawImage(image, 0, 0);
+      const density = image.width / 640;
+      const at = (x, y) => Math.max(...g.getImageData(x, y, 1, 1).data.slice(0, 3));
+      const out = [];
+      let count = 0;
+      for (const host of document.querySelectorAll('.je-tag-host')) {
+        const h = host.getBoundingClientRect();
+        for (const chip of host.querySelectorAll('.quality-overlay-label, .rating-tag, .age-rating-tag, .status-tag')) {
+          const r = chip.getBoundingClientRect();
+          if (!(r.width > 0) || getComputedStyle(chip).visibility === 'hidden') continue;
+          const x = Math.round((r.left + r.right) / 2 * density), y = Math.round((r.top + r.bottom) / 2 * density);
+          for (const side of ['left', 'top', 'right', 'bottom']) {
+            if (Math.abs(r[side] - h[side]) > 1) continue;
+            count++;
+            const wall = Math.round(h[side] * density);
+            const line = [-4, -3, -2, -1, 0, 1, 2, 3].map(d => side === 'left' || side === 'right' ? at(wall + d, y) : at(x, wall + d));
+            if (Math.max(...line) > 55) out.push(`${chip.className} ${side} ${line}`);
+          }
+        }
+      }
+      return { out, count };
+    }, png);
+    edges += result.count;
+    uncovered.push(...result.out.map(line => `${width}x${height}: ${line}`));
+  }
+  expect(edges).toBeGreaterThan(100);
+  expect(uncovered).toEqual([]);
 });

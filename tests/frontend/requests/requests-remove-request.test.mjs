@@ -12,7 +12,7 @@ function cards(t) {
     JE: { pluginConfig: { JellyseerrEnabled: true, ShowDownloadsInRequests: false },
       internals: { requestsPage: P }, cdn: { selfhst: p => '/fixtures/' + p } } });
   t.after(() => h.close());
-  h.load('core/ui-kit.js');
+  h.load('core/ui-kit.js'); h.load('core/page-chrome.js');
   h.JE.escapeHtml = h.JE.core.ui.escapeHtml;
   h.load('arr/requests/requests-page-render-helpers.js');
   h.load('arr/requests/requests-page-render-cards.js');
@@ -92,4 +92,12 @@ test('a title with replacement patterns is shown as written in the confirmation'
   h.button.dataset.requestTitle = "Cats $& Dogs $' $1";
   await h.P.handleRemoveRequest(h.button);
   assert.ok(h.calls[0][2].includes("Cats $& Dogs $' $1"), h.calls[0][2]);
+});
+
+test('a 4K request carries a 4K chip beside its status, an HD one does not', t => {
+  const h = cards(t);
+  h.state.requests = [{ ...own, id: 7, is4k: true }, { ...theirs, id: 8, is4k: false }]; h.P.renderPage();
+  const chips = [...h.document.querySelectorAll('.je-request-card')].map(card => [...card.querySelectorAll('.je-request-chips > span')].map(chip => chip.textContent));
+  assert.deepEqual(chips.map(c => c.includes('4K')), [true, false]);
+  assert.equal(chips[0][1], '4K');
 });

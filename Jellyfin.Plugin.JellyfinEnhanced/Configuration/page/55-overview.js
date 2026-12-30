@@ -332,18 +332,54 @@
                 var onMain = new Set(perSetting.map(function(f) { return f.id; }));
                 var moved = Object.keys(newSettings).filter(function(id) { return !onMain.has(id) && mediaTags[id]; });
                 var je = window.JellyfinEnhanced;
-                var movedEntries = jeMediaTagsWhatsNewEntries(moved, mediaTags);
 
-                var versions = perSetting.map(function(f) { return f.version; }).concat(moved.map(function(id) { return newSettings[id]; }));
-                var distinctVersions = new Set(versions);
-                var singleVersion = distinctVersions.size === 1 ? versions[0] : null;
+                // One group per release, newest first; '' is not released yet (a development build).
+                var versions = Array.from(new Set(perSetting.concat(moved.map(function(id) { return { version: newSettings[id] }; }))
+                    .map(function(f) { return f.version; }))).sort(jeCompareReleases);
+                var dates = (data && data.releaseDates) || {};
+                var releases = versions.map(function(version) {
+                    var movedEntries = jeMediaTagsWhatsNewEntries(moved.filter(function(id) { return newSettings[id] === version; }), mediaTags);
+                    return {
+                        version: version,
+                        date: dates[version] || '',
+                        entries: groupWhatsNewByFieldset(perSetting.filter(function(f) { return f.version === version; })).concat(movedEntries)
+                    };
+                });
 
-                renderWhatsNewBanner((perSetting.length ? groupWhatsNewByFieldset(perSetting) : []).concat(movedEntries), pluginVersion, singleVersion);
+                renderWhatsNewBanner(releases, pluginVersion);
                 renderWhatsNewBadges(perSetting);
                 jeWatchMediaTagsBadges(newSettings);
             }).catch(function(err) {
                 console.warn('[JE] whats-new check failed:', err);
             });
+        }
+
+        /** Sorts release versions newest first, with '' (not released yet) before all of them. */
+        function jeCompareReleases(a, b) {
+            if (!a || !b) return a ? 1 : (b ? -1 : 0);
+            return b.localeCompare(a, 'en', { numeric: true });
+        }
+
+        /** "yyyy-mm-dd" -> "DD-MMM-YYYY", the same day in every time zone. */
+        function jeReleaseDate(date) {
+            var parts = String(date || '').split('-').map(Number);
+            return parts.length === 3 && parts.every(Boolean) ? formatDateDMY(new Date(parts[0], parts[1] - 1, parts[2])) : '';
+        }
+
+        /** The release-notes link of one version, or of the full release list without one. */
+        function jeReleaseNotesLink(version) {
+            var link = document.createElement('a');
+            link.href = 'https://github.com/n00bcodr/Jellyfin-Enhanced/releases' + (version ? '/tag/' + encodeURIComponent(version) : '');
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.className = 'je-whats-new-release-link';
+            var icon = document.createElement('i');
+            icon.className = 'material-icons';
+            icon.setAttribute('aria-hidden', 'true');
+            icon.textContent = 'open_in_new';
+            link.appendChild(icon);
+            link.appendChild(document.createTextNode('Release notes'));
+            return link;
         }
 
         var _jeAutoFieldsetIdCounter = 0;
@@ -411,7 +447,73 @@
             renderWhatsNewBadges([]);
         }
 
-        function renderWhatsNewBanner(unseen, pluginVersion, singleVersion) {
+        /** One row per tab, each with a button per new settings group. */
+        function jeWhatsNewRows(entries) {
+            var box = document.createElement('div');
+            var rows = new Map();
+            entries.forEach(function(f) {
+                var chips = rows.get(f.tabLabel);
+                if (!chips) {
+                    var row = document.createElement('div');
+                    row.className = 'je-whats-new-row';
+                    var name = document.createElement('span');
+                    name.className = 'je-whats-new-tab';
+                    name.textContent = f.tabLabel;
+                    chips = document.createElement('div');
+                    chips.className = 'je-whats-new-chips';
+                    row.appendChild(name);
+                    row.appendChild(chips);
+                    box.appendChild(row);
+                    rows.set(f.tabLabel, chips);
+                }
+                var chip = document.createElement('button');
+                chip.type = 'button';
+                chip.className = 'je-whats-new-chip';
+                chip.textContent = f.title;
+                chip.setAttribute('aria-label', f.tabLabel + ': ' + f.title);
+                chip.addEventListener('click', function() {
+                    // Settings on the Media Tags tab: open it at their section, in place.
+                    if (f.mediaTags) jeOpenMediaTags(f.mediaTags.section, f.mediaTags.group, true);
+                    else jeJumpToTab(f.tab, f.selector, f.flashSelectors);
+                });
+                chips.appendChild(chip);
+            });
+            return box;
+        }
+
+        /** One release as a dropdown: version, date and its rows. */
+        function jeWhatsNewRelease(release, open) {
+            var box = document.createElement('details');
+            box.className = 'je-whats-new-release';
+            box.open = open;
+            var summary = document.createElement('summary');
+            var name = document.createElement('strong');
+            name.textContent = release.version ? 'v' + release.version : 'Not released yet';
+            summary.appendChild(name);
+            var date = jeReleaseDate(release.date);
+            if (date) {
+                var when = document.createElement('span');
+                when.className = 'je-whats-new-date';
+                when.textContent = date;
+                summary.appendChild(when);
+            }
+            if (release.version) summary.appendChild(jeReleaseNotesLink(release.version));
+            box.appendChild(summary);
+            box.appendChild(jeWhatsNewRows(release.entries));
+            return box;
+        }
+
+        /**
+         * Draws the What's New notice on Overview.
+         * @param {Array<{version: string, date: string, entries: Object[]}>} releases - Newest first; version '' is not released yet.
+         * @param {string} [pluginVersion] - The running version; without one the notice is only removed.
+         */
+        function renderWhatsNewBanner(releases, pluginVersion) {
+            // A card that several releases added settings to is one area.
+            var areas = new Set([].concat.apply([], releases.map(function(release) {
+                return release.entries.map(function(entry) { return entry.tabLabel + ':' + entry.title; });
+            }))).size;
+            var single = releases.length === 1 ? releases[0] : null;
             var existing = document.getElementById('je-whats-new-banner');
             if (existing) existing.remove();
             if (!pluginVersion) return;
@@ -447,72 +549,31 @@
 
             var headingRow = document.createElement('div');
             headingRow.className = 'je-whats-new-heading-row';
-            // Every pending setting comes from the same version (the common
-            // case, and always true for the first release with this feature)
-            // -> name it and deep-link that tag. Spanning several undismissed
-            // releases falls back to a version-neutral heading and the full
-            // release list, since each badge states its own version anyway.
+            // One release: name it here. Several: each gets its own dropdown below.
             var heading = document.createElement('strong');
-            heading.textContent = unseen.length === 0
-                ? ("No new settings in v" + pluginVersion + '.')
-                : (singleVersion ? ('New in v' + singleVersion) : 'New since you last checked');
+            heading.textContent = !single
+                ? (releases.length ? 'New since you last checked' : 'No new settings in v' + pluginVersion + '.')
+                : (single.version ? 'New in v' + single.version : 'New, not released yet');
             headingRow.appendChild(heading);
-            if (pluginVersion) {
-                var releaseLink = document.createElement('a');
-                releaseLink.href = unseen.length === 0
-                    ? 'https://github.com/n00bcodr/Jellyfin-Enhanced/releases/tag/' + encodeURIComponent(pluginVersion)
-                    : (singleVersion
-                        ? 'https://github.com/n00bcodr/Jellyfin-Enhanced/releases/tag/' + encodeURIComponent(singleVersion)
-                        : 'https://github.com/n00bcodr/Jellyfin-Enhanced/releases');
-                releaseLink.target = '_blank';
-                releaseLink.rel = 'noopener noreferrer';
-                releaseLink.className = 'je-whats-new-release-link';
-                var releaseLinkIcon = document.createElement('i');
-                releaseLinkIcon.className = 'material-icons';
-                releaseLinkIcon.setAttribute('aria-hidden', 'true');
-                releaseLinkIcon.textContent = 'open_in_new';
-                releaseLink.appendChild(releaseLinkIcon);
-                releaseLink.appendChild(document.createTextNode('Release notes'));
-                headingRow.appendChild(releaseLink);
+            if (single && jeReleaseDate(single.date)) {
+                var when = document.createElement('span');
+                when.className = 'je-whats-new-date';
+                when.textContent = jeReleaseDate(single.date);
+                headingRow.appendChild(when);
             }
+            if (!releases.length) headingRow.appendChild(jeReleaseNotesLink(pluginVersion));
+            else if (single && single.version) headingRow.appendChild(jeReleaseNotesLink(single.version));
             body.appendChild(headingRow);
 
-            if (unseen.length > 0) {
-                var list = document.createElement('div');
+            if (areas > 0) {
+                var list = single ? jeWhatsNewRows(single.entries) : document.createElement('div');
                 list.className = 'je-whats-new-list';
-                var rows = new Map();
-                unseen.forEach(function(f) {
-                    var chips = rows.get(f.tabLabel);
-                    if (!chips) {
-                        var row = document.createElement('div');
-                        row.className = 'je-whats-new-row';
-                        var name = document.createElement('span');
-                        name.className = 'je-whats-new-tab';
-                        name.textContent = f.tabLabel;
-                        chips = document.createElement('div');
-                        chips.className = 'je-whats-new-chips';
-                        row.appendChild(name);
-                        row.appendChild(chips);
-                        list.appendChild(row);
-                        rows.set(f.tabLabel, chips);
-                    }
-                    var chip = document.createElement('button');
-                    chip.type = 'button';
-                    chip.className = 'je-whats-new-chip';
-                    chip.textContent = f.title;
-                    chip.setAttribute('aria-label', f.tabLabel + ': ' + f.title);
-                    chip.addEventListener('click', function() {
-                        // Settings on the Media Tags tab: open it at their section, in place.
-                        if (f.mediaTags) jeOpenMediaTags(f.mediaTags.section, f.mediaTags.group, true);
-                        else jeJumpToTab(f.tab, f.selector, f.flashSelectors);
-                    });
-                    chips.appendChild(chip);
-                });
+                if (!single) releases.forEach(function(release, index) { list.appendChild(jeWhatsNewRelease(release, index === 0)); });
 
                 // Collapsing lasts until the next plugin version.
                 var summary = document.createElement('span');
                 summary.className = 'je-whats-new-summary';
-                summary.textContent = unseen.length === 1 ? '1 area has new settings' : unseen.length + ' areas have new settings';
+                summary.textContent = areas === 1 ? '1 area has new settings' : areas + ' areas have new settings';
                 var toggle = document.createElement('button');
                 toggle.type = 'button';
                 toggle.className = 'je-whats-new-toggle';
@@ -584,15 +645,14 @@
             badgeIcon.setAttribute('aria-hidden', 'true');
             badgeIcon.textContent = 'auto_awesome';
             badge.appendChild(badgeIcon);
-            badge.appendChild(document.createTextNode(version ? ('New in v' + version) : 'New'));
+            badge.appendChild(document.createTextNode(version ? ('New in v' + version) : 'New, not released yet'));
             container.appendChild(badge);
         }
 
-        /** When a whole fieldset (or expander) is new, badge just its legend (or summary) instead of every control inside it. Each badge uses its own setting's first-detected version. */
+        /** When a whole fieldset (or expander) is new, badge just its legend (or summary) instead of every control inside it. Each badge names the release that added its own setting. */
         function renderWhatsNewBadges(perSetting) {
             document.querySelectorAll('.je-new-badge').forEach(function(b) { b.remove(); });
             jeBadgeMediaTags();
-            var newIdSet = new Set(perSetting.map(function(f) { return f.id; }));
             var versionById = new Map(perSetting.map(function(f) { return [f.id, f.version]; }));
 
             var byFieldset = new Map();
@@ -611,14 +671,14 @@
             });
 
             byFieldset.forEach(function(newEls, fieldset) {
-                if (jeAllControlsNew(fieldset, newIdSet)) {
+                if (jeAllControlsNew(fieldset, versionById)) {
                     jeAppendNewBadge(fieldset.querySelector(':scope > legend.sectionTitle'), versionById.get(newEls[0].id));
                 } else {
                     newEls.forEach(function(el) {
                         // Same rule one level down: an expander whose controls are all new gets
                         // one badge on its summary, and a tag row (Enable + Position) one on its label.
                         var details = el.closest('details');
-                        var host = (details && jeAllControlsNew(details, newIdSet))
+                        var host = (details && jeAllControlsNew(details, versionById))
                             ? details.querySelector(':scope > summary')
                             : (el.closest('.je-tag-row') ? el.closest('.je-tag-row').querySelector('label') : (el.closest('label') || el.parentElement));
                         if (!host || host.querySelector(':scope > .je-new-badge')) return;
@@ -628,10 +688,10 @@
             });
         }
 
-        /** True when every control inside container is a newly added setting. */
-        function jeAllControlsNew(container, newIdSet) {
+        /** True when every control inside container is a setting the same release added. */
+        function jeAllControlsNew(container, versionById) {
             var ids = Array.from(container.querySelectorAll('input[id], select[id], textarea[id], button[id]')).map(function(el) { return el.id; });
-            return ids.length > 0 && ids.every(function(id) { return newIdSet.has(id); });
+            return ids.length > 0 && ids.every(function(id) { return versionById.has(id) && versionById.get(id) === versionById.get(ids[0]); });
         }
 
         /**

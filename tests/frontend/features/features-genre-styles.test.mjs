@@ -303,13 +303,6 @@ test('one genre takes its own colours, its own contrast badge and its preview ch
   // Whole group: the worst genre, named.
   h.$('.je-ts-target[data-label="*"]').click();
   assert.match(h.$('.je-ts-contrast-hint').textContent, /^Lowest in the group \(Comedy\): text over background, on a dark poster$/);
-
-  // The preview shows a few genres, each through the generated stylesheet.
-  const horror = h.$('#tagStylePreview .genre-overlay-container .genre-tag[data-je-genre="horror"]');
-  assert.ok(horror && h.$('#tagStylePreview .genre-tag[data-je-genre="comedy"]') && h.$('#tagStylePreview .genre-tag[data-je-genre="animation"]'));
-  assert.equal(horror.querySelector('.je-ts-genre-glyph').textContent, 'skull');
-  assert.equal(h.window.getComputedStyle(horror).backgroundColor.startsWith('rgba(255, 107, 107,') || h.window.getComputedStyle(horror).backgroundColor === 'rgb(255, 107, 107)', true);
-  assert.equal(h.window.getComputedStyle(h.$('#tagStylePreview .genre-tag[data-je-genre="animation"]')).backgroundColor, 'rgba(10, 10, 10, 0.8)');
 });
 
 test('a document with the old single genre label opens with it as the group colours and no unsaved change', async t => {

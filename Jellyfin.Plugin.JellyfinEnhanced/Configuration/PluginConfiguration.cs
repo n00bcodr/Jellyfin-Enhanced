@@ -246,6 +246,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                 new Shortcut { Name = "SubtitleMenu", Key = "S", Label = "Subtitle Menu", Category = "Player" },
                 new Shortcut { Name = "AudioMenu", Key = "", Label = "Audio Menu", Category = "Player" },
                 new Shortcut { Name = "CycleSubtitleTracks", Key = "C", Label = "Cycle Subtitle Tracks", Category = "Player" },
+                new Shortcut { Name = "TurnSubtitlesOff", Key = "", Label = "Turn Subtitles Off", Category = "Player" },
                 new Shortcut { Name = "CycleAudioTracks", Key = "V", Label = "Cycle Audio Tracks", Category = "Player" },
                 new Shortcut { Name = "IncreasePlaybackSpeed", Key = "+", Label = "Increase Playback Speed", Category = "Player" },
                 new Shortcut { Name = "DecreasePlaybackSpeed", Key = "-", Label = "Decrease Playback Speed", Category = "Player" },
@@ -374,6 +375,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             AutoMovieRequestCustomProfileId = 0; // Quality profile ID for "custom" mode
             AutoMovieRequestCustomRootFolder = ""; // Root folder path for "custom" mode
             AutoMovieRequestFallbackOn4k = true; // When original mode finds a 4K profile, fall back to default instead
+            AutoMovieRequestSkipIf4k = false; // Also skip a non-4K request when Seerr already has the movie in 4K
 
             // Auto Request Removal Settings
             AutoRequestRemovalEnabled = false; // Delete a Seerr request once its requester has watched it
@@ -434,6 +436,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             DownloadsFilterByUserRequests = true;
             DownloadsShowHistory = true;
             DownloadsHistoryAdminOnly = false;
+            DownloadsTabBadgeEnabled = false;
+            DownloadsTabBadgeAccent = false;
+            DownloadsStatusBadgeEnabled = false;
+            DownloadsStatusBadgeAccent = false;
 
             // Calendar Page Settings (Sonarr/Radarr Releases)
             CalendarPageEnabled = false;
@@ -808,7 +814,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         /// <summary>Legacy corner fallback for Awards.</summary>
         public string AwardsTagsPosition { get; set; } = "top-left";
         public bool PeopleTagsEnabled { get; set; }
-        /// <summary>Allows experimental poster tags drawn into poster images for native clients that don't run the web overlays.</summary>
+        /// <summary>Allows poster tags drawn into poster images for native clients that don't run the web overlays.</summary>
         public bool NativePosterTagsEnabled { get; set; }
         /// <summary>
         /// Extra Jellyfin client names (one per line or comma separated) that already run the web overlays and must
@@ -1262,6 +1268,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public int AutoMovieRequestCustomProfileId { get; set; } // Quality profile ID for "custom" mode
         public string AutoMovieRequestCustomRootFolder { get; set; } // Root folder path for "custom" mode
         public bool AutoMovieRequestFallbackOn4k { get; set; } // When original mode finds a 4K profile, fall back to default
+        public bool AutoMovieRequestSkipIf4k { get; set; } // Also skip a non-4K request when Seerr already has the movie in 4K
 
         // Auto Request Removal Settings
         public bool AutoRequestRemovalEnabled { get; set; } // Delete a Seerr request once its requester has watched it
@@ -1393,6 +1400,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public bool ShowDownloadsInRequests { get; set; }
         public bool DownloadsFilterByUserRequests { get; set; }
         public bool DownloadsShowHistory { get; set; }
+        /// <summary>Shows the number of requests waiting for approval on the Requests tab, to people who can approve (#1181).</summary>
+        public bool DownloadsTabBadgeEnabled { get; set; }
+        /// <summary>Also colours the Requests tab with the theme accent while that number is above zero.</summary>
+        public bool DownloadsTabBadgeAccent { get; set; }
+        /// <summary>Shows each user, on the Requests tab, how many of their own requests changed status since they last opened the page (#1182).</summary>
+        public bool DownloadsStatusBadgeEnabled { get; set; }
+        /// <summary>Also colours the Requests tab with the theme accent while that number is above zero.</summary>
+        public bool DownloadsStatusBadgeAccent { get; set; }
         public bool DownloadsHistoryAdminOnly { get; set; }
 
         // Calendar Page Settings (Sonarr/Radarr Releases)

@@ -22,7 +22,7 @@
 
 .je-catchup-main { flex:1; min-width:0; display:flex; flex-direction:column; align-items:center; }
 .je-catchup-head { width:100%; max-width:520px; display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:14px; }
-.je-catchup-title { font-size:24px; font-weight:700; color:var(--sw-text); }
+.je-catchup-title { color:var(--sw-text); }
 .je-catchup-headbtns { display:flex; gap:8px; align-items:center; }
 .je-catchup-btn { display:inline-flex; align-items:center; gap:6px; background:var(--sw-surface); border:1px solid var(--sw-line); color:inherit;
   border-radius:6px; padding:6px 12px; font-size:14px; cursor:pointer; }

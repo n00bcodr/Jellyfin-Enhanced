@@ -166,7 +166,7 @@
                           <div class="${titleClass}"${titleMediaIdAttr}>${escapeHtml(item.title || "Unknown")}</div>
                           ${item.year ? `<span class="je-request-year">(${escapeHtml(item.year)})</span>` : ""}
                         </div>
-                        <span class="je-requests-status-chip ${escapeHtml(status.className)}">${escapeHtml(status.label)}</span>${releaseDateHtml}
+                        <div class="je-request-chips"><span class="je-requests-status-chip ${escapeHtml(status.className)}">${escapeHtml(status.label)}</span>${item.is4k === true ? '<span class="je-requests-status-chip je-chip-4k">4K</span>' : ''}${releaseDateHtml}</div>
                       </div>
                     </div>
                     <div class="je-request-meta">
@@ -221,6 +221,11 @@
     if (media.posterUrl) return media.posterUrl;
     if (media.posterPath) return `https://image.tmdb.org/t/p/w300${media.posterPath}`;
     return "";
+  }
+
+  function getIssueBackdropUrl(issue) {
+    const path = issue?.media?.backdropPath;
+    return path ? `https://image.tmdb.org/t/p/w1280${path}` : "";
   }
 
   function getIssueJellyfinMediaId(issue) {
@@ -288,7 +293,7 @@
             ${avatarHtml}
             <span>${escapeHtml(reporter)}</span>
             ${issue?.createdAt ? `<span>&#8226;</span><span>${escapeHtml(formatRelativeDate(issue.createdAt))}</span>` : ""}
-            <button class="je-issue-view-btn ${canView ? "" : "is-disabled"}" type="button" aria-label="${escapeHtml(JE.t?.("requests_view_issue") || "View issue")}" ${canView ? `data-issue-tmdb-id="${escapeHtml(tmdbId)}" data-issue-media-type="${escapeHtml(mediaType)}" data-issue-title="${escapeHtml(title)}"` : "disabled"}>
+            <button class="je-issue-view-btn ${canView ? "" : "is-disabled"}" type="button" aria-label="${escapeHtml(JE.t?.("requests_view_issue") || "View issue")}" ${canView ? `data-issue-tmdb-id="${escapeHtml(tmdbId)}" data-issue-media-type="${escapeHtml(mediaType)}" data-issue-title="${escapeHtml(title)}" data-issue-backdrop="${escapeHtml(getIssueBackdropUrl(issue))}"` : "disabled"}>
               <span class="material-icons">visibility</span>
             </button>
           </div>

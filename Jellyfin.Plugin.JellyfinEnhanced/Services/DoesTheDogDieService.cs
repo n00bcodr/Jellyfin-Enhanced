@@ -21,7 +21,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
     public class DoesTheDogDieService : IDisposable
     {
         private const string ApiBase = "https://www.doesthedogdie.com/api/v3";
-        private const int CurrentSchemaVersion = 1;
+        // "Not found" shows from a version 1 cache are dropped on load, so they are looked up again.
+        private const int CurrentSchemaVersion = 2;
+        // Item type ids from GET /itemtypes.
+        private const int MovieItemTypeId = 15;
+        private const int TvItemTypeId = 16;
         // Stop looking up new titles when this few requests are left this month.
         private const int MonthlyReserve = 100;
 
@@ -198,10 +202,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 if (searchDoc.RootElement.ValueKind != JsonValueKind.Array) return unconfirmed;
 
                 // One TMDB id can be both a movie and a show.
-                var wantedType = mediaType == "tv" ? "tv" : "movie";
+                // Matched by type id: movies are "Movie", shows are "TV Show".
+                var wantedType = mediaType == "tv" ? TvItemTypeId : MovieItemTypeId;
                 var match = searchDoc.RootElement.EnumerateArray().FirstOrDefault(e =>
-                    e.TryGetProperty("itemTypeName", out var t) &&
-                    string.Equals(t.GetString(), wantedType, StringComparison.OrdinalIgnoreCase));
+                    e.TryGetProperty("itemTypeId", out var t) &&
+                    t.TryGetInt32(out var typeId) && typeId == wantedType);
 
                 if (match.ValueKind != JsonValueKind.Object || !match.TryGetProperty("id", out var idEl))
                 {
@@ -301,10 +306,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 if (!File.Exists(CacheFilePath)) return;
                 using var stream = File.OpenRead(CacheFilePath);
                 var data = JsonSerializer.Deserialize<DddCacheDiskFormat>(stream);
-                if (data == null || data.SchemaVersion != CurrentSchemaVersion) return;
+                if (data == null || data.SchemaVersion is not (1 or CurrentSchemaVersion)) return;
 
                 _catalog = data.Catalog;
-                foreach (var kvp in data.Items) _cache[kvp.Key] = kvp.Value;
+                foreach (var kvp in data.Items)
+                {
+                    if (data.SchemaVersion == 1 && !kvp.Value.Found && kvp.Key.StartsWith("tv-", StringComparison.Ordinal)) continue;
+                    _cache[kvp.Key] = kvp.Value;
+                }
                 _logger.Info($"[DoesTheDogDie] Loaded {_cache.Count} entries from disk");
             }
             catch (Exception ex)

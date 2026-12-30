@@ -119,14 +119,13 @@
       justify-content: space-between;
       align-items: center;
       margin-bottom: 2em;
-      padding-top: 2em;
       flex-wrap: wrap;
       gap: 1em;
       position: relative;
     }
 
     .je-calendar-title {
-      font-size: 2em;
+      font-size: 1.4em;
       font-weight: 600;
       margin: 0;
     }
@@ -934,7 +933,7 @@
       }
 
       .je-calendar-title {
-        font-size: 1.5em;
+        font-size: 1.25em;
       }
 
       .je-calendar-actions {

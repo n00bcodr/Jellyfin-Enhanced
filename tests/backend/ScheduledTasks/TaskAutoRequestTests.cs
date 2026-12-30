@@ -266,22 +266,31 @@ public class TaskAutoRequestTests
     [Theory]
     // A 4K request is blocked by a pending, processing or available 4K copy (status4k), like status blocks
     // today; once the 4K copy is gone the next play sends the expected body.
-    [InlineData("custom", 1, 2, false, true, Custom4kBody)]
-    [InlineData("custom", 1, 3, false, true, Custom4kBody)]
-    [InlineData("custom", 1, 5, false, true, Custom4kBody)]
-    [InlineData("original", -1, 2, false, true, Original4kBody)]
-    [InlineData("original", -1, 5, false, true, Original4kBody)]
+    [InlineData("custom", 1, 2, false, true, false, Custom4kBody)]
+    [InlineData("custom", 1, 3, false, true, false, Custom4kBody)]
+    [InlineData("custom", 1, 5, false, true, false, Custom4kBody)]
+    [InlineData("original", -1, 2, false, true, false, Original4kBody)]
+    [InlineData("original", -1, 5, false, true, false, Original4kBody)]
     // Other 4K states still request.
-    [InlineData("custom", 1, 1, false, false, Custom4kBody)]
-    [InlineData("custom", 1, 4, false, false, Custom4kBody)]
-    // A non-4K request ignores status4k.
-    [InlineData("custom", 0, 2, false, false, "{\"mediaType\":\"movie\",\"mediaId\":124,\"serverId\":0,\"profileId\":7,\"rootFolder\":\"/movies\"}")]
-    [InlineData("custom", 0, 5, false, false, "{\"mediaType\":\"movie\",\"mediaId\":124,\"serverId\":0,\"profileId\":7,\"rootFolder\":\"/movies\"}")]
-    [InlineData("default", -1, 2, false, false, DefaultBody)]
-    [InlineData("default", -1, 5, false, false, DefaultBody)]
+    [InlineData("custom", 1, 1, false, false, false, Custom4kBody)]
+    [InlineData("custom", 1, 4, false, false, false, Custom4kBody)]
+    // A non-4K request ignores status4k by default.
+    [InlineData("custom", 0, 2, false, false, false, "{\"mediaType\":\"movie\",\"mediaId\":124,\"serverId\":0,\"profileId\":7,\"rootFolder\":\"/movies\"}")]
+    [InlineData("custom", 0, 5, false, false, false, "{\"mediaType\":\"movie\",\"mediaId\":124,\"serverId\":0,\"profileId\":7,\"rootFolder\":\"/movies\"}")]
+    [InlineData("default", -1, 2, false, false, false, DefaultBody)]
+    [InlineData("default", -1, 5, false, false, false, DefaultBody)]
     // The 4K fallback turns an original 4K request into a default one, so status4k doesn't block it.
-    [InlineData("original", -1, 2, true, false, DefaultBody)]
-    public async Task FourKRequestHonoursCollectionStatus4k(string mode, int serverId, int status4k, bool fallback, bool blocked, string expectedBody)
+    [InlineData("original", -1, 2, true, false, false, DefaultBody)]
+    // "Skip movies already in 4K" makes status4k block every mode, for the same three states only.
+    [InlineData("default", -1, 2, false, true, true, DefaultBody)]
+    [InlineData("default", -1, 3, false, true, true, DefaultBody)]
+    [InlineData("default", -1, 5, false, true, true, DefaultBody)]
+    [InlineData("custom", 0, 5, false, true, true, "{\"mediaType\":\"movie\",\"mediaId\":124,\"serverId\":0,\"profileId\":7,\"rootFolder\":\"/movies\"}")]
+    [InlineData("custom", 1, 5, false, true, true, Custom4kBody)]
+    [InlineData("original", -1, 5, true, true, true, DefaultBody)]
+    [InlineData("default", -1, 1, false, false, true, DefaultBody)]
+    [InlineData("default", -1, 4, false, false, true, DefaultBody)]
+    public async Task FourKRequestHonoursCollectionStatus4k(string mode, int serverId, int status4k, bool fallback, bool blocked, bool skipIf4k, string expectedBody)
     {
         using var f = new ApiPluginFixture();
         var config = f.Plugin.Configuration;
@@ -293,6 +302,7 @@ public class TaskAutoRequestTests
         config.AutoMovieRequestCheckReleaseDate = false;
         config.AutoMovieRequestQualityMode = mode;
         config.AutoMovieRequestFallbackOn4k = fallback;
+        config.AutoMovieRequestSkipIf4k = skipIf4k;
         config.AutoMovieRequestCustomServerId = serverId;
         config.AutoMovieRequestCustomProfileId = 7;
         config.AutoMovieRequestCustomRootFolder = "/movies";

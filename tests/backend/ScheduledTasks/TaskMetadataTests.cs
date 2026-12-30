@@ -104,6 +104,33 @@ public class TaskMetadataTests
         library.Verify(l => l.UpdateItemAsync(It.IsAny<BaseItem>(), It.IsAny<BaseItem>(), It.IsAny<ItemUpdateType>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Theory]
+    [InlineData(false, 0)] // the account status cannot be read
+    [InlineData(true, 150)] // the first batch is answered, the second fails
+    public async Task AFetchMdblistDidNotAnswerFailsTheTaskAndKeepsWhatCameIn(bool accountAnswers, int kept)
+    {
+        using var f = new ApiPluginFixture();
+        var config = f.Plugin.Configuration;
+        config.MdblistRatingsEnabled = config.MdblistRatingsFetchEnabled = true;
+        config.MdblistApiKey = "test";
+        var library = new Mock<ILibraryManager>();
+        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(Enumerable.Range(1, 151)
+            .Select(id => (BaseItem)new Movie { Id = Guid.NewGuid(), ProviderIds = new() { ["Tmdb"] = id.ToString() } }).ToArray());
+        var batches = 0;
+        using var transport = new IntegrationTransport(async (request, ct) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/user")
+                return accountAnswers ? IntegrationTransport.Response("{\"rate_limit\":1000,\"rate_limit_remaining\":1000,\"rate_limit_reset\":1800000000}") : IntegrationTransport.Response("{}", 500);
+            if (++batches == 2) return IntegrationTransport.Response("{}", 500);
+            using var requested = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            return IntegrationTransport.Response(JsonSerializer.Serialize(requested.RootElement.GetProperty("ids").EnumerateArray()
+                .Select(id => new { ids = new { tmdb = id.GetInt64() }, ratings = new[] { new { source = "imdb", score = 81 } } })));
+        });
+        using var service = new MdblistService(transport, f.Core.Paths.Object, f.Core.Logger);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new MdblistRatingsFetchTask(library.Object, service, f.Core.Logger).ExecuteAsync(new Progress<double>(), default));
+        Assert.Equal(kept, Enumerable.Range(1, 151).Count(id => !service.NeedsFetch("movie", id.ToString())));
+    }
+
     [Fact]
     public async Task ArrSyncPreservesUnrelatedTagsFiltersLabelsAndDoesNotRewriteIdenticalResults()
     {

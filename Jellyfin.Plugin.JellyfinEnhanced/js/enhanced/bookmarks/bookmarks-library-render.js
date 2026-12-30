@@ -176,6 +176,7 @@
     // Create UI
     container.innerHTML = `
       <div class="je-bookmarks-wrapper">
+        ${JE.core.ui.pageHeaderHtml({ title: JE.t('bookmarks_library_title'), icon: 'bookmark', count: totalBookmarks })}
         <div class="je-bookmark-tabs">
           <button class="je-tab ${currentTab === 'movie' ? 'active' : ''}" data-tab="movie">
             ${JE.t('bookmarks_library_tab_movies')}

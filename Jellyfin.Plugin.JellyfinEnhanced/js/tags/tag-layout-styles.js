@@ -71,7 +71,9 @@
         return `
             /* Flush removes the visible edge seam while preserving the chip's
                border-box metrics. Clip only the touching sides of its shadow;
-               the inward sides keep the group's original border and shadow. */
+               the inward sides keep the group's original border and shadow.
+               The touching sides leave 1px, which the host clips at the card's
+               edge: a cut between two pixels would fade the chip's last one. */
             ${F} ${FLUSH_CHIP} {
                 --je-flush-clip-top: -12px; --je-flush-clip-right: -12px;
                 --je-flush-clip-bottom: -12px; --je-flush-clip-left: -12px;
@@ -83,12 +85,12 @@
                 --je-flush-clip-bottom: -100vw; --je-flush-clip-left: -100vw;
             }
             ${F}:is([data-je-slot="tl"], [data-je-slot="bl"], [data-je-slot="ml"]) ${FLUSH_CHIP} {
-                border-left-color: transparent !important; --je-flush-clip-left: 0px;
+                border-left-color: transparent !important; --je-flush-clip-left: -1px;
                 --je-flush-ring-left: 0px; --je-flush-ring-content: ''; --je-tag-ring-outline: transparent;
                 border-top-left-radius: 0; border-bottom-left-radius: 0;
             }
             ${F}:is([data-je-slot="tr"], [data-je-slot="br"], [data-je-slot="mr"]) ${FLUSH_CHIP} {
-                border-right-color: transparent !important; --je-flush-clip-right: 0px;
+                border-right-color: transparent !important; --je-flush-clip-right: -1px;
                 --je-flush-ring-right: 0px; --je-flush-ring-content: ''; --je-tag-ring-outline: transparent;
                 border-top-right-radius: 0; border-bottom-right-radius: 0;
             }
@@ -97,7 +99,7 @@
             ${F}[data-je-slot="tc"] ${FLUSH_CHIP}[data-je-flush-top],
             ${F}[data-je-slot="tc"] ${CHIP_LINK}[data-je-flush-top] > ${BOX_CHIP},
             ${F}:is([data-je-slot="tl"], [data-je-slot="tr"]) > .je-tag-more:only-child {
-                border-top-color: transparent !important; --je-flush-clip-top: 0px;
+                border-top-color: transparent !important; --je-flush-clip-top: -1px;
                 --je-flush-ring-top: 0px; --je-flush-ring-content: ''; --je-tag-ring-outline: transparent;
                 border-top-left-radius: 0; border-top-right-radius: 0;
             }
@@ -106,7 +108,7 @@
             ${F}[data-je-slot="bc"] ${FLUSH_CHIP}[data-je-flush-bottom],
             ${F}[data-je-slot="bc"] ${CHIP_LINK}[data-je-flush-bottom] > ${BOX_CHIP},
             ${F}:is([data-je-slot="bl"], [data-je-slot="br"]) > .je-tag-more:only-child {
-                border-bottom-color: transparent !important; --je-flush-clip-bottom: 0px;
+                border-bottom-color: transparent !important; --je-flush-clip-bottom: -1px;
                 --je-flush-ring-bottom: 0px; --je-flush-ring-content: ''; --je-tag-ring-outline: transparent;
                 border-bottom-left-radius: 0; border-bottom-right-radius: 0;
             }

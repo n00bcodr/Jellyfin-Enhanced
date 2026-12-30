@@ -10,6 +10,53 @@
     const internal = JE.internals.moreInfoModal;
     const escapeHtml = JE.escapeHtml;
 
+    // Kept out of more-info-modal-styles.js, which every Seerr page loads before the modal is opened.
+    JE.core?.ui?.injectCss?.('je-more-info-facts-styles', `
+        /* Rows that can hold several lines: the label sits level with the first one. */
+        .je-more-info-stat-row-list {
+            align-items: baseline;
+        }
+
+        .je-more-info-release-icon {
+            font-family: 'JE Material Symbols Rounded';
+            font-weight: normal;
+            font-style: normal;
+            font-size: 1.2em;
+            line-height: 1;
+            letter-spacing: normal;
+            text-transform: none;
+            display: inline-block;
+            white-space: nowrap;
+            word-wrap: normal;
+            direction: ltr;
+            -webkit-font-feature-settings: 'liga';
+            font-feature-settings: 'liga';
+            vertical-align: middle;
+            margin-inline-end: 6px;
+            opacity: 0.7;
+        }
+
+        .je-more-info-studios-toggle {
+            background: none;
+            border: 0;
+            padding: 2px 0;
+            color: inherit;
+            font: inherit;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .je-more-info-studios-toggle:hover,
+        .je-more-info-studios-toggle:focus-visible {
+            text-decoration: underline;
+        }
+
+        html.layout-tv .je-more-info-studios-toggle:focus {
+            outline: 3px solid currentColor;
+            outline-offset: 3px;
+        }
+    `);
+
 /**
  * Build the modal content HTML
  */
@@ -105,7 +152,7 @@ function buildModalContent(data, mediaType) {
                         </div>
 
                         <div class="modal-right">
-                            ${buildRightPanel(data, mediaType, { budget, revenue, releaseDate, tmdbId: data.id })}
+                            ${buildRightPanel(data, mediaType, { budget, revenue, tmdbId: data.id })}
                         </div>
                     </div>
 
@@ -132,9 +179,118 @@ function formatFactDate(value) {
 }
 
 /**
+ * The country whose dates and streaming services the user sees: their Seerr streaming
+ * region when the admin follows it, else their Elsewhere region, else the admin default.
+ * @returns {string} Two-letter country code
+ */
+function viewerRegion() {
+    const adminDefault = String(JE?.pluginConfig?.DEFAULT_REGION || 'US').toUpperCase();
+    const followSeerr = !!JE?.pluginConfig?.ElsewhereUseSeerrRegion && !!JE?.pluginConfig?.JellyseerrEnabled;
+    const seerrRegion = followSeerr ? (JE?.jellyseerrAPI?.streamingRegion || null) : null;
+    return seerrRegion || String(JE?.userConfig?.elsewhere?.Region || '').toUpperCase() || adminDefault;
+}
+
+// TMDB release types in order of preference. Premieres (1) are left out: they are mostly
+// festival screenings, and a limited run (2) only counts when there is no wide one (3).
+const MOVIE_RELEASE_KINDS = [
+    { types: [3, 2], icon: 'local_movies', titleKey: 'calendar_cinema_release' },
+    { types: [4], icon: 'cloud', titleKey: 'calendar_digital_release' },
+    { types: [5], icon: 'album', titleKey: 'calendar_physical_release' },
+];
+
+// Series have one kind of date, named by the row's own label.
+const AIR_DATE_ICON = '<span class="je-more-info-release-icon" aria-hidden="true">tv</span>';
+
+/**
+ * A movie's cinema, digital and physical dates, each from the user's country, else the US.
+ * Spoiler Guard removes the dates from the data, which leaves this empty.
+ * @param {Object} data Seerr movie details
+ * @returns {{date: string, icon?: string, title?: string}[]} In date order
+ */
+function getMovieReleaseDates(data) {
+    const results = Array.isArray(data.releases?.results) ? data.releases.results : [];
+    const found = [];
+    for (const kind of MOVIE_RELEASE_KINDS) {
+        pick: for (const region of new Set([viewerRegion(), 'US'])) {
+            const entries = results.find(r => r?.iso_3166_1 === region)?.release_dates;
+            if (!Array.isArray(entries)) continue;
+            for (const type of kind.types) {
+                const dates = entries.filter(d => d?.type === type && d.release_date).map(d => String(d.release_date)).sort();
+                if (!dates.length) continue;
+                found.push({ date: dates[0], icon: kind.icon, title: `${JE.t(kind.titleKey)} (${region})` });
+                break pick;
+            }
+        }
+    }
+    found.sort((a, b) => a.date.localeCompare(b.date));
+    // TMDB's own release date still counts when neither country has a cinema date.
+    const hasCinema = found.some(entry => entry.icon === 'local_movies');
+    if (data.releaseDate && !hasCinema && !(found[0]?.date.slice(0, 10) <= data.releaseDate)) {
+        found.unshift({ date: data.releaseDate });
+    }
+    return found;
+}
+
+/**
+ * Build the release date row of a movie
+ */
+function buildReleaseDates(data) {
+    const dates = getMovieReleaseDates(data);
+    if (!dates.length) return '';
+    return `
+        <div class="je-more-info-stat-row je-more-info-stat-row-list">
+            <div class="je-more-info-stat-label">${JE.t('jellyseerr_modal_release_date')}</div>
+            <div class="je-more-info-stat-value">${dates.map(({ date, icon, title }) => `<div${title ? ` title="${escapeHtml(title)}"` : ''}>${icon
+                ? `<span class="je-more-info-release-icon" role="img" aria-label="${escapeHtml(title)}">${icon}</span>` : ''}${formatFactDate(date)}</div>`).join('')}</div>
+        </div>
+    `;
+}
+
+/**
+ * Name a TMDB language code in the user's UI language ("English" for "en").
+ * @param {Object} data Seerr details
+ * @returns {string}
+ */
+function originalLanguageName(data) {
+    const code = String(data.originalLanguage);
+    const name = JE.core?.mediaLanguage?.localName?.(code);
+    // The browser repeats codes it cannot name; TMDB has a few of its own ("cn", "xx").
+    if (name && name.toLowerCase() !== code.toLowerCase()) return name.charAt(0).toUpperCase() + name.slice(1);
+    return data.spokenLanguages?.find?.(l => l?.iso_639_1 === code)?.english_name || code.toUpperCase();
+}
+
+const STUDIOS_SHOWN = 3;
+
+/**
+ * Build the studios row; studios past the first few wait behind a Read More button.
+ */
+function buildStudios(data) {
+    const studios = data.productionCompanies;
+    if (!studios?.length) return '';
+    return `
+        <div class="je-more-info-stat-row je-more-info-stat-row-list">
+            <div class="je-more-info-stat-label">${JE.t('jellyseerr_modal_studios')}</div>
+            <div class="je-more-info-stat-value">${studios.map((c, i) => `<div${i >= STUDIOS_SHOWN ? ' data-extra-studio hidden' : ''}>${escapeHtml(c.name)}</div>`).join('')}${studios.length > STUDIOS_SHOWN
+                ? `<button type="button" class="je-more-info-studios-toggle" aria-expanded="false">${escapeHtml(JE.t('reviews_read_more'))}</button>` : ''}</div>
+        </div>
+    `;
+}
+
+/**
+ * Show or hide the studios past the first few
+ * @param {HTMLElement} button The row's Read More button
+ */
+function toggleStudios(button) {
+    const open = button.getAttribute('aria-expanded') !== 'true';
+    button.parentElement.querySelectorAll('[data-extra-studio]').forEach(el => { el.hidden = !open; });
+    button.setAttribute('aria-expanded', String(open));
+    button.textContent = JE.t(open ? 'reviews_read_less' : 'reviews_read_more');
+}
+
+/**
  * Build right panel with ratings and stats
  */
-function buildRightPanel(data, mediaType, { budget, revenue, releaseDate, tmdbId }) {
+function buildRightPanel(data, mediaType, { budget, revenue, tmdbId }) {
     return `
         <div class="je-more-info-right-panel">
             <div class="je-more-info-media-ratings" data-mount="ratings">
@@ -156,23 +312,16 @@ function buildRightPanel(data, mediaType, { budget, revenue, releaseDate, tmdbId
                     ${data.firstAirDate ? `
                         <div class="je-more-info-stat-row">
                             <div class="je-more-info-stat-label">${JE.t('jellyseerr_modal_first_air_date')}</div>
-                            <div class="je-more-info-stat-value">${formatFactDate(data.firstAirDate)}</div>
+                            <div class="je-more-info-stat-value">${AIR_DATE_ICON}${formatFactDate(data.firstAirDate)}</div>
                         </div>
                     ` : ''}
                     ${data.lastAirDate ? `
                         <div class="je-more-info-stat-row">
                             <div class="je-more-info-stat-label">${JE.t('jellyseerr_modal_last_air_date')}</div>
-                            <div class="je-more-info-stat-value">${formatFactDate(data.lastAirDate)}</div>
+                            <div class="je-more-info-stat-value">${AIR_DATE_ICON}${formatFactDate(data.lastAirDate)}</div>
                         </div>
                     ` : ''}
-                ` : `
-                    ${releaseDate ? `
-                        <div class="je-more-info-stat-row">
-                            <div class="je-more-info-stat-label">${JE.t('jellyseerr_modal_release_date')}</div>
-                            <div class="je-more-info-stat-value">${formatFactDate(releaseDate)}</div>
-                        </div>
-                    ` : ''}
-                `}
+                ` : buildReleaseDates(data)}
 
                 ${revenue ? `
                     <div class="je-more-info-stat-row">
@@ -191,12 +340,12 @@ function buildRightPanel(data, mediaType, { budget, revenue, releaseDate, tmdbId
                 ${data.originalLanguage ? `
                     <div class="je-more-info-stat-row">
                         <div class="je-more-info-stat-label">${JE.t('jellyseerr_modal_original_language')}</div>
-                        <div class="je-more-info-stat-value">${data.originalLanguage.toUpperCase()}</div>
+                        <div class="je-more-info-stat-value">${escapeHtml(originalLanguageName(data))}</div>
                     </div>
                 ` : ''}
 
                 ${data.productionCountries?.length ? `
-                    <div class="je-more-info-stat-row">
+                    <div class="je-more-info-stat-row je-more-info-stat-row-list">
                         <div class="je-more-info-stat-label">${JE.t('jellyseerr_modal_production_country')}</div>
                         <div class="je-more-info-stat-value">${data.productionCountries.map(c => {
                             const disp = c?.name === 'United States of America' ? 'United States' : (c?.name || '');
@@ -206,12 +355,7 @@ function buildRightPanel(data, mediaType, { budget, revenue, releaseDate, tmdbId
                     </div>
                 ` : ''}
 
-                ${data.productionCompanies?.length ? `
-                    <div class="je-more-info-stat-row">
-                        <div class="je-more-info-stat-label">${JE.t('jellyseerr_modal_studios')}</div>
-                        <div class="je-more-info-stat-value">${data.productionCompanies.slice(0, 3).map(c => escapeHtml(c.name)).join(', ')}</div>
-                    </div>
-                ` : ''}
+                ${buildStudios(data)}
 
                 ${buildStreamingProviders(data)}
             </div>
@@ -227,12 +371,7 @@ function buildStreamingProviders(data) {
     // watchProviders comes from Seerr's own title detail, so no TMDB key is needed.
     if (!Array.isArray(data.watchProviders)) return '';
 
-    // Region: the user's Seerr streaming region when the admin option is on,
-    // otherwise their Elsewhere region, then the admin default.
-    const adminDefault = String(JE?.pluginConfig?.DEFAULT_REGION || 'US').toUpperCase();
-    const followSeerr = !!JE?.pluginConfig?.ElsewhereUseSeerrRegion && !!JE?.pluginConfig?.JellyseerrEnabled;
-    const seerrRegion = followSeerr ? (JE?.jellyseerrAPI?.streamingRegion || null) : null;
-    const region = seerrRegion || String(JE?.userConfig?.elsewhere?.Region || '').toUpperCase() || adminDefault;
+    const region = viewerRegion();
 
     let regionNode = data.watchProviders.find(r => r.iso_3166_1 === region);
     // With TMDB the row falls back to another region's list; on Seerr data it
@@ -472,6 +611,7 @@ function buildPersonPlaceholder() {
 }
     internal.buildModalContent = buildModalContent;
     internal.buildRightPanel = buildRightPanel;
+    internal.toggleStudios = toggleStudios;
     internal.buildStreamingProviders = buildStreamingProviders;
     internal.buildCollectionCard = buildCollectionCard;
     internal.buildKeywordsSection = buildKeywordsSection;

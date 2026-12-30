@@ -104,7 +104,7 @@ With the server cache off, cards still waiting for a batch fetch are retried aft
     | `POST /JellyfinEnhanced/tag-cache/rebuild` | Administrator only; starts a full background rebuild. Returns 400 with server mode off, or 409 if a rebuild is already running |
     | `GET /JellyfinEnhanced/audio-language-tags?codes=…` | Returns base/regional synchronized tag names for the supplied comma-separated language codes; empty mapping when sync is off |
 
-## Native Poster Tags (Experimental)
+## Native Poster Tags { #native-poster-tags-experimental }
 
 Native Poster Tags add your enabled poster groups to images shown in eligible native apps, without changing the original artwork files. The feature is built into JE, so you need no companion plugin or client modification.
 
@@ -120,17 +120,17 @@ Native Poster Tags add your enabled poster groups to images shown in eligible na
 **How to use:**
 
 1. Enable suitable tag groups and ensure the items have the required metadata.
-2. On the Media Tags admin tab → **Server**, turn on **Native poster tags (experimental)**.
-3. Each user can opt out with **Show Tags in Native Clients (Experimental)** in [**Media Tags** → **Layout**](../open-in-jellyfin.md?jeSection=media-tags).
+2. On the Media Tags admin tab → **Server**, turn on **Native poster tags**.
+3. Each user can opt out with **Show Tags in Native Clients** in [**Media Tags** → **Layout**](../open-in-jellyfin.md?jeSection=media-tags).
 4. Reopen the native app's library or restart the app to pick up changed poster addresses.
 
 ![Native poster tag master switch and client exclusions](../images/admin/native-tags.webp)
 
 | Setting | Default | What it does |
 |---|---|---|
-| Admin: **Native poster tags (experimental)** | Off | Server-wide master switch; off serves original posters and stops native tag composition |
+| Admin: **Native poster tags** | Off | Server-wide master switch; off serves original posters and stops native tag composition |
 | Admin: **Additional excluded apps** | Empty | Adds web-wrapper client names that should retain original posters; newline- or comma-separated |
-| Personal: **Show Tags in Native Clients (Experimental)** | On while allowed | Shows tags in native clients; hidden while the master switch is off, retaining the saved choice |
+| Personal: **Show Tags in Native Clients** | On while allowed | Shows tags in native clients; hidden while the master switch is off, retaining the saved choice |
 
 ??? info "Stored native preferences"
     The admin configuration uses `NativePosterTagsEnabled` and `NativePosterTagsWebClientNames` for the master switch and additional client exclusions. The personal `UseNativePosterTags` value permits native tags when null or true; false opts out while retaining the preference when the master switch is off.
@@ -210,7 +210,7 @@ Use Tag Styles to recolour poster tags without writing CSS. You pick a preset, t
 | Setting | Default | What it does |
 |---|---|---|
 | **Use these tag colours** | Off | Turns the colours on. Turning it off keeps your edits |
-| **Apply to** | **Both** | **Web** recolours the overlays in Jellyfin Web; **Native posters** recolours the tags drawn into posters for apps such as Android TV (needs **Native poster tags (experimental)**) |
+| **Apply to** | **Both** | **Web** recolours the overlays in Jellyfin Web; **Native posters** recolours the tags drawn into posters for apps such as Android TV (needs **Native poster tags**) |
 | **Preset** | **Default** | The colours every tag starts from (see below) |
 | **Let users pick their own preset** | Off | Adds the **Colours** tab to each user's **Media Tags** section. Your group and tag colours stay on top of the preset a user picks |
 | **Reset all colours** | | Clears every group and tag colour and returns to the **Default** preset after a confirmation; **Undo** in the message brings them back |
@@ -355,7 +355,7 @@ With **Let users pick their own preset** on, users choose **Tag Colours** on the
 Styles change colours, not size, shape, position or visibility. For web layout, sizing, hiding and more detailed styling, see [CSS Customization](../advanced/css-customization.md).
 
 !!! note "Style requirements"
-    Native colours need **Native poster tags (experimental)**. Enable the tag feature and supply metadata first: CSS cannot create missing tags or restyle pixels already drawn into an image.
+    Native colours need **Native poster tags**. Enable the tag feature and supply metadata first: CSS cannot create missing tags or restyle pixels already drawn into an image.
 
 ??? info "Stored style configuration"
     The saved fields are `TagStylesEnabled`, `TagStyleTarget` (`both`, `web` or `native`), `TagStylePreset` (`default`, `glass`, `outline`, `dark`, `light`, `mono` or `poster`), `TagStylesAllowUserPreset`, and `TagStyleOverrides`: an empty string, or a version 2 document `{"v":2,"preset":…,"groups":{…},"labels":{…}}` holding only the colours you set. Settings saved before this editor (version 1, with colours per quality label, age board, rating chip and genre) still load and look exactly as before: each tag you had changed keeps the colours it was drawn with, and the preset becomes **Default**, because the old presets were already baked into those colours. They are converted to version 2 on the next save. `TagStyleApplyScope` is no longer used. Each user's choice is `TagStylePreset` in their settings (`null` follows the admin). Saving checks the document, in either version: anything that is not a colour, an unknown group, tag or field, or a document over 40 KB keeps the current styles. See the [API reference](../advanced/api.md#style-and-native-preview-contracts) for the full format.

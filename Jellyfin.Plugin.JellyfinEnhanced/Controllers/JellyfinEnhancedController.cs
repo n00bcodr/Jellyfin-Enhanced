@@ -914,6 +914,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 _userCache.Clear();
             }
 
+            // A changed Seerr address or key must not keep answering with the old server's count.
+            InvalidatePendingRequestCount();
+
             lock (_userIdCacheLock)
             {
                 _userIdCache.Clear();
@@ -940,6 +943,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             // queue/history caches rather than waiting out their TTL.
             InvalidateArrQueueCache();
             InvalidateArrHistoryCache();
+            SonarrNextAiringCache.Clear();
         }
 
         internal static void InvalidateArrQueueCache()
@@ -4830,6 +4834,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                 config.DownloadsFilterByUserRequests,
                 config.DownloadsShowHistory,
                 config.DownloadsHistoryAdminOnly,
+                config.DownloadsTabBadgeEnabled,
+                config.DownloadsTabBadgeAccent,
+                config.DownloadsStatusBadgeEnabled,
+                config.DownloadsStatusBadgeAccent,
 
                 // Calendar Page Settings
                 config.CalendarPageEnabled,
@@ -10696,7 +10704,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             var state = _whatsNewService.GetState();
             if (state == null)
             {
-                return Ok(new { pluginVersion = default(string), newSettings = new Dictionary<string, string>(), mediaTags = new Dictionary<string, object>() });
+                return Ok(new { pluginVersion = default(string), newSettings = new Dictionary<string, string>(), releaseDates = new Dictionary<string, string>(), mediaTags = new Dictionary<string, object>() });
             }
 
             // New settings that live on the Media Tags tab: where on it, so the banner can open it there.
@@ -10704,7 +10712,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             var mediaTags = state.NewSettings.Keys
                 .Where(locations.ContainsKey)
                 .ToDictionary(id => id, id => (object)new { page = Services.WhatsNewService.MediaTagsPageName, tab = locations[id].Tab, group = locations[id].Group }, StringComparer.Ordinal);
-            return Ok(new { pluginVersion = state.PluginVersion, newSettings = state.NewSettings, mediaTags });
+            var releaseDates = _whatsNewService.GetReleases()
+                .Where(r => state.NewSettings.ContainsValue(r.Version))
+                .ToDictionary(r => r.Version, r => r.Date, StringComparer.Ordinal);
+            return Ok(new { pluginVersion = state.PluginVersion, newSettings = state.NewSettings, releaseDates, mediaTags });
         }
 
         [HttpPost("whats-new/dismiss")]
@@ -10947,11 +10958,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     // Name to "Season X, Episode Y"; the stub must agree — leaking the
                     // raw Name here would defeat the title toggle.
                     string? stubName = item.Name;
-                    if (spReplaceTitle
-                        && spEp.IndexNumber.HasValue
-                        && spEp.ParentIndexNumber.HasValue)
+                    if (spReplaceTitle)
                     {
-                        stubName = $"Season {spEp.ParentIndexNumber.Value}, Episode {spEp.IndexNumber.Value}";
+                        stubName = Services.SpoilerFieldStripFilter.HiddenEpisodeName(spoilerCfg!, spEp.ParentIndexNumber, spEp.IndexNumber);
                     }
 
                     // Compute MediaStreams when SpoilerStripTags is off so quality /
@@ -11198,9 +11207,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     && item is MediaBrowser.Controller.Entities.TV.Season spSeason)
                 {
                     string? stubName = item.Name;
-                    if (spReplaceTitle && spSeason.IndexNumber.HasValue)
+                    if (spReplaceTitle)
                     {
-                        stubName = $"Season {spSeason.IndexNumber.Value}";
+                        stubName = Services.SpoilerFieldStripFilter.HiddenSeasonName(spoilerCfg!, spSeason.IndexNumber);
                     }
                     var seasonFacts = TagDataEpisodeFacts(spSeason);
                     results.Add(new
@@ -12819,6 +12828,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
         private UserSpoilerBlur? LoadSpoilerStateForTagStrip(Guid userId)
         {
+            // Titles just added count as guarded until their guards are written; read before the state, as
+            // SpoilerUserResolver.LoadUserState does.
+            var arriving = Services.SpoilerLibraryAddAutoEnabler.ArrivingTitles(_libraryManager);
+            var state = ReadSpoilerStateForTagStrip(userId);
+            return arriving.Count == 0 ? state : Services.SpoilerLibraryAddAutoEnabler.WithArriving(state ?? new UserSpoilerBlur(), arriving);
+        }
+
+        private UserSpoilerBlur? ReadSpoilerStateForTagStrip(Guid userId)
+        {
             var userKey = userId.ToString("N");
             var fileName = Services.SpoilerBlurImageFilter.SpoilerBlurFileName;
             if (!_userConfigurationManager.UserConfigurationExists(userKey, fileName))
@@ -13535,6 +13553,227 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             };
         }
 
+        // Seerr's pending count is the same for everyone who may see it, so one short-lived copy
+        // serves every approver's badge poll instead of one upstream call each.
+        private static (int Count, DateTime At)? _pendingRequestCountCache;
+        private static readonly object _pendingRequestCountLock = new();
+        private static long _pendingRequestCountGeneration;
+
+        /// <summary>Drops the kept pending count, so the next badge poll asks Seerr again.</summary>
+        private static void InvalidatePendingRequestCount()
+        {
+            lock (_pendingRequestCountLock)
+            {
+                Interlocked.Increment(ref _pendingRequestCountGeneration);
+                _pendingRequestCountCache = null;
+            }
+        }
+        private static readonly TimeSpan _pendingRequestCountTtl = TimeSpan.FromSeconds(20);
+
+        /// <summary>
+        /// Number of requests waiting for approval, for the badge on the Requests tab (#1181).
+        /// Only people who can approve (Jellyfin admins, Seerr Admin or Manage Requests) get a
+        /// number; everyone else gets <c>canApprove: false</c> with 0, so the client stops asking.
+        /// A Seerr that cannot be reached answers <c>count: null</c>, which the badge treats as
+        /// "unknown" and leaves as it was.
+        /// </summary>
+        [HttpGet("arr/requests/pending-count")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        [Authorize]
+        public async Task<IActionResult> GetPendingRequestCount()
+        {
+            var config = JellyfinEnhanced.Instance?.Configuration;
+            if (config == null)
+                return StatusCode(500, "Plugin configuration not available");
+
+            if (!config.DownloadsPageEnabled || !config.DownloadsTabBadgeEnabled
+                || string.IsNullOrWhiteSpace(config.JellyseerrUrls) || string.IsNullOrWhiteSpace(config.JellyseerrApiKey))
+            {
+                return Ok(new { canApprove = (bool?)false, count = 0 });
+            }
+
+            var jellyfinUserId = UserHelper.GetCurrentUserId(User)?.ToString();
+            if (string.IsNullOrEmpty(jellyfinUserId))
+                return BadRequest(new { message = "Jellyfin User ID was not provided in claims." });
+
+            var jellyseerrUser = await GetJellyseerrUser(jellyfinUserId, allowAutoImport: false);
+            // No Seerr user: not linked, or the lookup failed just now. Unknown, so the client may try again a few times.
+            if (jellyseerrUser == null)
+                return Ok(new { canApprove = (bool?)null, count = 0 });
+            var canApprove = IsAdminUser() || JellyseerrPermissionHelper.HasAnyPermission(
+                jellyseerrUser.Permissions,
+                JellyseerrPermission.ADMIN | JellyseerrPermission.MANAGE_REQUESTS);
+            // The number is Seerr's total. The Requests page shows a manager only what their view permission and
+            // the Downloads filter allow, and drops what a rating limit hides: for those users the total would
+            // not match the list and would reveal what the limit hides, so they get no badge.
+            if (canApprove && !IsAdminUser())
+            {
+                var seesAll = !config.DownloadsFilterByUserRequests && JellyseerrPermissionHelper.HasAnyPermission(
+                    jellyseerrUser.Permissions,
+                    JellyseerrPermission.ADMIN | JellyseerrPermission.MANAGE_REQUESTS | JellyseerrPermission.REQUEST_VIEW);
+                if (!seesAll || _parentalFilter.TryGetRestrictedPolicy(jellyfinUserId, out _, _requestUsers.Get))
+                    canApprove = false;
+            }
+            if (!canApprove)
+                return Ok(new { canApprove = (bool?)false, count = 0 });
+
+            lock (_pendingRequestCountLock)
+            {
+                if (_pendingRequestCountCache is { } hit && DateTime.UtcNow - hit.At < _pendingRequestCountTtl)
+                    return Ok(new { canApprove = (bool?)true, count = (int?)hit.Count });
+            }
+
+            // A config save during the call clears the cache: the old server's number must not be stored after it.
+            var generation = Interlocked.Read(ref _pendingRequestCountGeneration);
+            var client = Helpers.Jellyseerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
+            client.Timeout = TimeSpan.FromSeconds(10);
+            var urls = config.JellyseerrUrls.Split(new[] { '\r', '\n', ',' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(u => u.Trim().TrimEnd('/'))
+                .Where(u => !string.IsNullOrWhiteSpace(u));
+            foreach (var url in urls)
+            {
+                var uri = $"{url}/api/v1/request/count";
+                try
+                {
+                    using var request = Helpers.Jellyseerr.SeerrHttpHelper.BuildRequest(HttpMethod.Get, uri, config.JellyseerrApiKey);
+                    using var response = await client.SendAsync(request, HttpContext.RequestAborted);
+                    var (json, error) = await Helpers.Jellyseerr.SeerrHttpHelper.ReadResponseAsync(response, uri);
+                    if (error != null || json == null)
+                    {
+                        _logger.Warning($"Seerr request count failed at {url}: status={error?.HttpStatus} - {error?.Message}");
+                        continue;
+                    }
+                    var pending = JObject.Parse(json)["pending"]?.Value<int?>();
+                    if (pending == null)
+                        continue;
+                    var count = Math.Max(0, pending.Value);
+                    lock (_pendingRequestCountLock)
+                    {
+                        if (Interlocked.Read(ref _pendingRequestCountGeneration) == generation)
+                            _pendingRequestCountCache = (count, DateTime.UtcNow);
+                    }
+                    return Ok(new { canApprove = (bool?)true, count = (int?)count });
+                }
+                catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warning($"Seerr request count threw at {url}: {ex.Message}");
+                }
+            }
+
+            return Ok(new { canApprove = (bool?)true, count = (int?)null });
+        }
+
+        /// <summary>
+        /// How many of the caller's own requests were approved, declined or became available since they last
+        /// opened the Requests page, for the badge on the Requests tab (#1182). The first call only records
+        /// where things stand, so nobody starts with their whole history counted.
+        /// <c>tracked</c> is false when the badge is off and null when no Seerr user was found; a Seerr that
+        /// cannot be reached answers <c>count: null</c>, which the badge treats as "unknown".
+        /// </summary>
+        [HttpGet("arr/requests/status-changes")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        [Authorize]
+        public Task<IActionResult> GetRequestStatusChanges() => RequestStatusChangesAsync(markSeen: false);
+
+        /// <summary>
+        /// Records the caller's own requests as seen, which clears the badge. Sent while the Requests page is open.
+        /// </summary>
+        [HttpPost("arr/requests/status-changes/seen")]
+        [Authorize]
+        public Task<IActionResult> MarkRequestStatusChangesSeen() => RequestStatusChangesAsync(markSeen: true);
+
+        private async Task<IActionResult> RequestStatusChangesAsync(bool markSeen)
+        {
+            var config = JellyfinEnhanced.Instance?.Configuration;
+            if (config == null)
+                return StatusCode(500, "Plugin configuration not available");
+
+            if (!config.DownloadsPageEnabled || !config.DownloadsStatusBadgeEnabled
+                || string.IsNullOrWhiteSpace(config.JellyseerrUrls) || string.IsNullOrWhiteSpace(config.JellyseerrApiKey))
+            {
+                return Ok(new { tracked = (bool?)false, count = (int?)0 });
+            }
+
+            var jellyfinUserId = UserHelper.GetCurrentUserId(User)?.ToString();
+            if (string.IsNullOrEmpty(jellyfinUserId))
+                return BadRequest(new { message = "Jellyfin User ID was not provided in claims." });
+
+            var jellyseerrUser = await GetJellyseerrUser(jellyfinUserId, allowAutoImport: false);
+            if (jellyseerrUser == null)
+                return Ok(new { tracked = (bool?)null, count = (int?)0 });
+
+            var unknown = Ok(new { tracked = (bool?)true, count = (int?)null });
+            var json = await FetchOwnRequestsAsync(config, jellyseerrUser.Id);
+            if (json == null) return unknown;
+
+            try
+            {
+                // The Requests page drops what a rating limit hides, so the count must not include it.
+                var parental = await _parentalFilter.ApplyAsync(json, "/api/v1/request", jellyfinUserId, HttpContext.RequestAborted, _requestUsers.Get);
+                if (parental.Block) return unknown;
+
+                // The snapshot holds every request, also those the limit (or a rating that could not be looked up
+                // just now) hides: left out, they would count as new once they are listed again. Only the server reads it.
+                var entries = RequestStatusChanges.Read(JObject.Parse(json)["results"] as JArray);
+                var listed = RequestStatusChanges.Read(JObject.Parse(parental.Body!)["results"] as JArray);
+                var count = 0;
+                _userConfigurationManager.RmwUserConfiguration<RequestsSeen>(jellyfinUserId, RequestStatusChanges.FileName, seen =>
+                {
+                    // Also starts over when the account is linked to another Seerr user.
+                    if (markSeen || seen.SeerrUserId != jellyseerrUser.Id)
+                        return RequestStatusChanges.MarkSeen(seen, jellyseerrUser.Id, entries);
+                    count = RequestStatusChanges.Count(listed, seen);
+                    return 0;
+                });
+                return Ok(new { tracked = (bool?)true, count = (int?)count });
+            }
+            catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning($"Could not work out the request status changes for {ResolveUserDisplay(jellyfinUserId)}: {ex.Message}");
+                return unknown;
+            }
+        }
+
+        /// <summary>The Seerr user's own requests, most recently changed first; null when no configured address answers.</summary>
+        private async Task<string?> FetchOwnRequestsAsync(PluginConfiguration config, int seerrUserId)
+        {
+            var client = Helpers.Jellyseerr.SeerrHttpHelper.CreateClient(_httpClientFactory);
+            client.Timeout = TimeSpan.FromSeconds(10);
+            var urls = config.JellyseerrUrls.Split(new[] { '\r', '\n', ',' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(u => u.Trim().TrimEnd('/'))
+                .Where(u => !string.IsNullOrWhiteSpace(u));
+            foreach (var url in urls)
+            {
+                var uri = $"{url}/api/v1/request?take={RequestStatusChanges.WindowSize}&skip=0&sort=modified&requestedBy={seerrUserId}";
+                try
+                {
+                    using var request = Helpers.Jellyseerr.SeerrHttpHelper.BuildRequest(HttpMethod.Get, uri, config.JellyseerrApiKey);
+                    using var response = await client.SendAsync(request, HttpContext.RequestAborted);
+                    var (json, error) = await Helpers.Jellyseerr.SeerrHttpHelper.ReadResponseAsync(response, uri);
+                    if (error == null && json != null) return json;
+                    _logger.Warning($"Seerr own requests fetch failed at {url}: status={error?.HttpStatus} - {error?.Message}");
+                }
+                catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warning($"Seerr own requests fetch threw at {url}: {ex.Message}");
+                }
+            }
+
+            return null;
+        }
+
         [HttpGet("arr/requests")]
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         [Authorize]
@@ -13884,6 +14123,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                             // seasons), which masks a still-pending request and prevents the
                             // approve/decline buttons from rendering.
                             requestStatus = reqStatus,
+                            // A 4K request; mediaStatus and jellyfinMediaId above already describe the 4K copy.
+                            is4k = is4k,
                             requestedBy = displayName ?? username ?? "Unknown",
                             requestedByAvatar = avatarUrl,
                             createdAt = createdAtStr,
@@ -14000,14 +14241,30 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
         /// </summary>
         private async Task<Dictionary<int, DateTime>> GetSonarrNextAiringAsync(Configuration.PluginConfiguration config, CancellationToken ct)
         {
-            // ponytail: reads each instance's whole series list on every load; cache it if that gets slow.
-            var answers = await Task.WhenAll(config.GetEnabledSonarrInstances().Select(instance => FetchAndMapAsync<List<(int TvdbId, DateTime At)>>(
+            var answers = await Task.WhenAll(config.GetEnabledSonarrInstances().Select(instance => GetInstanceNextAiringAsync(instance, ct))).ConfigureAwait(false);
+            return answers.SelectMany(answer => answer)
+                .GroupBy(series => series.TvdbId)
+                .ToDictionary(group => group.Key, group => group.Min(series => series.At));
+        }
+
+        // Each instance's air times, by its fingerprint. Sonarr gives them only with its whole series list, so a
+        // read is kept for five minutes; one that failed is not kept.
+        private static readonly ConcurrentDictionary<string, (List<(int TvdbId, DateTime At)> Airing, DateTime Expires)> SonarrNextAiringCache = new();
+
+        private async Task<List<(int TvdbId, DateTime At)>> GetInstanceNextAiringAsync(ArrInstance instance, CancellationToken ct)
+        {
+            var key = ArrInstancesFingerprint(new List<ArrInstance> { instance });
+            if (SonarrNextAiringCache.TryGetValue(key, out var cached) && cached.Expires > DateTime.UtcNow) return cached.Airing;
+
+            var (read, _) = await FetchAndMapAsync<List<(int TvdbId, DateTime At)>?>(
                 instance,
                 "/api/v3/series",
                 data =>
                 {
+                    // Not a list: no answer, like a failed read.
+                    if (data is not JArray list) return null;
                     var airing = new List<(int TvdbId, DateTime At)>();
-                    foreach (var series in (data as JArray) ?? new JArray())
+                    foreach (var series in list)
                     {
                         var tvdbId = series["tvdbId"]?.Value<int?>();
                         var next = series["nextAiring"]?.Value<DateTime?>();
@@ -14016,14 +14273,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
                     return airing;
                 },
-                emptyResult: new List<(int TvdbId, DateTime At)>(),
+                emptyResult: null,
                 timeout: TimeSpan.FromSeconds(5),
                 contextLabel: "Sonarr next air times",
-                ct: ct))).ConfigureAwait(false);
+                ct: ct).ConfigureAwait(false);
+            if (read == null) return new List<(int TvdbId, DateTime At)>();
 
-            return answers.SelectMany(answer => answer.Result)
-                .GroupBy(series => series.TvdbId)
-                .ToDictionary(group => group.Key, group => group.Min(series => series.At));
+            SonarrNextAiringCache[key] = (read, DateTime.UtcNow.AddMinutes(5));
+            return read;
         }
 
         private static readonly ConcurrentDictionary<string, (bool Missing, DateTime Expires)> OrphanCheckCache = new();
@@ -14298,6 +14555,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
                     IsAdminUser() ? error.ToAdminResponseShape() : error.ToResponseShape());
             }
 
+            InvalidatePendingRequestCount();
             return Ok(new { success = true });
         }
 
@@ -14419,6 +14677,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
             }
 
             _logger.Info($"[Request-Removal] Request {requestId} removed by {ResolveUserDisplay(jellyfinUserId)} ({(isOwner ? "owner" : "manager")})");
+            InvalidatePendingRequestCount();
             return Ok(new { success = true });
         }
 

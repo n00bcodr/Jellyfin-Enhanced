@@ -114,7 +114,7 @@ async function hub(page, options = {}) {
   });
   // The production panel template, for its stylesheet (the panel shell's grid, scroll areas and phone layout).
   await page.evaluate(() => Object.assign(window.JellyfinEnhanced, { fontSizePresets: [{ size: 1 }, { size: 1 }, { size: 1 }], fontFamilyPresets: [{ family: 'sans-serif' }],
-    subtitlePresets: [], subtitleTextEffectPresets: [], decodeSubtitleColor: () => ({ swatch: '#fff', alphaValue: 255 }), getSubtitleTextShadow: () => 'none' }));
+    subtitlePresets: [], subtitleTextEffectPresets: [], decodeSubtitleColor: () => ({ swatch: '#fff', alphaValue: 255 }), getSubtitleTextShadow: () => 'none', getSubtitleColors: () => ({ textColor: '#fff', bgColor: '#000' }) }));
   await load(page, ['enhanced/settingspanel/ui-panel-settings.js', 'enhanced/settingspanel/ui-panel-tag-editor.js', 'enhanced/settingspanel/ui-panel-tag-looks.js',
     'enhanced/settingspanel/ui-panel-tag-preview.js', 'enhanced/settingspanel/ui-panel-tag-portable.js', 'enhanced/settingspanel/ui-panel-media-tags.js',
     'enhanced/settingspanel/ui-panel-template.js']);

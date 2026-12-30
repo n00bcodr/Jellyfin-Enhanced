@@ -337,13 +337,6 @@ const css = `
             gap: 0.5rem;
         }
 
-        .je-more-info-actions-column {
-            display: flex;
-            flex-direction: column;
-            gap: 0.35rem;
-            align-items: flex-start;
-        }
-
         .je-more-info-button-group {
             display: inline-flex;
             align-items: stretch;
@@ -778,28 +771,6 @@ const css = `
             opacity: 0.7;
         }
 
-        .je-more-info-modal .stats-section {
-            margin-bottom: 1rem;
-        }
-
-        .je-more-info-modal .stats-section h3 {
-            font-size: 1rem;
-            margin: 0 0 0.75rem;
-        }
-
-        .je-more-info-modal .stats-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-            gap: 0.75rem;
-        }
-
-        .je-more-info-modal .stat-item {
-            background: rgba(255, 255, 255, 0.08);
-            padding: 0.75rem;
-            border-radius: 6px;
-            border: 1px solid rgba(255, 255, 255, 0.1);
-        }
-
         .je-more-info-modal .seasons-section {
             margin-bottom: 2rem;
         }
@@ -902,11 +873,6 @@ const css = `
         @keyframes je-skel-shimmer {
             0% { background-position: 100% 0; }
             100% { background-position: 0 0; }
-        }
-
-        .je-more-info-ratings-cell {
-            display: flex;
-            justify-content: flex-end;
         }
 
         /* Collection Card (Jellyseerr-style) */

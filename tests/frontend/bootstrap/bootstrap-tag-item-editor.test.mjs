@@ -768,6 +768,13 @@ test('the real item editor sample reacts to pointer, focus and the touch Hover p
   assert.equal(h.$('.je-tie-view [data-view="hover"]').getAttribute('aria-pressed'), 'true');
   h.click(h.$('.je-tie-view [data-view="rest"]'));
   assert.equal(reveal(), false);
+  // In Corners the pointer would only fade the tags (Hide tags on hover): they stay up, and the Hover view shows it.
+  sample.querySelector('.je-tag-host').dataset.jeLayout = 'corners';
+  sample.dispatchEvent(new h.window.Event('pointerenter'));
+  assert.equal(reveal(), false);
+  h.click(h.$('.je-tie-view [data-view="hover"]'));
+  assert.equal(reveal(), true);
+  h.click(h.$('.je-tie-view [data-view="rest"]'));
   h.JE.tagItemEditor.close();
   sample.dispatchEvent(new h.window.Event('pointerenter'));
   assert.equal(reveal(), false, 'closing disposes the interaction handlers');

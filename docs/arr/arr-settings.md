@@ -347,6 +347,10 @@ These are admin (server) settings:
 | **Show Seerr Issues Section** | Off | Adds Issues when Seerr is enabled. |
 | **Show Download History Section** | On | Shows recent import/failure results. |
 | **Restrict Download History to Admins** | Off | Hides History from non-admins other than Trusted users, enforced on the server. |
+| **Show Pending Count on the Requests Tab** | Off | Shows how many requests wait for approval as a number on the Requests tab. Jellyfin administrators see it, and so do Seerr users with Admin or Manage Requests when **Filter Downloads by User Requests** is off, they have no rating limit, and the Requests page lists every request for them (the number must match that list). It needs the native or Custom Tabs tab. Recounted every Poll Interval (even with Auto-Refresh off) while Home or the header link is shown, and at once after you approve, decline or remove a request. |
+| **Colour the Requests Tab While Requests Are Waiting** | Off | Shown when the count is on. Also colours the tab label with the theme accent while the number is above zero. |
+| **Show Request Updates on the Requests Tab** | Off | Shows each user how many of their own requests were approved, declined or became available since they last opened the Requests page. Opening the page clears it. People who see the pending count keep that number instead. Each user can turn it off under **UI Settings** in their Enhanced panel (**Show Request Updates**). It needs the native or Custom Tabs tab and is recounted every Poll Interval. |
+| **Colour the Requests Tab While There Are Updates** | Off | Shown when the updates count is on. Also colours the tab label with the theme accent until the user opens the page. |
 | **Add Requests as a native Home tab** | Off | Adds a Home tab without a companion plugin. |
 | **Use Plugin Pages for Requests** | Off | Uses the installed Plugin Pages integration. |
 | **Use Custom Tabs for Requests** | Off | Embeds Requests in a Custom Tabs tab. |
@@ -360,7 +364,7 @@ These are admin (server) settings:
 !!! warning "Turning off ownership filtering shares download titles"
     Turning off **Filter Downloads by User Requests** exposes all queue/history titles to authenticated viewers, subject to the History administrator restriction.
 
-Opening the page loads data independently of polling. Use the Downloads refresh icon to reload enabled sections.
+Opening the page loads data independently of polling. Use the refresh button at the right of the Requests title to reload enabled sections.
 
 ??? info "Ownership, refresh behavior, and History limits"
     Ownership matches use TMDB ID and media type. History retains at most 200 merged cards before user filtering and pagination.

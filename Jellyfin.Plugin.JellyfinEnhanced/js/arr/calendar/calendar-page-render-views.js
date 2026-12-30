@@ -439,9 +439,19 @@
       state.sidebarCollapsed = getDefaultSidebarCollapsed();
     }
 
+    // The title row every JE page shares; the range being shown labels the navigation below it.
+    const pageHeader = window.JellyfinEnhanced.core.ui.pageHeaderHtml({
+      title: window.JellyfinEnhanced.t("calendar_title") || "Calendar",
+      icon: "calendar_today",
+      actionsHtml: window.JellyfinEnhanced.core.ui.refreshButtonHtml(
+        window.JellyfinEnhanced.t?.("common_refresh") || "Refresh",
+        'onclick="window.JellyfinEnhanced.calendarPage.refresh(); event.stopPropagation();"'),
+    });
+
     container.innerHTML = `
+      ${pageHeader}
       <div class="je-calendar-header">
-        <h1 class="je-calendar-title">${formatRangeLabel()}</h1>
+        <h2 class="je-calendar-title">${formatRangeLabel()}</h2>
         <div class="je-calendar-actions je-calendar-actions-center">
           <div class="je-calendar-nav">
             <div class="je-calendar-nav-group">

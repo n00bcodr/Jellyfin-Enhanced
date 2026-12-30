@@ -27,21 +27,34 @@ public class CoreUsageTests
         using var f = new ApiPluginFixture();
         f.Plugin.Configuration.AnalyticsEnabled = true;
         f.Plugin.Configuration.AnalyticsShareUsageCounts = true;
+        // Relative, because a period past the backend's age limit is replaced.
+        var period = DateTime.UtcNow.AddDays(-10).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         using (var service = new UsageEventCounterService(f.Core.Paths.Object, f.Core.Logger))
         {
             Parallel.For(0, 100, _ => service.Increment("seerr.request_submitted"));
             var sent = service.GetSnapshot();
             service.Increment("seerr.request_submitted");
             Assert.Equal(100, sent.Counters["seerr.request_submitted"]);
-            service.ResetForNewPeriod("2026-10-05", sent.Counters);
+            service.ResetForNewPeriod(period, sent.Counters);
             Assert.Equal(1, service.GetSnapshot().Counters["seerr.request_submitted"]);
         }
         using var restarted = new UsageEventCounterService(f.Core.Paths.Object, f.Core.Logger);
-        Assert.Equal("2026-10-05", restarted.GetSnapshot().PeriodStart);
+        Assert.Equal(period, restarted.GetSnapshot().PeriodStart);
         Assert.Equal(1, restarted.GetSnapshot().Counters["seerr.request_submitted"]);
-        restarted.ResetForNewPeriod("2026-10-06");
+        restarted.ResetForNewPeriod(DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
         Assert.Empty(restarted.GetSnapshot().Counters);
     }
+
+    [Theory]
+    [InlineData("2026-12-25", "2026-12-25")]
+    [InlineData("2026-09-27", "2026-09-27")] // 89 days old
+    [InlineData("2026-09-26", "2026-12-25")] // 90 days old, refused from tomorrow
+    [InlineData("2025-01-01", "2026-12-25")]
+    [InlineData("2026-12-26", "2026-12-25")] // saved while the clock was ahead
+    [InlineData("2569-12-06", "2026-12-25")] // Buddhist calendar year
+    [InlineData("not-a-date", "2026-12-25")]
+    public void PeriodTheBackendWouldRefuseIsReplacedByToday(string stored, string expected) =>
+        Assert.Equal(expected, UsageEventCounterService.UsablePeriod(stored, new DateOnly(2026, 12, 25)));
 
     [Fact]
     public void PersistedUnknownAndNonpositiveCountersAreFiltered()

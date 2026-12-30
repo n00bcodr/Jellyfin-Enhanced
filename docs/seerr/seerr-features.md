@@ -242,6 +242,8 @@ Admin settings under [**Seerr** → **Discovery & UI Extras**](../open-in-jellyf
 
     More Info shows metadata, content rating, overview, requester names/avatars, and normal/4K status. Depending on upstream data, it includes download bars, cast/crew, trailers, keywords, collection membership, external links, and TV seasons with availability badges that link to the library when a Jellyfin season ID is resolved.
 
+    Movies list their cinema, digital, and physical release dates, each for your streaming country (your Seerr region when followed, else your Elsewhere region, else the server default) and otherwise for the US. Hover over a date to see its type and country. Festival premieres are left out. **Read More** under **Studios** lists the rest when there are more than three.
+
     It does not continuously poll. It shows up to 20 cast entries, 20 keywords, and six trailers. **View on SIMKL** is available when an IMDb ID exists, with no separate switch.
 
     On TV layouts, YouTube trailers play in More Info with Previous/Next controls and a remembered Auto next preference (on by default); supported external links open QR codes that can be scanned with a phone.
@@ -561,6 +563,21 @@ Admin settings under [**Pages** → **Requests Page**](../open-in-jellyfin.md?ta
 
     Polling stops when you leave the standalone page or switch away from its native Home or Custom Tabs tab. With Plugin Pages, it can continue after navigation until you reload or close the browser page. Hidden browser tabs are skipped. An issue-read HTTP 403 suppresses repeated issue polling while the permission-denied state persists. Updates refresh sections in place; cached upstream state can still be stale.
 
+### Pending count badge
+
+With **Show Pending Count on the Requests Tab** on, people who can approve requests see how many are waiting as a number on the Requests tab (and on its header link, or inside the header's More menu with a dot on More when the header is full). **Colour the Requests Tab While Requests Are Waiting** also tints the tab. It disappears at zero. See [Seerr settings](seerr-settings.md#show-downloads-section) for who sees it.
+
+### Request updates badge
+
+With **Show Request Updates on the Requests Tab** on, people see how many of their own requests changed since they last opened the Requests page, in the same places as the pending count. Opening the page clears it. Page visits are only recorded while the setting is on, so after turning it off and on again the first number can include changes from in between.
+
+- Approved, declined and available count. A request that was approved and then arrived counts once. For a show, available means every requested season is in.
+- Downloading, partly available, failed and deleted do not count, nor does anything the user did themselves, such as an auto-approved request.
+- People who see the pending count keep that number, also while it is zero.
+- The first time the badge runs for a user it only records where their requests stand, so old requests are not counted.
+- It covers the 100 most recently changed requests of that user, leaves out what a rating limit hides, and keeps its last number while Seerr cannot be reached.
+- Users can turn it off for themselves with **Show Request Updates** under **UI Settings** in the Enhanced panel. **Colour the Requests Tab While There Are Updates** also tints the tab.
+
 ### Usage
 
 #### Access Requests Page
@@ -825,6 +842,8 @@ Admin trigger settings; every option and default is in the [complete trigger and
     JE considers the entry immediately after the watched movie in Seerr's returned collection parts. It does not locally sort that array or search farther ahead if that next entry is already available/pending/processing or skipped by release checking.
 
     User/movie checks are throttled to about once per hour. **Original** copies Seerr request settings rather than the watched file's quality. Unusable original settings and an empty **Custom** configuration fall back to **Default**. The default **Use default instead of 4K fallback** behavior also falls back when original settings were 4K.
+
+    Seerr tracks 4K and non-4K copies separately. A movie you have only in 4K is still requested in non-4K unless **Skip movies already in 4K** is on.
 
 #### Auto Request Removal
 

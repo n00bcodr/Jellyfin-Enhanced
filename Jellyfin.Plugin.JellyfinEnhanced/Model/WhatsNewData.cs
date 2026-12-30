@@ -15,15 +15,28 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Model
     }
 
     /// <summary>
-    /// The settings currently pending, each tagged with the version it was
-    /// first detected in. PluginVersion is the most recently observed
+    /// The settings currently pending, each tagged with the release that
+    /// added it. PluginVersion is the most recently observed
     /// running version, used for the release-notes link. Persisted to
     /// whats-new.json (see WhatsNewService); deleted once nothing is pending.
     /// </summary>
     public class WhatsNewState
     {
         public string PluginVersion { get; set; } = string.Empty;
-        /// <summary>Setting id -> the plugin version it was first detected in.</summary>
+        /// <summary>Setting id -> the release that added it, or an empty string when no release has it yet (a development build).</summary>
         public Dictionary<string, string> NewSettings { get; set; } = new();
+    }
+
+    /// <summary>
+    /// One release and the settings it added. The embedded
+    /// whats-new-releases.json is a list of these, newest first, written by
+    /// scripts/update_whats_new_releases.py when a release is built.
+    /// </summary>
+    public class WhatsNewRelease
+    {
+        public string Version { get; set; } = string.Empty;
+        /// <summary>Release date, yyyy-MM-dd.</summary>
+        public string Date { get; set; } = string.Empty;
+        public List<string> Settings { get; set; } = new();
     }
 }

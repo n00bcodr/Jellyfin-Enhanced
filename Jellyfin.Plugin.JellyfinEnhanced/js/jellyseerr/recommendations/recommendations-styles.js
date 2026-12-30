@@ -86,22 +86,12 @@
         position: sticky;
         top: var(--je-sticky-top, 0px);
         z-index: 3;
-        padding-top: 0.45em;
-        padding-bottom: 0.45em;
+        padding-top: 8px;
+        padding-bottom: 14px;
         display: flex;
         align-items: center;
-        gap: 0.6em;
-        margin-bottom: 0.25em;
-        font-size: 2rem;
-        font-weight: 700;
-        letter-spacing: -0.01em;
-        color: #fff;
-      }
-      .je-recommendations-title .je-reco-logo {
-        height: 1.3em;
-        width: auto;
-        flex-shrink: 0;
-        filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.4));
+        gap: 19px;
+        margin-bottom: 8px;
       }
 
       /* Row edge fades and hover scroll arrows */
@@ -277,20 +267,11 @@
          light chip with dark words); the Filters button (the "More from" sections' button and menu) is a
          pill of the same ground, its word beside Jellyfin's filter icon, filled like a chosen segment while
          anything in it narrows the page ("Filters: 2"). What is set is said under the bar, each with its x. */
-      /* (The bar keeps the room above it that the title's own heading had, so it is not stuck until scrolled.) */
+      /* (A few pixels above the bar keep it from reading as stuck until the page is scrolled.) */
       .je-recommendations-title.je-reco-header {
         flex-wrap: wrap;
-        row-gap: 0.4em;
-        margin-top: 0.67em;
-      }
-      .je-reco-header .je-reco-heading {
-        display: flex;
-        align-items: center;
-        gap: 0.6em;
-        min-width: 0;
-        margin: 0;
-        font: inherit;
-        letter-spacing: inherit;
+        row-gap: 13px;
+        margin-top: 4px;
       }
       .je-reco-tools,
       .je-recommendations-category-controls {

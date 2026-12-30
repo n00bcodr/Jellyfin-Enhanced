@@ -154,7 +154,7 @@ Auto-refresh is not required for the initial load. Neither queue nor History req
 Requests can refresh itself while you follow a download. If its status looks stale, check refresh settings and the upstream service.
 
 1. Check **Enable Auto-Refresh** and **Poll Interval (seconds)**.
-2. Use the refresh icon beside **Downloads** to reload enabled sections.
+2. Use the refresh button at the right of the **Requests** title to reload enabled sections.
 3. If the upstream queue is stale too, investigate the downloader or upstream import.
 
 | Setting | Default | What it does |

@@ -207,6 +207,10 @@
       "category": "Configuration"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/whats-new-releases.json",
+      "category": "Configuration"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/whats-new-seed.json",
       "category": "Configuration"
     },
@@ -304,6 +308,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Helpers/Jellyseerr/ParentalTagDecision.cs",
+      "category": "Helpers"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Helpers/Jellyseerr/RequestStatusChanges.cs",
       "category": "Helpers"
     },
     {
@@ -1268,6 +1276,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-page-styles.js",
+      "category": "js"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/js/arr/requests/requests-tab-badge.js",
       "category": "js"
     },
     {
@@ -4256,6 +4268,35 @@
       "verb": "GET",
       "path": "/JellyfinEnhanced/arr/history",
       "method": "GetDownloadHistory",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+      "following_attributes": [
+        "Authorize"
+      ]
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/requests/pending-count",
+      "method": "GetPendingRequestCount",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+      "following_attributes": [
+        "ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)",
+        "Authorize"
+      ]
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/arr/requests/status-changes",
+      "method": "GetRequestStatusChanges",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
+      "following_attributes": [
+        "ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)",
+        "Authorize"
+      ]
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/arr/requests/status-changes/seen",
+      "method": "MarkRequestStatusChangesSeen",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Controllers/JellyfinEnhancedController.cs",
       "following_attributes": [
         "Authorize"
@@ -7399,6 +7440,14 @@
     },
     {
       "class": "PluginConfiguration",
+      "name": "AutoMovieRequestSkipIf4k",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
       "name": "AutoRequestRemovalEnabled",
       "type": "bool",
       "initializer": null,
@@ -7787,6 +7836,38 @@
       "type": "bool",
       "initializer": null,
       "constructor_assignment": "true",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "DownloadsTabBadgeEnabled",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "DownloadsTabBadgeAccent",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "DownloadsStatusBadgeEnabled",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "DownloadsStatusBadgeAccent",
+      "type": "bool",
+      "initializer": null,
+      "constructor_assignment": "false",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
     },
     {
@@ -9439,6 +9520,14 @@
     },
     {
       "class": "JellyfinEnhancedUserSettings",
+      "name": "RequestsStatusBadgeEnabled",
+      "type": "bool",
+      "initializer": "true",
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "JellyfinEnhancedUserSettings",
       "name": "ItemBitrateMode",
       "type": "string",
       "initializer": "\"video\"",
@@ -10686,6 +10775,30 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
     },
     {
+      "class": "RequestsSeen",
+      "name": "SeerrUserId",
+      "type": "int",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "RequestsSeen",
+      "name": "SeenUpTo",
+      "type": "System.DateTime?",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "RequestsSeen",
+      "name": "States",
+      "type": "Dictionary<string, string>",
+      "initializer": "new Dictionary<string, string>()",
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
       "class": "PendingWatchlistItem",
       "name": "TmdbId",
       "type": "int",
@@ -11244,6 +11357,10 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Helpers/DiscoveryFilterProfiles.cs"
     },
     {
+      "literal": "requests-seen.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Helpers/Jellyseerr/RequestStatusChanges.cs"
+    },
+    {
       "literal": "matroska-languages.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Helpers/MatroskaLanguageCache.cs"
     },
@@ -11390,6 +11507,10 @@
     {
       "literal": "usage-counters.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Services/UsageEventCounterService.cs"
+    },
+    {
+      "literal": "Jellyfin.Plugin.JellyfinEnhanced.Configuration.whats-new-releases.json",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Services/WhatsNewService.cs"
     },
     {
       "literal": "Jellyfin.Plugin.JellyfinEnhanced.Configuration.whats-new-seed.json",
@@ -11697,10 +11818,10 @@
     }
   ],
   "counts": {
-    "files": 574,
-    "routes": 248,
-    "configuration_properties": 817,
-    "storage_references": 93,
+    "files": 577,
+    "routes": 251,
+    "configuration_properties": 826,
+    "storage_references": 95,
     "scheduled_tasks": 17,
     "locales": 33
   }

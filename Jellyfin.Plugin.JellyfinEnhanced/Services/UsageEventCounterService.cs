@@ -27,6 +27,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         private static readonly TimeSpan SaveMaxWait = TimeSpan.FromMinutes(2);
         private const int CurrentSchemaVersion = 1;
 
+        /// <summary>
+        /// report_stats refuses a period more than 90 days old. Replacing it on day 90 itself leaves a day's margin
+        /// for a send that crosses midnight.
+        /// </summary>
+        private const int MaxPeriodAgeDays = 90;
+
         private readonly IApplicationPaths _applicationPaths;
         private readonly Logger _logger;
 
@@ -45,7 +51,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             // InvariantCulture is load-bearing: the host culture can render a
             // non-Gregorian year (e.g. Thai Buddhist "2569-08-30"), which the
             // dashboard's future-period filter would then drop as forged.
-            _periodStart = DateTime.UtcNow.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            _periodStart = FormatPeriod(DateOnly.FromDateTime(DateTime.UtcNow));
             LoadFromDisk();
         }
 
@@ -88,9 +94,38 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
             ScheduleDebouncedSave();
         }
 
+        private static string FormatPeriod(DateOnly day) =>
+            day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
+        /// <summary>
+        /// The stored period start while the backend still accepts it, otherwise today. Only a successful report
+        /// moves the period on, so one that got too old (server off, reports refused for months), lies in the
+        /// future (wrong clock) or is unreadable would be refused on every later attempt too.
+        /// </summary>
+        internal static string UsablePeriod(string stored, DateOnly today) =>
+            DateOnly.TryParseExact(stored, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var start)
+            && start <= today
+            && start > today.AddDays(-MaxPeriodAgeDays)
+                ? stored
+                : FormatPeriod(today);
+
         /// <summary>Current period start (yyyy-MM-dd) and a point-in-time snapshot of every counter.</summary>
         public (string PeriodStart, Dictionary<string, int> Counters) GetSnapshot() =>
-            (_periodStart, new Dictionary<string, int>(_counters));
+            (UsablePeriod(_periodStart, DateOnly.FromDateTime(DateTime.UtcNow)), new Dictionary<string, int>(_counters));
+
+        /// <summary>
+        /// Stores the replacement for a period the backend would refuse, keeping every counter. Called before a send,
+        /// so retries reuse one period and the backend can still recognise a repeated report.
+        /// </summary>
+        public void RenewUnusablePeriod()
+        {
+            var usable = UsablePeriod(_periodStart, DateOnly.FromDateTime(DateTime.UtcNow));
+            if (usable == _periodStart) return;
+
+            _logger.Info($"[Analytics] Counting period {_periodStart} can no longer be reported; continuing it from {usable}.");
+            _periodStart = usable;
+            SaveToDisk();
+        }
 
         /// <summary>
         /// Starts a fresh period. With a snapshot of what was just sent, only

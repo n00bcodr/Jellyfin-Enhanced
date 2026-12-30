@@ -282,6 +282,7 @@
     "arr/calendar/calendar-page-actions.js",
     "arr/calendar/calendar-page-init.js",
     "arr/requests/requests-custom-tab.js",
+    "arr/requests/requests-tab-badge.js",
     "arr/calendar/calendar-custom-tab.js",
 
     "// extras",

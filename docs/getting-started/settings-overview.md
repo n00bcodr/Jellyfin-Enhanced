@@ -20,7 +20,7 @@ There is no Save button. Switches and lists save as soon as you change them, and
 - **History** opens a panel listing everything saved since the page was opened, newest first, with where each setting is and its old and new value. **Undo** takes back only that change; it is not offered when a later change touched the same setting. **Undo this and everything above** (shown when you point at a change) and **Undo all** first show you what will revert.
 - If someone else changed the same setting in the meantime, you are asked before it is overwritten.
 
-Maintenance mode, usage statistics, Seerr user auto-import and its blocked users, server addresses, API keys, instances and URL or path mappings wait until you click **Apply**, so you can enter an address and its key together. **Discard** drops them. Applied changes are not in the undo list.
+Maintenance mode, usage statistics, Seerr user auto-import and its blocked users, server addresses, API keys, instances and URL or path mappings wait until you click **Apply**, so you can enter an address and its key together. **Discard** drops them. Applied changes are not in the undo list. If you follow a link to another page while something is waiting, you are asked first. If you leave another way, such as with the Back button, the changes are still waiting when you return, until you close or reload Jellyfin.
 
 The list is forgotten when the page is reloaded. Undo restores the setting only: anything the change already caused, such as a request sent or a file written, stays.
 
@@ -66,7 +66,7 @@ The list is forgotten when the page is reloaded. Undo restores the setting only:
 
     ![Admin tab with maintenance and diagnostic groups](../images/admin/admin.webp)
 
-In **Overview**, the What's New notice lists, tab by tab, the settings groups that contain controls added since the last dismissal. New Media Tags settings are listed under **Media Tags** and open the Media Tags tab at that section. **Hide** collapses the notice until the next plugin version, and the close button dismisses it. Use **Release notes** for the full changelog.
+In **Overview**, the What's New notice lists, tab by tab, the settings groups that contain controls added since the last dismissal. If you skipped releases, each release gets its own dropdown with its date and release notes, newest first and open. New Media Tags settings are listed under **Media Tags** and open the Media Tags tab at that section. **Hide** collapses the notice until the next plugin version, and the close button dismisses it. Use **Release notes** for the full changelog.
 
 Until Seerr is connected, the Seerr tab lists the names of the cards that become available. Search and the sidebar still show them.
 

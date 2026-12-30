@@ -53,7 +53,7 @@
         const style = document.createElement('style');
         style.id = 'je-activity-feed-styles';
         style.textContent = `
-.je-activity-feed { width: 100%; box-sizing: border-box; padding: 20px 3vw 48px; }
+.je-activity-feed { width: 100%; box-sizing: border-box; padding: 12px 3vw 48px; }
 .je-activity-section { margin-bottom: 32px; }
 .je-activity-section-header {
   display: flex; align-items: center; gap: 10px;
@@ -116,7 +116,6 @@
 }
 .je-activity-toggle:hover, .je-activity-toggle:focus-visible { text-decoration: underline; }
 .je-activity-meta { font-size: 13px; opacity: 0.65; margin-top: 4px; }
-.je-activity-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .je-activity-filter {
   background: color-mix(in srgb, currentColor 8%, transparent); color: inherit;
   border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 6px;
@@ -138,8 +137,8 @@
   .je-activity-row { padding: 16px 10px; }
 }
 @media (max-width: 600px) {
-  .je-activity-feed { padding: 14px 0px 32px; }
-  .je-activity-feed .je-page-topbar { padding: 0 8px; }
+  .je-activity-feed { padding: 12px 0px 32px; }
+  .je-activity-feed .je-page-topbar { padding: 0 3vw; }
   .je-activity-section { margin-bottom: 22px; }
   .je-activity-section-header { font-size: 17px; padding: 0 2px 8px; }
   .je-activity-row { padding: 10px 2px; gap: 10px; }
@@ -613,6 +612,7 @@
         // no full page reload). The refresh button's busy state is the shared header's.
         const header = JE.core.ui.pageHeader({
             title: JE.t('activity_title') || 'Activity',
+            icon: 'history',
             refreshLabel: JE.t('common_refresh') || 'Refresh',
             onRefresh: () => loadAll()
         });
@@ -623,10 +623,7 @@
         userSelect.className = 'je-activity-filter';
         userSelect.hidden = true;
         userSelect.setAttribute('aria-label', JE.t('activity_all_users') || 'All users');
-        const actions = document.createElement('div');
-        actions.className = 'je-activity-actions';
-        actions.append(userSelect, header.refreshBtn);
-        header.el.appendChild(actions);
+        header.actions.insertBefore(userSelect, header.refreshBtn);
         let userFilter = '';
 
         // Each section is only created (header included) when its admin
