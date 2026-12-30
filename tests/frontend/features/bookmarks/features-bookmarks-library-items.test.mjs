@@ -3,13 +3,13 @@
 import {installBookmarkPersistenceFixture} from '../../helpers/bookmark-persistence.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createHarness} from '../../helpers/harness.mjs';
+import {createHarness, englishT} from '../../helpers/harness.mjs';
 import {settle} from '../../helpers/runtime/clock.mjs';
 
 /** `items[id]`: the item, or the HTTP status its request fails with. */
-async function library(t, records, items = {}) {
+async function library(t, records, items = {}, translate = key => key) {
   const toasts = [], questions = [];
-  const h = createHarness({html: '<div class="sections bookmarks"></div>', JE: {pluginConfig: {BookmarksEnabled: true}, userConfig: {bookmark: {bookmarks: records}}, t: key => key,
+  const h = createHarness({html: '<div class="sections bookmarks"></div>', JE: {pluginConfig: {BookmarksEnabled: true}, userConfig: {bookmark: {bookmarks: records}}, t: translate,
     toast: text => toasts.push(text), escapeHtml: value => String(value ?? '').replaceAll('<', '&lt;')},
   apiClient: {getImageUrl: () => '', getItem: async (_user, id) => {
     const item = items[id] ?? {Type: 'Movie', Name: id};
@@ -133,6 +133,25 @@ test('merging duplicates copies onto the file that is still there, once', async 
   assert.deepEqual(current(), [5, 9]); assert.equal(h.stored().length, 4, 'the originals stay');
   mergeButtons(await h.duplicates())[0].click(); await settle();
   assert.deepEqual(current(), [5, 9]); assert.deepEqual(h.questions, ['bookmark_merge_confirm']); assert.equal(h.toasts.at(-1), 'bookmark_merge_nothing');
+});
+test('one bookmark is told of as one: on its card, in the dialogs, and in the messages after them', async t => {
+  const h = await library(t, {a: {...both, itemId: 'replaced', timestamp: 5, syncedFrom: 'x'}, b: {...both, itemId: 'current', timestamp: 9, syncedFrom: 'x'}, c: {...both, itemId: 'current', timestamp: 12}}, {replaced: 404}, englishT);
+  const words = element => element.textContent.replace(/\s+/g, ' ');
+  assert.deepEqual([...h.page.querySelectorAll('.je-bookmark-item')].map(card => /\d+ bookmark(\(s\))?/.exec(words(card))[0]).sort(), ['1 bookmark', '2 bookmark(s)']);
+  const adjust = async (id, offset) => {
+    h.JE.internals.bookmarksLibrary.showOffsetAdjustmentModal({details: both, bookmarks: [{...h.JE.userConfig.bookmark.bookmarks[id], id}]});
+    const dialog = h.document.querySelector('.je-bm-library-modal-overlay'), said = words(dialog);
+    dialog.querySelector('input').value = offset; dialog.querySelector('.btnApplyOffset').click(); await settle();
+    return [/\d+ synced bookmark(\(s\))?/.exec(said)[0], h.toasts.at(-1)];
+  };
+  assert.deepEqual(await adjust('a', '5'), ['1 synced bookmark', 'Adjusted 1 bookmark by +5s']);
+  assert.deepEqual(await adjust('b', '0'), ['1 synced bookmark', 'Cleared sync markers for 1 bookmark']);
+  const dialog = await h.duplicates();
+  assert.match(words(dialog), /Found 1 item with bookmarks/);
+  assert.match(words(dialog), / 1 bookmark: /);
+  mergeButtons(dialog)[0].click(); await h.yes();
+  assert.match(h.questions[0], /^Merge 1 bookmark from/);
+  assert.match(h.toasts.at(-1), /Merged 1 bookmark to primary version$/);
 });
 test('a second file that is still there is not called old, and no merge is offered without a file known to exist', async t => {
   const records = {a: {...both, itemId: 'hd', timestamp: 5}, b: {...both, itemId: 'uhd', timestamp: 9}};

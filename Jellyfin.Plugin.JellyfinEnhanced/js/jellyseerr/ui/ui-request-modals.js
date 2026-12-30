@@ -562,7 +562,7 @@
       };
       window.addEventListener("beforeunload", stay);
       const tellAll = async () => {
-        let text3 = JE.t("jellyseerr_toast_collection_requested_count", { count: made, total: selected.length });
+        let text3 = JE.t("jellyseerr_toast_collection_requested_count", { success: made, count: selected.length });
         if (failures > 0) text3 += " " + JE.t("jellyseerr_toast_collection_failed_count", { count: failures });
         if (reason) text3 += " " + escapeHtml(reason);
         if (uncertain > 0) {
@@ -613,6 +613,7 @@
       const mayRequest = api.mayRequest?.("movie") !== false;
       const dialogTitle = mayRequest ? label("jellyseerr_modal_request_collection", "Request Collection") : label("jellyseerr_card_badge_collection", "Collection");
       const buttonText = label("jellyseerr_modal_request_selected_movies", "Request Selected Movies");
+      const notRequested = label(JE.translationsFromEnglish?.has("jellyseerr_movie_status_not_requested") ? "jellyseerr_season_status_not_requested" : "jellyseerr_movie_status_not_requested", "Not Requested");
       let closed = false;
       const standIn = modal.create({
         title: dialogTitle,
@@ -663,7 +664,7 @@
         const { status, hasActiveDownloads, requestable } = stateOf(movie);
         const display = export11(status, hasActiveDownloads);
         const statusClass = requestable ? "not-requested" : ROW_CLASSES[display] ?? "not-requested";
-        const statusText = requestable ? label("jellyseerr_season_status_not_requested", "Not Requested") : isWaiting(own, "movie", movie.id, false) ? label("jellyseerr_btn_requesting", "Requesting") : JE.t(export6(display).labelKey);
+        const statusText = requestable ? notRequested : isWaiting(own, "movie", movie.id, false) ? label("jellyseerr_btn_requesting", "Requesting") : JE.t(export6(display).labelKey);
         const year = movie.releaseDate ? Number(String(movie.releaseDate).slice(0, 4)) : NaN;
         const poster = tmdbImage("w92", movie.posterPath) || posterNotFound();
         return `

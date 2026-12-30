@@ -270,7 +270,7 @@ function install(JE: BookmarkHost) {
             return { ...details, tmdbId: details.tmdbId || tmdbId, tvdbId: details.tvdbId || tvdbId };
           }
         });
-        if (currentView()) JE.toast(JE.t('bookmark_migrated').replace('{count}', String(synced.length)).replace('{name}', () => escapeHtml(name || JE.t('requests_unknown'))), 4000);
+        if (currentView()) JE.toast(JE.t('bookmark_migrated', { count: synced.length, name: escapeHtml(name || JE.t('requests_unknown')) }), 4000);
       } catch (e) {
         console.error('Migration failed:', e); // The screen says so by now, and the old cards are back.
       }

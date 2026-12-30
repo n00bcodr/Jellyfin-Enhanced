@@ -543,7 +543,7 @@
       <div class="je-bookmark-item-info">
         <a href="#/details?id=${encodeURIComponent(itemId || "")}" class="je-bookmark-item-title">${title}</a>
         <div class="je-bookmark-item-meta">
-          ${JE.t("bookmark_count").replace("{count}", String(Number(group.bookmarks.length)))}
+          ${JE.t("bookmark_count", { count: group.bookmarks.length })}
           ${note && ` • <span style="color: #ff9800;">${note}</span>`}
         </div>
       </div>
