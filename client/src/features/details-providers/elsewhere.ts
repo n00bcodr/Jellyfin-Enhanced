@@ -630,11 +630,12 @@ function initializeElsewhereScript(undo: Undo): (change: LiveChange) => void {
         container.className = 'streaming-lookup-container';
         const about: Panel = { tmdbId, mediaType, itemId: hashItemId(), ofSeason };
         panels.set(container, about);
-        // The answer can take its time: until then, and after, the panel's place is as high as one that names a row of services.
-        const place = processDefaultRegionData({ results: {} }, tmdbId, mediaType);
-        asRoom(place).style.paddingBottom = '60px';
+        // The answer can take its time: until then the panel's place is one that names three services with short names. So it
+        // is as high as a row of them under any theme, and where theirs would need a second row, on a phone, it has one.
+        const unnamed = { provider_name: '\u00a0'.repeat(12), logo_path: '' };
+        const place = asRoom(processDefaultRegionData({ results: {} }, tmdbId, mediaType, { link: '#', servicesOverride: [unnamed, unnamed, unnamed] }));
+        for (const logo of place.querySelectorAll('img')) logo.onerror = null; // It has no picture, and keeps the room of one.
         container.appendChild(place);
-        requestAnimationFrame(() => { container.style.minHeight = `${container.getBoundingClientRect().height}px`; });
         // Insert after external links or at the end
         const externalLinks = section.querySelector('.itemExternalLinks');
         if (externalLinks?.parentNode) externalLinks.parentNode.insertBefore(container, externalLinks.nextSibling);
