@@ -1673,12 +1673,10 @@
       container.className = "streaming-lookup-container";
       const about = { tmdbId, mediaType, itemId: export12(), ofSeason };
       panels.set(container, about);
-      const place = processDefaultRegionData({ results: {} }, tmdbId, mediaType);
-      export02(place).style.paddingBottom = "60px";
+      const unnamed = { provider_name: " ".repeat(12), logo_path: "" };
+      const place = export02(processDefaultRegionData({ results: {} }, tmdbId, mediaType, { link: "#", servicesOverride: [unnamed, unnamed, unnamed] }));
+      for (const logo of place.querySelectorAll("img")) logo.onerror = null;
       container.appendChild(place);
-      requestAnimationFrame(() => {
-        container.style.minHeight = `${container.getBoundingClientRect().height}px`;
-      });
       const externalLinks = section.querySelector(".itemExternalLinks");
       if (externalLinks?.parentNode) externalLinks.parentNode.insertBefore(container, externalLinks.nextSibling);
       else section.appendChild(container);
