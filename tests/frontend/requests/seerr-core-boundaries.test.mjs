@@ -8,7 +8,9 @@ import { createHarness, deferred, plain } from '../helpers/harness.mjs';
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-function setup(t, { get = async () => ({}), post = async () => ({ id: 7 }), config = {}, files = [], JE = {} } = {}) {
+/** Seerr with nothing to say but that the account is linked: whatever draws a card asks for that. */
+const linkedOnly = async url => (String(url).endsWith('/user-status') ? { active: true, userFound: true } : {});
+function setup(t, { get = linkedOnly, post = async () => ({ id: 7 }), config = {}, files = [], JE = {} } = {}) {
   const calls = [], gets = [], events = [], toasts = [];
   let epoch = 0;
   const resets = new Map();
@@ -636,7 +638,7 @@ function posterSetup(t, config, region) {
   const asked = [];
   const providers = { region: 'GB', results: { 'movie:7': [{ provider_id: 8, provider_name: 'Netflix', logo_path: '/n.png' }] } };
   const h = setup(t, { files: UI, config: { ShowElsewhereOnJellyseerr: true, DEFAULT_REGION: 'GB', ...config },
-    get: async url => String(url).includes('streaming-region') ? region : ({}),
+    get: async url => String(url).includes('streaming-region') ? region : linkedOnly(url),
     post: async url => { asked.push(url); return String(url).startsWith('/watch-providers') ? providers : { id: 7 }; } });
   return { ...h, asked };
 }

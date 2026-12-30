@@ -68,6 +68,8 @@ export interface SeerrApiFacade {
     fetchRequestSettings?(): Promise<unknown>;
     knownRequestSettings?(): unknown;
     shouldShowAdvanced(): boolean;
+    /** Whether to offer a request of that type: false only when it is known that Seerr would refuse it. */
+    mayRequest?(mediaType: string, is4k?: boolean): boolean;
     requestMedia(id: TmdbId, type: MediaType, advanced: Record<string, never>, is4k: boolean, details: unknown): Promise<unknown>;
     requestsFromNow?(): <T extends object>(titles: T[]) => T[];
     resolveJellyseerrBaseUrl?(): string;

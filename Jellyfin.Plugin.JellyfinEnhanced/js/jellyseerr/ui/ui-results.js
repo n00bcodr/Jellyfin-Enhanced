@@ -109,6 +109,9 @@
     const icons = () => internals.icons ?? export02;
     const marked = /* @__PURE__ */ new Map();
     const keyOf = (mediaType, tmdbId, is4k) => `${mediaType}:${tmdbId}:${is4k}`;
+    const keepOnCard = (control) => {
+      control.closest(".jellyseerr-card")?.querySelector(".jellyseerr-poster-image")?.focus({ preventScroll: true });
+    };
     function markIn(root, mediaType, tmdbId, is4k, before, drawn = false) {
       const mark = (element, change) => {
         if (!element) return;
@@ -123,9 +126,16 @@
         const type = element.dataset.mediaType?.toLowerCase();
         if (type ? type !== mediaType : !button) continue;
         if (is4k) {
-          mark(button?.parentElement?.querySelector(".jellyseerr-split-arrow"), (arrow) => {
-            arrow.classList.add("jellyseerr-4k-pending");
-            arrow.disabled = true;
+          const only = button?.dataset.action === "request4k" ? button : null;
+          mark(only ?? button?.parentElement?.querySelector(".jellyseerr-split-arrow"), (control) => {
+            const held = control === document2.activeElement;
+            if (only) {
+              only.innerHTML = `${icons().requested}<span>${JE.t("jellyseerr_btn_requested_4k")}</span>`;
+              only.classList.replace("jellyseerr-button-request", "jellyseerr-button-pending");
+            }
+            control.classList.add("jellyseerr-4k-pending");
+            control.disabled = true;
+            if (held) keepOnCard(control);
           });
           continue;
         }
@@ -137,7 +147,7 @@
           button.classList.toggle("jellyseerr-button-request", waits);
           button.classList.toggle("jellyseerr-button-pending", !waits);
           button.disabled = true;
-          if (held) button.closest(".jellyseerr-card")?.querySelector(".jellyseerr-poster-image")?.focus({ preventScroll: true });
+          if (held) keepOnCard(button);
         });
         if (!waits) mark(element.closest(".jellyseerr-card")?.querySelector(".jellyseerr-status-badge"), (badge) => {
           badge.innerHTML = icons().requested;

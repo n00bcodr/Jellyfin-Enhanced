@@ -1,5 +1,6 @@
 import type { SeerrCoreHost, SeerrFetchOptions } from '../host-core';
 import type { FollowUpOptions, PageOrOptions, ReadOptions, SeerrApiFacade } from './contract';
+import { createAccountRights, forKind } from './account-rights';
 import {
     SeerrDecodeError, decodeAdvancedData, decodeBelongsToCollection, decodeFolders, decodeIssuePage, decodeListing, decodeOverrideRules,
     decodeProfiles, decodeRelatedPage, decodeRequestSettings, decodeSearchPage, decodeDetailedDefaults, decodeServer, decodeServiceTags, decodeSonarrCandidates,
@@ -9,7 +10,7 @@ import { createMovieRequests } from './movie-requests';
 import { matchOverrideRule, ruleKeywordIds, ruleMedia } from './override-rules';
 import { createRequestableUsers } from './requestable-users';
 import {
-    RequestNotSentError, captureOrigin, classifyFailure, errorBody, errorStatus, firstInstall, isAbortError, recordOutcome,
+    RequestNotSentError, captureOrigin, classifyFailure, errorBody, errorStatus, firstInstall, groupInternals, isAbortError, recordOutcome,
     type Origin
 } from './runtime';
 import { createStreamingRegion } from './streaming-region';
@@ -76,8 +77,7 @@ export function installApi(host: SeerrCoreHost): void {
 
     let cachedUserStatus: UserStatus | null = null;
     let cachedUserStatusAt = 0;
-    /** By the last answer that was Seerr's own: neither a save nor a Seerr that is away takes the options' window, and who was chosen in it, from a request. */
-    let mayChooseOptions = false;
+    const rights = createAccountRights();
     /** The lookup on its way, shared by everything that asks meanwhile. */
     let userStatusLookup: { origin: Origin; answer: Promise<UserStatus> } | null = null;
     let cachedOverrideRules: OverrideRule[] | null = null;
@@ -127,16 +127,15 @@ export function installApi(host: SeerrCoreHost): void {
             return value;
         } finally { if (!readable) JE.requestManager?.clearCacheMatching?.(seerrKey(path)); }
     }
-    /** Reads the signed-in user's Seerr account and keeps the answer; a failure is an inactive account with its reason. */
-    async function readUserStatus(): Promise<UserStatus> {
+    /** Reads the signed-in user's Seerr account and keeps the answer; a failure is an inactive account with its reason. `behind`: only one that says what the account may ask for. */
+    async function readUserStatus(behind = false): Promise<UserStatus> {
         // A status resolved after a user switch, or another address of Seerr, is returned to its caller, never cached.
         const mayBeKept = mayKeep();
         const kept = (status: UserStatus): UserStatus => {
-            if (!mayBeKept()) return status;
+            if (!mayBeKept() || (behind && !status.canRequest)) return status;
             cachedUserStatus = status;
             cachedUserStatusAt = Date.now();
-            // (Without an address or a key, too, nobody was asked what this account may do.)
-            if (status.reason !== 'unreachable' && status.reason !== 'disabled') mayChooseOptions = status.canRequestAdvanced === true;
+            if (rights.learn(status)) groupInternals(JE).rightsChanged?.();
             api.surfaceUserStatusBanner(status);
             return status;
         };
@@ -306,7 +305,10 @@ export function installApi(host: SeerrCoreHost): void {
             if (!host.apiClient()?.getCurrentUserId?.()) return { active: false, userFound: false };
             if (options?.again && cachedUserStatus?.reason === 'unreachable') cachedUserStatus = null;
             if (cachedUserStatus !== null) {
-                if (cachedUserStatus.active && cachedUserStatus.userFound) return cachedUserStatus;
+                if (cachedUserStatus.active && cachedUserStatus.userFound) {
+                    if (rights.toAskAgain()) void readUserStatus(true);
+                    return cachedUserStatus;
+                }
                 if (Date.now() - cachedUserStatusAt < NEGATIVE_USER_STATUS_TTL_MS) return cachedUserStatus;
             }
             // A page's search, details and discovery all ask as it opens: one lookup answers them.
@@ -336,17 +338,15 @@ export function installApi(host: SeerrCoreHost): void {
         },
 
         shouldShowAdvanced(): boolean {
-            return !!JE.pluginConfig?.JellyseerrShowAdvanced && mayChooseOptions;
+            return !!JE.pluginConfig?.JellyseerrShowAdvanced && rights.mayChooseOptions();
         },
 
         canSetRequestUser: () => !!JE.helpers?.isAdmin?.() && cachedUserStatus?.canSetRequestUser !== false,
 
-        willAutoApprove(mediaType: string, is4k?: boolean): boolean {
-            const status = cachedUserStatus?.autoApprove;
-            if (!status) return false;
-            const tv = mediaType === 'tv';
-            return (is4k ? (tv ? status.tv4k : status.movie4k) : (tv ? status.tv : status.movie)) === true;
-        },
+        willAutoApprove: (mediaType, is4k) => forKind(cachedUserStatus?.autoApprove, mediaType, is4k) === true,
+
+        // (A request for somebody else goes by that person's rights.)
+        mayRequest: (mediaType, is4k) => rights.mayRequest(mediaType, is4k) || (api.shouldShowAdvanced() && !!api.canSetRequestUser?.()),
 
         clearUserStatusCache(): void {
             cachedUserStatus = null;
@@ -786,7 +786,7 @@ export function installApi(host: SeerrCoreHost): void {
     }
     JE.session?.onUserChange('jellyseerr-api', () => {
         drop();
-        mayChooseOptions = false;
+        rights.forget();
         // The status banner may surface again for the new user.
         host.window.__JE_userStatusBannerShown = null;
     });

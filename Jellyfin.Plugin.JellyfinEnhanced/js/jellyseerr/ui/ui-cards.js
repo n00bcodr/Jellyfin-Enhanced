@@ -134,7 +134,25 @@
 
   // client/src/features/seerr/core/ui/cards-live.ts
   var surfaceOf = (card) => card.closest(".jellyseerr-section") ? "search" : card.closest(".jellyseerr-details-section") ? "recommendations" : "discovery";
+  var buttonOf = (overview) => overview.querySelector(".jellyseerr-button-group, .jellyseerr-request-button");
+  function followRights(JE, cards) {
+    const internals = groupInternals(JE);
+    internals.rightsChanged = () => {
+      const popup = internals.state.active4KPopup, item = popup && internals.fourKSources?.get(popup)?.item;
+      if (item && JE.jellyseerrAPI?.mayRequest?.(item.mediaType, true) === false) internals.hide4KPopup?.();
+      cards.eachOpen((overview, drawnNow, poster) => {
+        const old = buttonOf(overview), button = buttonOf(drawnNow);
+        if (old?.outerHTML === button?.outerHTML) return;
+        internals.hide4KPopup?.();
+        const held = old?.contains(document.activeElement);
+        old?.remove();
+        if (button) overview.append(button);
+        if (held) (overview.querySelector("button:not(:disabled)") ?? poster).focus();
+      });
+    };
+  }
   function followCardSettings({ JE, window: window2 }, cards) {
+    followRights(JE, cards);
     liveFeature(JE, {
       // (`answers`: Seerr's own address, which the links have, is not a setting pages are told.)
       name: "seerr-cards",
@@ -477,6 +495,7 @@
         }
       };
       batchContext = ctx;
+      void JE.jellyseerrAPI?.checkUserStatus?.();
       queueMicrotask(() => {
         if (batchContext === ctx) batchContext = null;
       });
@@ -925,7 +944,7 @@
       const button = createOverview(state).querySelector(".jellyseerr-request-button");
       state.overviewByKey = overviewByKey;
       if (outsideClick) closeOverviewOnOutsideClick(card, state);
-      if (held) (button?.disabled ? state.imageContainer : button)?.focus();
+      if (held) (button && !button.disabled ? button : state.imageContainer).focus();
     }
     function redraw(card, state, { icons, words }) {
       Object.assign(state, waysToSeerr(state.item, !!state.jellyfinHref, !!state.jellyfinMediaId, state.ctx = getBatchContext()));
@@ -941,6 +960,11 @@
       reopen(card, state);
     }
     followCardSettings(host, {
+      eachOpen(update) {
+        eachCard((_card, state) => {
+          if (state.overview) update(state.overview, createOverview({ ...state, cardScalable: document2.createElement("div") }), state.imageContainer);
+        });
+      },
       redraw(change) {
         batchContext = null;
         internals.hide4KPopup?.();
@@ -960,8 +984,7 @@
     ui.releasePosters = releasePosters;
     ui.isInLibrary = (item) => export20(item) && getLibraryAvailability(item).isAvailable;
     ui.cardInputsKey = cardInputsKey;
-    ui.createJellyseerrCard = createJellyseerrCard;
-    internals.createJellyseerrCard = createJellyseerrCard;
+    ui.createJellyseerrCard = internals.createJellyseerrCard = createJellyseerrCard;
     internals.titleChanged = titleChanged;
   }
 

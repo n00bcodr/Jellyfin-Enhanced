@@ -430,6 +430,24 @@
         button.closest(".jellyseerr-card")?.querySelector(".jellyseerr-poster-image")?.focus();
       }
     }
+    const may = (mediaType, is4k) => JE.jellyseerrAPI?.mayRequest?.(mediaType, is4k) !== false;
+    function said4k(item) {
+      const display = export10(item.mediaInfo);
+      if (display === export02.AVAILABLE) return "jellyseerr_btn_available_4k";
+      return display === export02.PENDING || display === export02.REQUESTED || display === export02.PROCESSING ? "jellyseerr_btn_requested_4k" : "";
+    }
+    const showsArrow = (item) => may(item.mediaType, true) || !!said4k(item);
+    function offer4kOnly(button, item, enabled) {
+      if (!enabled || !may(item.mediaType, true) || export10(item.mediaInfo) === export02.BLOCKED) {
+        button.remove();
+        return;
+      }
+      const said = said4k(item), available = said === "jellyseerr_btn_available_4k";
+      button.dataset.action = "request4k";
+      button.innerHTML = `${said ? icons()[available ? "available" : "requested"] : icons().request}<span>${JE.t(said || "jellyseerr_btn_request_4k")}</span>`;
+      button.className = `jellyseerr-request-button jellyseerr-button-${available ? "available" : said ? "pending" : "request"}`;
+      button.disabled = !!said;
+    }
     function configureRequestButton(button, value, isJellyseerrActive, jellyseerrUserFound) {
       const previous = requestHandlers.get(button);
       if (previous) {
@@ -437,6 +455,7 @@
         requestHandlers.delete(button);
       }
       internals.clearDownloadProgressHover?.(button);
+      delete button.dataset.action;
       if (!isJellyseerrActive) {
         button.innerHTML = `<span>${JE.t("jellyseerr_btn_offline")}</span>${icons().cloud_off}`;
         button.disabled = true;
@@ -469,6 +488,10 @@
       }
     }
     function configureCollectionButton(button, item) {
+      if (!may("movie")) {
+        button.remove();
+        return;
+      }
       bindViewOrigin(host, button);
       button.dataset.searchResultItem = JSON.stringify(item);
       button.dataset.mediaType = "collection";
@@ -508,6 +531,11 @@
     }
     function configureTvShowButton(button, overallStatus, seasonAnalysis, item) {
       bindViewOrigin(host, button);
+      const mayRequest = may("tv"), says = overallStatus === export1.PENDING || overallStatus === export1.AVAILABLE || overallStatus === export1.BLOCKED;
+      if (!mayRequest && !says) {
+        offer4kOnly(button, item, JE.pluginConfig?.JellyseerrEnable4KTvRequests);
+        return;
+      }
       const setButton = (text3, icon, className, disabled = false, summary = seasonAnalysis?.statusSummary) => {
         button.innerHTML = `${icon || ""}<span>${text3}</span>`;
         if (summary) button.innerHTML += `<div class="jellyseerr-season-summary">${summary}</div>`;
@@ -517,7 +545,7 @@
       const total = seasonAnalysis?.total ?? 0;
       switch (overallStatus) {
         case export1.PENDING:
-          setButton(JE.t("jellyseerr_btn_pending"), icons().pending, "jellyseerr-button-pending");
+          setButton(JE.t("jellyseerr_btn_pending"), icons().pending, "jellyseerr-button-pending", !mayRequest);
           break;
         case export1.PROCESSING:
           setButton(JE.t("jellyseerr_btn_request"), icons().request, "jellyseerr-button-request");
@@ -550,7 +578,7 @@
             total > 1 ? JE.t("jellyseerr_seasons_available", { count: total }) : null
           );
       }
-      if (JE.pluginConfig?.JellyseerrEnable4KTvRequests && !button.closest(".jellyseerr-button-group")) {
+      if (JE.pluginConfig?.JellyseerrEnable4KTvRequests && showsArrow(item) && !button.closest(".jellyseerr-button-group")) {
         const group = document2.createElement("div");
         group.className = "jellyseerr-button-group";
         const main = button.cloneNode(true);
@@ -598,30 +626,33 @@
       button.dataset.mediaType = "movie";
       const status = item.mediaInfo ? item.mediaInfo.status : 1;
       const downloads = status === export1.DELETED ? (item.mediaInfo?.downloadStatus?.length ?? 0) > 0 : export5(item);
-      if (JE.pluginConfig?.JellyseerrEnable4KRequests && !button.closest(".jellyseerr-button-group")) {
+      const config = export6(export11(status, downloads));
+      if (!config.disabled && !may("movie")) {
+        offer4kOnly(button, item, JE.pluginConfig?.JellyseerrEnable4KRequests);
+        return;
+      }
+      if (JE.pluginConfig?.JellyseerrEnable4KRequests && showsArrow(item) && !button.closest(".jellyseerr-button-group")) {
         const group = document2.createElement("div");
         group.className = "jellyseerr-button-group";
-        const config2 = export6(export11(status, downloads));
         const main = document2.createElement("button");
         bindViewOrigin(host, main);
-        main.className = `jellyseerr-request-button jellyseerr-split-main ${config2.cssClass}`;
-        main.disabled = config2.disabled;
-        main.innerHTML = `${config2.iconKey ? icons()[config2.iconKey] : ""}<span>${JE.t(config2.labelKey)}</span>${config2.showSpinner ? '<span class="jellyseerr-button-spinner"></span>' : ""}`;
+        main.className = `jellyseerr-request-button jellyseerr-split-main ${config.cssClass}`;
+        main.disabled = config.disabled;
+        main.innerHTML = `${config.iconKey ? icons()[config.iconKey] : ""}<span>${JE.t(config.labelKey)}</span>${config.showSpinner ? '<span class="jellyseerr-button-spinner"></span>' : ""}`;
         main.dataset.tmdbId = String(item.id);
         main.dataset.mediaType = "movie";
         main.dataset.searchResultItem = JSON.stringify(item);
-        if (downloads && config2.disabled) internals.addDownloadProgressHover?.(main, item);
+        if (downloads && config.disabled) internals.addDownloadProgressHover?.(main, item);
         group.appendChild(main);
         group.appendChild(arrowButton(item, group));
         button.replaceWith(group);
-        if (!config2.disabled) {
+        if (!config.disabled) {
           const handler = movieRequestHandler(main, item, false);
           requestHandlers.set(main, handler);
           main.addEventListener("click", handler);
         }
         return;
       }
-      const config = export6(export11(status, downloads));
       const icon = config.iconKey ? icons()[config.iconKey] : "";
       if (config.showSpinner) {
         button.innerHTML = `${icon}<span>${JE.t(config.labelKey)}</span><span class="jellyseerr-button-spinner"></span>`;

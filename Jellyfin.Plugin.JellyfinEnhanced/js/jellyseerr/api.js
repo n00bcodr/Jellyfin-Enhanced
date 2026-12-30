@@ -69,6 +69,42 @@
     return { JE, window: host, document, apiClient: () => host.ApiClient, liveBridge: () => host.JellyfinEnhanced };
   }
 
+  // client/src/features/seerr/core/account-rights.ts
+  var ASK_AGAIN_MS = 5 * 60 * 1e3;
+  function forKind(answers, mediaType, is4k) {
+    const tv = mediaType === "tv";
+    return is4k ? tv ? answers?.tv4k : answers?.movie4k : tv ? answers?.tv : answers?.movie;
+  }
+  var refused = (status) => Object.entries(status?.canRequest ?? {}).filter(([, may]) => may === false).map(([kind]) => kind).sort().join();
+  function createAccountRights() {
+    let last = null, askedAt = 0;
+    let untold = false;
+    return {
+      /** Whether something is refused by now that was not, or the other way round: buttons that are on the page say something else then. */
+      learn(status) {
+        if (status.reason === "unreachable" || status.reason === "disabled") return false;
+        askedAt = Date.now();
+        untold = status.active && status.userFound && !status.canRequest;
+        if (untold && last?.canRequest) return false;
+        const before = refused(last);
+        last = status;
+        return refused(last) !== before;
+      },
+      forget() {
+        last = null;
+      },
+      mayChooseOptions: () => last?.canRequestAdvanced === true,
+      /** False only when that is known. */
+      mayRequest: (mediaType, is4k) => forKind(last?.canRequest, mediaType, is4k) !== false,
+      /** From time to time, while something is refused, or not known: a right that is given in Seerr then brings its button to an app that stays open. */
+      toAskAgain() {
+        if (Date.now() - askedAt < ASK_AGAIN_MS || !(untold || refused(last))) return false;
+        askedAt = Date.now();
+        return true;
+      }
+    };
+  }
+
   // client/generated-shared/stub/client/src/features/seerr/core/decode.ts
   var shared = /* @__PURE__ */ sharedModule("features/seerr/core/decode");
   var export0 = /* @__PURE__ */ sharedExport(shared, "SeerrDecodeError");
@@ -456,7 +492,7 @@ ${beginning}`);
     if (!firstInstall(JE, "api")) return;
     let cachedUserStatus = null;
     let cachedUserStatusAt = 0;
-    let mayChooseOptions = false;
+    const rights = createAccountRights();
     let userStatusLookup = null;
     let cachedOverrideRules = null;
     let overrideRulesCachedAt = 0;
@@ -499,13 +535,13 @@ ${beginning}`);
         if (!readable) JE.requestManager?.clearCacheMatching?.(seerrKey(path));
       }
     }
-    async function readUserStatus() {
+    async function readUserStatus(behind = false) {
       const mayBeKept = mayKeep();
       const kept = (status) => {
-        if (!mayBeKept()) return status;
+        if (!mayBeKept() || behind && !status.canRequest) return status;
         cachedUserStatus = status;
         cachedUserStatusAt = Date.now();
-        if (status.reason !== "unreachable" && status.reason !== "disabled") mayChooseOptions = status.canRequestAdvanced === true;
+        if (rights.learn(status)) groupInternals(JE).rightsChanged?.();
         api.surfaceUserStatusBanner(status);
         return status;
       };
@@ -517,8 +553,8 @@ ${beginning}`);
       } catch (error) {
         console.warn(`${LOG2} Status check failed:`, error);
         const body = errorBody(error);
-        const refused = errorStatus(error) === 401, signedOut = refused && !body.code && !body.message;
-        const reason = body.code || (signedOut ? "signed_out" : refused ? "no_user" : "unreachable");
+        const refused2 = errorStatus(error) === 401, signedOut = refused2 && !body.code && !body.message;
+        const reason = body.code || (signedOut ? "signed_out" : refused2 ? "no_user" : "unreachable");
         const fallback = { active: false, userFound: false, reason };
         const message = signedOut ? JE.t("error_signed_out") : body.message;
         if (message) fallback.message = message;
@@ -660,7 +696,10 @@ ${beginning}`);
         if (!host.apiClient()?.getCurrentUserId?.()) return { active: false, userFound: false };
         if (options?.again && cachedUserStatus?.reason === "unreachable") cachedUserStatus = null;
         if (cachedUserStatus !== null) {
-          if (cachedUserStatus.active && cachedUserStatus.userFound) return cachedUserStatus;
+          if (cachedUserStatus.active && cachedUserStatus.userFound) {
+            if (rights.toAskAgain()) void readUserStatus(true);
+            return cachedUserStatus;
+          }
           if (Date.now() - cachedUserStatusAt < NEGATIVE_USER_STATUS_TTL_MS) return cachedUserStatus;
         }
         if (userStatusLookup?.origin.current()) return userStatusLookup.answer;
@@ -687,15 +726,12 @@ ${beginning}`);
         }
       },
       shouldShowAdvanced() {
-        return !!JE.pluginConfig?.JellyseerrShowAdvanced && mayChooseOptions;
+        return !!JE.pluginConfig?.JellyseerrShowAdvanced && rights.mayChooseOptions();
       },
       canSetRequestUser: () => !!JE.helpers?.isAdmin?.() && cachedUserStatus?.canSetRequestUser !== false,
-      willAutoApprove(mediaType, is4k) {
-        const status = cachedUserStatus?.autoApprove;
-        if (!status) return false;
-        const tv = mediaType === "tv";
-        return (is4k ? tv ? status.tv4k : status.movie4k : tv ? status.tv : status.movie) === true;
-      },
+      willAutoApprove: (mediaType, is4k) => forKind(cachedUserStatus?.autoApprove, mediaType, is4k) === true,
+      // (A request for somebody else goes by that person's rights.)
+      mayRequest: (mediaType, is4k) => rights.mayRequest(mediaType, is4k) || api.shouldShowAdvanced() && !!api.canSetRequestUser?.(),
       clearUserStatusCache() {
         cachedUserStatus = null;
         cachedUserStatusAt = 0;
@@ -1094,7 +1130,7 @@ ${beginning}`);
     }
     JE.session?.onUserChange("jellyseerr-api", () => {
       drop();
-      mayChooseOptions = false;
+      rights.forget();
       host.window.__JE_userStatusBannerShown = null;
     });
     JE.live?.feature({ name: "seerr-api", first: true, answers: true, config: ["JellyseerrEnabled", "JellyseerrAutoImportUsers", "ElsewhereUseSeerrRegion"], apply: drop });

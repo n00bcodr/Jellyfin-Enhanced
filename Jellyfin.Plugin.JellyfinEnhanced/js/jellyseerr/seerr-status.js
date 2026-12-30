@@ -370,6 +370,7 @@
     canSetRequestUser: nullable(isBoolean),
     canViewIssues: nullable(isBoolean),
     autoApprove: nullable((value) => matches(value, autoApproveChecks)),
+    canRequest: nullable((value) => matches(value, autoApproveChecks)),
     seerr: optional(isString)
   };
   var isUserStatus = (value) => matches(value, userStatusChecks);

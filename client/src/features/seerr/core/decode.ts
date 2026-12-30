@@ -119,7 +119,8 @@ const autoApproveChecks: Checks<AutoApprove> = {
 const userStatusChecks: Checks<UserStatus> = {
     active: isBoolean, userFound: isBoolean, reason: optional(isString), message: optional(isString),
     jellyseerrUserId: optional(either(isString, isNumber)), canRequestAdvanced: optional(isBoolean), canSetRequestUser: nullable(isBoolean), canViewIssues: nullable(isBoolean),
-    autoApprove: nullable(value => matches<AutoApprove>(value, autoApproveChecks)), seerr: optional(isString)
+    autoApprove: nullable(value => matches<AutoApprove>(value, autoApproveChecks)),
+    canRequest: nullable(value => matches<AutoApprove>(value, autoApproveChecks)), seerr: optional(isString)
 };
 export const isUserStatus = (value: unknown): value is UserStatus => matches<UserStatus>(value, userStatusChecks);
 

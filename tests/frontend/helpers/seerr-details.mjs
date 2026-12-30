@@ -47,7 +47,7 @@ export function moreInfoHarness(t, { details = async id => movie(id), config = {
       pluginConfig: { TmdbEnabled: true, ...config }, userConfig: {}, t: key => key, escapeHtml: strictEscape, session,
       toast: message => errors.push(message),
       cdn: { flagPng: code => `/flag/${code}.png`, selfhst: path => `/cdn/${path}` },
-      core: { ui: { injectCss() {}, isTvLayout: () => false }, api: { plugin: async () => ({ results: [] }), fetch: async () => ({ Items: [] }) },
+      core: { ui: { injectCss() {}, isTvLayout: () => false }, api: { plugin: async () => ({ results: [] }), fetch: async url => (String(url).endsWith('/user-status') ? { active: true, userFound: true } : { Items: [] }) },
         lifecycle: { register: () => ({ addListener: (target, type, listener) => target.addEventListener(type, listener) }) } },
       helpers: { hydrateAvatarImages() {} },
       requestManager: { fetchWithRetry: async () => ({ json: async () => (ratings ? await ratings() : {}) }) },

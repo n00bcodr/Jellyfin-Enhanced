@@ -245,7 +245,8 @@ export function installModal(host: SeerrCoreHost): void {
         primaryBtn.setAttribute('aria-label', primaryLabel);
         primaryBtn.textContent = primaryLabel;
         primaryBtn.disabled = loading;
-        footerEl.append(cancelBtn, primaryBtn);
+        footerEl.append(cancelBtn);
+        if (onSave) footerEl.append(primaryBtn);
         contentEl.append(headerEl, bodyEl, footerEl);
         modalElement.appendChild(contentEl);
 
@@ -374,7 +375,7 @@ export function installModal(host: SeerrCoreHost): void {
         };
         cancelBtn.addEventListener('click', close);
         modalElement.addEventListener('click', event => { if (event.target === modalElement) close(); });
-        primaryBtn.addEventListener('click', () => { void onSave(modalElement, primaryBtn, close); });
+        primaryBtn.addEventListener('click', () => { void onSave?.(modalElement, primaryBtn, close); });
         return { modalElement, show, close };
     }
 

@@ -6,8 +6,12 @@ const SCRIPTS = ['core/navigation', 'core/session', 'core/lifecycle', 'core/dom-
   'jellyseerr/ui/ui-popover', 'jellyseerr/ui/ui-badges', 'jellyseerr/ui/ui-cards', 'jellyseerr/ui/ui-buttons', 'jellyseerr/ui/ui-quota',
   'jellyseerr/ui/ui-results', 'jellyseerr/ui/ui-request-modals', 'jellyseerr/ui/ui-season-modal', 'jellyseerr/modal'].map(name => `${name}.js`);
 
-/** A page with the Seerr core group on the real client; `answers` maps Seerr proxy paths to JSON or a handler. */
-async function setup(page, answers = {}) {
+/** Seerr's answer about an account that is linked, and may request what is named here. */
+const account = (...kinds) => ({ active: true, userFound: true, reason: 'linked', canRequest: Object.fromEntries(['movie', 'tv', 'movie4k', 'tv4k'].map(kind => [kind, kinds.includes(kind)])) });
+
+/** A page with the Seerr core group on the real client; `given` maps Seerr proxy paths to JSON or a handler. The account may request everything unless it says otherwise. */
+async function setup(page, given = {}) {
+  const answers = { '/user-status': account('movie', 'tv', 'movie4k', 'tv4k'), ...given };
   const errors = []; const posts = [];
   page.on('pageerror', error => errors.push(error.message));
   // Jellyfin's card geometry is not part of the group: a fixed card box stands in for it.
@@ -104,18 +108,32 @@ test('the season modal requests the chosen season with its quota shown, then clo
 });
 
 // Each fade a passing card starts makes the browser sort the whole page into layers again (a grid holds hundreds of cards).
-test('a card under the pointer shows its shade and overview without starting a fade', { tag: '@desktop-only' }, async ({ page }) => {
-  await setup(page, { '/overrideRule': [] });
-  // Jellyfin's own rules for the shade.
-  await page.addStyleTag({ content: '.cardOverlayContainer{position:absolute;inset:0;opacity:0;transition:opacity .2s}.card-hoverable:hover .cardOverlayContainer{opacity:1}' });
-  await page.evaluate(() => { window.fades = 0; document.addEventListener('transitionrun', () => { window.fades++; }); });
-  await card(page);
-  await expect(page.locator('.jellyseerr-card .cardOverlayContainer')).toHaveCSS('opacity', '1');
-  await page.mouse.move(0, 0);
-  await expect(page.locator('.jellyseerr-overview')).toHaveCount(0);
-  await expect(page.locator('.jellyseerr-card .cardOverlayContainer')).toHaveCSS('opacity', '0');
-  expect(await page.evaluate(() => window.fades)).toBe(0);
-});
+for (const [who, kinds, fourK, late] of [['', ['movie', 'tv', 'movie4k', 'tv4k'], false, false], [', nor for an account that may not request in 4K', ['movie', 'tv'], false, false],
+  [', nor as Seerr says only then that 4K is refused', ['movie', 'tv'], false, true], [', nor as the 4K arrow goes', ['movie', 'tv'], true, true]]) {
+  test(`a card under the pointer shows its shade and overview without starting a fade${who}`, { tag: '@desktop-only' }, async ({ page }) => {
+    const gate = held();
+    if (!late) gate.release();
+    await setup(page, { '/overrideRule': [], '/user-status': async route => { await gate.promise; await route.fulfill({ json: account(...kinds) }); } });
+    // Jellyfin's own rules for the shade.
+    await page.addStyleTag({ content: '.cardOverlayContainer{position:absolute;inset:0;opacity:0;transition:opacity .2s}.card-hoverable:hover .cardOverlayContainer{opacity:1}' });
+    await page.evaluate(fourK => {
+      window.JellyfinEnhanced.pluginConfig.JellyseerrEnable4KRequests = fourK;
+      window.fades = []; document.addEventListener('transitionrun', event => { window.fades.push(`${event.target.className} ${event.propertyName}`); });
+    }, fourK);
+    await card(page);
+    const arrow = page.locator('.jellyseerr-overview .jellyseerr-split-arrow');
+    if (late) await expect(arrow).toHaveCount(fourK ? 1 : 0);
+    gate.release();
+    // (The question that is on its way is shared: this is its answer.)
+    await page.evaluate(() => window.JellyfinEnhanced.jellyseerrAPI.checkUserStatus());
+    await expect(arrow).toHaveCount(0);
+    await expect(page.locator('.jellyseerr-card .cardOverlayContainer')).toHaveCSS('opacity', '1');
+    await page.mouse.move(0, 0);
+    await expect(page.locator('.jellyseerr-overview')).toHaveCount(0);
+    await expect(page.locator('.jellyseerr-card .cardOverlayContainer')).toHaveCSS('opacity', '0');
+    expect(await page.evaluate(() => window.fades)).toEqual([]);
+  });
+}
 
 // Jellyfin builds the round button (play) of a phone's card, measures the page and only then gives the button its look, with a fade for
 // each of the fourteen things that change, in every card of the list. The phone did nothing else until all had ended, and Seerr's

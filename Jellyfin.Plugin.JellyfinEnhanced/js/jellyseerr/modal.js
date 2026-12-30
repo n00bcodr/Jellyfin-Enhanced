@@ -587,7 +587,8 @@
       primaryBtn.setAttribute("aria-label", primaryLabel);
       primaryBtn.textContent = primaryLabel;
       primaryBtn.disabled = loading;
-      footerEl.append(cancelBtn, primaryBtn);
+      footerEl.append(cancelBtn);
+      if (onSave) footerEl.append(primaryBtn);
       contentEl.append(headerEl, bodyEl, footerEl);
       modalElement.appendChild(contentEl);
       const handleKeydown = (event) => {
@@ -710,7 +711,7 @@
         if (event.target === modalElement) close();
       });
       primaryBtn.addEventListener("click", () => {
-        void onSave(modalElement, primaryBtn, close);
+        void onSave?.(modalElement, primaryBtn, close);
       });
       return { modalElement, show, close };
     }

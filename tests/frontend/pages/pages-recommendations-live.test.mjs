@@ -1,5 +1,5 @@
 // The Recommendations page, its Home tab and an open category while an administrator changes Seerr or what the page leaves
-// out (docs/rewrite/live.md). Shipped modules on the real core runtime; Seerr's answers and its card renderer are fixtures.
+// out (docs/rewrite/live.md). Shipped modules on the real core runtime; Seerr's answers and, unless a test wants the real cards, its card renderer are fixtures.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, deferred, englishT, jsonResponse } from '../helpers/harness.mjs';
@@ -11,24 +11,29 @@ const RUNTIME = ['core/navigation.js', 'core/session.js', 'core/lifecycle.js', '
   'jellyseerr/discovery/discovery-entry.js', 'jellyseerr/discovery/discovery-filter-utils.js'];
 const RECOMMENDATIONS = ['styles', 'catalog', 'data', 'render', 'page', 'category', 'init'].map(name => `jellyseerr/recommendations/recommendations-${name}.js`);
 const ORIGIN = 'http://jellyfin.test', DISCOVER = '/JellyfinEnhanced/jellyseerr/discover', TAB = '#/home?tab=2&jeTab=recommendations';
-const TRENDING = `${DISCOVER}/trending`, MOVIES = `${DISCOVER}/movies`, SERIES = `${DISCOVER}/tv`;
+const ACCOUNT = '/JellyfinEnhanced/jellyseerr/user-status', TRENDING = `${DISCOVER}/trending`, MOVIES = `${DISCOVER}/movies`, SERIES = `${DISCOVER}/tv`;
 const HOME = '<div class="mainAnimatedPages"><div class="page mainAnimatedPage" id="indexPage"><div id="tab"></div></div></div>';
 const film = (id, more = {}) => ({ id, mediaType: 'movie', title: `Film ${id}`, ...more });
 const show = (id, more = {}) => ({ id, mediaType: 'tv', title: `Show ${id}`, ...more });
 const feed = (...results) => ({ results, totalPages: 1 });
 const inLibrary = { mediaInfo: { status: 5, jellyfinMediaId: 'jf' } }, blocklisted = { mediaInfo: { status: 6 } };
 
-/** `now`: what Seerr says by address (without its query: every query of it); `asked`: what it was asked since the last change. */
-async function open(t, { answers = {}, config = {}, genres = [], hash = TAB, expectedConsoleErrors } = {}) {
+/**
+ * `now`: what Seerr says by address (without its query: every query of it); `asked`: what it was asked since the last change.
+ * `cards`: Seerr's real cards and the real client of Seerr. `who.user` is signed in.
+ */
+async function open(t, { answers = {}, config = {}, genres = [], hash = TAB, expectedConsoleErrors, cards = false } = {}) {
   const { live, change } = liveFixture();
-  const now = { ...answers }, asked = [], words = {};
+  const now = { ...answers }, asked = [], words = {}, who = { user: 'user-a' }, accounts = [];
   const h = createHarness({ html: HOME, url: `${ORIGIN}/web/index.html${hash}`, expectedConsoleErrors,
     JE: { live, internals: {}, t: (key, params) => words[key] ?? englishT(key, params),
       pluginConfig: { JellyseerrEnabled: true, RecommendationsPageEnabled: true, RecommendationsUseNativeTab: true, ...config } },
+    apiClient: { getCurrentUserId: () => who.user },
     fetch: async url => {
       const path = url.replace(ORIGIN, '');
       asked.push(path);
-      const answer = now[path] ?? now[path.split('?')[0]] ?? feed();
+      if (path === ACCOUNT) accounts.push(who.user);
+      const answer = now[path] ?? now[path.split('?')[0]] ?? (path.includes('/genreslider/') ? genres : feed());
       const value = typeof answer === 'function' ? await answer() : answer;
       return value instanceof Error ? jsonResponse({ message: value.message }, 502) : jsonResponse(value);
     } });
@@ -39,8 +44,11 @@ async function open(t, { answers = {}, config = {}, genres = [], hash = TAB, exp
   h.JE.escapeHtml = value => String(value ?? '');
   h.JE.cdn = { selfhst: path => `http://cdn.test/${path}` };
   const seerr = { genres, asked: 0 };
-  h.JE.jellyseerrAPI = { checkUserStatus: async () => ({ active: true }), fetchGenreSlider: async () => { seerr.asked++; return seerr.genres; } };
-  h.JE.jellyseerrUI = { releasePosters() {}, createJellyseerrCard(item) {
+  if (!cards) h.JE.jellyseerrAPI = { checkUserStatus: async () => ({ active: true }), fetchGenreSlider: async () => { seerr.asked++; return seerr.genres; } };
+  if (cards) {
+    Object.assign(h.JE.cdn, { url: (_host, path) => `http://cdn.test/${path}` });
+    for (const file of ['api.js', 'ui/ui-icons.js', 'ui/ui-popover.js', 'ui/ui-badges.js', 'ui/ui-buttons.js', 'ui/ui-cards.js']) h.load(`jellyseerr/${file}`);
+  } else h.JE.jellyseerrUI = { releasePosters() {}, createJellyseerrCard(item) {
     const card = h.document.createElement('div');
     card.className = 'card portraitCard'; card.dataset.id = String(item.id); card.textContent = `${item.title} ${item.mediaInfo?.status ?? ''}`.trim();
     return card;
@@ -55,7 +63,11 @@ async function open(t, { answers = {}, config = {}, genres = [], hash = TAB, exp
   const idsIn = root => [...root.querySelectorAll('.card[data-id]')].map(card => Number(card.dataset.id));
   const list = () => h.document.getElementById('je-recommendations-category-container');
   const page = {
-    ...h, P, tab, now, asked, words, seerr, engine,
+    ...h, P, tab, now, asked, words, seerr, engine, accounts,
+    /** Seerr's real card of a title, on the page or in the open category. */
+    real: (id, root = tab) => root.querySelector(`.jellyseerr-card:has([data-tmdb-id="${id}"])`),
+    point: card => card.querySelector('.cardScalable').dispatchEvent(new h.window.MouseEvent('mouseover', { bubbles: true, relatedTarget: h.document.body })),
+    async signIn(user) { await advance(500); who.user = user; h.JE.session.checkNow('test'); await advance(500); P.renderInto(tab).catch(() => {}); await advance(500); },
     titles: () => [...tab.querySelectorAll('.je-recommendations-section h2')].map(title => title.textContent),
     row: name => [...tab.querySelectorAll('.je-recommendations-section')].find(row => row.querySelector('h2')?.textContent === name) ?? null,
     ids: name => idsIn(page.row(name) ?? h.document.createElement('div')),
@@ -291,4 +303,81 @@ test('a filter that is switched off narrows neither the open category nor the ta
   page.P.hideCategoryPage();
   await advance(500);
   assert.deepEqual(page.ids('Popular Movies'), [4, 5]);
+});
+
+/** What Seerr takes of an account that may request only what is named here. */
+const mayRequest = (...kinds) => ({ active: true, userFound: true, reason: 'linked', canRequest: Object.fromEntries(['movie', 'tv', 'movie4k', 'tv4k'].map(kind => [kind, kinds.includes(kind)])) });
+const NO_SEARCH = { JellyseerrShowSearchResults: false };
+const offered = card => [...card.querySelectorAll('.jellyseerr-overview button')].map(button => button.querySelector('span')?.textContent ?? button.title);
+
+test('Seerr left out of search: what an account may not request is not offered on this page either, and one question tells it for all titles', async t => {
+  const answers = { [TRENDING]: feed(film(1), show(2)), [MOVIES]: feed(film(3)) };
+  for (const [may, film1, show2] of [[[], [], []], [['tv'], [], ['Request']], [['movie', 'tv'], ['Request'], ['Request']]]) {
+    const page = await open(t, { cards: true, config: NO_SEARCH, answers: { ...answers, [ACCOUNT]: mayRequest(...may) } });
+    for (const id of [1, 2, 3]) page.point(page.real(id));
+    assert.deepEqual([1, 2, 3].map(id => offered(page.real(id))), [film1, show2, film1], JSON.stringify(may));
+    await page.category('trending');
+    page.point(page.real(1, page.list()));
+    assert.deepEqual(offered(page.real(1, page.list())), film1);
+    assert.equal(page.accounts.length, 1);
+  }
+  const empty = await open(t, { cards: true, config: NO_SEARCH, answers: { [ACCOUNT]: mayRequest() } });
+  assert.deepEqual(empty.accounts, [], 'no title, no button, no question');
+});
+
+test('Seerr left out of search: the next person to sign in is asked about anew', async t => {
+  let account = mayRequest('movie', 'tv');
+  const page = await open(t, { cards: true, config: NO_SEARCH, answers: { [TRENDING]: feed(film(1)), [ACCOUNT]: () => account } });
+  page.point(page.real(1));
+  assert.deepEqual(offered(page.real(1)), ['Request']);
+  account = mayRequest();
+  await page.signIn('user-b');
+  page.point(page.real(1));
+  assert.deepEqual([offered(page.real(1)), page.accounts], [[], ['user-a', 'user-b']]);
+});
+
+test('titles that were drawn before Seerr said what the account may do: none waits, and the open one is put right where it is', async t => {
+  for (const [may, before, after] of [[[], ['Request', 'Request in 4K'], []], [['movie'], ['Request', 'Request in 4K'], ['Request']], [['movie4k'], ['Request', 'Request in 4K'], ['Request in 4K']]]) {
+    const answer = deferred();
+    const page = await open(t, { cards: true, config: { ...NO_SEARCH, JellyseerrEnable4KRequests: true }, answers: { [TRENDING]: feed(film(1), film(2)), [ACCOUNT]: () => answer.promise } });
+    const cards = [1, 2].map(id => page.real(id)), [card, other] = cards;
+    page.point(card);
+    assert.deepEqual(offered(card), before);
+    card.querySelector('.jellyseerr-split-arrow').click();
+    assert.ok(page.document.querySelector('.jellyseerr-4k-popup'));
+    card.querySelector('.jellyseerr-request-button').focus();
+    answer.resolve(mayRequest(...may));
+    await advance(500);
+    assert.deepEqual([offered(card), card.querySelectorAll('.jellyseerr-overview').length, offered(other)], [after, 1, []], JSON.stringify(may));
+    assert.ok(card.contains(page.document.activeElement), 'the focus stays on the card');
+    assert.equal(page.document.querySelector('.jellyseerr-4k-popup'), null);
+    assert.deepEqual([1, 2].map(id => page.real(id)), cards);
+    assert.equal(page.accounts.length, 1);
+  }
+});
+
+test('an answer that changes no button leaves the card as it is, so a press that is held on it is not lost', async t => {
+  // Nothing is refused; 4K is, which this server does not offer; series are, and this is a film.
+  for (const [fourK, may] of [[false, ['movie', 'tv', 'movie4k', 'tv4k']], [false, ['movie', 'tv']], [true, ['movie', 'movie4k']]]) {
+    const answer = deferred(), page = await open(t, { cards: true, config: { ...NO_SEARCH, JellyseerrEnable4KRequests: fourK }, answers: { [TRENDING]: feed(film(1)), [ACCOUNT]: () => answer.promise } });
+    page.point(page.real(1));
+    page.real(1).querySelector('.jellyseerr-split-arrow')?.click();
+    const pressed = () => [page.real(1).querySelector('.jellyseerr-request-button'), page.document.querySelector('.jellyseerr-4k-popup button')], before = pressed();
+    assert.deepEqual(before.map(Boolean), [true, fourK]);
+    answer.resolve(mayRequest(...may));
+    await advance(500);
+    pressed().forEach((button, at) => assert.equal(button, before[at], JSON.stringify(may)));
+  }
+});
+
+test('the 4K button that is open under a card the pointer has left goes when that is refused', async t => {
+  const answer = deferred(), page = await open(t, { cards: true, config: { ...NO_SEARCH, JellyseerrEnable4KRequests: true }, answers: { [TRENDING]: feed(film(1)), [ACCOUNT]: () => answer.promise } });
+  const card = page.real(1), popup = () => page.document.querySelector('.jellyseerr-4k-popup');
+  page.point(card);
+  card.querySelector('.jellyseerr-split-arrow').click();
+  card.querySelector('.cardScalable').dispatchEvent(new page.window.MouseEvent('mouseout', { bubbles: true, relatedTarget: popup() }));
+  assert.deepEqual([offered(card), !!popup()], [[], true]);
+  answer.resolve(mayRequest('movie', 'tv'));
+  await advance(500);
+  assert.deepEqual([offered(card), popup()], [[], null]);
 });

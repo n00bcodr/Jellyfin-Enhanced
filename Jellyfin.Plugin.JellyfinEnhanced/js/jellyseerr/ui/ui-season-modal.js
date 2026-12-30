@@ -654,6 +654,10 @@
       const modal = JE.jellyseerrModal;
       const api = JE.jellyseerrAPI;
       if (!modal || !api) return;
+      if (api.mayRequest?.("tv", is4k) === false) {
+        JE.toast?.(JE.t("jellyseerr_err_no_request_permission"), 4e3, { failed: true });
+        return;
+      }
       const origin = captureOrigin(host), show = `${tmdbId}:${is4k}`;
       const myTurn = dialogTurn(JE);
       let closed = false;

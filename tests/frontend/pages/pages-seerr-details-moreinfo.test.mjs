@@ -191,6 +191,57 @@ for (const is4k of [false, true]) test(`More Info says when a request's outcome 
   assert.deepEqual(seen, [2, 3, 3], 'an unknown outcome is looked up, a refusal is not');
 });
 
+/** More Info for an account that may request what is named; `answer` gives Seerr's word on it. What can be pressed: its words, an arrow by its title. */
+function withRights(t, may, { answer, ...options } = {}) {
+  const status = { active: true, userFound: true, canRequest: Object.fromEntries(['movie', 'tv', 'movie4k', 'tv4k'].map(kind => [kind, may.includes(kind)])) };
+  const h = moreInfoHarness(t, options);
+  h.JE.core.api.fetch = async url => (String(url).endsWith('/user-status') ? (await answer, status) : {});
+  realRequests(h, async () => ({ id: 7 }));
+  return Object.assign(h, { offers: () => [...h.modal.querySelectorAll('[data-mount="je-actions"] button')].map(button => (button.querySelector('span')?.textContent || button.title).replace('jellyseerr_btn_', '')) });
+}
+
+test('More Info offers what the account may ask Seerr for, films, series and 4K each by a right of its own', async t => {
+  const left = { mediaInfo: { status: 4, seasons: [{ seasonNumber: 1, status: 5 }] } }, all = { mediaInfo: { status: 3, seasons: [{ seasonNumber: 1, status: 3 }, { seasonNumber: 2, status: 3 }] } };
+  for (const [may, type, fourK, extra, expected] of [
+    [[], 'movie', false, {}, []], [[], 'movie', true, {}, []], [[], 'tv', false, {}, []], [[], 'tv', true, {}, []], [[], 'tv', true, left, []],
+    [['movie'], 'movie', true, {}, ['request']], [['movie'], 'tv', false, {}, []], [['tv'], 'tv', true, {}, ['request']], [['tv'], 'movie', false, {}, []],
+    [['tv'], 'tv', false, left, ['request_more']], [['tv'], 'tv', true, left, ['request_more']], [['tv', 'tv4k'], 'tv', true, left, ['request_more', 'request_4k']],
+    [['movie4k'], 'movie', true, {}, ['request_4k']], [['movie4k'], 'movie', false, {}, []], [['tv4k'], 'tv', true, {}, ['request_4k']], [['tv4k'], 'tv', true, left, ['request_4k']], [['tv4k'], 'tv', false, {}, []],
+    [['tv4k'], 'tv', true, all, ['request_4k']], [['tv'], 'tv', true, all, []],
+    // What the 4K copy is stays said beside a request that can be made.
+    [['movie'], 'movie', true, { mediaInfo: { status: 1, status4k: 3 } }, ['request', 'request_4k']],
+    [['movie', 'movie4k'], 'movie', true, {}, ['request', 'request_4k']],
+  ]) {
+    const h = withRights(t, may, { details: async (id, kind) => (kind === 'tv' ? show : movie)(id, extra), config: { JellyseerrEnable4KRequests: fourK, JellyseerrEnable4KTvRequests: fourK } });
+    await h.P.open(1, type);
+    await h.settle();
+    assert.deepEqual(h.offers(), expected, JSON.stringify({ may, type, fourK, extra }));
+    if (expected[0] !== 'request_4k') continue;
+    h.modal.querySelector('.jellyseerr-request-button').click();
+    await h.settle();
+    if (type === 'tv') assert.equal(h.seasonPicks[0][4], true, 'the seasons in 4K');
+    else assert.equal(h.modal.querySelector('.je-status-chip').textContent, '4K jellyseerr_btn_requested');
+  }
+});
+
+test('More Info waits for nobody to say what the account may do, and takes no button away while somebody looks at it', async t => {
+  const answer = deferred(), h = withRights(t, [], { answer: answer.promise });
+  await h.P.open(1, 'movie');
+  assert.deepEqual(h.offers(), ['request'], 'as long as nobody has said');
+  answer.resolve();
+  await h.settle();
+  assert.deepEqual(h.offers(), ['request']);
+  await h.P.open(2, 'movie');
+  assert.deepEqual(h.offers(), []);
+  // Known by now: the window that opens on its card keeps no place for a button that does not come.
+  const reading = deferred();
+  h.JE.jellyseerrAPI.fetchMovieDetails = () => reading.promise;
+  const opening = h.P.open(3, 'movie', { ...movie(3), mediaType: 'movie' });
+  assert.equal(h.modal.querySelector('[data-mount="je-actions"]').childElementCount, 0);
+  reading.resolve(movie(3));
+  await opening;
+});
+
 for (const known of [undefined, movie(1)]) test(`a request that Seerr takes while More Info loads the movie anew is shown there (${known ? 'opened from its card' : 'from a link'})`, async t => {
   const reads = [], sent = deferred();
   const h = moreInfoHarness(t, { details: () => reads[reads.push(deferred()) - 1].promise });

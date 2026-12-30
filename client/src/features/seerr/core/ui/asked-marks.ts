@@ -46,6 +46,8 @@ export function installAskedMarks(host: SeerrCoreHost): void {
     const marked = new Map<string, Marks>();
     const keyOf = (mediaType: string, tmdbId: string, is4k: boolean) => `${mediaType}:${tmdbId}:${is4k}`;
 
+    /** A disabled button loses the focus: the card's poster has it then, not the top of the page. */
+    const keepOnCard = (control: HTMLElement): void => { control.closest('.jellyseerr-card')?.querySelector<HTMLElement>('.jellyseerr-poster-image')?.focus({ preventScroll: true }); };
     /** `before`: where it is kept how things looked; `drawn`: they have just been drawn anew. */
     function markIn(root: ParentNode, mediaType: string, tmdbId: string, is4k: boolean, before?: Map<HTMLElement, TakeBack>, drawn = false): void {
         const mark = (element: HTMLElement | null | undefined, change: (element: HTMLElement) => void) => {
@@ -60,10 +62,17 @@ export function installAskedMarks(host: SeerrCoreHost): void {
             // (The arrow of a split button says no type.)
             if (type ? type !== mediaType : !button) continue;
             if (is4k) {
-                // The main button and the badge describe the regular copy.
-                mark(button?.parentElement?.querySelector<HTMLElement>('.jellyseerr-split-arrow'), arrow => {
-                    arrow.classList.add('jellyseerr-4k-pending');
-                    (arrow as HTMLButtonElement).disabled = true;
+                // The main button and the badge describe the regular copy. (Who may ask for 4K only has one button, for that.)
+                const only = button?.dataset.action === 'request4k' ? button : null;
+                mark(only ?? button?.parentElement?.querySelector<HTMLElement>('.jellyseerr-split-arrow'), control => {
+                    const held = control === document.activeElement;
+                    if (only) {
+                        only.innerHTML = `${icons().requested}<span>${JE.t('jellyseerr_btn_requested_4k')}</span>`;
+                        only.classList.replace('jellyseerr-button-request', 'jellyseerr-button-pending');
+                    }
+                    control.classList.add('jellyseerr-4k-pending');
+                    (control as HTMLButtonElement).disabled = true;
+                    if (held) keepOnCard(control);
                 });
                 continue;
             }
@@ -76,8 +85,7 @@ export function installAskedMarks(host: SeerrCoreHost): void {
                 button.classList.toggle('jellyseerr-button-request', waits);
                 button.classList.toggle('jellyseerr-button-pending', !waits);
                 button.disabled = true;
-                // A disabled button loses the focus: the card's poster has it then, not the top of the page.
-                if (held) button.closest('.jellyseerr-card')?.querySelector<HTMLElement>('.jellyseerr-poster-image')?.focus({ preventScroll: true });
+                if (held) keepOnCard(button);
             });
             if (!waits) mark(element.closest('.jellyseerr-card')?.querySelector<HTMLElement>('.jellyseerr-status-badge'), badge => {
                 badge.innerHTML = icons().requested;

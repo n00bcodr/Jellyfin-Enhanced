@@ -210,6 +210,8 @@ export function installSeasonModal(host: SeerrCoreHost): void {
         const modal = JE.jellyseerrModal;
         const api = JE.jellyseerrAPI;
         if (!modal || !api) return;
+        // (Pressed before it was known what this account may ask for.)
+        if (api.mayRequest?.('tv', is4k) === false) { JE.toast?.(JE.t('jellyseerr_err_no_request_permission'), 4000, { failed: true }); return; }
         // Everything below (options, statuses, the request) belongs to this account.
         const origin = captureOrigin(host), show = `${tmdbId}:${is4k}`;
         const myTurn = dialogTurn(JE);

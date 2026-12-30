@@ -322,6 +322,7 @@ export function installCards(host: SeerrCoreHost): void {
             }
         };
         batchContext = ctx;
+        void JE.jellyseerrAPI?.checkUserStatus?.(); // (A card's button goes by what the account may ask for. Nothing waits for it: rightsChanged.)
         queueMicrotask(() => { if (batchContext === ctx) batchContext = null; });
         return ctx;
     }
@@ -757,7 +758,7 @@ export function installCards(host: SeerrCoreHost): void {
         const button = createOverview(state).querySelector<HTMLButtonElement>('.jellyseerr-request-button');
         state.overviewByKey = overviewByKey;
         if (outsideClick) closeOverviewOnOutsideClick(card, state); // (Opened by a tap.)
-        if (held) (button?.disabled ? state.imageContainer : button)?.focus();
+        if (held) (button && !button.disabled ? button : state.imageContainer).focus();
     }
     /** A card with the settings and words of now. */
     function redraw(card: HTMLElement, state: CardState, { icons, words }: CardChange): void {
@@ -775,6 +776,7 @@ export function installCards(host: SeerrCoreHost): void {
         reopen(card, state);
     }
     followCardSettings(host, {
+        eachOpen(update) { eachCard((_card, state) => { if (state.overview) update(state.overview, createOverview({ ...state, cardScalable: document.createElement('div') }), state.imageContainer); }); },
         redraw(change) {
             batchContext = null;
             internals.hide4KPopup?.();
@@ -793,7 +795,6 @@ export function installCards(host: SeerrCoreHost): void {
     ui.releasePosters = releasePosters;
     ui.isInLibrary = (item: unknown) => isMediaItem(item) && getLibraryAvailability(item).isAvailable;
     ui.cardInputsKey = cardInputsKey;
-    ui.createJellyseerrCard = createJellyseerrCard;
-    internals.createJellyseerrCard = createJellyseerrCard;
+    ui.createJellyseerrCard = internals.createJellyseerrCard = createJellyseerrCard;
     internals.titleChanged = titleChanged;
 }

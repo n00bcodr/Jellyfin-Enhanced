@@ -641,6 +641,8 @@
   var DOWNLOAD_ICON = '<span class="material-icons" aria-hidden="true">download</span>';
   var requestIcon = () => JE.jellyseerrUI?.icons?.request || DOWNLOAD_ICON;
   var FOUR_K_LABEL = "Request in 4K";
+  var may = (mediaType, is4k = false) => JE.jellyseerrAPI?.mayRequest?.(mediaType, is4k) !== false;
+  var fourKOn = (mediaType) => !!(mediaType === "tv" ? JE.pluginConfig?.JellyseerrEnable4KTvRequests : JE.pluginConfig?.JellyseerrEnable4KRequests);
   function requestMovie(details, is4k, context) {
     const api = JE.jellyseerrAPI;
     const id = tmdbIdOf(details), title = anyTitle(details);
@@ -814,11 +816,11 @@
   function renderMovieActions(details, media, mount, context) {
     const seerrStatus = JE.seerrStatus;
     if (!seerrStatus) return;
-    const show4k = !!JE.pluginConfig?.JellyseerrEnable4KRequests;
-    const canRequest = seerrStatus.isRequestable(seerrStatus.effectiveMediaStatus(media.status, media.jellyfinId), media.downloads.length > 0);
-    const canRequest4k = seerrStatus.isRequestable(seerrStatus.effectiveMediaStatus(media.status4k, media.jellyfinId4k), media.downloads4k.length > 0);
+    const canRequest = may("movie") && seerrStatus.isRequestable(seerrStatus.effectiveMediaStatus(media.status, media.jellyfinId), media.downloads.length > 0);
+    const free4k = seerrStatus.isRequestable(seerrStatus.effectiveMediaStatus(media.status4k, media.jellyfinId4k), media.downloads4k.length > 0);
+    const show4k = fourKOn("movie") && (may("movie", true) || !free4k);
     if (!canRequest) {
-      if (show4k && canRequest4k && mount) {
+      if (show4k && free4k && mount) {
         mount.appendChild(buildSingle4kButton(details, context));
         void maybeRenderMoreInfoQuotaChip(mount, "movie", context);
       }
@@ -831,14 +833,18 @@
   function renderTvActions(details, media, mount, context) {
     const seerrStatus = JE.seerrStatus;
     if (!seerrStatus) return;
-    const show4k = !!JE.pluginConfig?.JellyseerrEnable4KTvRequests;
     const effective = seerrStatus.effectiveMediaStatus(media.status, media.jellyfinId);
     const effective4k = seerrStatus.effectiveMediaStatus(media.status4k, media.jellyfinId4k);
     const canRequest4k = seerrStatus.isRequestable(effective4k, media.downloads4k.length > 0);
+    const show4k = fourKOn("tv") && (may("tv", true) || !canRequest4k);
     const append = (actions) => {
       if (actions && mount) mount.appendChild(actions);
       void maybeRenderMoreInfoQuotaChip(mount, "tv", context);
     };
+    if (!may("tv")) {
+      if (show4k && canRequest4k) append(sibling(internal, "buildSingleTv4kButton")(details, context));
+      return;
+    }
     if (seerrStatus.isRequestable(effective, media.downloads.length > 0)) {
       append(sibling(internal, "buildTvActions")(details, show4k, context));
       return;
@@ -929,8 +935,8 @@
       poster.style.backgroundSize = "cover";
       poster.style.backgroundImage = `url("${tmdbImage("w400", details.posterPath)}")`;
     }
-    const actions = modal.querySelector('[data-mount="je-actions"]');
-    if (actions) actions.innerHTML = '<span class="je-skel-badge" style="width:9em;height:2.6em"></span>';
+    const actions = modal.querySelector('[data-mount="je-actions"]'), type = modal.dataset.mediaType === "tv" ? "tv" : "movie";
+    if (actions && (may(type) || fourKOn(type) && may(type, true))) actions.innerHTML = '<span class="je-skel-badge" style="width:9em;height:2.6em"></span>';
   }
   internal.renderOpening = renderOpening;
   internal.buildSingle4kButton = buildSingle4kButton;

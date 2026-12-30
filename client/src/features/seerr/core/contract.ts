@@ -40,6 +40,8 @@ export interface SeerrApiFacade {
     canSetRequestUser?(): boolean;
     /** Whether Seerr approves this user's request of that type on its own, by their permissions; false while unknown. */
     willAutoApprove(mediaType: string, is4k?: boolean): boolean;
+    /** Whether to offer a request of that type: false only when it is known that Seerr would refuse it. */
+    mayRequest?(mediaType: string, is4k?: boolean): boolean;
     clearUserStatusCache(): void;
     search(query: string, page?: number, options?: SearchOptions): Promise<SearchPage>;
     fetchMovieCollection(tmdbId: number | string, options?: { signal?: AbortSignal | null }): Promise<MovieCollection | null>;
@@ -181,6 +183,8 @@ export interface SeerrUiInternals {
     markDrawn?(root: ParentNode, item: SeerrMediaItem): void;
     /** Puts what Seerr has of a title by now on its cards. */
     titleChanged?(mediaType: string, tmdbId: string, change: object): void;
+    /** Seerr refuses this account something it did not, or the other way round (core/account-rights.ts). */
+    rightsChanged?(): void;
     analyzeSeasonStatuses?(seasons: unknown): SeasonAnalysis;
     createJellyseerrSection?(results: SeerrMediaItem[], isJellyseerrOnlyMode: boolean, isJellyseerrActive: boolean, jellyseerrUserFound: boolean): HTMLElement;
     updateSeasonList?(seasonListElement: Element | null, tvDetails: unknown, partialRequestsEnabled?: boolean,
@@ -205,7 +209,8 @@ export interface ModalOptions {
     bodyHtml: string;
     backdropPath?: string | null | undefined;
     backdropUrl?: string | null | undefined;
-    onSave: (modalElement: HTMLElement, requestBtn: HTMLButtonElement, close: () => void) => unknown;
+    /** Of the button that submits: a dialog that only shows something has none. */
+    onSave?: ((modalElement: HTMLElement, requestBtn: HTMLButtonElement, close: () => void) => unknown) | undefined;
     onClose?: (() => void) | undefined;
     buttonText?: string | undefined;
     /** Stands in for a dialog whose content is still being asked for: places that shimmer, and nothing to submit. */

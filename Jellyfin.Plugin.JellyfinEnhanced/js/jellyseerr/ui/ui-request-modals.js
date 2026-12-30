@@ -610,7 +610,8 @@
       const origin = captureOrigin(host);
       const myTurn = dialogTurn(JE);
       const label = (key, fallback) => JE.t(key) || fallback;
-      const dialogTitle = label("jellyseerr_modal_request_collection", "Request Collection");
+      const mayRequest = api.mayRequest?.("movie") !== false;
+      const dialogTitle = mayRequest ? label("jellyseerr_modal_request_collection", "Request Collection") : label("jellyseerr_card_badge_collection", "Collection");
       const buttonText = label("jellyseerr_modal_request_selected_movies", "Request Selected Movies");
       let closed = false;
       const standIn = modal.create({
@@ -619,14 +620,14 @@
         bodyHtml: "",
         buttonText,
         loading: true,
-        onSave() {
-        },
+        onSave: mayRequest ? () => {
+        } : void 0,
         onClose: () => {
           closed = true;
         }
       });
       standIn.show();
-      const showAdvanced = api.shouldShowAdvanced();
+      const showAdvanced = mayRequest && api.shouldShowAdvanced();
       const advancedData = showAdvanced ? api.fetchAdvancedRequestData("movie") : null;
       advancedData?.catch(() => void 0);
       const withRequests = api.requestsFromNow?.();
@@ -666,12 +667,12 @@
         const year = movie.releaseDate ? Number(String(movie.releaseDate).slice(0, 4)) : NaN;
         const poster = tmdbImage("w92", movie.posterPath) || posterNotFound();
         return `
-                <div class="jellyseerr-collection-movie-row">
-                    <input type="checkbox"
+                <div class="jellyseerr-collection-movie-row${mayRequest ? "" : ' focusable" tabindex="0" style="grid-template-columns: 46px 1fr auto'}">
+                    ${mayRequest ? `<input type="checkbox"
                            class="jellyseerr-collection-checkbox"
                            id="movie-${escapeHtml(movie.id)}"
                            data-tmdb-id="${escapeHtml(movie.id)}"
-                           ${!requestable ? "disabled" : !films || films.includes(movie.id) ? "checked" : ""}>
+                           ${!requestable ? "disabled" : !films || films.includes(movie.id) ? "checked" : ""}>` : ""}
                     <img referrerpolicy="no-referrer" src="${escapeHtml(poster)}" alt="${escapeHtml(movie.title ?? "")}" class="jellyseerr-collection-movie-poster">
                     <label class="jellyseerr-collection-movie-details" for="movie-${escapeHtml(movie.id)}">
                         <span class="title">${escapeHtml(movie.title ?? "")}</span>
@@ -682,14 +683,14 @@
             `;
       }).join("");
       const bodyHtml = `
-            ${autoApproveNotice(JE, escapeHtml, "movie", false)}
+            ${mayRequest ? autoApproveNotice(JE, escapeHtml, "movie", false) : ""}
             <div class="jellyseerr-collection-list" style="max-height: 600px; overflow-y: auto;">
-                <div class="jellyseerr-collection-header-row">
+                ${mayRequest ? `<div class="jellyseerr-collection-header-row">
                     <input type="checkbox" class="jellyseerr-collection-checkbox" id="jellyseerr-select-all-movies">
                     <label class="jellyseerr-collection-header-label" for="jellyseerr-select-all-movies">${label("jellyseerr_select_all_movies", "Select All")}</label>
                     <div></div>
                     <div></div>
-                </div>
+                </div>` : ""}
                 ${rows}
             </div>
             ${showAdvanced ? modal.createAdvancedOptionsHTML("movie", { showUser: showUser() }) : ""}
@@ -704,7 +705,7 @@
         onClose: () => {
           closed = true;
         },
-        onSave: (modalEl, _button, closeFn) => {
+        onSave: !mayRequest ? void 0 : (modalEl, _button, closeFn) => {
           if (!origin.current()) {
             closeFn();
             return;
