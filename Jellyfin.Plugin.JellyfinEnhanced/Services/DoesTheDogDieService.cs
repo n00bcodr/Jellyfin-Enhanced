@@ -21,7 +21,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
     public class DoesTheDogDieService : IDisposable
     {
         private const string ApiBase = "https://www.doesthedogdie.com/api/v3";
-        // Version 1 never matched a show, so its "not found" shows are dropped on load.
+        // "Not found" shows from a version 1 cache are dropped on load, so they are looked up again.
         private const int CurrentSchemaVersion = 2;
         // Item type ids from GET /itemtypes.
         private const int MovieItemTypeId = 15;
@@ -202,7 +202,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 if (searchDoc.RootElement.ValueKind != JsonValueKind.Array) return unconfirmed;
 
                 // One TMDB id can be both a movie and a show.
-                // Matched by type id: shows come back named "TV Show", not "TV".
+                // Matched by type id: movies are "Movie", shows are "TV Show".
                 var wantedType = mediaType == "tv" ? TvItemTypeId : MovieItemTypeId;
                 var match = searchDoc.RootElement.EnumerateArray().FirstOrDefault(e =>
                     e.TryGetProperty("itemTypeId", out var t) &&

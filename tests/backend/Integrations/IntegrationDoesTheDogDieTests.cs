@@ -69,7 +69,7 @@ public class IntegrationDoesTheDogDieTests
         Assert.True((await service.GetWarningsAsync("tv", "42009", default)).Found);
     }
 
-    // The search names a show "TV Show", although GET /itemtypes calls the type "TV".
+    // Type ids and names as returned by the search and GET /itemtypes.
     private static IntegrationTransport SearchAndDetail() => new((request, _) => Task.FromResult(IntegrationTransport.Response(
         request.RequestUri!.Query.Contains("tmdb=")
             ? """[{"id":4,"itemTypeId":15,"itemTypeName":"Movie"},{"id":5,"itemTypeId":16,"itemTypeName":"TV Show"}]"""
