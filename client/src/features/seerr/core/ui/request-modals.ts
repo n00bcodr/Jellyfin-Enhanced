@@ -118,7 +118,7 @@ export function installRequestModals(host: SeerrCoreHost): void {
         const stay = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
         window.addEventListener('beforeunload', stay);
         const tellAll = async () => {
-            let text = JE.t('jellyseerr_toast_collection_requested_count', { count: made, total: selected.length });
+            let text = JE.t('jellyseerr_toast_collection_requested_count', { success: made, count: selected.length });
             if (failures > 0) text += ' ' + JE.t('jellyseerr_toast_collection_failed_count', { count: failures });
             if (reason) text += ' ' + escapeHtml(reason);
             if (uncertain > 0) {
@@ -168,6 +168,8 @@ export function installRequestModals(host: SeerrCoreHost): void {
         const mayRequest = api.mayRequest?.('movie') !== false;
         const dialogTitle = mayRequest ? label('jellyseerr_modal_request_collection', 'Request Collection') : label('jellyseerr_card_badge_collection', 'Collection');
         const buttonText = label('jellyseerr_modal_request_selected_movies', 'Request Selected Movies');
+        // (A language that does not have the word for films yet keeps the one for seasons, which it has.)
+        const notRequested = label(JE.translationsFromEnglish?.has('jellyseerr_movie_status_not_requested') ? 'jellyseerr_season_status_not_requested' : 'jellyseerr_movie_status_not_requested', 'Not Requested');
         // On the page with the press; the movies take its place when Seerr has answered.
         let closed = false;
         const standIn = modal.create({
@@ -211,7 +213,7 @@ export function installRequestModals(host: SeerrCoreHost): void {
             const { status, hasActiveDownloads, requestable } = stateOf(movie);
             const display = resolveDisplayStatus(status, hasActiveDownloads);
             const statusClass = requestable ? 'not-requested' : ROW_CLASSES[display] ?? 'not-requested';
-            const statusText = requestable ? label('jellyseerr_season_status_not_requested', 'Not Requested')
+            const statusText = requestable ? notRequested
                 : isWaiting(own, 'movie', movie.id, false) ? label('jellyseerr_btn_requesting', 'Requesting') : JE.t(getButtonConfig(display).labelKey);
             // (A calendar day: its own year, whatever the viewer's timezone.)
             const year = movie.releaseDate ? Number(String(movie.releaseDate).slice(0, 4)) : NaN;
