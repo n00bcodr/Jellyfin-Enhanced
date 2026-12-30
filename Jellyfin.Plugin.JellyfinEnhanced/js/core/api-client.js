@@ -924,7 +924,7 @@
         // response could then differ for the same URL. Each caller gets its own copy so
         // one mutating its result cannot affect the others.
         if (isGet && auth && Object.keys(headers).length === 0) {
-            return deduplicatedFetch(`GET ${url}`, limitedFetch, signal, limit).then((data) => structuredClone(data));
+            return deduplicatedFetch(`GET ${url}`, limitedFetch, signal, limit).then((data) => JSON.parse(JSON.stringify(data)));
         }
         return limitedFetch();
     }

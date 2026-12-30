@@ -524,7 +524,7 @@
         const L = layoutApi();
         if (!L || !mount) return null;
         // The admin page (.je-tag-admin) shows the same preview outside the panel.
-        JE.core.ui?.injectCss?.('je-tag-preview', (PREVIEW_CSS + spotlightCss(L.CONTAINER_CLASS)).replaceAll('#jellyfin-enhanced-panel ', ':is(#jellyfin-enhanced-panel, .je-tag-admin) '));
+        JE.core.ui?.injectCss?.('je-tag-preview', (PREVIEW_CSS + spotlightCss(L.CONTAINER_CLASS)).split('#jellyfin-enhanced-panel ').join(':is(#jellyfin-enhanced-panel, .je-tag-admin) '));
         const root = document.createElement('div');
         root.className = 'je-mtp';
         const head = document.createElement('div');

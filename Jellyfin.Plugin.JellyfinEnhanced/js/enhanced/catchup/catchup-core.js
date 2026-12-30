@@ -32,7 +32,7 @@
   function tt(key, fallback, params) {
     const out = typeof JE.t === 'function' ? JE.t(key, params) : key;
     if (out && out !== key) return out;
-    return Object.entries(params || {}).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, v), fallback);
+    return Object.entries(params || {}).reduce((s, [k, v]) => s.split(`{${k}}`).join(String(v)), fallback);
   }
 
   /** Creates an element. Text goes in through textContent because item and user names can't be trusted. */

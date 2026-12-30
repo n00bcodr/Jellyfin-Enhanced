@@ -41,7 +41,11 @@ For the panel, tags, and browser playback tools, open the web interface served b
 
 !!! note "Minimum browser and TV WebView engine"
 
-    JE's client scripts are written with ES2020+ syntax (such as optional chaining `?.` and nullish coalescing `??`). The build lowers them so that engines from **Chromium 69** on can parse them, line for line, which brings in older smart TV WebViews such as **LG webOS 6** (Chromium 79; tested on a 2021 LG C1) and Tizen 5.5 (Chromium 69). Engines older than Chromium 69 aren't supported. They won't show JE's web interface features, though [server features](#what-works-for-native-clients) still apply.
+    JE's client scripts are written with ES2020+ syntax (such as optional chaining `?.` and nullish coalescing `??`). The build lowers them so that engines from **Chromium 69** on can parse them, line for line, which brings in older smart TV WebViews such as **LG webOS 6** (Chromium 79; tested on a 2021 LG C1) and Tizen 5.5 (Chromium 69). `plugin.js` adds the few newer JavaScript functions the scripts rely on.
+
+    Some features still need a newer engine. Poster tags and some styling use selectors and CSS that arrived in later Chromium versions, so they can be missing or look different on these TVs. The older Plugin Pages versions of Activity, Bookmarks, Requests and Leaving soon carry inline scripts that the build doesn't lower, so they need **Chromium 80+**; use their Home tabs on older TVs.
+
+    Engines older than Chromium 69 aren't supported. They won't show JE's web interface features, though [server features](#what-works-for-native-clients) still apply.
 
     A build made without Node and the npm dev dependencies (`npm ci` at the repository root) embeds the scripts unlowered and prints a warning. Such a build needs **Chromium 80+**. See `scripts/lower-client-js.mjs`.
 

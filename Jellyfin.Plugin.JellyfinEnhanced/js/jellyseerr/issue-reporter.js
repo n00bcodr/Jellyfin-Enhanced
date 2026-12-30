@@ -263,6 +263,8 @@
                 const seconds = (new Date(iso).getTime() - Date.now()) / 1000;
                 if (!Number.isFinite(seconds)) return '';
                 const units = [['year', 31536000], ['month', 2592000], ['day', 86400], ['hour', 3600], ['minute', 60]];
+                // Chrome 71+: older TV engines show the date instead.
+                if (!Intl.RelativeTimeFormat) return new Date(iso).toLocaleDateString();
                 const [unit, size] = units.find(([, length]) => Math.abs(seconds) >= length) || ['second', 1];
                 return new Intl.RelativeTimeFormat(undefined, { numeric: 'always' }).format(Math.round(seconds / size), unit);
             };

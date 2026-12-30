@@ -12,6 +12,24 @@
         }
     }
 
+    // Built-ins newer than the oldest TV engine the scripts are lowered for (Chromium 69, scripts/lower-client-js.mjs).
+    /** Defines a built-in, as a non-enumerable property, where the engine has none. */
+    const addMissing = (owner, name, value) => {
+        if (!owner[name]) Object.defineProperty(owner, name, { configurable: true, writable: true, value });
+    };
+    addMissing(window, 'queueMicrotask', (callback) => { // Chrome 71
+        Promise.resolve().then(callback).catch((error) => setTimeout(() => { throw error; }));
+    });
+    addMissing(Object, 'fromEntries', (entries) => { // Chrome 73
+        const result = {};
+        for (const [key, value] of entries) Object.defineProperty(result, key, { configurable: true, enumerable: true, writable: true, value });
+        return result;
+    });
+    addMissing(Promise, 'allSettled', (promises) => Promise.all(Array.from(promises, (promise) => Promise.resolve(promise).then( // Chrome 76
+        (value) => ({ status: 'fulfilled', value }),
+        (reason) => ({ status: 'rejected', reason })))));
+    addMissing(Object, 'hasOwn', (object, key) => Object.prototype.hasOwnProperty.call(object, key)); // Chrome 93
+
     // Create the global namespace immediately with placeholders
     window.JellyfinEnhanced = {
         // Shared core layer, populated by js/core/*.js (navigation, lifecycle,

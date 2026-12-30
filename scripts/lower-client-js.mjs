@@ -91,6 +91,7 @@ export function lowerClientScripts(srcDir, outDir) {
                 generatorOpts: { jsescOption: { minimal: true } },   // keep "…", "★" as written
                 plugins,
                 // `x == null` instead of `x === null || x === void 0`: only document.all tells them apart.
+                // Safe here: no client script reads document.all, so no value is ever that object.
                 assumptions: { noDocumentAll: true },
             }).code;
             out = out.replace(/\n*$/, '') + code.match(/\n*$/)[0];   // Babel normalises the trailing newlines
