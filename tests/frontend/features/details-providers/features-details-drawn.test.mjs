@@ -83,6 +83,22 @@ test('awards, ratings and content warnings that take their time have their place
     assert.deepEqual(look(), found ? ['seen', 'seen', 'seen'] : ['hidden', 'hidden', 'hidden']); assert.deepEqual(order(), before);
   }
 });
+test('content warnings that take their time show their heading from the start, which says nothing yet, and leave when there are none', async t => {
+  for (const contentWarningsExpanded of [false, true]) for (const answer of [answerTo('/ddd/'), { Found: false, Confirmed: true }, new Error('no answer')]) {
+    const slow = deferred(), h = setup(t, { ...everything, settings: { ...everything.settings, contentWarningsExpanded },
+      answer: path => path.startsWith('/ddd/') ? slow.promise.then(() => { if (answer instanceof Error) throw answer; return answer; }) : Promise.resolve(answerTo(path)) });
+    const section = () => h.page.querySelector('.je-ddd-section'), order = () => [...section().parentElement.children].indexOf(section());
+    h.draw(); await settle(2000);
+    const waiting = section(), place = order();
+    assert.notEqual(waiting.style.visibility, 'hidden', 'an empty space'); assert.match(waiting.querySelector('summary').textContent, /ddd_title|Content Warnings/);
+    assert.equal(waiting.open, contentWarningsExpanded);
+    assert.equal(waiting.querySelector('.je-ddd-sum, .je-ddd-foot, a[href], .focusable'), null, 'neither "no warnings" nor anything to press'); assert.ok(waiting.hasAttribute('inert'));
+    slow.resolve(); await settle(20_000);
+    if (!answer.Found) { assert.equal(section(), null); continue; }
+    assert.equal(h.page.querySelectorAll('.je-ddd-section').length, 1); assert.equal(order(), place); assert.equal(section().hasAttribute('inert'), false);
+    assert.match(section().textContent, /Dog dies/); assert.equal(section().open, contentWarningsExpanded);
+  }
+});
 test('the room for the ratings has a link wherever the answer has one: a link is higher than plain text', async t => {
   const slow = deferred(), Ratings = ['tmdb', 'imdb', 'trakt', 'metacritic', 'master'].map(Source => ({ Source, Score: 72 }));
   const h = setup(t, { ...everything, config: { ...everything.config, MdblistRatingsSources: 'tmdb,imdb,trakt,metacritic,master' },
