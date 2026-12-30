@@ -21,7 +21,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
     public class DoesTheDogDieService : IDisposable
     {
         private const string ApiBase = "https://www.doesthedogdie.com/api/v3";
-        private const int CurrentSchemaVersion = 1;
+        // "Not found" shows from a version 1 cache are dropped on load, so they are looked up again.
+        private const int CurrentSchemaVersion = 2;
+        // Item types from GET /itemtypes.
+        private static readonly (int Id, string Name) MovieItemType = (15, "Movie");
+        private static readonly (int Id, string Name) TvItemType = (16, "TV Show");
         // Titles kept in memory and in ddd-cache.json.
         internal const int MaxCacheEntries = 10000;
         /// <summary>
@@ -315,11 +319,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 using var searchDoc = JsonDocument.Parse(search.Value.Body);
                 if (searchDoc.RootElement.ValueKind != JsonValueKind.Array) return unconfirmed;
 
-                // One TMDB id can be both a movie and a show.
-                var wantedType = mediaType == "tv" ? "tv" : "movie";
+                // One TMDB id can be both a movie and a show. Told by the name of the type where an answer has no id of it.
+                var wantedType = mediaType == "tv" ? TvItemType : MovieItemType;
                 var match = searchDoc.RootElement.EnumerateArray().FirstOrDefault(e =>
-                    e.TryGetProperty("itemTypeName", out var t) &&
-                    string.Equals(t.GetString(), wantedType, StringComparison.OrdinalIgnoreCase));
+                    e.TryGetProperty("itemTypeId", out var id) && id.ValueKind == JsonValueKind.Number
+                        ? id.TryGetInt32(out var typeId) && typeId == wantedType.Id
+                        : e.TryGetProperty("itemTypeName", out var name) && name.ValueKind == JsonValueKind.String &&
+                          string.Equals(name.GetString(), wantedType.Name, StringComparison.OrdinalIgnoreCase));
 
                 if (match.ValueKind != JsonValueKind.Object || !match.TryGetProperty("id", out var idEl))
                 {
@@ -424,10 +430,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 if (!File.Exists(CacheFilePath)) return;
                 using var stream = File.OpenRead(CacheFilePath);
                 var data = JsonSerializer.Deserialize<DddCacheDiskFormat>(stream);
-                if (data == null || data.SchemaVersion != CurrentSchemaVersion) return;
+                if (data == null || data.SchemaVersion is not (1 or CurrentSchemaVersion)) return;
 
                 _catalog = data.Catalog;
-                foreach (var kvp in data.Items.Where(kvp => ProviderCache.IsUsable(kvp.Value?.FetchedAtUnixMs))) _cache[kvp.Key] = kvp.Value;
+                foreach (var kvp in data.Items.Where(kvp => ProviderCache.IsUsable(kvp.Value?.FetchedAtUnixMs)))
+                {
+                    if (data.SchemaVersion == 1 && !kvp.Value.Found && kvp.Key.StartsWith("tv-", StringComparison.Ordinal)) continue;
+                    _cache[kvp.Key] = kvp.Value;
+                }
                 _logger.Info($"[DoesTheDogDie] Loaded {_cache.Count} entries from disk");
             }
             catch (Exception ex)
