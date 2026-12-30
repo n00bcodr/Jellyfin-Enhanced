@@ -56,7 +56,7 @@ public class IntegrationDoesTheDogDieTests
         var expired = Enumerable.Range(0, 5).ToDictionary(i => $"tv-{i}", _ => new DddCacheEntry { Found = false, Confirmed = true, FetchedAtUnixMs = now.AddDays(-15).ToUnixTimeMilliseconds() });
         ManyEntries.Write(path, (id, fetched) => new DddCacheDiskFormat
         {
-            SchemaVersion = 1,
+            SchemaVersion = 2,
             Items = new(expired) { [id] = new() { Found = true, Confirmed = true, FetchedAtUnixMs = fetched } },
         }, Enumerable.Range(0, DoesTheDogDieService.MaxCacheEntries).Select(i => ($"movie-{i}", now.AddMinutes(-i))));
         using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response("[]")));
