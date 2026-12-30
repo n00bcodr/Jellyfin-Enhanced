@@ -11,7 +11,7 @@ import type { PanelContext } from './context';
 import { isPressKey } from '../../core/ui/held-key';
 import { isTvBackKey } from '../../core/ui/tv-back';
 import { closestTarget, controlChecked, controlValue, inputById, queryElements, requireId, selectById } from '../shared/dom';
-import { entryAt, isSafeCssColor } from '../shared/settings-values';
+import { entryAt, isSafeCssColor, knownColor } from '../shared/settings-values';
 import { installMediaTagsSettings } from './media-tags-settings';
 import { bindSettingToggle } from './setting-toggles';
 import { activeSubtitleIsBitmap, clampPauseDelay, clampPosition, colorWithAlpha } from './subtitle-format';
@@ -271,13 +271,13 @@ function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelContext(JE))
             // Update live preview
             const preview = document.getElementById('subtitleColorPreview');
             if (preview) {
-                preview.style.color = textColor;
-                preview.style.backgroundColor = bgColor;
+                preview.style.color = knownColor(textColor);
+                preview.style.backgroundColor = knownColor(bgColor);
             }
             const posPreviewEl = document.getElementById('subtitlePositionPreview');
             if (posPreviewEl) {
-                posPreviewEl.style.color = textColor;
-                posPreviewEl.style.backgroundColor = bgColor;
+                posPreviewEl.style.color = knownColor(textColor);
+                posPreviewEl.style.backgroundColor = knownColor(bgColor);
             }
             syncPreviewTextShadow(bgColor);
 
@@ -547,13 +547,13 @@ function installUiPanelSettings(JE: Deps, featureCtx = settingsPanelContext(JE))
                     bgAlphaSlider.value = String(decodedBg.alphaValue);
                 }
                 if (preview) {
-                    preview.style.color = selectedPreset.textColor;
-                    preview.style.backgroundColor = selectedPreset.bgColor;
+                    preview.style.color = knownColor(selectedPreset.textColor);
+                    preview.style.backgroundColor = knownColor(selectedPreset.bgColor);
                 }
                 const posPreviewEl = document.getElementById('subtitlePositionPreview');
                 if (posPreviewEl) {
-                    posPreviewEl.style.color = selectedPreset.textColor;
-                    posPreviewEl.style.backgroundColor = selectedPreset.bgColor;
+                    posPreviewEl.style.color = knownColor(selectedPreset.textColor);
+                    posPreviewEl.style.backgroundColor = knownColor(selectedPreset.bgColor);
                 }
 
                 const fontSize = requirePreset(fontSizeAt(JE.currentSettings.selectedFontSizePresetIndex), 'size');

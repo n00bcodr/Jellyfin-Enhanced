@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { CSS_80 } from '../helpers/chromium-80.mjs';
+import { supportsIn } from '../helpers/older-chromium.mjs';
+import { olderWords } from '../../../client/src/core/dom/older-words.ts';
 import { createHarness } from '../helpers/harness.mjs';
 import { advance, settle } from '../helpers/runtime/clock.mjs';
 
@@ -438,9 +440,9 @@ test('the page counts as scrolling until nothing has scrolled for a quarter of a
 // Home's tags lay on top of each other in one corner. client/src/core/dom/old-styles.ts says JE's styles there in older words, from
 // a group of files that the core asks the loader for in such a browser alone.
 const { groups: GROUPS } = JSON.parse(readFileSync(new URL('../../../Jellyfin.Plugin.JellyfinEnhanced/js/component-groups.json', import.meta.url), 'utf8'));
-async function oldPage(t, { html = '<i class="je-a je-tag-host"></i>', dir = '', css = CSS_80, answers = true } = {}) {
+async function oldPage(t, { html = '<i class="je-a je-tag-host"></i>', dir = '', css = CSS_80, answers = true, core = {} } = {}) {
     const asked = [], views = [], loaded = new Set();
-    const h = createHarness({ html, JE: { t: String, currentSettings: {}, core: { navigation: { onNavigate(view) { views.push(view); } } }, loader: {
+    const h = createHarness({ html, JE: { t: String, currentSettings: {}, core: { navigation: { onNavigate(view) { views.push(view); } }, ...core }, loader: {
         async ensure(ids) {
             asked.push(ids.join());
             await Promise.resolve(); // (What is asked for runs after the core.)
@@ -524,6 +526,14 @@ test('in Chromium 80 a style that was there first, one that changes, one in the 
     assert.equal(row.hasAttribute('data-je-old'), false, 'a box is looked at again when something is put into it');
     box.innerHTML = '<p style="display: flex; gap: 8px} .je-z { color: red"></p>'; await Promise.resolve();
     assert.doesNotMatch(said(extra).join(), /je-z/, 'what stands in the markup of one element is no rule for others');
+});
+
+test('before Chromium 80 what is hidden can be shown again, and a style put together by code stays', async t => {
+    const h = await oldPage(t, { css: { supports: supportsIn(69) }, core: { olderWords: olderWords(() => ({ width: 1920, height: 1080, rem: 16 }), () => '') } }), style = await h.add('');
+    h.document.body.insertAdjacentHTML('beforeend', '<p class="je-row" style="display: none; margin: 1px"></p>'); await Promise.resolve();
+    assert.doesNotMatch([...h.document.querySelectorAll('style')].map(said).join(), /display:none/);
+    const late = h.document.head.appendChild(h.document.createElement('style')); late.id = 'je-late'; late.sheet.insertRule('.je-a { color: red; }', 0); await Promise.resolve();
+    assert.deepEqual([said(style), said(late)], [[], ['.je-a{color:red}']]);
 });
 
 test('in Chromium 80 what is not of JE stays as it was written, whatever it names', async t => {

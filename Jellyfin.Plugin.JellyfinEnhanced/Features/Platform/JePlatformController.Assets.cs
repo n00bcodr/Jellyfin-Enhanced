@@ -66,6 +66,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             => JellyfinEnhanced.Instance is { } plugin && plugin.Configuration?.DevMode != true
                && Features.Platform.Services.OtherBuildScript.IsOther(Request.Query["v"], plugin.ScriptCacheKey);
 
+        /// <summary>
+        /// Whether the address asks for the copy in older JavaScript, for browsers that cannot read today's (scripts/old-scripts.mjs):
+        /// the tag of the page and the loader of that copy write it (JellyfinEnhanced.BuildScriptTag). An address of its own, not the
+        /// browser's name, and not for a cache on the way (<see cref="KeepAsLongAsTheKey"/>), which may leave out the query and
+        /// hand it to everybody.
+        /// </summary>
+        private bool AskedForOldCopy() => Request.Query["old"] == "1";
+
         /// <summary>For a page from before an update: what brings it up to date in place of a script that does not fit it. Null for everybody else.</summary>
         private ContentResult? ScriptForOtherBuild(bool first)
         {
@@ -77,10 +85,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
         /// <summary>
         /// The address carries ?v={version}-{dllTimestamp}, so it changes with every build and its answer can be kept for
         /// good. Not in dev mode (fetched again after every restart), and not what another build's key was answered with.
+        /// The copy for old browsers is for the browser that asked alone.
         /// </summary>
         private void KeepAsLongAsTheKey()
             => Response.Headers["Cache-Control"] = JellyfinEnhanced.Instance?.Configuration?.DevMode == true || AskedByOtherBuild()
-                ? "no-store" : "public, max-age=31536000, immutable";
+                ? "no-store" : AskedForOldCopy() ? "private, max-age=31536000, immutable" : "public, max-age=31536000, immutable";
 
         /// <summary>
         /// The concatenated component scripts (see Services/ClientScriptBundle):
@@ -109,13 +118,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
 
             var devMode = plugin.Configuration?.DevMode == true;
             var caller = CallerBudget.AddressOf(HttpContext);
+            // (The old copy has no map.)
+            var old = !map && AskedForOldCopy();
             Features.Platform.Services.EncodedBody body;
             try
             {
                 Features.Platform.Services.ServedBundle bundle;
                 if (groupList == null)
                 {
-                    bundle = Features.Platform.Services.ClientScriptBundle.GetServedBundle(plugin.ScriptCacheKey, rebuild: devMode, _logger, caller);
+                    bundle = Features.Platform.Services.ClientScriptBundle.GetServedBundle(plugin.ScriptCacheKey, rebuild: devMode, _logger, caller, old);
                 }
                 else
                 {
@@ -125,7 +136,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                         return NotFound();
                     }
 
-                    bundle = Features.Platform.Services.ClientScriptBundle.GetServedGroupBundle(plugin.ScriptCacheKey, groups, rebuild: devMode, _logger, caller);
+                    bundle = Features.Platform.Services.ClientScriptBundle.GetServedGroupBundle(plugin.ScriptCacheKey, groups, rebuild: devMode, _logger, caller, old);
                 }
 
                 body = (map ? bundle.SourceMapFor(caller) : bundle.Script).Select(Request.Headers.AcceptEncoding.ToString());
@@ -332,6 +343,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
         /// What every page loads by its own address in front of Jellyfin's first view goes out as its minified twin
         /// (scripts/client-build.mjs `startScripts`), with the twin's own map: half the text for a phone to fetch and read.
         /// In dev mode, and for the component scripts (loaded one by one only when the bundle fails), the readable file.
+        /// A browser that asks for the old copy gets that of each script, in dev mode too: it could not read any other.
         /// </summary>
         private static bool HasTwin(string resourcePath)
             => JellyfinEnhanced.Instance?.Configuration?.DevMode != true && StartScripts.Contains(resourcePath.EndsWith(".map", StringComparison.Ordinal) ? resourcePath[..^4] : resourcePath);
@@ -343,7 +355,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
 
         private ActionResult GetScriptResource(string resourcePath)
         {
-            var stream = OpenForClient($"Jellyfin.Plugin.JellyfinEnhanced.{(HasTwin(resourcePath) ? "min." : "")}{resourcePath.Replace('/', '.')}");
+            var name = resourcePath.Replace('/', '.');
+            var stream = (AskedForOldCopy() ? OpenForClient($"Jellyfin.Plugin.JellyfinEnhanced.old.{name}") : null)
+                ?? OpenForClient($"Jellyfin.Plugin.JellyfinEnhanced.{(HasTwin(resourcePath) ? "min." : "")}{name}");
             if (stream == null) return NotFound();
 
             // Pick a content type that matches the requested file. Defaults to JS for the

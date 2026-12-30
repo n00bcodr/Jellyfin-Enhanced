@@ -2,12 +2,12 @@
 "use strict";
 (() => {
   // client/src/host/context.ts
-  function featureContext(feature, core, slots) {
-    const shared = core.core?.featureContext;
+  function featureContext(feature, core2, slots) {
+    const shared = core2.core?.featureContext;
     if (typeof shared !== "function") {
       throw new Error(`${feature}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);
     }
-    return shared(feature, core, slots);
+    return shared(feature, core2, slots);
   }
 
   // client/src/features/player/host.ts
@@ -106,7 +106,13 @@
     if (typeof value !== "string") return false;
     const v = value.trim();
     if (!/^(?:#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|[a-z]+|(?:rgba?|hsla?)\([\d\s.,%/+-]*\))$/i.test(v)) return false;
-    return typeof CSS === "undefined" || typeof CSS.supports !== "function" || CSS.supports("color", v);
+    return /^#(.{4}|.{8})$/.test(v) || typeof CSS === "undefined" || typeof CSS.supports !== "function" || CSS.supports("color", v);
+  }
+  function knownColor(color) {
+    const known = !/^#([\da-f]{4}|[\da-f]{8})$/i.test(color) || typeof CSS === "undefined" || typeof CSS.supports !== "function" || CSS.supports("color", color);
+    if (known) return isSafeCssColor(color) ? color : "";
+    const all = color.length < 9 ? color.slice(1).replace(/./g, "$&$&") : color.slice(1);
+    return `rgba(${parseInt(all.slice(0, 2), 16)},${parseInt(all.slice(2, 4), 16)},${parseInt(all.slice(4, 6), 16)},${Math.round(parseInt(all.slice(6), 16) / 255 * 1e3) / 1e3})`;
   }
   function isSafeFontFamily(value) {
     return typeof value === "string" && /^[\w\s,.'-]+$/.test(value) && (value.split("'").length - 1) % 2 === 0;
@@ -297,8 +303,8 @@
     }, { outsideCards: true });
   }
   JE.applySubtitleStyles = (rawTextColor, rawBgColor, rawFontSize, rawFontFamily, textShadow) => {
-    const textColor = isSafeCssColor(rawTextColor) ? rawTextColor : "#FFFFFFFF";
-    const bgColor = isSafeCssColor(rawBgColor) ? rawBgColor : "#00000000";
+    const textColor = knownColor(isSafeCssColor(rawTextColor) ? rawTextColor : "#FFFFFFFF");
+    const bgColor = knownColor(isSafeCssColor(rawBgColor) ? rawBgColor : "#00000000");
     const fontSize = isSafeFontSize(rawFontSize) ? rawFontSize : 1.2;
     const fontFamily = isSafeFontFamily(rawFontFamily) ? rawFontFamily : "inherit";
     currentSubtitleStyle = { textColor, bgColor, fontSize, fontFamily, textShadow };
@@ -377,38 +383,80 @@
 
   // client/src/core/dom/old-styles.ts
   var QUOTED = /"(?:\\[^]|[^"\\\n])*"|'(?:\\[^]|[^'\\\n])*'|\\[^]/.source;
-  var marks = (separator) => new RegExp(`${QUOTED}|[()[\\]${separator}]`, "g");
-  var MARKS = { ",": marks(","), ";": marks(";"), " ": marks(" ") };
-  function cut(text, separator) {
-    const parts = [], plain = !/[\\"'()[\]]/.test(text);
-    let depth = 0, from = 0;
-    for (const { 0: mark, index } of plain ? [] : text.matchAll(MARKS[separator])) {
-      if (mark === "(" || mark === "[") depth++;
-      else if (mark === ")" || mark === "]") depth--;
-      else if (mark === separator && !depth) {
-        parts.push(text.slice(from, index));
-        from = index + 1;
-      }
+  function sealed(text, i) {
+    const mark = text[i];
+    if (mark === "\\") return i + 1;
+    if (mark === '"' || mark === "'") {
+      let end = i + 1;
+      while (end < text.length && text[end] !== mark && text[end] !== "\n") end += text[end] === "\\" ? 2 : 1;
+      return text[end] === mark ? end : -1;
     }
-    return (plain ? text.split(separator) : [...parts, text.slice(from)]).map((part) => part.trim()).filter(Boolean);
+    if (mark !== "(" || text.slice(Math.max(0, i - 3), i).toLowerCase() !== "url" || /^\s*["']/.test(text.slice(i + 1, i + 9))) return -1;
+    while (i + 1 < text.length && text[i + 1] !== ")") i += text[i + 1] === "\\" ? 2 : 1;
+    return i;
+  }
+  function eachMark(text, marks, at) {
+    for (let i = 0; i < text.length; i++) {
+      const mark = text[i], end = sealed(text, i);
+      if (marks.indexOf(mark) >= 0 && (end < 0 || mark === "(")) at(i, mark);
+      if (end >= 0) i = end;
+    }
+  }
+  var has = (text, ...some) => some.some((one) => text.indexOf(one) >= 0);
+  function quiet(text) {
+    if (!has(text, '"', "'", "\\", "url(")) return text;
+    let said = "";
+    for (let i = 0; i < text.length; i++) {
+      const end = sealed(text, i);
+      if (end < 0 || text[i] === "(") said += text[i];
+      if (end < 0) continue;
+      said += "_".repeat(end + 1 - said.length);
+      i = end;
+    }
+    return said.slice(0, text.length);
+  }
+  function cut(text, separator) {
+    const parts = [];
+    let depth = 0, from = 0;
+    const take = (to) => {
+      const part = text.slice(from, to).trim();
+      if (part) parts.push(part);
+      from = to + 1;
+    };
+    eachMark(text, `()[]${separator}`, (index, mark) => {
+      if (mark === separator) {
+        if (!depth) take(index);
+      } else depth += mark === "(" || mark === "[" ? 1 : -1;
+    });
+    take(text.length);
+    return parts;
   }
   function opened(text, open, write) {
-    const found = open.exec(text);
+    const plain = open.test(text) ? quiet(text) : "", found = open.exec(plain);
     if (!found) return null;
     const from = found.index + found[0].length;
     let to = from;
-    for (let depth = 1; depth && to < text.length; to++) depth += text[to] === "(" ? 1 : text[to] === ")" ? -1 : 0;
+    for (let depth = 1; depth && to < plain.length; to++) depth += plain[to] === "(" ? 1 : plain[to] === ")" ? -1 : 0;
     return write(cut(text.slice(from, to - 1), ","), text.slice(0, found.index), text.slice(to), found[1]);
   }
   function isSafeRule(rule) {
     const open = [];
-    for (const [mark] of rule.matchAll(new RegExp(`${QUOTED}|["'(){}]`, "g"))) {
+    let safe = true;
+    eachMark(rule, `"'(){}/`, (index, mark) => {
+      if (mark === "/") {
+        if (rule[index + 1] === "*") safe = false;
+        return;
+      }
+      if (mark === "{" && open.length && rule[0] !== "@" || mark === "}" && open.length < 2 && index < rule.length - 1) safe = false;
       if (mark === "(" || mark === "{") open.push(mark);
-      else if (mark.length === 1 && open.pop() !== (mark === ")" ? "(" : mark === "}" ? "{" : mark)) return false;
-    }
-    return !open.length;
+      else if (open.pop() !== (mark === ")" ? "(" : mark === "}" ? "{" : mark)) safe = false;
+    });
+    return safe && !open.length;
   }
-  var lastPart = (selector) => Math.max(...[" ", ">", "+", "~"].map((mark) => selector.lastIndexOf(mark))) + 1;
+  var lastPart = (selector) => {
+    const plain = quiet(selector);
+    return Math.max(...[" ", ">", "+", "~"].map((mark) => plain.lastIndexOf(mark))) + 1;
+  };
   function writtenOut(selector) {
     return opened(selector, /:(is|where|not(?=\((?:"[^"]*"|'[^']*'|[^)"',\s])*[,\s]))\(/, (inside, before, after, name) => {
       const each = inside.flatMap(writtenOut);
@@ -425,15 +473,15 @@
     }) ?? [selector];
   }
   function weight(selector) {
-    return opened(selector, /:(is|where|not|has|-webkit-any)\(/, (inside, before, after, name) => weight(before + after) + (name === "where" ? 0 : name === "-webkit-any" ? 1e3 : Math.max(0, ...inside.map(weight)))) ?? (selector.replace(/\([^)]*\)/g, "").match(/\[[^\]]*\]|(?:::?|[.#])?[\w-]+/g) ?? []).reduce((all, one) => all + (one.startsWith("#") ? 1e6 : /^(?:::|\w)/.test(one) ? 1 : 1e3), 0);
+    return opened(selector, /:(is|where|not|has|-webkit-any)\(/, (inside, before, after, name) => weight(before + after) + (name === "where" ? 0 : name === "-webkit-any" ? 1e3 : Math.max(0, ...inside.map(weight)))) ?? (quiet(selector).replace(/\([^)]*\)/g, "").match(/\[[^\]]*\]|(?:::?|[.#])?[\w-]+/g) ?? []).reduce((all, one) => all + (one.startsWith("#") ? 1e6 : /^(?:::|\w)/.test(one) ? 1 : 1e3), 0);
   }
   function evened(selector, heavy) {
     if (!heavy) return null;
     let now = weight(selector);
     if (now === heavy) return selector;
-    const [, text = "", end = ""] = /^(.*?)(::.*)?$/.exec(selector) ?? [], parts = cut(text, " "), at = parts.length - 1, last = parts[at] ?? "";
+    const [{ length: long }] = /^(?:(?!::)[^])*/.exec(quiet(selector)), text = selector.slice(0, long), end = selector.slice(long), parts = cut(text, " "), at = parts.length - 1, last = parts[at] ?? "";
     const of = (sum, unit) => Math.floor(sum / unit) % 1e3, over = (unit) => of(now, unit) - of(heavy, unit);
-    for (const [i, first] of [...parts.slice(0, -1).map((_, i2) => [i2, ""]), [at, /^(?:[.#]?[\w-]+|\[[^\]]*\])?/.exec(last)?.[0] ?? ""], [at, ""]]) {
+    for (const [i, first] of [...parts.slice(0, -1).map((_, i2) => [i2, ""]), [at, last.slice(0, /^(?:[.#]?[\w-]+|\[[^\]]*\])?/.exec(quiet(last))[0].length)], [at, ""]]) {
       const all = i === at ? last : parts[i] ?? "", rest = all.slice(first.length);
       if (!(over(1) > 0 ? weight(rest) % 1e3 : over(1e3) > 0 && weight(rest) > 1e3)) continue;
       parts[i] = `${first}:-webkit-any(${rest})`;
@@ -443,25 +491,28 @@
     return parts.join(" ") + end;
   }
   function unmixed(line) {
-    return opened(line, /color-mix\(/, ([, first = "", second], before, after) => {
+    return !has(line, "color-mix(") ? line : opened(line, /color-mix\(/, ([, first = "", second], before, after) => {
       const [, colour = first, share = 50] = /^(.*\S) ([\d.]+)%$/.exec(first) ?? [];
       return unmixed(before + (second === "transparent" && +share < 50 ? `rgba(128,128,128,${+share / 100})` : colour) + after);
     }) ?? line;
   }
   var SIDES = ["top", "right", "bottom", "left"];
   var length = (size) => size === "0" ? "0px" : size;
-  function sides(line, rtl) {
+  function sides(line, rtl, vars) {
+    if ("mpi".indexOf(line[0] ?? "") < 0) return line;
     const [, kind, at = "", end, value = "", important = ""] = /^(margin|padding|inset)(?:-(top|right|bottom|left|block|inline))?(?:-(start|end))?\s*:([^!]*)(!.*)?$/.exec(line) ?? [];
     if (!kind || kind === "padding" && !/block|inline/.test(at)) return line;
     const values = cut(value, " "), both = at === "block" ? ["top", "bottom"] : at === "inline" ? rtl ? ["right", "left"] : ["left", "right"] : at ? [at] : SIDES;
     return both.map((side, i) => {
       const size = values[i] ?? values[i - 2] ?? values[0] ?? "";
       if (end && end === "end" !== (i === 1)) return "";
-      return kind === "margin" ? `--je-${side}:${/\bauto\b/.test(size) ? size : `calc(${length(size)} + var(--je-gap-${side},0px))`}${important};margin-${side}:var(--je-${side})${important}` : `${kind === "inset" ? "" : "padding-"}${side}:${size}${important}`;
+      return kind === "margin" && vars ? `--je-${side}:${/\bauto\b/.test(size) ? size : `calc(${length(size)} + var(--je-gap-${side},0px))`}${important};margin-${side}:var(--je-${side})${important}` : `${kind === "inset" ? "" : `${kind}-`}${side}:${size}${important}`;
     }).filter(Boolean).join(";");
   }
-  var space = (side, size) => `--je-gap-${side}:${size};margin-${side}:var(--je-${side},${size})!important;`;
-  function createTranslation({ supports, rtl }) {
+  var spaceBy = (vars) => (side, size) => vars ? `--je-gap-${side}:${size};margin-${side}:var(--je-${side},${size})!important;` : `margin-${side}:${size};`;
+  var BESIDE = new RegExp(`\\[(?:${QUOTED}|[^\\]"'\\\\])*\\]|\\([-+\\dn\\s]*\\)|\\s*([>+~])\\s*`, "g");
+  function createTranslation(engine2) {
+    const { supports, rtl } = engine2, older = engine2.older?.(supports, opened, cut) ?? null, vars = older?.vars ?? true, space = spaceBy(vars);
     const focusVisible = supports("selector(:focus-visible)"), ratio = supports("(aspect-ratio:1)");
     const flexGap = supports("(inset:0)") || supports("(appearance:none)");
     const boxes = /* @__PURE__ */ new Map();
@@ -479,8 +530,9 @@
     function gapRules(selector, heavy, said, everywhere) {
       const own = {};
       for (const line of said) {
+        if ("dfgrc".indexOf(line[0] ?? "") < 0) continue;
         const [, name = "", text = ""] = /^(display|flex-\w+|(?:row-|column-)?gap)\s*:\s*([^!]*[^!\s])/.exec(line) ?? [];
-        if (!name || !supports(`(${name}:${text})`)) continue;
+        if (!name || !supports(`(${name.endsWith("gap") ? "margin" : name}:${text})`)) continue;
         const [row = "0", column = row] = cut(text, " ");
         if (name === "display") own.display = text;
         if (/direction|flow/.test(name)) own.direction = /(row|column)(-reverse)?/.exec(text)?.[0] ?? "row";
@@ -508,51 +560,78 @@
       return rules;
     }
     function rule(selector, body, everywhere) {
-      const older = focusVisible ? selector : selector.replace(/:focus-visible/g, ":focus");
-      const meant = cut(older, ",").flatMap((one) => {
+      const plainFocus = focusVisible ? selector : selector.replace(/:focus-visible/g, ":focus");
+      const meant = cut(older?.selector(plainFocus) ?? plainFocus, ",").flatMap((one) => {
         if (!one.includes("(")) return [{ text: one, heavy: one }];
-        const spaced = one.replace(/\[[^\]]*\]|\([-+\dn\s]*\)|\s*([>+~])\s*/g, (all, between) => between ? ` ${between} ` : all);
+        const spaced = one.replace(BESIDE, (all, between) => between ? ` ${between} ` : all);
         return writtenOut(spaced).flatMap((text) => {
           const heavy = text === spaced ? text : evened(text, weight(spaced));
           return heavy === null ? [] : [{ text, heavy }];
         });
       }), selectors = meant.map(({ heavy }) => heavy);
-      const lines2 = cut(body, ";").filter((line, i, all) => !/color-mix\(|\dcq/.test(line) || !all.slice(0, i).some((one) => one.split(":")[0] === line.split(":")[0]));
-      const declarations = lines2.map((line) => sides(unmixed(line), rtl())).join(";").replace(/(\d)[dsl](v[hw])\b/g, "$1$2").replace(/([\d.]+)cq[iw]\b/g, "calc($1*1.7px)");
-      const [, wide, high = 1] = /(?:^|;)aspect-ratio:\s*([\d.]+)(?:\s*\/\s*([\d.]+))?/.exec(declarations) ?? [];
-      return [
-        ...(/:has\(|::/.test(selector) || !selectors.length ? selectors : [selectors.join()]).map((one) => `${one}{${declarations}}`),
+      const said = cut(body, ";").filter((line, i, all) => !has(line, "color-mix(", "cq") || !/color-mix\(|\dcq/.test(line) || !all.slice(0, i).some((one) => one.split(":")[0] === line.split(":")[0])).map(unmixed);
+      const { lines: inWords, inside } = older?.rule(said, () => known(selectors[0] ?? selector).column) ?? { lines: said, inside: [] };
+      const lines2 = vars ? inWords : inWords.map(unmixed), declarations = lines2.map((line) => sides(line, rtl(), vars)).join(";").replace(/(\d)[dsl](v[hw])\b/g, "$1$2").replace(/([\d.]+)cq[iw]\b/g, "calc($1*1.7px)");
+      const [, wide, high = 1] = ratio || !has(declarations, "aspect-ratio") ? [] : /(?:^|;)aspect-ratio:\s*([\d.]+)(?:\s*\/\s*([\d.]+))?/.exec(declarations) ?? [];
+      const rules = [
+        ...((older ? /:has\(|::|:focus-within| i\]/ : /:has\(|::/).test(selector) || !selectors.length ? selectors : [selectors.join()]).map((one) => `${one}{${declarations}}`),
         // (Nor has it a use for one that says how high it is.)
-        ...wide && !ratio && !/(?:^|;)height:\s*\d/.test(declarations) ? selectors.map((one) => `${one}::before{content:"";float:left;padding-top:${100 * +high / +wide}%}`) : [],
+        ...wide && !/(?:^|;)height:\s*\d/.test(declarations) ? selectors.map((one) => `${one}::before{content:"";float:left;padding-top:${100 * +high / +wide}%}`) : [],
+        ...inside.flatMap(([which, what]) => selectors.map((one) => `${one}${which}{${what}}`)),
         ...flexGap ? [] : meant.flatMap((one) => gapRules(one.text, one.heavy, lines2, everywhere))
       ];
+      return older ? rules.map(older.flat) : rules;
     }
+    const steps = (body) => body.replace(/\{([^{}]*)\}/g, (_, step) => `{${older?.rule(cut(step, ";").map(unmixed)).lines.join(";") ?? step}}`);
     function sheet(css, everywhere = true) {
-      const rules = [], around = late;
-      let depth = 0, from = 0, open = 0;
+      const rules = [], around = late, brackets = [];
+      let from = 0, open = 0;
       late = [];
       const text = `${css}}}}`;
-      for (const { 0: mark, index } of text.matchAll(new RegExp(`${QUOTED}|[{}]`, "g"))) {
-        if (mark === "{" && !depth++) open = index;
-        if (mark !== "}" || !depth || --depth) continue;
-        const heads = cut(text.slice(from, open), ";"), head = heads.pop() ?? "", body = text.slice(open + 1, index);
+      eachMark(text, "{}()[]", (index, mark) => {
+        const opening = mark === "}" ? "{" : mark === ")" ? "(" : mark === "]" ? "[" : "";
+        if (!opening) {
+          if (mark === "{" && !brackets.length) open = index;
+          brackets.push(mark);
+        }
+        if (!opening || brackets[brackets.length - 1] !== opening) return;
+        brackets.pop();
+        if (mark !== "}" || brackets.length) return;
+        const body = text.slice(open + 1, index);
+        let head = text.slice(from, open).trim();
         from = index + 1;
-        rules.push(...heads.map((one) => `${one};`));
+        for (let [one = ""] = cut(head, ";"); head[0] === "@" && one !== head; [one = ""] = cut(head, ";")) {
+          if (rules.every((rule2) => rule2.startsWith("@import"))) rules.push(`${one};`);
+          head = head.slice(one.length).replace(/^\s*;\s*/, "");
+        }
+        if (cut(head, ";")[0] !== head) return;
         if (/^@(media|supports|container|layer)/.test(head)) rules.push(`${head}{${sheet(body, false).join("")}}`);
-        else if (head.startsWith("@")) rules.push(`${head}{${body}}`);
+        else if (head.startsWith("@")) rules.push(`${older?.head(head) ?? head}{${older && /^@keyframes/.test(head) ? steps(body) : body}}`);
         else rules.push(...rule(head, body, everywhere));
-      }
+      });
       rules.push(...late.flatMap((last) => last()));
       late = around;
       return rules;
     }
     const plain = new RegExp(`(${QUOTED})|(?:/\\*[^]*?\\*/|\\s){2,}|/\\*[^]*?\\*/|[^\\S ]`, "g");
-    return (css, everywhere = true) => sheet(css.replace(plain, (_, quoted) => quoted ?? " "), everywhere);
+    const read = (css) => {
+      const text = css.replace(plain, (_, quoted) => quoted ?? " ");
+      older?.note(text, quiet(text));
+      return text;
+    };
+    return Object.assign((css, everywhere = true) => sheet(read(css), everywhere), {
+      /** Takes notice of the variables in a style sheet that is translated later. */
+      note(css) {
+        if (older) read(css);
+      },
+      /** For a browser from before Chromium 80, which has everything of JE's translated. */
+      older
+    });
   }
   var OURS = /\bje-(?!header-actions-host|search-)|jellyseerr|jellyfin-?enhanced|jellyfin-release-notes|(?:genre|language)-tags-styles|quality-tag-enhanced|tmdb-review|pause-screen-|(?:arr|letterboxd)-links?-|theme-selector|seerr-detail-|(?:plugin|activity)-icons-|streaming-(?:lookup|settings|result)|mediaInfoItem-/i;
   var isOurs = (element) => !!element && !element.matches("html,head,body") && (OURS.test(`${element.id} ${element.getAttribute("class") ?? ""}`) || element.matches("[data-je-playback-info]") || isOurs(element.parentElement));
   var NEWER = /inset|gap|aspect-ratio|color-mix|\d([dsl]v[hw]|cq[iw])|:(is|where|has|focus-visible)|:not\([^)]*[,\s]|(margin|padding)-(block|inline)\s*:/;
-  var LOOKED_AT = ["style", ...["gap", "inset", "aspect-ratio", "color-mix", "dv", "sv", "lv", "cqw", "cqi", "-block", "-inline"].map((word) => `[style*="${word}"]`)].join();
+  var lookedAt = (more = []) => ["style", ...[...more, "gap", "inset", "aspect-ratio", "color-mix", "dv", "sv", "lv", "cqw", "cqi", "-block", "-inline"].map((word) => `[style*="${word}"]`)].join();
   function namesIn(css) {
     const names = [], said = (text) => (text.match(/[.#][\w-]+/g) ?? []).map((name) => name.slice(1));
     for (const [, head = "", body = ""] of css.replace(/\/\*[^]*?\*\/|:not\([^()]*\)/g, "").matchAll(/(?:^|[{};])([^{};]+)(?=\{([^{}]*))/g)) {
@@ -564,8 +643,8 @@
     }
     return names;
   }
-  function followStyles(dom2, document2, engine2) {
-    const translate = createTranslation(engine2);
+  function followStyles(dom, document2, engine2) {
+    const translate = createTranslation(engine2), { older } = translate, LOOKED_AT = lookedAt(older?.words), isNewer = (css) => !!older || NEWER.test(css);
     const done = /* @__PURE__ */ new WeakSet(), inline = /* @__PURE__ */ new Map();
     const there = /* @__PURE__ */ new Set(), waiting = /* @__PURE__ */ new Map();
     let news = true;
@@ -578,9 +657,10 @@
     const extra = document2.head.appendChild(document2.createElement("style"));
     function sheetOf(style) {
       const css = style.textContent ?? "";
-      if (style.sheet && !done.has(style.sheet) && NEWER.test(css) && isOurs(style)) {
+      if (css && style.sheet && !done.has(style.sheet) && isNewer(css) && isOurs(style)) {
         news = true;
-        waiting.set(style, namesIn(css));
+        translate.note(css);
+        waiting.set(style, namesIn(quiet(css)));
       }
     }
     function translated(style) {
@@ -594,8 +674,8 @@
     }
     function attributeOf(box) {
       let css = box.getAttribute("style");
-      if (!css || !NEWER.test(css) || !isOurs(box)) return box.removeAttribute("data-je-old");
-      css = cut(css, ";").filter((line) => (/^(display|flex|margin)/.test(line) || NEWER.test(line)) && !/[{}]/.test(line)).join(";");
+      if (!css || !isNewer(css) || !isOurs(box)) return box.removeAttribute("data-je-old");
+      css = cut(css, ";").filter((line) => (/^(display|flex|margin)/.test(line) || NEWER.test(line) || older?.words.some((word) => line.includes(word))) && !/[{}]|^display:\s*none/.test(line)).join(";");
       let name = inline.get(css);
       if (!name && extra.sheet && inline.size < 1e3) {
         inline.set(css, name = String(inline.size));
@@ -632,7 +712,7 @@
     }
     lookIn(document2.documentElement);
     settle();
-    dom2.createObserver("je-old-styles", (records) => {
+    dom.createObserver("je-old-styles", (records) => {
       const boxes = /* @__PURE__ */ new Set();
       for (const { target, addedNodes, attributeName } of records) {
         if (!(target instanceof Element)) continue;
@@ -668,9 +748,9 @@
   }
 
   // client/src/core/dom/old-styles-entry.ts
-  var dom = domBridge().core?.dom;
+  var core = domBridge().core;
   var engine = oldEngine();
-  if (dom && engine) followStyles(dom, document, engine);
+  if (core?.dom && engine) followStyles(core.dom, document, { ...engine, older: core.olderWords });
 })();
 })();
 //# sourceMappingURL=subtitles.js.map

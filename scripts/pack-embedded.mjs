@@ -7,13 +7,15 @@
 // twice the size of the release it replaces. Each file named in <list file> (one path per line, relative to the
 // plugin directory; the project's JePackedAsset items) is written to <output directory>/<same path>.jez: four bytes
 // (the original length, little-endian) followed by the file as one brotli stream. A file is packed again only when its
-// content changed, so an incremental build finds nothing to do.
+// content changed, so an incremental build finds nothing to do. A path under old/ is the copy of a script for old browsers,
+// which is made here (scripts/old-scripts.mjs).
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { brotliCompress, constants } from 'node:zlib';
+import { isOldCopy, MADE_BY, sourceOf, toOldScript } from './old-scripts.mjs';
 
 const compress = promisify(brotliCompress);
 /**
@@ -42,12 +44,12 @@ export async function pack(pluginDirectory, outputDirectory, paths) {
   const index = {};
   let written = 0;
   await Promise.all(paths.map(async (path) => {
-    const source = readFileSync(join(pluginDirectory, path));
+    const old = isOldCopy(path), source = old ? sourceOf(pluginDirectory, path) : readFileSync(join(pluginDirectory, path));
     const target = join(outputDirectory, `${path}.jez`);
-    index[path] = `${QUALITY}:${createHash('sha256').update(source).digest('hex')}`;
+    index[path] = `${QUALITY}:${old ? `${MADE_BY}:` : ''}${createHash('sha256').update(source).digest('hex')}`;
     if (previous[path] === index[path] && existsSync(target)) return;
     mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, await packBytes(source));
+    writeFileSync(target, await packBytes(old ? await toOldScript(source, path) : source));
     written++;
   }));
   const text = `${JSON.stringify(Object.fromEntries(Object.keys(index).sort().map(key => [key, index[key]])))}\n`;

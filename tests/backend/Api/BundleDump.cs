@@ -45,7 +45,7 @@ internal static class WholeBundle
         using var fixture = new CoreFixture();
         var build = typeof(Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services.ClientScriptBundle)
             .GetMethod("BuildScript", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
-        return (byte[])((System.Runtime.CompilerServices.ITuple)build.Invoke(null, ["whole-bundle", fixture.Logger])!)[0]!;
+        return (byte[])((System.Runtime.CompilerServices.ITuple)build.Invoke(null, ["whole-bundle", fixture.Logger, false])!)[0]!;
     });
 
     public static byte[] Script => Built.Value;

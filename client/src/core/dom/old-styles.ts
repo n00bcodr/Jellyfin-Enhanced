@@ -1,4 +1,5 @@
 import type { Dom } from './runtime';
+import type { Older, OlderWords } from './older-words';
 
 /**
  * JE's styles in Chromium 80 to 87 (older Tizen and webOS TVs), which drops a declaration, or a whole rule, with something in
@@ -6,7 +7,8 @@ import type { Dom } from './runtime';
  * know: `inset` and the block and inline shorthands side by side, `:is()`, `:where()` and a list in `:not()` written out, the
  * gap of a flex row (Chrome 84) as margins, a mixed colour as one that is near it, a part of a card's width as that of a common
  * card, and in a box with a ratio something as high as it. What code sets on an element (`cssText`) is dropped before anybody
- * can read it: no `inset` there. tests/frontend/architecture/old-engine-styles.test.mjs holds every style of the client to this.
+ * can read it: no `inset` there. A browser from before Chromium 80 needs more, which its own loader
+ * brings: older-words.ts. tests/frontend/architecture/old-engine-styles.test.mjs holds every style of the client to this.
  */
 
 /** What a rule, or the rules with the same selector before it, says of a flex box. */
@@ -18,48 +20,95 @@ export interface OldEngine {
     supports(condition: string): boolean;
     /** Whether the page reads from right to left. */
     rtl(): boolean;
+    /** What a browser from before Chromium 80 needs beside that. */
+    older?: OlderWords | undefined;
 }
 
 /** What is said in quotes, with escaped ones in it, and what is escaped outside them. */
 const QUOTED = /"(?:\\[^]|[^"\\\n])*"|'(?:\\[^]|[^'\\\n])*'|\\[^]/.source;
 
-const marks = (separator: string) => new RegExp(`${QUOTED}|[()[\\]${separator}]`, 'g');
-const MARKS = { ',': marks(','), ';': marks(';'), ' ': marks(' ') };
+/**
+ * The last of what begins at `i` and says nothing of the rule around it, whatever it is: an escaped character, a text in quotes, an
+ * address without quotes, after its bracket. -1 for anything else. (What is asked of every line is asked by hand: before Chromium 64
+ * each regular expression goes through Jellyfin's own, which takes its time on a TV.)
+ */
+function sealed(text: string, i: number): number {
+    const mark = text[i];
+    if (mark === '\\') return i + 1;
+    if (mark === '"' || mark === "'") {
+        let end = i + 1;
+        while (end < text.length && text[end] !== mark && text[end] !== '\n') end += text[end] === '\\' ? 2 : 1;
+        return text[end] === mark ? end : -1;
+    }
+    if (mark !== '(' || text.slice(Math.max(0, i - 3), i).toLowerCase() !== 'url' || /^\s*["']/.test(text.slice(i + 1, i + 9))) return -1;
+    while (i + 1 < text.length && text[i + 1] !== ')') i += text[i + 1] === '\\' ? 2 : 1;
+    return i;
+}
+/** Says of each of the `marks` in `text` where it stands. */
+function eachMark(text: string, marks: string, at: (index: number, mark: string) => void): void {
+    for (let i = 0; i < text.length; i++) {
+        const mark = text[i]!, end = sealed(text, i);
+        if (marks.indexOf(mark) >= 0 && (end < 0 || mark === '(')) at(i, mark);
+        if (end >= 0) i = end;
+    }
+}
+const has = (text: string, ...some: string[]): boolean => some.some(one => text.indexOf(one) >= 0);
+/** `text`, as long as it is, with nothing to read in what is sealed. */
+function quiet(text: string): string {
+    if (!has(text, '"', "'", '\\', 'url(')) return text;
+    let said = '';
+    for (let i = 0; i < text.length; i++) {
+        const end = sealed(text, i);
+        if (end < 0 || text[i] === '(') said += text[i];
+        if (end < 0) continue;
+        said += '_'.repeat(end + 1 - said.length);
+        i = end;
+    }
+    return said.slice(0, text.length);
+}
 
 /** `text` cut at each separator that stands outside brackets and quotes. */
-function cut(text: string, separator: keyof typeof MARKS): string[] {
-    const parts: string[] = [], plain = !/[\\"'()[\]]/.test(text);
+function cut(text: string, separator: ',' | ';' | ' '): string[] {
+    const parts: string[] = [];
     let depth = 0, from = 0;
-    for (const { 0: mark, index } of plain ? [] : text.matchAll(MARKS[separator])) {
-        if (mark === '(' || mark === '[') depth++;
-        else if (mark === ')' || mark === ']') depth--;
-        else if (mark === separator && !depth) { parts.push(text.slice(from, index)); from = index + 1; }
-    }
-    return (plain ? text.split(separator) : [...parts, text.slice(from)]).map(part => part.trim()).filter(Boolean);
+    const take = (to: number) => {
+        const part = text.slice(from, to).trim();
+        if (part) parts.push(part);
+        from = to + 1;
+    };
+    eachMark(text, `()[]${separator}`, (index, mark) => {
+        if (mark === separator) { if (!depth) take(index); } else depth += mark === '(' || mark === '[' ? 1 : -1;
+    });
+    take(text.length);
+    return parts;
 }
 
 /** `text` with what `write` makes of the entries in the first brackets that `open` ends with, of what is before it and of what is after them. */
 function opened<T>(text: string, open: RegExp, write: (inside: string[], before: string, after: string, name: string | undefined) => T): T | null {
-    const found = open.exec(text);
+    const plain = open.test(text) ? quiet(text) : '', found = open.exec(plain);
     if (!found) return null;
     const from = found.index + found[0].length;
     let to = from;
-    for (let depth = 1; depth && to < text.length; to++) depth += text[to] === '(' ? 1 : text[to] === ')' ? -1 : 0;
+    for (let depth = 1; depth && to < plain.length; to++) depth += plain[to] === '(' ? 1 : plain[to] === ')' ? -1 : 0;
     return write(cut(text.slice(from, to - 1), ','), text.slice(0, found.index), text.slice(to), found[1]);
 }
 
-/** Whether each quote and bracket of a rule closes in it: what a value broke open is not put on the page again. */
-function isSafeRule(rule: string): boolean {
+/** Whether a rule is one, and each quote and bracket of it closes in it: what a value broke open is not put on the page again. */
+export function isSafeRule(rule: string): boolean {
     const open: string[] = [];
-    for (const [mark] of rule.matchAll(new RegExp(`${QUOTED}|["'(){}]`, 'g'))) {
+    let safe = true;
+    eachMark(rule, '"\'(){}/', (index, mark) => {
+        if (mark === '/') { if (rule[index + 1] === '*') safe = false; return; }
+        // (Only an @media and its like has rules in it, and nothing comes after the end.)
+        if ((mark === '{' && open.length && rule[0] !== '@') || (mark === '}' && open.length < 2 && index < rule.length - 1)) safe = false;
         if (mark === '(' || mark === '{') open.push(mark);
-        else if (mark.length === 1 && open.pop() !== (mark === ')' ? '(' : mark === '}' ? '{' : mark)) return false;
-    }
-    return !open.length;
+        else if (open.pop() !== (mark === ')' ? '(' : mark === '}' ? '{' : mark)) safe = false;
+    });
+    return safe && !open.length;
 }
 
 /** Where the last part of a selector begins. */
-const lastPart = (selector: string): number => Math.max(...[' ', '>', '+', '~'].map(mark => selector.lastIndexOf(mark))) + 1;
+const lastPart = (selector: string): number => { const plain = quiet(selector); return Math.max(...[' ', '>', '+', '~'].map(mark => plain.lastIndexOf(mark))) + 1; };
 
 /** The selector without :is(), :where() and a list in :not(): one for each thing it can mean. */
 function writtenOut(selector: string): string[] {
@@ -85,7 +134,7 @@ function writtenOut(selector: string): string[] {
 function weight(selector: string): number {
     return opened(selector, /:(is|where|not|has|-webkit-any)\(/, (inside, before, after, name) =>
         weight(before + after) + (name === 'where' ? 0 : name === '-webkit-any' ? 1000 : Math.max(0, ...inside.map(weight))))
-        ?? (selector.replace(/\([^)]*\)/g, '').match(/\[[^\]]*\]|(?:::?|[.#])?[\w-]+/g) ?? []).reduce((all, one) => all + (one.startsWith('#') ? 1e6 : /^(?:::|\w)/.test(one) ? 1 : 1000), 0);
+        ?? (quiet(selector).replace(/\([^)]*\)/g, '').match(/\[[^\]]*\]|(?:::?|[.#])?[\w-]+/g) ?? []).reduce((all, one) => all + (one.startsWith('#') ? 1e6 : /^(?:::|\w)/.test(one) ? 1 : 1000), 0);
 }
 
 /**
@@ -97,10 +146,10 @@ function evened(selector: string, heavy: number): string | null {
     if (!heavy) return null;
     let now = weight(selector);
     if (now === heavy) return selector;
-    const [, text = '', end = ''] = /^(.*?)(::.*)?$/.exec(selector) ?? [], parts = cut(text, ' '), at = parts.length - 1, last = parts[at] ?? '';
+    const [{ length: long }] = /^(?:(?!::)[^])*/.exec(quiet(selector))!, text = selector.slice(0, long), end = selector.slice(long), parts = cut(text, ' '), at = parts.length - 1, last = parts[at] ?? '';
     const of = (sum: number, unit: number) => Math.floor(sum / unit) % 1000, over = (unit: number) => of(now, unit) - of(heavy, unit);
     // (A browser looks a rule up by what the last part of its selector says first: that stays outside if it can.)
-    for (const [i, first] of [...parts.slice(0, -1).map((_, i) => [i, ''] as const), [at, /^(?:[.#]?[\w-]+|\[[^\]]*\])?/.exec(last)?.[0] ?? ''] as const, [at, ''] as const]) {
+    for (const [i, first] of [...parts.slice(0, -1).map((_, i) => [i, ''] as const), [at, last.slice(0, /^(?:[.#]?[\w-]+|\[[^\]]*\])?/.exec(quiet(last))![0].length)] as const, [at, ''] as const]) {
         const all = i === at ? last : parts[i] ?? '', rest = all.slice(first.length);
         if (!(over(1) > 0 ? weight(rest) % 1000 : over(1000) > 0 && weight(rest) > 1000)) continue;
         parts[i] = `${first}:-webkit-any(${rest})`;
@@ -112,7 +161,7 @@ function evened(selector: string, heavy: number): string | null {
 
 /** Without mixed colours: the first of the two, or a grey as thin as a thin one. */
 function unmixed(line: string): string {
-    return opened(line, /color-mix\(/, ([, first = '', second], before, after) => {
+    return !has(line, 'color-mix(') ? line : opened(line, /color-mix\(/, ([, first = '', second], before, after) => {
         const [, colour = first, share = 50] = /^(.*\S) ([\d.]+)%$/.exec(first) ?? [];
         return unmixed(before + (second === 'transparent' && +share < 50 ? `rgba(128,128,128,${+share / 100})` : colour) + after);
     }) ?? line;
@@ -123,22 +172,27 @@ const SIDES = ['top', 'right', 'bottom', 'left'];
 const length = (size: string) => size === '0' ? '0px' : size;
 
 /** A margin, a distance (inset) or a block or inline padding, side by side. A margin also says how it goes with a gap. */
-function sides(line: string, rtl: boolean): string {
+function sides(line: string, rtl: boolean, vars: boolean): string {
+    if ('mpi'.indexOf(line[0] ?? '') < 0) return line;
     const [, kind, at = '', end, value = '', important = ''] = /^(margin|padding|inset)(?:-(top|right|bottom|left|block|inline))?(?:-(start|end))?\s*:([^!]*)(!.*)?$/.exec(line) ?? [];
     if (!kind || (kind === 'padding' && !/block|inline/.test(at))) return line;
     const values = cut(value, ' '), both = at === 'block' ? ['top', 'bottom'] : at === 'inline' ? rtl ? ['right', 'left'] : ['left', 'right'] : at ? [at] : SIDES;
     return both.map((side, i) => {
         const size = values[i] ?? values[i - 2] ?? values[0] ?? '';
         if (end && (end === 'end') !== (i === 1)) return '';
-        return kind === 'margin' ? `--je-${side}:${/\bauto\b/.test(size) ? size : `calc(${length(size)} + var(--je-gap-${side},0px))`}${important};margin-${side}:var(--je-${side})${important}`
-            : `${kind === 'inset' ? '' : 'padding-'}${side}:${size}${important}`;
+        return kind === 'margin' && vars ? `--je-${side}:${/\bauto\b/.test(size) ? size : `calc(${length(size)} + var(--je-gap-${side},0px))`}${important};margin-${side}:var(--je-${side})${important}`
+            : `${kind === 'inset' ? '' : `${kind}-`}${side}:${size}${important}`;
     }).filter(Boolean).join(';');
 }
 
 /** The space a gap leaves on one side of what stands in the box, with the margin that has of its own. */
-const space = (side: string | undefined, size: string) => `--je-gap-${side}:${size};margin-${side}:var(--je-${side},${size})!important;`;
+const spaceBy = (vars: boolean) => (side: string | undefined, size: string) => vars ? `--je-gap-${side}:${size};margin-${side}:var(--je-${side},${size})!important;` : `margin-${side}:${size};`;
 
-export function createTranslation({ supports, rtl }: OldEngine) {
+/** What stands between two parts of a selector, `>`, and what may look like it: in an attribute, `[a=">"]`, or a number, `(2n+1)`. */
+const BESIDE = new RegExp(`\\[(?:${QUOTED}|[^\\]"'\\\\])*\\]|\\([-+\\dn\\s]*\\)|\\s*([>+~])\\s*`, 'g');
+
+export function createTranslation(engine: OldEngine) {
+    const { supports, rtl } = engine, older: Older | null = engine.older?.(supports, opened, cut) ?? null, vars = older?.vars ?? true, space = spaceBy(vars);
     const focusVisible = supports('selector(:focus-visible)'), ratio = supports('(aspect-ratio:1)');
     // There is no question for the gap of a flex row: what came with it (Chrome 84), and what Safari had with it, answers for it.
     const flexGap = supports('(inset:0)') || supports('(appearance:none)');
@@ -167,8 +221,10 @@ export function createTranslation({ supports, rtl }: OldEngine) {
     function gapRules(selector: string, heavy: string, said: readonly string[], everywhere: boolean): string[] {
         const own: Box = {};
         for (const line of said) {
+            if ('dfgrc'.indexOf(line[0] ?? '') < 0) continue;
             const [, name = '', text = ''] = /^(display|flex-\w+|(?:row-|column-)?gap)\s*:\s*([^!]*[^!\s])/.exec(line) ?? [];
-            if (!name || !supports(`(${name}:${text})`)) continue;
+            // (A gap by its name came with Chromium 66. What a margin can be, it can.)
+            if (!name || !supports(`(${name.endsWith('gap') ? 'margin' : name}:${text})`)) continue;
             const [row = '0', column = row] = cut(text, ' ');
             if (name === 'display') own.display = text;
             if (/direction|flow/.test(name)) own.direction = /(row|column)(-reverse)?/.exec(text)?.[0] ?? 'row';
@@ -201,52 +257,76 @@ export function createTranslation({ supports, rtl }: OldEngine) {
 
     /** A rule in words the engine knows, and what goes with it. */
     function rule(selector: string, body: string, everywhere: boolean): string[] {
-        const older = focusVisible ? selector : selector.replace(/:focus-visible/g, ':focus');
-        const meant = cut(older, ',').flatMap(one => {
+        const plainFocus = focusVisible ? selector : selector.replace(/:focus-visible/g, ':focus');
+        const meant = cut(older?.selector(plainFocus) ?? plainFocus, ',').flatMap(one => {
             if (!one.includes('(')) return [{ text: one, heavy: one }];
-            const spaced = one.replace(/\[[^\]]*\]|\([-+\dn\s]*\)|\s*([>+~])\s*/g, (all, between?: string) => between ? ` ${between} ` : all);
+            const spaced = one.replace(BESIDE, (all, between?: string) => between ? ` ${between} ` : all);
             return writtenOut(spaced).flatMap(text => {
                 const heavy = text === spaced ? text : evened(text, weight(spaced));
                 return heavy === null ? [] : [{ text, heavy }];
             });
         }), selectors = meant.map(({ heavy }) => heavy);
         // (Where the rule says it in older words before, those stand.)
-        const lines = cut(body, ';').filter((line, i, all) => !/color-mix\(|\dcq/.test(line) || !all.slice(0, i).some(one => one.split(':')[0] === line.split(':')[0]));
-        const declarations = lines.map(line => sides(unmixed(line), rtl())).join(';').replace(/(\d)[dsl](v[hw])\b/g, '$1$2')
+        const said = cut(body, ';').filter((line, i, all) => !has(line, 'color-mix(', 'cq') || !/color-mix\(|\dcq/.test(line) || !all.slice(0, i).some(one => one.split(':')[0] === line.split(':')[0])).map(unmixed);
+        const { lines: inWords, inside } = older?.rule(said, () => known(selectors[0] ?? selector).column) ?? { lines: said, inside: [] };
+        const lines = vars ? inWords : inWords.map(unmixed), declarations = lines.map(line => sides(line, rtl(), vars)).join(';').replace(/(\d)[dsl](v[hw])\b/g, '$1$2')
             // (Cards are what the parts of a width are asked of: one of 170 pixels.)
             .replace(/([\d.]+)cq[iw]\b/g, 'calc($1*1.7px)');
-        const [, wide, high = 1] = /(?:^|;)aspect-ratio:\s*([\d.]+)(?:\s*\/\s*([\d.]+))?/.exec(declarations) ?? [];
+        const [, wide, high = 1] = ratio || !has(declarations, 'aspect-ratio') ? [] : /(?:^|;)aspect-ratio:\s*([\d.]+)(?:\s*\/\s*([\d.]+))?/.exec(declarations) ?? [];
         // (One selector that nobody knows costs the others their rule.)
-        return [...(/:has\(|::/.test(selector) || !selectors.length ? selectors : [selectors.join()]).map(one => `${one}{${declarations}}`),
+        const rules = [...((older ? /:has\(|::|:focus-within| i\]/ : /:has\(|::/).test(selector) || !selectors.length ? selectors : [selectors.join()]).map(one => `${one}{${declarations}}`),
             // (Nor has it a use for one that says how high it is.)
-            ...wide && !ratio && !/(?:^|;)height:\s*\d/.test(declarations) ? selectors.map(one => `${one}::before{content:"";float:left;padding-top:${100 * +high / +wide}%}`) : [],
+            ...wide && !/(?:^|;)height:\s*\d/.test(declarations) ? selectors.map(one => `${one}::before{content:"";float:left;padding-top:${100 * +high / +wide}%}`) : [],
+            ...inside.flatMap(([which, what]) => selectors.map(one => `${one}${which}{${what}}`)),
             ...flexGap ? [] : meant.flatMap(one => gapRules(one.text, one.heavy, lines, everywhere))];
+        return older ? rules.map(older.flat) : rules;
     }
+
+    /** The steps of a movement, in words the engine knows. */
+    const steps = (body: string): string => body.replace(/\{([^{}]*)\}/g, (_, step: string) => `{${older?.rule(cut(step, ';').map(unmixed)).lines.join(';') ?? step}}`);
 
     /** The rules of a style sheet, or of a block in one, each as one text. */
     function sheet(css: string, everywhere = true): string[] {
-        const rules: string[] = [], around = late;
-        let depth = 0, from = 0, open = 0;
+        const rules: string[] = [], around = late, brackets: string[] = [];
+        let from = 0, open = 0;
         late = [];
-        // (As a browser reads it: a rule that nothing closes ends with the text, and one brace too many costs the rule after it.)
+        // (As a browser reads it: a rule that nothing closes ends with the text, one brace too many or a semicolon costs the rule after it,
+        // and what stands in brackets goes on past a brace. A text that is broken may not become a rule that the browser would not have.)
         const text = `${css}}}}`;
-        for (const { 0: mark, index } of text.matchAll(new RegExp(`${QUOTED}|[{}]`, 'g'))) {
-            if (mark === '{' && !depth++) open = index;
-            if (mark !== '}' || !depth || --depth) continue;
-            // (What ends with a semicolon before the rule: an @import.)
-            const heads = cut(text.slice(from, open), ';'), head = heads.pop() ?? '', body = text.slice(open + 1, index);
+        eachMark(text, '{}()[]', (index, mark) => {
+            const opening = mark === '}' ? '{' : mark === ')' ? '(' : mark === ']' ? '[' : '';
+            if (!opening) {
+                if (mark === '{' && !brackets.length) open = index;
+                brackets.push(mark);
+            }
+            if (!opening || brackets[brackets.length - 1] !== opening) return;
+            brackets.pop();
+            if (mark !== '}' || brackets.length) return;
+            const body = text.slice(open + 1, index);
+            let head = text.slice(from, open).trim();
             from = index + 1;
-            rules.push(...heads.map(one => `${one};`));
+            // (What ends with a semicolon: an @import, before every rule.)
+            for (let [one = ''] = cut(head, ';'); head[0] === '@' && one !== head; [one = ''] = cut(head, ';')) {
+                if (rules.every(rule => rule.startsWith('@import'))) rules.push(`${one};`);
+                head = head.slice(one.length).replace(/^\s*;\s*/, '');
+            }
+            if (cut(head, ';')[0] !== head) return;
             if (/^@(media|supports|container|layer)/.test(head)) rules.push(`${head}{${sheet(body, false).join('')}}`);
-            else if (head.startsWith('@')) rules.push(`${head}{${body}}`);
+            else if (head.startsWith('@')) rules.push(`${older?.head(head) ?? head}{${older && /^@keyframes/.test(head) ? steps(body) : body}}`);
             else rules.push(...rule(head, body, everywhere));
-        }
+        });
         rules.push(...late.flatMap(last => last()));
         late = around;
         return rules;
     }
     const plain = new RegExp(`(${QUOTED})|(?:/\\*[^]*?\\*/|\\s){2,}|/\\*[^]*?\\*/|[^\\S ]`, 'g');
-    return (css: string, everywhere = true) => sheet(css.replace(plain, (_, quoted?: string) => quoted ?? ' '), everywhere);
+    const read = (css: string) => { const text = css.replace(plain, (_, quoted?: string) => quoted ?? ' '); older?.note(text, quiet(text)); return text; };
+    return Object.assign((css: string, everywhere = true) => sheet(read(css), everywhere), {
+        /** Takes notice of the variables in a style sheet that is translated later. */
+        note(css: string) { if (older) read(css); },
+        /** For a browser from before Chromium 80, which has everything of JE's translated. */
+        older,
+    });
 }
 
 /** The ids and classes of JE's own style sheets and elements. (Jellyfin's header and search page have one of JE's too.) */
@@ -255,7 +335,7 @@ export const OURS = /\bje-(?!header-actions-host|search-)|jellyseerr|jellyfin-?e
 const isOurs = (element: Element | null): boolean => !!element && !element.matches('html,head,body') && (OURS.test(`${element.id} ${element.getAttribute('class') ?? ''}`) || element.matches('[data-je-playback-info]') || isOurs(element.parentElement));
 export const NEWER = /inset|gap|aspect-ratio|color-mix|\d([dsl]v[hw]|cq[iw])|:(is|where|has|focus-visible)|:not\([^)]*[,\s]|(margin|padding)-(block|inline)\s*:/;
 /** What there is to look at in what comes onto the page, for the browser to find: a style sheet, and a style in the markup that may say something of the kind. */
-const LOOKED_AT = ['style', ...['gap', 'inset', 'aspect-ratio', 'color-mix', 'dv', 'sv', 'lv', 'cqw', 'cqi', '-block', '-inline'].map(word => `[style*="${word}"]`)].join();
+const lookedAt = (more: readonly string[] = []) => ['style', ...[...more, 'gap', 'inset', 'aspect-ratio', 'color-mix', 'dv', 'sv', 'lv', 'cqw', 'cqi', '-block', '-inline'].map(word => `[style*="${word}"]`)].join();
 
 /** What a style sheet is for: the classes and ids of each selector, which are all on the page when it finds something. None, when it can be for any page. */
 function namesIn(css: string): string[][] {
@@ -273,7 +353,7 @@ function namesIn(css: string): string[][] {
 
 /** Has every style sheet of JE's, those that come later too, and every `style="…"` with something of the kind translated. */
 export function followStyles(dom: Pick<Dom, 'createObserver'>, document: Document, engine: OldEngine): void {
-    const translate = createTranslation(engine);
+    const translate = createTranslation(engine), { older } = translate, LOOKED_AT = lookedAt(older?.words), isNewer = (css: string) => !!older || NEWER.test(css);
     const done = new WeakSet<CSSStyleSheet>(), inline = new Map<string, string>();
     /** The classes and ids that came onto the page so far, and the style sheets that nothing there is for: most are for pages and windows that are not open. */
     const there = new Set<string>(), waiting = new Map<HTMLStyleElement, readonly string[][]>();
@@ -285,7 +365,7 @@ export function followStyles(dom: Pick<Dom, 'createObserver'>, document: Documen
 
     function sheetOf(style: HTMLStyleElement): void {
         const css = style.textContent ?? '';
-        if (style.sheet && !done.has(style.sheet) && NEWER.test(css) && isOurs(style)) { news = true; waiting.set(style, namesIn(css)); }
+        if (css && style.sheet && !done.has(style.sheet) && isNewer(css) && isOurs(style)) { news = true; translate.note(css); waiting.set(style, namesIn(quiet(css))); }
     }
     function translated(style: HTMLStyleElement): void {
         const css = style.textContent ?? '', { sheet } = style;
@@ -299,9 +379,9 @@ export function followStyles(dom: Pick<Dom, 'createObserver'>, document: Documen
     }
     function attributeOf(box: Element): void {
         let css = box.getAttribute('style');
-        if (!css || !NEWER.test(css) || !isOurs(box)) return box.removeAttribute('data-je-old');
-        // (Without what changes with each step of a movement, and what would end the rule.)
-        css = cut(css, ';').filter(line => (/^(display|flex|margin)/.test(line) || NEWER.test(line)) && !/[{}]/.test(line)).join(';');
+        if (!css || !isNewer(css) || !isOurs(box)) return box.removeAttribute('data-je-old');
+        // (Without what changes with each step of a movement, what hides the box, which nobody would take back, and what would end the rule.)
+        css = cut(css, ';').filter(line => (/^(display|flex|margin)/.test(line) || NEWER.test(line) || older?.words.some(word => line.includes(word))) && !/[{}]|^display:\s*none/.test(line)).join(';');
         let name = inline.get(css);
         if (!name && extra.sheet && inline.size < 1000) {
             inline.set(css, name = String(inline.size));

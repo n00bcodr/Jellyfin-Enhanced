@@ -278,8 +278,8 @@ function installUiPanel(JE: Deps, featureCtx = settingsPanelContext(JE)): void {
             // canvas, so the panel takes a fixed size instead of hugging its
             // content. The <=760px media query in the panel stylesheet drops
             // this to a full-screen sheet.
-            width: 'min(1040px, 94vw)',
-            height: 'min(720px, 90vh)',
+            width: '1040px',
+            height: '720px',
             minWidth: '350px',
             maxWidth: '94vw',
             maxHeight: '90vh',

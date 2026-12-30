@@ -45,12 +45,13 @@ for (const file of readdirSync(join(root, 'client/entries')).filter(file => file
   }
 }
 // min/ (canopy K1) holds the generated minified twins of typed outputs, read only by the served bundle; they are not
-// scripts of their own (scripts/client-build.mjs, tests/client-build/feature-context.test.mjs).
-const minDirectory = join(root, plugin, 'min');
+// scripts of their own (scripts/client-build.mjs, tests/client-build/feature-context.test.mjs). Nor are the copies for old
+// browsers in old/ (scripts/old-scripts.mjs).
+const copies = ['min', 'old'].map(name => join(root, plugin, name));
 function walk(directory) {
   return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
     if (['bin', 'obj', 'node_modules'].includes(entry.name)) return [];
-    if (join(directory, entry.name) === minDirectory) return [];
+    if (copies.includes(join(directory, entry.name))) return [];
     const path = join(directory, entry.name);
     return entry.isDirectory() ? walk(path) : entry.isFile() ? [path] : [];
   });

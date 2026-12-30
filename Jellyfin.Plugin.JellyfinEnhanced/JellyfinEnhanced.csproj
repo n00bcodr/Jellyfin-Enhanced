@@ -78,6 +78,10 @@
   <ItemGroup>
     <JePackedAsset Include="js\**\*.map;min\**\*.js;min\**\*.map;js\locales\*.json" />
     <JePackedAsset Include="js\**\*.js" Exclude="js\enhanced\admintags\sections\**" />
+    <!-- The scripts once more in older JavaScript, for browsers that cannot read the others. No files: the packing makes
+         them of the minified twins (scripts/old-scripts.mjs). -->
+    <JeOldScript Include="min\js\**\*.js" />
+    <JePackedAsset Include="@(JeOldScript->'old\js\%(RecursiveDir)%(Filename)%(Extension)')" />
   </ItemGroup>
 
   <ItemGroup>

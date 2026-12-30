@@ -202,3 +202,20 @@ test('the settings know the colours of a chosen style on a page that has no play
   assert.deepEqual([customSubtitleTextColor,customSubtitleBgColor],[textColor,bgColor]);
   assert.equal(textColor,'#FFFF00FF');
 });
+test('a browser that knows no #rrggbbaa, on an older TV, gets the chosen colours all the same; every other gets them as they are stored',t=>{
+  for(const [knows,text,box] of [[false,'rgba(255,255,0,1)','rgba(0,0,0,0.698)'],[true,'#FFFF00FF','#000000B2']]){
+    const h=setup(t,'<video></video><div class="videoSubtitles"><div class="videoSubtitlesInner">Cue</div></div>');
+    const native=h.document.createElement('style');native.id='htmlvideoplayer-cuestyle';h.document.head.append(native);
+    h.window.CSS={supports:(name,value)=>knows||!/#(?:.{8}|.{4})\b/.test(value??name)};
+    Object.assign(h.JE.currentSettings,{customSubtitleTextColor:'#FFFF00FF',customSubtitleBgColor:'#000000B2'});
+    const rules=[],sheet=h.window.CSSStyleSheet.prototype,{insertRule}=sheet;
+    sheet.insertRule=function(rule,at){rules.push(rule);return insertRule.call(this,rule,at);};
+    h.JE.applySavedStylesWhenReady();
+    assert.ok(rules[0].includes(`background-color: ${box} !important`)&&rules[0].includes(`color: ${text} !important`),rules[0]);
+    assert.notEqual(h.document.querySelector('.videoSubtitlesInner').style.color,'');
+    // With nothing behind it the text keeps its shadow.
+    h.JE.currentSettings.customSubtitleBgColor='#00000000';
+    h.JE.applySavedStylesWhenReady();
+    assert.match(rules[1],/text-shadow: 0 0 4px/);
+  }
+});

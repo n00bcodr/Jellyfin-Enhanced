@@ -111,18 +111,18 @@ function installUiReleaseNotes(JE: Pick<PanelBridge, 'internals' | 'escapeHtml' 
         notification.innerHTML = `
             <div style="padding: 20px; border-bottom: 1px solid rgba(255,255,255,0.1); flex-shrink: 0;">
                 <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 8px;">
-                    <div style="width: 40px; height: 40px; background: #3e74f2bd; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 18px;">${JE.icon(JE.IconName.CLIPBOARD)}</div>
+                    <div style="width: 40px; height: 40px; background: rgba(62, 116, 242, .741); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 18px;">${JE.icon(JE.IconName.CLIPBOARD)}</div>
                     <div style="flex: 1;">
-                        <div style="font-weight: 600; font-size: 16px; color: #779aeadc;">${escapeHtml(JE.t('release_notes_latest'))}</div>
+                        <div style="font-weight: 600; font-size: 16px; color: rgba(119, 154, 234, .863);">${escapeHtml(JE.t('release_notes_latest'))}</div>
                         <div data-release style="font-size: 12px; min-height: 1.5em; color: rgba(255,255,255,0.7);"></div>
                     </div>
                     <button aria-label="${escapeHtml(JE.t('release_notes_close'))}" onclick="this.closest('#jellyfin-release-notes-notification').remove()" style="background: rgba(255,255,255,0.1); border: none; color: #fff; font-size: 20px; cursor: pointer; width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; transition: background 0.2s; flex-shrink: 0;" onmouseover="this.style.background='rgba(255,255,255,0.2)'" onmouseout="this.style.background='rgba(255,255,255,0.1)'">×</button>
                 </div>
             </div>
-            <div data-notes aria-live="polite" style="flex: 1; overflow-y: auto; padding: 20px; font-size: 13px; color: rgba(255,255,255,0.85); line-height: 1.6;">${escapeHtml(JE.t('leavingsoon_loading'))}</div>
+            <div data-notes aria-live="polite" style="flex: 1 1 auto; overflow-y: auto; padding: 20px; font-size: 13px; color: rgba(255,255,255,0.85); line-height: 1.6;">${escapeHtml(JE.t('leavingsoon_loading'))}</div>
             <div style="padding: 16px 20px; border-top: 1px solid rgba(255,255,255,0.1); display: flex; gap: 10px; flex-shrink: 0; background: rgba(0,0,0,0.2);">
-                <a href="https://github.com/${GITHUB_REPO}/releases/latest" target="_blank" rel="noopener noreferrer" style="flex: 1; background: #3e74f2bd; border: 1px solid #779aeadc; color: white; text-decoration: none; padding: 10px 16px; border-radius: 6px; font-size: 13px; font-weight: 500; text-align: center; transition: background 0.2s;" onmouseover="this.style.background='#5284f3'" onmouseout="this.style.background='#3e74f2bd'">${escapeHtml(JE.t('release_notes_view_full'))}</a>
-                <button onclick="this.closest('#jellyfin-release-notes-notification').remove()" style="background: #f25151b5; border: 1px solid #f2515133; color: white; padding: 10px 16px; border-radius: 6px; font-size: 13px; font-family: inherit; font-weight: 500; cursor: pointer; transition: background 0.2s;" onmouseover="this.style.background='#f36161'" onmouseout="this.style.background='#f25151b5'">${escapeHtml(JE.t('release_notes_close'))}</button>
+                <a href="https://github.com/${GITHUB_REPO}/releases/latest" target="_blank" rel="noopener noreferrer" style="flex: 1; background: rgba(62, 116, 242, .741); border: 1px solid rgba(119, 154, 234, .863); color: white; text-decoration: none; padding: 10px 16px; border-radius: 6px; font-size: 13px; font-weight: 500; text-align: center; transition: background 0.2s;" onmouseover="this.style.background='#5284f3'" onmouseout="this.style.background='rgba(62, 116, 242, .741)'">${escapeHtml(JE.t('release_notes_view_full'))}</a>
+                <button onclick="this.closest('#jellyfin-release-notes-notification').remove()" style="background: rgba(242, 81, 81, .71); border: 1px solid rgba(242, 81, 81, .2); color: white; padding: 10px 16px; border-radius: 6px; font-size: 13px; font-family: inherit; font-weight: 500; cursor: pointer; transition: background 0.2s;" onmouseover="this.style.background='#f36161'" onmouseout="this.style.background='rgba(242, 81, 81, .71)'">${escapeHtml(JE.t('release_notes_close'))}</button>
             </div>
         `;
 

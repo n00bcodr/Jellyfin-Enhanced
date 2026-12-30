@@ -300,6 +300,7 @@ function createRows(JE: SeerrDiscoveryHost, P: RecommendationsStage) {
             const backdrop = genre.backdrops.find(path => !usedBackdrops.has(path)) ?? genre.backdrops[0];
             if (backdrop) usedBackdrops.add(backdrop);
             const image = createTile(shell.items, 'je-genre-tile-image');
+            image.style.backgroundColor = GENRE_COLOR_FALLBACK;   // (which a browser from before Chrome 62 keeps)
             image.style.backgroundColor = GENRE_COLORS.get(genre.name) ?? GENRE_COLOR_FALLBACK;
             const open = () => showCategory(`genre-${mediaType}-${genre.id}`);
             image.addEventListener('click', open);

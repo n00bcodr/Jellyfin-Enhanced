@@ -1913,7 +1913,7 @@
       "source": "client/src/pages/activity-page.ts",
       "template": "client/html/bootstrap-pages/ActivityPage.html",
       "manifest": "client/html-entries/bootstrap-pages.json",
-      "sha256": "6da8f335243a681f3585195ecfaad9a80f87f3c10a67fec6c1d6f8ca83695ecd"
+      "sha256": "c2bfc113202cd276a7a695aaa53bc00379ffbd2b9bb51b4e081fbfe0f2b3f497"
     },
     {
       "path": "PluginPages/BookmarksPage.html",
@@ -1923,7 +1923,7 @@
       "source": "client/src/pages/bookmarks-page.ts",
       "template": "client/html/bootstrap-pages/BookmarksPage.html",
       "manifest": "client/html-entries/bootstrap-pages.json",
-      "sha256": "991042beb1c800e91e6a12dc94ff5b93661431371f36eec7880b6cc7ce9f36fb"
+      "sha256": "d0266d50ef12250d670ddff18cb49f48a0c0d47c8c46d6731466c0ad0d53063f"
     },
     {
       "path": "PluginPages/CalendarPage.html",
@@ -1933,7 +1933,7 @@
       "source": "client/src/pages/calendar-page.ts",
       "template": "client/html/bootstrap-pages/CalendarPage.html",
       "manifest": "client/html-entries/bootstrap-pages.json",
-      "sha256": "d41de6ff6949e1d47775676bb58236304cb5d3ea85b1cc3c57caca25938b11d5"
+      "sha256": "8c338d7874474098b84c3d27965dec85cbd007c36f1342263fd552ea437be310"
     },
     {
       "path": "PluginPages/CatchUpPage.html",
@@ -1943,7 +1943,7 @@
       "source": "client/src/pages/catchup-page.ts",
       "template": "client/html/bootstrap-pages/CatchUpPage.html",
       "manifest": "client/html-entries/bootstrap-pages.json",
-      "sha256": "c84478a1177b0bbabf1678e4315da18c37a673d81ac529f3aff6893f40e42386"
+      "sha256": "88ed38dc4fa0c797e6b71a111b44c4db7751019fbafb03787607b1a6146788b2"
     },
     {
       "path": "PluginPages/DownloadsPage.html",
@@ -1953,7 +1953,7 @@
       "source": "client/src/pages/downloads-page.ts",
       "template": "client/html/bootstrap-pages/DownloadsPage.html",
       "manifest": "client/html-entries/bootstrap-pages.json",
-      "sha256": "a168129ed83d43b172334ffb10d971f95e16f48732996137b1da2c95288e4eda"
+      "sha256": "3d2298b6e65f9e6d9d560c718b67333b138d0a6299755f19daeb4e4883170bf1"
     },
     {
       "path": "PluginPages/HiddenContentPage.html",
@@ -1963,7 +1963,7 @@
       "source": "client/src/pages/hidden-content-page.ts",
       "template": "client/html/bootstrap-pages/HiddenContentPage.html",
       "manifest": "client/html-entries/bootstrap-pages.json",
-      "sha256": "c8dd9137e1e79c0726c22b2ea5227342bd39757d30670fa7e87cbd2488f91b84"
+      "sha256": "10f1a3fbcadfd0638952640ec4dd85554106babcb3c257864d088fb92fc66d37"
     },
     {
       "path": "PluginPages/LeavingSoonPage.html",
@@ -1973,7 +1973,7 @@
       "source": "client/src/pages/leaving-soon-page.ts",
       "template": "client/html/bootstrap-pages/LeavingSoonPage.html",
       "manifest": "client/html-entries/bootstrap-pages.json",
-      "sha256": "3ed8670be68c22770d69fb1713daa88349406ae8fcd196deb458d9153c145f83"
+      "sha256": "e82cf7dc6f2f09f3c159864a7aa85fe52a102e17f936c18f59f6ea31e917e88c"
     },
     {
       "path": "PluginPages/RecommendationsPage.html",
@@ -1983,7 +1983,7 @@
       "source": "client/src/pages/recommendations-page.ts",
       "template": "client/html/bootstrap-pages/RecommendationsPage.html",
       "manifest": "client/html-entries/bootstrap-pages.json",
-      "sha256": "f0ecf8a527faea5ff379519f5255fbee08bae04a9cc3b928954df6cbc98c8454"
+      "sha256": "01422e0c318e1d8b61adfc28c5a386cb8550d67e75277335585a6e4967711dda"
     }
   ]
 }

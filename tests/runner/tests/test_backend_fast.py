@@ -57,7 +57,7 @@ class BuildTests(unittest.TestCase):
         self.tools, self.home = tools, home
         self.package = self.write(self.root.parent / 'packages/Moq.dll', 'moq')
         for file, text in {'Jellyfin.Plugin.JellyfinEnhanced/A.cs': 'plugin 1', 'Jellyfin.Plugin.JellyfinEnhanced/js/a.js': 'asset 1', 'tests/backend/ATests.cs': 'test 1',
-                           'tests/backend/packages.jf12.lock.json': '{}', 'scripts/pack-embedded.mjs': 'pack'}.items():
+                           'tests/backend/packages.jf12.lock.json': '{}', 'scripts/pack-embedded.mjs': 'pack', 'scripts/old-scripts.mjs': 'old'}.items():
             self.write(self.root / file, text)
         for folder in ('tests/fixtures', 'images/mdblist-logos'):
             (self.root / folder).mkdir(parents=True)
@@ -146,7 +146,7 @@ class BuildTests(unittest.TestCase):
                 self.assertIn(self.ensure(), (['full'], ['quick']) if path.suffix in ('.cs', '.js') and path.name != 'global.json' and 'shared' not in str(path) else (['full'],), 'changed')
                 path.unlink()
                 self.assertEqual(['full'], self.ensure(), 'removed')
-        for path, text in ((self.lockfile, '[]'), (r / 'scripts/pack-embedded.mjs', 'PACK'), (r / 'tests/backend/fast_build.py', (r / 'tests/backend/fast_build.py').read_text().swapcase())):
+        for path, text in ((self.lockfile, '[]'), (r / 'scripts/pack-embedded.mjs', 'PACK'), (r / 'scripts/old-scripts.mjs', 'OLD'), (r / 'tests/backend/fast_build.py', (r / 'tests/backend/fast_build.py').read_text().swapcase())):
             with self.subTest(path=path):
                 self.edit(path, text)
                 self.assertEqual(['full'], self.ensure())
