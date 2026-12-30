@@ -532,6 +532,19 @@ public class IntegrationCalendarTests
         Assert.Equal(shown ? new int?[] { 1, 2 } : Array.Empty<int?>(), UpcomingMovies.TmdbIds(await m.Get(admin)));
     }
 
+    // As in Jellyfin, a list of blocked libraries counts before access to all of them: whose folder it is, nobody can say here.
+    [Theory]
+    [InlineData(false, false)][InlineData(true, true)]
+    public async Task UpcomingTitleFromAnUnknownRootFolderIsHiddenFromSomebodyWithABlockedLibraryAndAccessToAllFolders(bool admin, bool shown)
+    {
+        using var m = new UpcomingMovies();
+        m.F.Plugin.Configuration.CalendarFilterByLibraryAccess = true;
+        m.Caller.SetPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.EnableAllFolders, true);
+        m.Caller.SetPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.IsAdministrator, admin);
+        m.Caller.SetPreference(Jellyfin.Database.Implementations.Enums.PreferenceKind.BlockedMediaFolders, [Guid.NewGuid()]);
+        Assert.Equal(shown ? new int?[] { 1, 2 } : Array.Empty<int?>(), UpcomingMovies.TmdbIds(await m.Get(admin)));
+    }
+
     [Theory]
     [InlineData(false, false)][InlineData(true, false)][InlineData(false, true)]
     public async Task ParentalLimitHidesUpcomingTitlesAboveItAndTitlesThatCannotBeChecked(bool seerrFails, bool admin)

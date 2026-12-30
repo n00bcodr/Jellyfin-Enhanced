@@ -26,8 +26,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
     //   * audience   — every user, disabled accounts included (maintenance
     //                  mode disables accounts for exactly the window in which
     //                  new media tends to be imported)
-    //   * access     — the user's library-access policy (EnableAllFolders or
-    //                  the EnabledFolders allow-list), checked in memory
+    //   * access     — the user's library-access policy (BlockedMediaFolders,
+    //                  which counts first, EnableAllFolders or the
+    //                  EnabledFolders allow-list), checked in memory
     //                  rather than with an N x U GetItemById probe, and the
     //                  user's parental rating and tag rules, from ONE id
     //                  query per user (SpoilerTitleVisibility)
@@ -181,7 +182,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
         public static List<Candidate> VisibleTo(ILibraryManager libraryManager, User user, IReadOnlyList<Candidate> candidates)
         {
             var visible = new List<Candidate>();
-            if (user.HasPermission(PermissionKind.EnableAllFolders))
+            // A list of blocked libraries counts before the chosen ones, as in Jellyfin: the query below leaves out what is in them.
+            if (user.HasPermission(PermissionKind.EnableAllFolders) || user.GetPreferenceValues<Guid>(PreferenceKind.BlockedMediaFolders).Length > 0)
             {
                 visible.AddRange(candidates);
             }
