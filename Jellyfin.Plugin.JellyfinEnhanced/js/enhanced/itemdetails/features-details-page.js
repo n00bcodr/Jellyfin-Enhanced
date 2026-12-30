@@ -111,8 +111,7 @@
       listening = null;
     };
   }
-  function asRoom(part) {
-    part.style.visibility = "hidden";
+  function unpressable(part) {
     for (const stop of [part, ...part.querySelectorAll("a, button, input, select, .focusable")]) {
       stop.removeAttribute("href");
       stop.classList.remove("focusable");
@@ -120,7 +119,11 @@
     }
     return part;
   }
-  function holdPlace(page, selector, build, insert, opening = true) {
+  function asRoom(part) {
+    part.style.visibility = "hidden";
+    return unpressable(part);
+  }
+  function holdPlace(page, selector, build, insert, opening = true, seen = false) {
     const nothing = (part) => {
       if (part.style.visibility !== "hidden" || part.dataset.unpainted) part.remove();
     };
@@ -130,7 +133,8 @@
     };
     if (!opening) return () => {
     };
-    const place = asRoom(build());
+    const place = seen ? unpressable(build()) : asRoom(build());
+    place.toggleAttribute("inert", seen);
     place.dataset.unpainted = "true";
     insert(place);
     requestAnimationFrame(() => {

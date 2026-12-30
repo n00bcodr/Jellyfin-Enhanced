@@ -36,7 +36,7 @@ function detailsHarness(t, { html = '<div class="tagline"></div>', url = 'http:/
         options.setup?.(anchor);
         return anchor;
       } },
-      ...JE } });
+      ...JE, ...(JE.core?.ui ? { core: { ...JE.core, ui: { ...JE.core.ui } } } : {}) } }); // (its own: the harness adds to it what needs its window)
   t.after(() => h.close());
   // The page-visibility delay runs without sleeping.
   h.window.setTimeout = fn => { queueMicrotask(fn); return 1; };

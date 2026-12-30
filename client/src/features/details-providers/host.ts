@@ -324,9 +324,10 @@ export interface MdblistBridge {
     live?: Live;
     initializeMdblistRatingsScript?: () => void;
 }
+type SkeletonOptions = [count: number, options: { minWidth: string; height: string; label: string }];
 export interface DddBridge {
     pluginConfig?: Pub<'DoesTheDogDieEnabled'>;
-    core: { api: PluginApi & { manager: CacheManager }; ui: FocusUi & { skeletonGridHtml(count: number, options: { minWidth: string; height: string; label: string }): string } };
+    core: { api: PluginApi & { manager: CacheManager }; ui: FocusUi & Record<'skeletonGridHtml', (...options: SkeletonOptions) => string> & Record<'skeletonGrid', (...options: SkeletonOptions) => HTMLElement> };
     t: Translate;
     session?: DetailsSession;
     helpers: ItemCacheHelper & ViewPageHelper & { createExternalLink?: ExternalLinkFactory };

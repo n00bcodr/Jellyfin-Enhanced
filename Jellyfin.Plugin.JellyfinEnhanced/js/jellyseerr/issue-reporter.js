@@ -1231,14 +1231,17 @@ ${message}
     late = false;
     return stop;
   }
-  function asRoom(part) {
-    part.style.visibility = "hidden";
+  function unpressable(part) {
     for (const stop of [part, ...part.querySelectorAll("a, button, input, select, .focusable")]) {
       stop.removeAttribute("href");
       stop.classList.remove("focusable");
       stop.tabIndex = -1;
     }
     return part;
+  }
+  function asRoom(part) {
+    part.style.visibility = "hidden";
+    return unpressable(part);
   }
 
   // client/src/features/shared/dom.ts

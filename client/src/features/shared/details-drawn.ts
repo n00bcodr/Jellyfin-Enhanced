@@ -88,12 +88,11 @@ export function onDetailsRedrawn(helpers: ChangeHelpers, name: string, redrawn: 
 }
 
 /**
- * Makes a part the unseen room for one that is yet to come. Other code reads it all the same, so it has no links, which
- * would lead to a title nobody has, and nothing Jellyfin's TV remote stops at: that asks for a size only, and does not get
- * past what cannot take the focus.
+ * Takes from a part that stands for one yet to come what could be pressed. Other code reads it all the same, so it has no
+ * links, which would lead to a title nobody has, and nothing Jellyfin's TV remote stops at: that asks for a size only, and
+ * does not get past what cannot take the focus.
  */
-export function asRoom<T extends HTMLElement>(part: T): T {
-    part.style.visibility = 'hidden';
+function unpressable<T extends HTMLElement>(part: T): T {
     for (const stop of [part, ...part.querySelectorAll<HTMLElement>('a, button, input, select, .focusable')]) {
         stop.removeAttribute('href');
         stop.classList.remove('focusable');
@@ -101,20 +100,26 @@ export function asRoom<T extends HTMLElement>(part: T): T {
     }
     return part;
 }
+/** Makes a part the unseen room for one that is yet to come. */
+export function asRoom<T extends HTMLElement>(part: T): T {
+    part.style.visibility = 'hidden';
+    return unpressable(part);
+}
 
 /**
  * Keeps room for a part while an outside service is asked about it, so that nothing below moves when the answer comes:
  * `build` makes the part without its answer, which stays unseen. Nothing to do when the page already has the part, or has
  * been open without it (`opening`). Returns what to call when there turns out to be nothing to show; once the room has been
- * painted it stays, empty.
+ * painted it stays, empty. With `seen` the part is shown while it waits, and leaves when there is nothing.
  */
-export function holdPlace(page: Element, selector: string, build: () => HTMLElement, insert: (part: HTMLElement) => void, opening = true): () => void {
+export function holdPlace(page: Element, selector: string, build: () => HTMLElement, insert: (part: HTMLElement) => void, opening = true, seen = false): () => void {
     // Room that has been on the screen stays: only what somebody sees, or nobody saw yet, is taken away.
     const nothing = (part: HTMLElement) => { if (part.style.visibility !== 'hidden' || part.dataset.unpainted) part.remove(); };
     const shown = page.querySelector<HTMLElement>(selector);
     if (shown) return () => { nothing(shown); };
     if (!opening) return () => {};
-    const place = asRoom(build());
+    const place = seen ? unpressable(build()) : asRoom(build());
+    place.toggleAttribute('inert', seen);
     place.dataset.unpainted = 'true';
     insert(place);
     requestAnimationFrame(() => { delete place.dataset.unpainted; });
