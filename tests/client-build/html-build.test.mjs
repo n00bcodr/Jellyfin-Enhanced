@@ -52,6 +52,7 @@ test('a generated file that somebody edited is told with its source and kept bef
   assert.equal(generatedFrom(f.ledger(), path), source);
   assert.equal(generatedFrom(f.ledger(), map), source);
   assert.equal(generatedFrom(f.ledger(), 'client/src/page.ts'), null);
+  assert.equal(generatedFrom({ outputs: { [`${plugin}/old/js/plugin.js`]: '' }, entries: [] }, `${plugin}/old/js/plugin.js`), 'client/src/bootstrap/loader/old-entry.ts');
 
   f.template('<p>new</p><!-- JE_TYPED_SCRIPT:main -->');                // its source changed, itself not: nothing to keep
   assert.equal((await buildClient({ root: f.root })).edited, undefined);

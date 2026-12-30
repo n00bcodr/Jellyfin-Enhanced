@@ -45,7 +45,7 @@ test('a changed file takes what brings it to the page, and no more', () => {
     ['server', `${plugin}Logger.cs`, `${plugin}JellyfinEnhanced.csproj`, `${plugin}js/enhanced/admintags/sections/layout.js`,
       `${plugin}PluginPages/CalendarPage.html`, `${plugin}Assets/TagPresets/a.json`, 'images/mdblist-logos/imdb.png'],
     ['client server', `${plugin}js/component-groups.json`, `${plugin}js/tags/genre-icons.json`],
-    ['', 'client/generated-manifest.json', 'client/html-maps/a.js.map', 'client/src/features/player/README.md', `${plugin}min/js/plugin.js`, `${plugin}js/plugin.js.map`],
+    ['', 'client/generated-manifest.json', 'client/html-maps/a.js.map', 'client/src/features/player/README.md', `${plugin}min/js/plugin.js`, `${plugin}old/js/plugin.js`, `${plugin}js/plugin.js.map`],
   ];
   const said = paths => Object.entries(whatIsNeeded(paths)).filter(([, needed]) => needed).map(([what]) => what).join(' ');
   for (const [needs, ...paths] of rows) for (const path of paths) assert.equal(said([path]), needs, path);
@@ -186,6 +186,7 @@ test('a page gets scripts, styles and texts from the checkout, and nothing besid
     assert.match(fromCheckout(root, address).type, /^text\/html/);
   }
   assert.equal(fromCheckout(folder(t).path, '/JellyfinEnhanced/script'), null, 'a script that is not there is no end of the front');
+  for (const old of ['script?v=1&old=1', 'js/enhanced/config.js?v=1&old=1']) assert.equal(fromCheckout(root, `/JellyfinEnhanced/${old}`), null, 'an old copy is in the plugin alone');
   for (const address of ['/web/ConfigurationPage?name=Playback%20Reporting', '/web/ConfigurationPage', '/JellyfinEnhanced/js/../Logger.cs', '/JellyfinEnhanced/js/%2e%2e/Logger.cs', '/JellyfinEnhanced/js/component-scripts.json', '/JellyfinEnhanced/js/none.js', '/JellyfinEnhanced/bootstrap', '/JellyfinEnhanced/bundle.js', '/web/index.html', '/']) {
     assert.equal(text(address), null, address);
   }

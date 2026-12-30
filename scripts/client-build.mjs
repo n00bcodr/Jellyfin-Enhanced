@@ -373,6 +373,7 @@ function groupLoads(root, componentScripts) {
 /** What a generated file is made of, by the build's own record: its TypeScript source, or for a page its template and scripts. */
 export function generatedFrom(ledger, path) {
   if (!Object.hasOwn(ledger.outputs ?? {}, path)) return null;
+  if (path === `${pluginDirectory}/${oldLoader.output}`) return oldLoader.source;
   const name = path.replace(/^client\/html-maps\//, '').replace(`${pluginDirectory}/`, '').replace(new RegExp(`^${minDirectory}/`), '');
   const page = ledger.html?.find(({ output }) => name === output || name.startsWith(`${output}.`));
   if (page) return [page.template, ...page.scripts.map(({ source }) => source)].join(' and ');
