@@ -429,7 +429,7 @@ test('a collection shows somebody who may not request films what is in it, and n
     await opening;
     assert.deepEqual([look(), h.dialog().querySelectorAll('input[type=checkbox]').length, h.dialog().querySelector('#jellyseerr-modal-title').textContent], [buttons, boxes, title]);
     assert.deepEqual([...h.dialog().querySelectorAll('.jellyseerr-collection-movie-row')].map(row => [row.querySelector('.title').textContent, row.querySelector('.jellyseerr-season-status').textContent]),
-      [['Film', 'jellyseerr_season_status_not_requested'], ['Second', 'jellyseerr_btn_available']]);
+      [['Film', 'jellyseerr_movie_status_not_requested'], ['Second', 'jellyseerr_btn_available']]);
     assert.equal(h.dialog().querySelector('.jellyseerr-advanced-options') !== null, boxes > 0);
     // (A remote goes through the films all the same.)
     assert.equal(h.dialog().querySelectorAll('.jellyseerr-collection-movie-row.focusable[tabindex="0"]').length, boxes ? 0 : 2);

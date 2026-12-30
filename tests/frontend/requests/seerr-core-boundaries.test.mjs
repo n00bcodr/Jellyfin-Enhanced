@@ -369,7 +369,7 @@ test('a collection batch sends each movie once, reports unknown outcomes apart f
   for (let i = 0; i < 5; i++) await flush();
   assert.deepEqual(h.calls.map(call => call[1].body.mediaId), [1, 2, 3]);
   // Definite failures and unknown outcomes are counted apart (the second has an English fallback until translated).
-  assert.equal(h.toasts.at(-1)[0], 'jellyseerr_toast_collection_requested_count{"count":1,"total":3} jellyseerr_toast_collection_failed_count{"count":1} jellyseerr_toast_collection_uncertain_count{"count":1}');
+  assert.equal(h.toasts.at(-1)[0], 'jellyseerr_toast_collection_requested_count{"success":1,"count":3} jellyseerr_toast_collection_failed_count{"count":1} jellyseerr_toast_collection_uncertain_count{"count":1}');
   // An account change after the first movie: nothing more is sent and nothing is reported to the next account.
   posts = 10; switchAfter = 11; const before = h.calls.length;
   await h.JE.jellyseerrUI.showCollectionRequestModal(9, 'Saga');

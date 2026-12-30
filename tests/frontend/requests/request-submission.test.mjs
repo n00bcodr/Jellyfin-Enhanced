@@ -943,8 +943,20 @@ test('collection dialog offers only movies that can be requested', async t => {
   await h.JE.jellyseerrUI.showCollectionRequestModal(9, 'Saga');
   const rows = [...h.modal().querySelectorAll('.jellyseerr-collection-movie-row')].map(row => [row.querySelector('input').checked, row.querySelector('.jellyseerr-season-status').textContent]);
   assert.deepEqual(rows, [
-    [true, 'jellyseerr_season_status_not_requested'], [true, 'jellyseerr_season_status_not_requested'], [false, 'jellyseerr_btn_pending'], [false, 'jellyseerr_btn_requested'],
-    [false, 'jellyseerr_btn_partially_available'], [false, 'jellyseerr_btn_available'], [false, 'jellyseerr_btn_blocklisted'], [true, 'jellyseerr_season_status_not_requested']]);
+    [true, 'jellyseerr_movie_status_not_requested'], [true, 'jellyseerr_movie_status_not_requested'], [false, 'jellyseerr_btn_pending'], [false, 'jellyseerr_btn_requested'],
+    [false, 'jellyseerr_btn_partially_available'], [false, 'jellyseerr_btn_available'], [false, 'jellyseerr_btn_blocklisted'], [true, 'jellyseerr_movie_status_not_requested']]);
+});
+
+test('a language that has no word yet for a film nobody requested says the one it has for seasons', async t => {
+  const h = requestModals(t);
+  h.api.fetchCollectionDetails = async () => ({ parts: [{ id: 1, title: 'Un' }] });
+  const said = async fromEnglish => {
+    h.JE.translationsFromEnglish = new Set(fromEnglish);
+    await h.JE.jellyseerrUI.showCollectionRequestModal(9, 'Saga');
+    return h.modal().querySelector('.jellyseerr-season-status').textContent;
+  };
+  assert.equal(await said(['jellyseerr_movie_status_not_requested']), 'jellyseerr_season_status_not_requested');
+  assert.equal(await said([]), 'jellyseerr_movie_status_not_requested');
 });
 
 test('each movie of a collection is judged by the override rules on its own genres and language', async t => {

@@ -113,7 +113,7 @@ const AFTER = people(null, [person(1, 'Eve', EVE), person(2, 'Me', ME), person(3
  */
 async function requestAs(t, kind, first = BEFORE, api = {}) {
   const h = await dialog(t, kind, first, api), sent = [];
-  h.JE.t = (key, values) => values ? `${key} ${values.name ?? values.title ?? values.count}` : key;
+  h.JE.t = (key, values) => values ? `${key} ${values.name ?? values.title ?? values.success ?? values.count}` : key;
   h.JE.core.api.plugin = async (path, { body }) => {
     const { userId, requestedFor: meant } = body;
     sent.push([path, userId ?? 'myself', ...(meant ? [meant.jellyfinUserId ?? meant.name] : [])]);

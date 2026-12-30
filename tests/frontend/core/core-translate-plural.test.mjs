@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { createHarness } from '../helpers/harness.mjs';
@@ -53,6 +53,18 @@ test('every plural form in en.json belongs to a base string and a CLDR category,
     const holes = s => [...s.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort();
     assert.deepEqual(holes(value), holes(en[match[1]]), key);
   }
+});
+
+test('a text written for one or many has a singular, and its count goes through JE.t, which picks it', () => {
+  // (No form fits a text with two counts: {versions}.)
+  const either = Object.keys(en).filter(key => /\{(count|days|n|items|hours|minutes|seconds)\}.*\(s\)/.test(en[key]) && !key.endsWith('_one') && !en[key].includes('{versions}'));
+  assert.ok(either.length > 10);
+  assert.deepEqual(either.filter(key => !(`${key}_one` in en)), []);
+  // JE.t('key').replace('{count}', …) fills the plural: JE.t was not told how many there are.
+  const folder = `${root}client/src/`, filled = /['"](\w+)['"]\)\??\s*\??\.replace\(['"]\{(?:count|days|n|items|hours|minutes|seconds)\}/g;
+  const plural = readdirSync(folder, { recursive: true }).filter(file => file.endsWith('.ts'))
+    .flatMap(file => [...readFileSync(folder + file, 'utf8').matchAll(filled)].filter(match => `${match[1]}_one` in en).map(match => `${file}: ${match[1]}`));
+  assert.deepEqual(plural, []);
 });
 
 test('a locale uses its own forms by its own rules, and never an English form for its own sentence', t => {
