@@ -9,6 +9,7 @@ import { find, findAs } from './dom';
 import { escapeHtml } from '../../../core/ui/escape-html';
 import { pressOnce } from '../../../core/ui/held-key';
 import { fmt, type FmtParams } from './format';
+import { libraryFilters } from './library-filters';
 import type { CreateCustomRules, CustomRule } from './types';
 import type { Config } from './values';
 import { ICONS, MAX_LABEL, MAX_RULES, clean, collectRules, isDouble, isReservedLabel, readRows, type Row } from './custom-rules-model';
@@ -88,10 +89,9 @@ const createCustomTagRules: CreateCustomRules = (root, onChange = () => {}, isCu
                 box.appendChild(option);
             });
         };
-        // Filters2 lists every library's tags (the legacy Filters needs a parent folder).
-        client.ajax({ type: 'GET', url: client.getUrl('Items/Filters2', { UserId: userId, Recursive: true }), dataType: 'json' })
-            .then((r) => fill('customTagTagOptions', names(r, 'Tags', (t) => t)))
-            .catch(() => { /* suggestions only */ });
+        client.getJSON(client.getUrl('Library/VirtualFolders')).then((folders) => libraryFilters(client, folders))
+            .then(({ tags }) => fill('customTagTagOptions', tags))
+            .catch(() => { sourcesLoaded = false; /* asked again at the next name field */ });
         client.ajax({ type: 'GET', url: client.getUrl('Items', { UserId: userId, IncludeItemTypes: 'BoxSet', Recursive: true, SortBy: 'SortName', EnableImages: false, EnableUserData: false }), dataType: 'json' })
             .then((r) => fill('customTagCollectionOptions', names(r, 'Items', (i) => (i && typeof i === 'object' ? Reflect.get(i, 'Name') : undefined))))
             .catch(() => { /* suggestions only */ });

@@ -8,10 +8,14 @@ import { LIBRARY, OTHER_LIBRARY, serverPatch, sharedAdminPage } from '../../../h
 // rule that keeps the rule's id, On/Off state and the fields the form does not set, and choices for libraries,
 // genres and age ratings. A JSON draft being typed survives saves and other administrators' changes.
 
-/** The library list and the library's genres and age ratings, as Jellyfin answers them. */
+/** What Jellyfin 12 answers Items/Filters for each library. Without a library it answers empty lists. */
+const filters = {
+  [LIBRARY]: { Genres: ['Drama', 'Comedy'], OfficialRatings: ['TV-Y', 'PG-13'] },
+  [OTHER_LIBRARY]: { Genres: ['Anime', 'Drama', 'comedy'], OfficialRatings: ['TV-Y'] },
+};
 const lists = {
   getJSON: async (url) => {
-    if (url.includes('/Items/Filters')) return { Genres: ['Drama', 'Anime', 'Comedy'], OfficialRatings: ['TV-Y', 'PG-13', 'TV-Y'] };
+    if (url.includes('/Items/Filters')) return filters[new URL(url).searchParams.get('ParentId')] ?? { Genres: [], OfficialRatings: [] };
     return [{ ItemId: LIBRARY, Name: 'Movies' }, { ItemId: OTHER_LIBRARY, Name: 'Shows' }];
   },
 };
@@ -60,7 +64,7 @@ test('Rules form: several conditions in one rule, with the condition count and i
   assert.equal(h.$('[data-cond-remove]').disabled, true, 'the only condition stays');
 });
 
-test('Rules form: genre choices and age rating suggestions come from the library', async t => {
+test('Rules form: genre choices and age rating suggestions come from every library', async t => {
   const h = setup(t, { apiClient: lists });
   await h.settle(); await h.settle();
   const row = h.$('[data-cond]');
@@ -74,6 +78,11 @@ test('Rules form: genre choices and age rating suggestions come from the library
   assert.deepEqual([...h.document.getElementById(age.getAttribute('list')).options].map((o) => o.value), ['PG-13', 'TV-Y'], 'each rating once');
   h.change(row.querySelector('[data-cond-field]'), 'library');
   assert.deepEqual([...row.querySelector('[data-cond-value]').options].map((o) => o.textContent), ['Choose…', 'Movies', 'Shows'], 'libraries by name, never ids');
+  // One library does not answer: a genre is typed, as a list without that library's genres would look whole.
+  const partly = setup(t, { apiClient: { getJSON: async (url) => { if (url.includes(`ParentId=${OTHER_LIBRARY}`)) throw new Error('503'); return lists.getJSON(url); } } });
+  await partly.settle(); await partly.settle();
+  partly.change(partly.$('[data-cond-field]'), 'genre');
+  assert.equal(partly.$('[data-cond-value]').tagName, 'INPUT');
 });
 
 test('Rules form: a condition without a value is refused in place', async t => {

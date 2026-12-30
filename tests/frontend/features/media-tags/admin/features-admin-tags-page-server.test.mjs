@@ -1110,6 +1110,36 @@ test('Custom rules: rules changed elsewhere redraw the table with keyboard focus
   assert.deepEqual([label().selectionStart, label().selectionEnd], [1, 2]);
 });
 
+test('Custom rules: the tags of every library are suggested, also of one the administrator\'s own account does not see', async t => {
+  const tags = { [LIBRARY]: ['Classic', '4K Remaster'], [OTHER_LIBRARY]: ['Kids', 'Classic'] };
+  let down = true;
+  const h = setup(t, {
+    sections: ['group-custom'], config: { CustomTagsEnabled: true, CustomTagRules: [{ Match: 'tag', Value: 'Classic', Label: 'Vintage' }] },
+    apiClient: {
+      getJSON: async (url) => {
+        const { pathname, searchParams } = new URL(url), library = searchParams.get('ParentId');
+        if (!pathname.endsWith('/Items/Filters')) return [{ ItemId: LIBRARY, Name: 'Movies' }, { ItemId: OTHER_LIBRARY, Name: 'Shows' }];
+        if (down && library === OTHER_LIBRARY) throw new Error('503');
+        return { Tags: tags[library] ?? [] };
+      },
+    },
+    // Without a library Jellyfin answers for those the account sees.
+    routes: { '/Items/Filters2': () => ({ Tags: tags[LIBRARY] }) },
+  });
+  await settleMany(h, 4);
+  h.ctx.openTab('groups');
+  const suggested = async () => {
+    h.$('#customTagRuleRows .je-ct-label input').focus();
+    h.$('#customTagRuleRows .je-ct-value input').focus();
+    await settleMany(h, 4);
+    return h.$$('#customTagTagOptions option').map((option) => option.value);
+  };
+  const partly = await suggested();
+  down = false;
+  assert.deepEqual(await suggested(), ['4K Remaster', 'Classic', 'Kids'], 'sorted, each once');
+  assert.deepEqual(partly, [], 'while a library did not answer: no list that looks whole');
+});
+
 test('Custom rules: one press removes one rule, however long the key is held', async t => {
   const rules = ['Kids', 'Classic', 'Anime'].map((name) => ({ Match: 'tag', Value: name, Label: name, Icon: null }));
   const h = setup(t, { sections: ['group-custom'], config: { CustomTagsEnabled: true, CustomTagRules: rules } });
