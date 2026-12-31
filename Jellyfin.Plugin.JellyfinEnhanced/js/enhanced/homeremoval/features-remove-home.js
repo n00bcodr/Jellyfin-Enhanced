@@ -1,588 +1,871 @@
-/**
- * @file Remove from Continue Watching / Next Up: surface detection, the server
- * POST + optimistic hide, and the per-item action-sheet Remove button.
- * Split from features.js (code motion; bodies verbatim).
- */
-(function(JE) {
-    'use strict';
+(() => {
+"use strict";
+(() => {
+  // client/src/features/shared/tab-container.ts
+  var KEEP_MS = 30 * 6e4;
 
-    JE.internals = JE.internals || {};
-    const internal = JE.internals.features = JE.internals.features || {};
+  // client/src/host/context.ts
+  function featureContext(feature, core, slots) {
+    const shared = core.core?.featureContext;
+    if (typeof shared !== "function") {
+      throw new Error(`${feature}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);
+    }
+    return shared(feature, core, slots);
+  }
 
-    /**
-     * Shows notifications using Jellyfin's built-in notification system.
-     * @param {string} message The message to display.
-     * @param {string} [type='info'] The type of notification ('info', 'error', 'success').
-     */
-    const showNotification = (message, type = 'info') => {
-        try {
-            if (window.Dashboard?.alert) {
-                window.Dashboard.alert(message);
-            } else if (window.Emby?.Notifications) {
-                window.Emby.Notifications.show({ title: message, type: type, timeout: 3000 });
-            } else {
-                console.log(`🪼 Jellyfin Enhanced: Notification (${type}): ${message}`);
-            }
-        } catch (e) {
-            console.error("🪼 Jellyfin Enhanced: Failed to show notification", e);
-        }
+  // client/src/features/hidden-content/host.ts
+  var browser = window;
+  if (!browser.JellyfinEnhanced || !browser.ApiClient) throw new Error("Hidden Content host unavailable");
+  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard };
+  function getApi() {
+    const api = browser.ApiClient;
+    if (!api) throw new Error("Hidden Content API unavailable");
+    return api;
+  }
+  function registry(JE, name) {
+    const internals = JE.internals ?? (JE.internals = {});
+    if (name === "features") return internals.features ?? (internals.features = {});
+    if (name === "hiddenContentPage") return internals.hiddenContentPage ?? (internals.hiddenContentPage = {});
+    const surface = internals.hiddenContent ?? (internals.hiddenContent = {});
+    return new Proxy(surface, { get(target, key) {
+      if (typeof key !== "string") return Reflect.get(target, key);
+      const value = Reflect.get(target, key);
+      if (value === void 0) throw new Error(`Missing hidden-content loader dependency: ${key}`);
+      return value;
+    } });
+  }
+  function hiddenContentContext(JE) {
+    return featureContext("hidden-content", JE, {
+      internalSlots: ["hiddenContent", "hiddenContentPage", "hiddenContentRuntime", "features"],
+      // Same expression as registry() and runtime() below.
+      internalsObject: () => JE.internals ?? (JE.internals = {})
+    });
+  }
+  function homeRemovalFacade(JE) {
+    return {
+      get buildNativeActionSheetItem() {
+        return JE.internals?.features?.buildNativeActionSheetItem;
+      },
+      get fitRemoveItemToMenu() {
+        return JE.internals?.features?.fitRemoveItemToMenu;
+      },
+      get showNotification() {
+        return JE.internals?.features?.showNotification;
+      }
     };
+  }
+  function runtime(JE) {
+    const internals = JE.internals ?? (JE.internals = {});
+    if (internals.hiddenContentRuntime) return internals.hiddenContentRuntime;
+    const state = { modules: /* @__PURE__ */ new Set(), arrived() {
+      counted = location.href;
+    }, view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
+    internals.hiddenContentRuntime = state;
+    let counted = location.href;
+    const invalidate = () => {
+      counted = location.href;
+      state.view++;
+      for (const cleanup of [...state.cleanups]) cleanup();
+    };
+    const navigated = () => {
+      if (location.href !== counted) invalidate();
+    };
+    window.addEventListener("hashchange", navigated);
+    window.addEventListener("popstate", navigated);
+    document.addEventListener("viewhide", invalidate);
+    const invalidateIdentity = () => {
+      invalidate();
+      for (const cleanup of [...state.identityCleanups]) cleanup();
+    };
+    window.addEventListener("pagehide", (event) => {
+      if ((event.target === window || event.target === document) && !event.persisted) invalidateIdentity();
+    });
+    JE.session?.onUserChange("hidden-content-runtime", invalidateIdentity);
+    return state;
+  }
+  function installOnce(JE, name) {
+    const modules = runtime(JE).modules;
+    if (modules.has(name)) return false;
+    modules.add(name);
+    return true;
+  }
+  function lease(JE, view = false) {
+    JE.session?.checkNow?.("hidden-content-operation");
+    const state = runtime(JE), version = state.view, api = getApi();
+    const epoch = JE.session?.getEpoch(), userId = api.getCurrentUserId(), root = api.getUrl("/"), token = api.accessToken?.(), route = location.hash;
+    return { api, destination: JSON.stringify([root, userId]), current: () => {
+      try {
+        return !!browser.document && browser.ApiClient === api && (epoch === void 0 || JE.session?.isCurrent(epoch) === true) && api.getCurrentUserId() === userId && api.getUrl("/") === root && api.accessToken?.() === token && (!view || state.view === version && browser.location.hash === route);
+      } catch {
+        return false;
+      }
+    } };
+  }
+  var REQUEST_TIMEOUT_MS = 3e4;
+  async function withTimeout(request) {
+    let timer;
+    const timedOut = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("hidden-content request timed out")), REQUEST_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([request, timedOut]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  function enqueueWrite(JE, operation) {
+    const token = lease(JE), queues = runtime(JE).queues;
+    const previous = queues.get(token.destination) ?? Promise.resolve();
+    const next = previous.catch(() => void 0).then(() => {
+      if (!token.current()) throw new Error("Stale hidden-content write");
+      return operation(token.api);
+    });
+    queues.set(token.destination, next);
+    const release = () => {
+      if (queues.get(token.destination) === next) queues.delete(token.destination);
+    };
+    void next.then(release, release);
+    return next;
+  }
 
-    // The two home-screen surfaces the Remove feature can act on. Each maps to a server
-    // hide endpoint, the action-sheet label, and the HideScope persisted in hidden-content.json.
+  // client/src/features/shared/saved-answer.ts
+  var isWhole = (answer) => !!answer && typeof answer === "object" && "headers" in answer && "json" in answer && typeof answer.json === "function";
+  async function readSaved(answer) {
+    return isWhole(answer) ? { body: await answer.json(), stamp: answer.headers.get("X-JE-Live") } : { body: answer, stamp: null };
+  }
+
+  // client/src/features/hidden-content/model.ts
+  function record(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid hidden-content object");
+    return value;
+  }
+  function normalizeId(id) {
+    if (typeof id === "number" || typeof id === "bigint") return String(id).replace(/-/g, "");
+    return typeof id === "string" ? (id.includes("-") ? id.replace(/-/g, "") : id).toLowerCase() : "";
+  }
+  var itemStrings = ["itemId", "name", "type", "posterPath", "seriesId", "seriesName", "hiddenAt", "hideScope"];
+  var owns = (source, key) => Object.prototype.hasOwnProperty.call(source, key);
+  var STORED_AS = {
+    itemId: "ItemId",
+    name: "Name",
+    type: "Type",
+    posterPath: "PosterPath",
+    seriesId: "SeriesId",
+    seriesName: "SeriesName",
+    hiddenAt: "HiddenAt",
+    hideScope: "HideScope",
+    tmdbId: "TmdbId",
+    seasonNumber: "SeasonNumber",
+    episodeNumber: "EpisodeNumber",
+    ItemId: "ItemId",
+    Name: "Name",
+    Type: "Type",
+    PosterPath: "PosterPath",
+    SeriesId: "SeriesId",
+    SeriesName: "SeriesName",
+    HiddenAt: "HiddenAt",
+    HideScope: "HideScope",
+    TmdbId: "TmdbId",
+    SeasonNumber: "SeasonNumber",
+    EpisodeNumber: "EpisodeNumber"
+  };
+  function decodeItem(value) {
+    const raw = record(value);
+    const read = (key) => raw[key] !== void 0 || owns(raw, key) ? raw[key] : raw[STORED_AS[key]];
+    const item = Object.keys(raw).every((key) => owns(STORED_AS, key)) ? {} : Object.fromEntries(Object.entries(raw).filter(([key]) => !owns(STORED_AS, key)));
+    for (const key of itemStrings) {
+      const v = read(key);
+      if (v !== void 0 && v !== null) {
+        if (typeof v !== "string") throw new Error(`Invalid ${key}`);
+        item[key] = v;
+      }
+    }
+    const tmdb = read("tmdbId");
+    if (tmdb !== void 0 && tmdb !== null) {
+      if (typeof tmdb !== "string" && (typeof tmdb !== "number" || !Number.isFinite(tmdb))) throw new Error("Invalid tmdbId");
+      item.tmdbId = tmdb;
+    }
+    for (const key of ["seasonNumber", "episodeNumber"]) {
+      const v = read(key);
+      if (v !== void 0) {
+        if (v !== null && (typeof v !== "number" || !Number.isFinite(v))) throw new Error(`Invalid ${key}`);
+        item[key] = v;
+      }
+    }
+    return item;
+  }
+
+  // client/src/features/hidden-content/home-model.ts
+  function isHomeSurface(value) {
+    return value === "continuewatching" || value === "nextup";
+  }
+  var removalKey = (surface, itemId) => `home-row:${surface}:${normalizeId(itemId)}`;
+  var REMOVED_FROM = "data-je-removed-from";
+  function errorMessage(error, fallback) {
+    if (!error || typeof error !== "object") return fallback;
+    if ("responseJSON" in error && error.responseJSON && typeof error.responseJSON === "object") {
+      const r = error.responseJSON;
+      if ("message" in r && typeof r.message === "string") return r.message;
+      if ("Message" in r && typeof r.Message === "string") return r.Message;
+    }
+    return "statusText" in error && typeof error.statusText === "string" ? error.statusText : fallback;
+  }
+
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
+  // client/src/features/shared/damaged-list.ts
+  var saysDamaged = (body) => typeof body === "object" && body !== null && "damaged" in body && body.damaged === true;
+  async function refusalBody(error) {
+    const refusal = Object(error);
+    if (typeof refusal.json !== "function") return refusal.responseJSON;
+    try {
+      return await (refusal.clone?.() ?? refusal).json();
+    } catch {
+      return void 0;
+    }
+  }
+
+  // client/src/core/answer-first.ts
+  var FAILURE_MS = 6e3;
+  function createAnswerFirst(say, report, stillSaving = () => void 0) {
+    const lines = /* @__PURE__ */ new Map();
+    let told = 0;
+    function attempt(step) {
+      try {
+        step();
+      } catch (error) {
+        report(error);
+      }
+    }
+    const givesState = ({ press }) => press.state !== void 0;
+    function both({ takeBack: later }, { takeBack: earlier }) {
+      return () => {
+        attempt(later);
+        attempt(earlier);
+      };
+    }
+    function forget() {
+      lines.clear();
+      told = 0;
+    }
+    async function send(key, line) {
+      while (lines.get(key) === line) {
+        const [entry] = line;
+        if (!entry) {
+          lines.delete(key);
+          return;
+        }
+        const { press } = entry, saved = press.own ? stillSaving(forget) : void 0;
+        try {
+          const answer = await press.send();
+          if (lines.get(key) !== line) return;
+          line.shift();
+          attempt(() => {
+            press.done?.(answer);
+          });
+          saved?.();
+        } catch (error) {
+          if (lines.get(key) !== line) return;
+          line.shift();
+          const next = givesState(entry) && line.find(givesState);
+          if (next) {
+            next.takeBack = both(next, entry);
+            saved?.();
+            continue;
+          }
+          told = Date.now() + FAILURE_MS;
+          attempt(entry.takeBack);
+          attempt(() => {
+            const text = press.failed(error);
+            if (text !== "") saved?.(Object(error));
+            if (text) say(text);
+          });
+          saved?.();
+        }
+      }
+    }
+    return {
+      press(press) {
+        const running = lines.get(press.key), line = running ?? [];
+        const before = line.filter(givesState).pop();
+        if (before && before.press.state === press.state) return;
+        const entry = { press, takeBack() {
+        } };
+        line.push(entry);
+        lines.set(press.key, line);
+        try {
+          entry.takeBack = press.show();
+        } catch (error) {
+          line.pop();
+          if (!running) lines.delete(press.key);
+          throw error;
+        }
+        if (givesState(entry) && before && before !== line[0] && before === line[line.length - 2]) {
+          line.splice(-2, 1);
+          entry.takeBack = both(entry, before);
+          const sent = line.slice(0, -1).filter(givesState).pop();
+          if (sent && sent.press.state === press.state) {
+            line.pop();
+            sent.takeBack = both(entry, sent);
+          }
+        }
+        if (!running) void send(press.key, line);
+      },
+      unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
+      busy: () => lines.size > 0 || Date.now() < told,
+      forget
+    };
+  }
+  function answerFirst(JE) {
+    const core = JE.core ?? (JE.core = {});
+    if (core.answerFirst) return core.answerFirst;
+    const { press, forget, ...rest } = createAnswerFirst(
+      (text) => {
+        JE.toast?.(escapeHtml(text), FAILURE_MS, { failed: true });
+      },
+      (error) => {
+        console.error("🪼 Jellyfin Enhanced: after a press:", error);
+      },
+      (callOff) => JE.stillSaving?.(callOff)
+    );
+    JE.session?.onUserChange?.("answer-first", forget);
+    return core.answerFirst = {
+      ...rest,
+      press(what) {
+        JE.session?.checkNow?.("answer-first");
+        press(what);
+      }
+    };
+  }
+
+  // client/src/features/shared/item-menu.ts
+  var ON_SCREEN = "jeMenuOnScreen";
+  var sheetOf = (scroller) => scroller.closest(".actionSheet, .dialog");
+  var lowest = () => (document.documentElement.clientHeight || window.innerHeight || 0) - 10;
+  function noteMenu(scroller) {
+    const sheet = sheetOf(scroller);
+    if (sheet && !sheet.dataset[ON_SCREEN]) window.requestAnimationFrame(() => {
+      sheet.dataset[ON_SCREEN] = "1";
+    });
+  }
+  function fitMenu(scroller) {
+    const sheet = sheetOf(scroller), top = parseFloat(sheet?.style.top ?? "");
+    if (!sheet || !Number.isFinite(top) || sheet.dataset[ON_SCREEN]) return;
+    const overflow = top + sheet.offsetHeight - lowest();
+    if (overflow > 0) sheet.style.top = `${Math.max(10, top - overflow)}px`;
+  }
+
+  // client/src/features/shared/scroller.ts
+  function stepPastHidden(event) {
+    const button = event.target instanceof Element ? event.target.closest(".emby-scrollbuttons-button") : null;
+    const row = button?.parentElement?.nextElementSibling;
+    const widths = Array.from(row?.querySelectorAll(".scrollSlider > *") ?? [], (card) => card.offsetWidth);
+    if (!button || !row?.scrollToPosition || !widths.includes(0)) return;
+    event.stopImmediatePropagation();
+    button.parentElement?.dispatchEvent(new MouseEvent("click", event));
+    const width = widths.find(Boolean), direction = document.documentElement.dir === "rtl" ? -1 : 1;
+    if (!width) return;
+    const at = (row.getScrollPosition?.() ?? 0) * direction, seen = row.offsetWidth;
+    const to = button.getAttribute("data-direction") === "left" ? at - Math.floor(seen / width) * width : at + seen;
+    row.scrollToPosition(Math.floor(to / width) * width * direction);
+  }
+  function measureAgain(inside) {
+    const row = inside?.closest(".emby-scroller");
+    if (row?.getScrollEventName?.() !== "scrollanimate" || document.documentElement.classList.contains("layout-tv")) return;
+    if (row.clientWidth > 0) row.scroller?.reload();
+  }
+  function keepMeasured(inside) {
+    const row = inside.closest(".emby-scroller");
+    if (!row || row.jeKept || typeof ResizeObserver !== "function") return;
+    row.jeKept = true;
+    const sizes = new ResizeObserver(() => {
+      const cards = row.querySelector(".scrollSlider");
+      if (cards && row.getScrollSize?.() !== Math.max(cards.offsetWidth, cards.scrollWidth)) measureAgain(row);
+      if (row.isConnected) return;
+      sizes.disconnect();
+      changes.disconnect();
+      row.jeKept = false;
+    });
+    const look = () => {
+      sizes.unobserve(row);
+      sizes.observe(row);
+    };
+    const changes = new MutationObserver(look);
+    changes.observe(row, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+    look();
+  }
+
+  // client/src/features/hidden-content/hide-card.ts
+  var ROWS_STYLE_ID = "je-hidden-rows-style";
+  var ROWS = [".verticalSection", ".section", ".homeSection"];
+  var EMPTY_ROW = "je-hidden-row";
+  var hasHas = () => typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("selector(:has(*))");
+  var LEFT_PAGE = ".mainAnimatedPage.hide";
+  var unwatch;
+  var watched = /* @__PURE__ */ new WeakSet();
+  function followRows(card) {
+    for (let row = card.closest(ROWS.join()); row; row = row.parentElement?.closest(ROWS.join()) ?? null) {
+      if (watched.has(row)) continue;
+      watched.add(row);
+      const followed = row;
+      const mark = () => {
+        const hidden = followed.querySelector(".card.je-hidden");
+        const empty = !!hidden && !followed.querySelector(".card:not(.je-hidden)");
+        if (followed.classList.contains(EMPTY_ROW) !== empty) followed.classList.toggle(EMPTY_ROW);
+        if (hidden) return;
+        watcher.disconnect();
+        watched.delete(followed);
+      };
+      const watcher = new MutationObserver(mark);
+      watcher.observe(row, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+      mark();
+    }
+  }
+  function putStyle(id, css) {
+    if (!document.getElementById(id)) document.head.append(Object.assign(document.createElement("style"), { id, textContent: css }));
+  }
+  function passFocusOn(card) {
+    if (!host.JellyfinEnhanced.core?.ui?.isTvLayout?.()) return;
+    card.focus = (options) => {
+      [ROWS.join(), ".page"].flatMap((area) => {
+        const cards = [...card.closest(area)?.querySelectorAll(".card") ?? []], at = cards.indexOf(card);
+        return [...cards.slice(at), ...cards.slice(0, at).reverse()];
+      }).some((other) => {
+        if (!other.getClientRects().length) return false;
+        HTMLElement.prototype.focus.call(other, options);
+        return other === document.activeElement;
+      });
+    };
+    if (card.contains(document.activeElement)) card.focus();
+  }
+  function hideCard(card) {
+    card.classList.add("je-hidden");
+    if (!card.classList.contains("card")) return;
+    document.addEventListener("click", stepPastHidden, true);
+    keepMeasured(card);
+    passFocusOn(card);
+    if (!hasHas()) followRows(card);
+    if (document.getElementById(ROWS_STYLE_ID)) return;
+    unwatch ?? (unwatch = host.JellyfinEnhanced.helpers?.onViewPage?.(cardsShown));
+    cardsShown();
+  }
+  function cardsShown() {
+    const hidden = Array.from(document.querySelectorAll(".card.je-hidden"));
+    if (hidden.every((card) => card.closest(LEFT_PAGE))) document.getElementById(ROWS_STYLE_ID)?.remove();
+    else putStyle(ROWS_STYLE_ID, (hasHas() ? ROWS.map((row) => `${row}:has(.card.je-hidden):not(:has(.card:not(.je-hidden)))`).join() : `.${EMPTY_ROW}`) + "{display:none!important}");
+    if (hidden.length) return;
+    document.removeEventListener("click", stepPastHidden, true);
+    unwatch?.();
+    unwatch = void 0;
+  }
+
+  // client/src/features/hidden-content/features-remove-home.ts
+  (function(JE) {
+    if (!installOnce(JE, "features-remove-home")) return;
+    "use strict";
+    const internal = registry(JE, "features");
+    const featureCtx = hiddenContentContext(JE);
+    const showNotification = (message, type = "info") => {
+      try {
+        JE.toast?.(JE.escapeHtml(message), 3e3, { failed: type === "error", unseen: true });
+        host.Dashboard?.alert(message);
+      } catch (e) {
+        console.error("🪼 Jellyfin Enhanced: Failed to show notification", e);
+      }
+    };
     const REMOVE_SURFACES = {
-        continuewatching: { path: 'continue-watching', labelKey: 'remove_from_continue_watching', nameKey: 'remove_surface_continue_watching', successKey: 'remove_continue_watching_success' },
-        nextup: { path: 'next-up', labelKey: 'remove_from_next_up', nameKey: 'remove_surface_next_up', successKey: 'remove_next_up_success' }
+      continuewatching: { path: "continue-watching", labelKey: "remove_from_continue_watching", nameKey: "remove_surface_continue_watching", successKey: "remove_continue_watching_success" },
+      nextup: { path: "next-up", labelKey: "remove_from_next_up", nameKey: "remove_surface_next_up", successKey: "remove_next_up_success" }
     };
-
-    /**
-     * Builds a menu item that matches the native action-sheet items in the given sheet. It
-     * copies a sibling item's class list (so font size, borders and focus scaling match the
-     * current sheet and device — Jellyfin adds `actionsheet-xlargeFont` on mobile, etc.) and
-     * uses Jellyfin's own item structure: a class-based Material icon on an empty span plus
-     * `listItemBody`/`actionSheetItemText`. It is parsed via innerHTML so the `is="emby-button"`
-     * custom element upgrades (ripple) exactly like a native item.
-     * @param {HTMLElement} scroller The `.actionSheetScroller` the item will live in.
-     * @param {{dataId: string, icon: string, text: string}} opts
-     * @returns {HTMLElement}
-     */
     function buildNativeActionSheetItem(scroller, opts) {
-        const ref = scroller.querySelector('.actionSheetMenuItem');
-        // Mirror a real item's classes (minus any transient selection state) so sizing is identical.
-        const itemClass = (ref ? ref.getAttribute('class') : 'listItem listItem-button actionSheetMenuItem')
-            .replace(/\bselected\b/g, '').replace(/\s+/g, ' ').trim();
-        const tmp = document.createElement('div');
-        tmp.innerHTML =
-            `<button is="emby-button" type="button" class="${itemClass}" data-id="${opts.dataId}">`
-            + `<span class="actionsheetMenuItemIcon listItemIcon listItemIcon-transparent material-icons ${opts.icon}" aria-hidden="true"></span>`
-            + `<div class="listItemBody actionsheetListItemBody"><div class="listItemBodyText actionSheetItemText"></div></div>`
-            + `</button>`;
-        const button = tmp.firstElementChild;
-        // textContent (never innerHTML) for the label — matches native escapeHtml and is injection-safe.
-        button.querySelector('.actionSheetItemText').textContent = opts.text;
-        return button;
+      const ref = scroller.querySelector(".actionSheetMenuItem");
+      const itemClass = (ref ? ref.getAttribute("class") || "" : "listItem listItem-button actionSheetMenuItem").replace(/\bselected\b/g, "").replace(/\s+/g, " ").trim();
+      const tmp = document.createElement("div");
+      tmp.innerHTML = `<button is="emby-button" type="button" class="${itemClass}" data-id="${opts.dataId}"><span class="actionsheetMenuItemIcon listItemIcon listItemIcon-transparent material-icons ${opts.icon}" aria-hidden="true"></span><div class="listItemBody actionsheetListItemBody"><div class="listItemBodyText actionSheetItemText"></div></div></button>`;
+      const button = tmp.firstElementChild;
+      if (!(button instanceof HTMLButtonElement)) throw new Error("Invalid action sheet button");
+      button.querySelector(".actionSheetItemText").textContent = opts.text;
+      return button;
     }
-
-    /** Swaps a native action-sheet item's Material icon (class-based, like Jellyfin's own items). */
-    function setActionSheetItemIcon(button, iconName) {
-        const span = button.querySelector('.actionsheetMenuItemIcon');
-        if (span) {
-            span.className = `actionsheetMenuItemIcon listItemIcon listItemIcon-transparent material-icons ${iconName}`;
-        }
-    }
-
-    /**
-     * Keeps the Remove item one line and on-screen. Our "Remove from …" label is wider than the
-     * sheet's native items, but Jellyfin sized + positioned the sheet (a `position:fixed` dialog
-     * with an inline `left`) for its content BEFORE we added our item, so the now-wider sheet can
-     * spill past the right edge. We re-run Jellyfin's own overflow correction: if the sheet still
-     * fits the viewport, nudge it left so the whole one-line label shows; only if the label is
-     * wider than the entire screen do we wrap it. Reads offsetWidth / inline left (both unaffected
-     * by the open animation's transform). Call AFTER inserting the item.
-     * @param {HTMLElement} button The already-inserted item.
-     * @param {HTMLElement} scroller The action-sheet scroller.
-     */
     function fitRemoveItemToMenu(button, scroller) {
-        try {
-            const dlg = scroller.closest('.dialog, .actionSheet');
-            const viewportW = document.documentElement.clientWidth || window.innerWidth || 0;
-            if (!dlg || !viewportW) return;
-
-            const left = parseFloat(dlg.style.left);
-            // Only positioned (corner-anchored) sheets have an inline left; centered / full-width
-            // sheets need no help — a long label just wraps within their width.
-            if (!Number.isFinite(left)) return;
-
-            const width = dlg.offsetWidth;
-            if (width <= viewportW - 20) {
-                // Fits on screen at one line — shift it left if it currently spills past the edge.
-                if (left + width > viewportW - 10) {
-                    dlg.style.left = Math.max(10, viewportW - width - 10) + 'px';
-                }
-            } else {
-                // Too wide for the screen even pinned to the edge → wrap the label to fit.
-                dlg.style.left = '10px';
-                button.style.maxWidth = (viewportW - 24) + 'px';
-                const text = button.querySelector('.actionSheetItemText');
-                if (text) text.style.whiteSpace = 'normal';
-            }
-        } catch (e) { /* leave native sizing */ }
+      try {
+        const dlg = scroller.closest(".dialog, .actionSheet");
+        const viewportW = document.documentElement.clientWidth || window.innerWidth || 0;
+        if (!dlg || !viewportW) return;
+        const left = parseFloat(dlg.style.left);
+        if (!Number.isFinite(left)) return;
+        const width = dlg.offsetWidth;
+        if (width <= viewportW - 20) {
+          if (left + width > viewportW - 10) {
+            dlg.style.left = Math.max(10, viewportW - width - 10) + "px";
+          }
+        } else {
+          dlg.style.left = "10px";
+          button.style.maxWidth = viewportW - 24 + "px";
+          const text = button.querySelector(".actionSheetItemText");
+          if (text) text.style.whiteSpace = "normal";
+        }
+      } catch (e) {
+      }
     }
-
-    // How long a captured menu context stays valid. The action-sheet observer fires within
-    // ~150ms of a menu opening; this bounds how stale a context can be before we ignore it.
-    const REMOVE_CONTEXT_TTL_MS = 5000;
-
-    // Section-level surface verdict, cached per section element so a full-page card scan does
-    // not re-query the same row's title/link once per card. Keyed weakly, so a re-rendered
-    // section is re-evaluated rather than keeping a stale entry alive. Replaced wholesale when the
-    // home-section configuration arrives, since verdicts reached without it may have been guesses.
-    let sectionSurfaceCache = new WeakMap();
-
-    // Home Screen Sections stamps its section id onto the row element as a class, which is a
-    // locale-independent identifier for the rows JE cares about. 'both' means the row renders
-    // resume items and next-up items together, so only the card itself can say which it is.
+    const REMOVE_CONTEXT_TTL_MS = 5e3;
+    const ITEM_MENU_ROW = '[data-id="playallfromhere"], [data-id="resume"], [data-id="play"], [data-id="multiSelect"]';
+    putStyle("je-home-hidden-style", ".je-hidden{display:none!important}");
+    let sectionSurfaceCache = /* @__PURE__ */ new WeakMap();
     const HSS_ROW_CLASS_SURFACE = {
-        continuewatching: 'continuewatching',
-        nextup: 'nextup',
-        continuewatchingnextup: 'both',
+      continuewatching: "continuewatching",
+      nextup: "nextup",
+      continuewatchingnextup: "both"
     };
-
-    // jellyfin-web builds the home screen by reading the user's own `homesection{N}` preferences and
-    // rendering one `sectionN` slot per entry, so that config states outright what each row is. Mirrors
-    // homesections.js: the same defaults, the same 'folders' alias, and the same TV-layout behaviour of
-    // prepending a library row (which shifts every index) when none is configured.
     const HOME_SECTION_DEFAULTS = Object.freeze([
-        'smalllibrarytiles', 'resume', 'resumeaudio', 'resumebook',
-        'livetv', 'nextup', 'latestmedia', 'none',
+      "smalllibrarytiles",
+      "resume",
+      "resumeaudio",
+      "resumebook",
+      "livetv",
+      "nextup",
+      "latestmedia",
+      "none"
     ]);
     const HOME_SECTION_SLOTS = 10;
-    // Video, audio and book resume rows are all "continue" rows and all carry playback positions.
-    const RESUME_SECTION_TYPES = new Set(['resume', 'resumeaudio', 'resumebook']);
-
-    /** CustomPrefs of the current user's `usersettings` display preferences, or null until fetched. */
+    const RESUME_SECTION_TYPES = /* @__PURE__ */ new Set(["resume", "resumeaudio", "resumebook"]);
     let homeSectionPrefs = null;
-    /** User the snapshot belongs to, so a user switch cannot be answered from the previous user's config. */
     let homeSectionPrefsUserId = null;
     let homeSectionPrefsInFlight = false;
-    /** Per-container memo of the resolved slot list, rebuilt whenever the snapshot changes. */
-    let configuredSectionsCache = new WeakMap();
-
-    /**
-     * Fetches the current user's home-section configuration once, in the background.
-     *
-     * Deliberately fire-and-forget: until it lands, classifyRow falls through to the markup signals,
-     * which are correct on their own — this only replaces inference with the actual configuration.
-     * A failed fetch is not retried; the fallbacks stay in charge.
-     */
+    let configuredSectionsCache = /* @__PURE__ */ new WeakMap();
     function primeHomeSectionPrefs() {
-        let userId = null;
-        try { userId = window.ApiClient?.getCurrentUserId?.() || null; } catch (e) { return; }
-        if (!userId) return;
-        if (homeSectionPrefsUserId === userId && (homeSectionPrefs || homeSectionPrefsInFlight)) return;
-
-        homeSectionPrefsUserId = userId;
-        homeSectionPrefs = null;
-        homeSectionPrefsInFlight = true;
-        configuredSectionsCache = new WeakMap();
-
-        Promise.resolve()
-            .then(() => window.ApiClient.getDisplayPreferences('usersettings', userId, 'emby'))
-            .then((prefs) => {
-                if (homeSectionPrefsUserId !== userId) return;
-                homeSectionPrefs = prefs?.CustomPrefs || {};
-                // Verdicts cached from the fallback path were reached without this config — drop them
-                // so every row is re-read against it.
-                configuredSectionsCache = new WeakMap();
-                sectionSurfaceCache = new WeakMap();
-            })
-            .catch((e) => {
-                console.warn('🪼 Jellyfin Enhanced: home-section preferences unavailable, falling back to row markup', e);
-            })
-            .then(() => {
-                if (homeSectionPrefsUserId === userId) homeSectionPrefsInFlight = false;
-            });
+      const token = lease(JE), api = token.api;
+      let userId = null;
+      try {
+        userId = api.getCurrentUserId() || null;
+      } catch (e) {
+        return;
+      }
+      if (!userId) return;
+      if (homeSectionPrefsUserId === userId && (homeSectionPrefs || homeSectionPrefsInFlight)) return;
+      homeSectionPrefsUserId = userId;
+      homeSectionPrefs = null;
+      homeSectionPrefsInFlight = true;
+      configuredSectionsCache = /* @__PURE__ */ new WeakMap();
+      Promise.resolve().then(() => {
+        if (!token.current()) throw new Error("Stale home preference request");
+        return api.getDisplayPreferences("usersettings", userId, "emby");
+      }).then((prefs) => {
+        if (!token.current() || homeSectionPrefsUserId !== userId) return;
+        homeSectionPrefs = record(record(prefs).CustomPrefs);
+        configuredSectionsCache = /* @__PURE__ */ new WeakMap();
+        sectionSurfaceCache = /* @__PURE__ */ new WeakMap();
+      }).catch((e) => {
+        console.warn("🪼 Jellyfin Enhanced: home-section preferences unavailable, falling back to row markup", e);
+      }).then(() => {
+        if (token.current() && homeSectionPrefsUserId === userId) homeSectionPrefsInFlight = false;
+      });
     }
-
-    /** The `N` of a `sectionN` class, or null when the element carries none. */
     function sectionSlotIndex(section) {
-        for (const cls of section.classList) {
-            const match = /^section(\d+)$/.exec(cls);
-            if (match) return Number.parseInt(match[1], 10);
-        }
-        return null;
+      for (const cls of section.classList) {
+        const match = /^section(\d+)$/.exec(cls);
+        if (match) return Number.parseInt(match[1] || "", 10);
+      }
+      return null;
     }
-
-    /** Resolves the container's slot list from the user's config, memoised per container element. */
     function configuredSectionTypes(container) {
-        if (!homeSectionPrefs) return null;
-        const cached = configuredSectionsCache.get(container);
-        if (cached) return cached;
-
-        const types = [];
-        for (let i = 0; i < HOME_SECTION_SLOTS; i++) {
-            let type = homeSectionPrefs[`homesection${i}`] || HOME_SECTION_DEFAULTS[i] || '';
-            if (type === 'folders') type = HOME_SECTION_DEFAULTS[0];
-            types.push(String(type).toLowerCase());
-        }
-        // An 11th slot only exists on the TV layout, where a library row was prepended.
-        if (container.querySelector(':scope > .section10')
-            && !types.includes('smalllibrarytiles') && !types.includes('librarybuttons')) {
-            types.unshift('smalllibrarytiles');
-        }
-
-        const frozen = Object.freeze(types);
-        configuredSectionsCache.set(container, frozen);
-        return frozen;
+      if (!homeSectionPrefs) return null;
+      const cached = configuredSectionsCache.get(container);
+      if (cached) return cached;
+      const types = [];
+      for (let i = 0; i < HOME_SECTION_SLOTS; i++) {
+        let type = homeSectionPrefs[`homesection${i}`] || HOME_SECTION_DEFAULTS[i] || "";
+        if (type === "folders") type = HOME_SECTION_DEFAULTS[0] || "";
+        types.push(String(type).toLowerCase());
+      }
+      if (container.querySelector(":scope > .section10") && !types.includes("smalllibrarytiles") && !types.includes("librarybuttons")) {
+        types.unshift("smalllibrarytiles");
+      }
+      const frozen = Object.freeze(types);
+      configuredSectionsCache.set(container, frozen);
+      return frozen;
     }
-
-    /**
-     * Identifies a native home row from the user's home-section configuration.
-     * @param {Element} section The row element.
-     * @returns {'continuewatching'|'nextup'|'other'|null} 'other' means the config positively says this
-     *   slot is something else; null means the config cannot answer and the caller should fall back.
-     */
     function nativeRowKindFromPreferences(section) {
-        const container = section.closest('.homeSectionsContainer');
-        if (!container) return null;
-        const index = sectionSlotIndex(section);
-        if (index === null) return null;
-
-        primeHomeSectionPrefs();
-        const types = configuredSectionTypes(container);
-        const type = types ? types[index] : null;
-        if (!type || type === 'none') return null;
-
-        if (RESUME_SECTION_TYPES.has(type)) return 'continuewatching';
-        if (type === 'nextup') return 'nextup';
-        return 'other';
+      const container = section.closest(".homeSectionsContainer");
+      if (!container) return null;
+      const index = sectionSlotIndex(section);
+      if (index === null) return null;
+      primeHomeSectionPrefs();
+      const types = configuredSectionTypes(container);
+      const type = types ? types[index] : null;
+      if (!type || type === "none") return null;
+      if (RESUME_SECTION_TYPES.has(type)) return "continuewatching";
+      if (type === "nextup") return "nextup";
+      return "other";
     }
-
-    /**
-     * Classifies a home row as Continue Watching, Next Up, both, or neither — using the row's
-     * own markup rather than its (translated) heading wherever possible.
-     * @param {Element} section A `.section` / `.verticalSection` / `.homeSection` element.
-     * @returns {'continuewatching'|'nextup'|'both'|null}
-     */
     function classifyRow(section) {
-        for (const cls of section.classList) {
-            const hit = HSS_ROW_CLASS_SURFACE[cls.toLowerCase()];
-            if (hit) return hit;
-        }
-
-        // A Home Screen Sections row is fully described by the class checked above, and it is
-        // the ONLY thing that describes it: HSS stamps jellyfin-web's playback-monitor marker
-        // onto every row it renders, including Recently Added, so the native test below would
-        // read those as resume rows. Its rows are identifiable by the page index it tags them
-        // with, so stop here rather than fall through to a marker it overloads.
-        if (section.hasAttribute('data-page')) return null;
-
-        // What the user actually configured this slot to be. Exact when available, and authoritative
-        // in both directions: 'other' ends the search rather than letting a weaker signal override it.
-        const configured = nativeRowKindFromPreferences(section);
-        if (configured === 'continuewatching' || configured === 'nextup') return configured;
-        if (configured === 'other') return null;
-
-        // Native Next Up: its heading links to the Next Up list. Absent on the TV layout,
-        // which renders a bare <h2> — that case is caught by the data-monitor test below.
-        if (section.querySelector('a[href*="type=nextup"]')) return 'nextup';
-
-        // Resume and Next Up are the only home rows jellyfin-web asks to re-render on playback
-        // events, so a monitored row is one of the two. Both carry the same marker, so the
-        // caller's per-card playback position decides which.
-        const monitored = section.querySelector('.itemsContainer[data-monitor]');
-        if (monitored && /playback/i.test(monitored.getAttribute('data-monitor') || '')) return 'both';
-
-        // Last resort for themes/markup with none of the above: the (English) heading text.
-        const title = (section.querySelector('.sectionTitle, h2, .headerText, .sectionTitle-sectionTitle')?.textContent || '')
-            .toLowerCase().trim();
-        if (title.includes('next up')) return 'nextup';
-        if (title.includes('continue watching')) return 'continuewatching';
-        return null;
+      for (const cls of section.classList) {
+        const hit = HSS_ROW_CLASS_SURFACE[cls.toLowerCase()];
+        if (hit) return hit;
+      }
+      if (section.hasAttribute("data-page")) return null;
+      const configured = nativeRowKindFromPreferences(section);
+      if (configured === "continuewatching" || configured === "nextup") return configured;
+      if (configured === "other") return null;
+      if (section.querySelector('a[href*="type=nextup"]')) return "nextup";
+      const monitored = section.querySelector(".itemsContainer[data-monitor]");
+      if (monitored && /playback/i.test(monitored.getAttribute("data-monitor") || "")) return "both";
+      const title = (section.querySelector(".sectionTitle, h2, .headerText, .sectionTitle-sectionTitle")?.textContent || "").toLowerCase().trim();
+      if (title.includes("next up")) return "nextup";
+      if (title.includes("continue watching")) return "continuewatching";
+      return null;
     }
-
-    /**
-     * Determines the home surface a card is being *displayed on*, or null when it is not in a
-     * Continue Watching / Next Up row at all.
-     *
-     * Strict by design: a resume item also appears in rows like "Recently Added", and those
-     * cards carry a playback position too, so treating the position alone as proof of surface
-     * would let a Continue-Watching-scoped hide blank the item everywhere it shows up. The row
-     * decides the kind; the card's playback position only disambiguates a combined row (Home
-     * Screen Sections renders one "Continue Watching / Next Up" section holding both).
-     * @param {Element} el A `.card` element, or any element inside/representing one.
-     * @returns {'continuewatching'|'nextup'|null}
-     */
+    const cardOf = (el) => el.closest(".card") ?? el;
+    const isBegun = (el) => [cardOf(el), el].some((each) => each.getAttribute("data-positionticks"));
     JE.detectCardRowSurface = function(el) {
-        if (!el) return null;
-        const card = (typeof el.closest === 'function' ? el.closest('.card') : null) || el;
-        const section = typeof card.closest === 'function'
-            ? card.closest('.section, .verticalSection, .homeSection')
-            : null;
-        if (!section) return null;
-
-        // Only the row-level verdict is cached — the per-card test below always runs, so a
-        // resume card in a combined row is never served a stale "nextup".
-        let kind;
-        if (sectionSurfaceCache.has(section)) {
-            kind = sectionSurfaceCache.get(section);
-        } else {
-            kind = classifyRow(section);
-            sectionSurfaceCache.set(section, kind);
-        }
-        if (!kind) return null;
-        if (kind !== 'both') return kind;
-
-        const ticks = (card.getAttribute && card.getAttribute('data-positionticks'))
-            || (el.getAttribute && el.getAttribute('data-positionticks'));
-        return ticks ? 'continuewatching' : 'nextup';
+      if (!el) return null;
+      const section = cardOf(el).closest(".section, .verticalSection, .homeSection");
+      if (!section) return null;
+      let kind;
+      if (sectionSurfaceCache.has(section)) {
+        kind = sectionSurfaceCache.get(section);
+      } else {
+        kind = classifyRow(section);
+        sectionSurfaceCache.set(section, kind);
+      }
+      if (!kind) return null;
+      if (kind !== "both") return kind;
+      return isBegun(el) ? "continuewatching" : "nextup";
     };
-
-    /**
-     * Which surface a Remove action on this card should be scoped to.
-     *
-     * Deliberately more generous than {@link JE.detectCardRowSurface}: when the row cannot be
-     * identified (a custom theme, an unrecognised layout) a card that carries a playback
-     * position is still a Continue Watching item, and offering Remove there is useful — the
-     * worst case is writing a scope for a surface the user was not looking at, which hides
-     * nothing extra. Filtering cannot afford the same guess, which is why it is a separate call.
-     * @param {Element} el A `.card` element, or any element inside/representing one.
-     * @returns {'continuewatching'|'nextup'|null}
-     */
     JE.detectCardSurface = function(el) {
-        if (!el) return null;
-        const row = JE.detectCardRowSurface(el);
-        if (row) return row;
-
-        const card = (typeof el.closest === 'function' ? el.closest('.card') : null) || el;
-        const ticks = (card.getAttribute && card.getAttribute('data-positionticks'))
-            || (el.getAttribute && el.getAttribute('data-positionticks'));
-        return ticks ? 'continuewatching' : null;
+      if (!el) return null;
+      return JE.detectCardRowSurface(el) ?? (isBegun(el) ? "continuewatching" : null);
     };
-
-    /**
-     * Optimistically hides the just-removed card. Prefers hiding the exact card the user
-     * acted on (so the same item shown in another row is never blanked); if that element is
-     * gone, falls back to cards whose detected surface matches the one removed from.
-     * @param {string} itemId Jellyfin item ID.
-     * @param {string} surface 'continuewatching' | 'nextup'.
-     * @param {Element} [card] The specific card element the action was triggered from.
-     */
-    function optimisticHideRemovedCard(itemId, surface, card) {
-        try {
-            if (card && card.isConnected) {
-                card.style.display = 'none';
-                return;
-            }
-            // Fallback (card re-rendered/detached): hide matching cards on the same surface only.
-            document.querySelectorAll(`.card[data-id="${CSS.escape(itemId)}"]`).forEach(c => {
-                if (JE.detectCardSurface(c) === surface) {
-                    c.style.display = 'none';
-                }
-            });
-        } catch (e) {
-            console.warn('🪼 Jellyfin Enhanced: optimistic DOM-hide failed', e);
+    function hideRemovedCard(itemId, surface, card) {
+      const cards = card?.isConnected ? [card] : [...document.querySelectorAll(".card[data-id]")].filter((each) => normalizeId(each.dataset.id) === normalizeId(itemId) && JE.detectCardSurface(each) === surface);
+      for (const each of cards) {
+        hideCard(each);
+        each.setAttribute("data-je-hidden-direct", "1");
+        each.setAttribute(REMOVED_FROM, surface);
+      }
+      return () => {
+        for (const each of cards) {
+          each.classList.remove("je-hidden");
+          each.removeAttribute("data-je-hidden-direct");
+          each.removeAttribute(REMOVED_FROM);
         }
+        if (JE.hiddenContent && JE.hiddenContent.getSettings?.().enabled !== false) featureCtx.own.hiddenContent?.refreshNativeCardVisibility?.();
+      };
     }
-
-    /**
-     * Non-destructive removal from a home surface (Continue Watching / Next Up):
-     * server POST + scoped optimistic DOM hide. Playback position is always preserved.
-     * @param {string} itemId Jellyfin item ID.
-     * @param {string} surface 'continuewatching' | 'nextup'.
-     * @param {Element} [card] The specific card element the action was triggered from.
-     * @returns {Promise<boolean>}
-     */
-    async function removeFromHomeSurface(itemId, surface, card) {
-        const config = REMOVE_SURFACES[surface];
-        const userId = ApiClient.getCurrentUserId();
-        if (!userId || !itemId || !config) {
-            showNotification(JE.t('remove_continue_watching_error'), "error");
-            return false;
-        }
-
-        // Flush pending HC save BEFORE the POST so a later debounce can't clobber the just-written entry.
-        // If the flush fails the debounce is rescheduled inside flushPendingSave; abort the write so we
-        // don't proceed on top of stale server state.
+    const NOT_SENT = new Error("Removal no longer wanted");
+    async function sendRemoval(itemId, surface, path) {
+      const token = lease(JE), intent = featureCtx.own.hiddenContent?.captureItemIntent?.(itemId);
+      await JE.hiddenContent?.flushPendingSave?.();
+      if (!token.current()) throw NOT_SENT;
+      const tell = async (api) => {
+        if (intent?.current() === false) throw NOT_SENT;
+        const answer = await withTimeout(readSaved(await withTimeout(api.ajax({
+          type: "POST",
+          url: api.getUrl(`/JellyfinEnhanced/${path}/hide/${itemId}`),
+          data: "{}",
+          contentType: "application/json",
+          headers: { "Content-Type": "application/json" }
+        }))));
+        const response = record(answer.body);
+        if (response.success !== true) throw new Error("Invalid scoped hide response");
+        if (!token.current()) return false;
+        const newerLocalIntent = intent?.current() === false;
         try {
-            await JE.hiddenContent?.flushPendingSave?.();
+          const { entry } = response;
+          JE.hiddenContent?.markScopedHidden?.(itemId, surface, newerLocalIntent, entry == null ? void 0 : decodeItem(entry));
+          const written = JE.hiddenContent && featureCtx.own.hiddenContent?.storedList?.();
+          if (written) JE.live?.saved({ document: "hiddenContent", written, stamp: answer.stamp, onlyHides: true });
         } catch (e) {
-            showNotification(JE.t('remove_continue_watching_error_api', { error: e?.statusText || JE.t('unknown_error') }), "error");
-            return false;
+          console.warn("🪼 Jellyfin Enhanced: markScopedHidden mirror failed", e);
         }
-
+        return newerLocalIntent;
+      };
+      const write = enqueueWrite(JE, async (api) => {
         try {
-            await ApiClient.ajax({
-                type: 'POST',
-                url: ApiClient.getUrl(`/JellyfinEnhanced/${config.path}/hide/${itemId}`),
-                data: '{}',
-                contentType: 'application/json',
-                dataType: 'json',
-                headers: { 'Content-Type': 'application/json' }
-            });
-
-            optimisticHideRemovedCard(itemId, surface, card);
-
-            // Local-cache mirror only — server already wrote the canonical entry; a refetch would risk a clobber.
-            try {
-                JE.hiddenContent?.markScopedHidden?.(itemId, surface);
-            } catch (e) {
-                console.warn('🪼 Jellyfin Enhanced: markScopedHidden mirror failed', e);
-            }
-            return true;
+          return { changed: await tell(api) };
         } catch (error) {
-            const errorMessage = error.responseJSON?.message
-                || error.responseJSON?.Message
-                || error.statusText
-                || JE.t('unknown_error');
-            showNotification(JE.t('remove_continue_watching_error_api', { error: errorMessage }), "error");
-            return false;
+          return { error };
         }
+      });
+      const outcome = await (JE.live?.wrote(write) ?? write);
+      if ("error" in outcome) throw outcome.error;
+      const { changed } = outcome;
+      if (token.current() && featureCtx.own.hiddenContent?.shouldFilterSurface?.(surface) === false) void JE.hiddenContent?.refresh();
+      return changed;
     }
-
-    // Closes any open action sheet via dialog.close() / Escape; never synthetic mouse events (they reopen the sheet).
-    function closeOpenActionSheet() {
-        try {
-            const dialogs = document.querySelectorAll('dialog[open]');
-            let dispatched = false;
-            for (const dlg of dialogs) {
-                if (typeof dlg.close === 'function') {
-                    try { dlg.close(); dispatched = true; } catch (e) { /* not a real dialog */ }
-                }
-            }
-            if (dispatched) return true;
-
-            // Escape-keydown fallback targets the sheet directly — dispatching on `document` is
-            // intercepted by JE's global shortcuts. Jellyfin leaves dismissed sheets in the DOM,
-            // so target the VISIBLE one (newest), not the first (possibly stale/hidden) match.
-            const sheets = [...document.querySelectorAll('.actionSheet, .actionsheet, .dialogContainer .dialog, .dialog.opened')];
-            const sheet = sheets.reverse().find(s => s.offsetParent !== null) || sheets[0];
-            if (sheet) {
-                sheet.dispatchEvent(new KeyboardEvent('keydown', {
-                    key: 'Escape', code: 'Escape', keyCode: 27, which: 27,
-                    bubbles: true, cancelable: true
-                }));
-            }
-            return true;
-        } catch (err) {
-            console.warn('🪼 Jellyfin Enhanced: action sheet close failed', err);
-            return false;
-        }
+    let offer = null;
+    async function startedAnew(error, told) {
+      if (!saysDamaged(await refusalBody(error))) return false;
+      const token = lease(JE);
+      const ask2 = async () => {
+        await JE.loader?.ensure(["hidden-content"]);
+        return token.current() ? featureCtx.own.hiddenContent?.offerAnew?.(JE.t("removed_list_damaged")) : void 0;
+      };
+      const anew = await (told.anew ?? (told.anew = offer ?? (offer = ask2().catch(() => void 0).finally(() => {
+        offer = null;
+      }))));
+      if (anew === false) told.failure = true;
+      return !!anew && token.current();
     }
-
-    /** Hides Continue Watching / Next Up rows whose visible-card count is zero so the title doesn't linger. */
-    function hideEmptyHomeSections() {
-        try {
-            const sections = document.querySelectorAll('.verticalSection, .section, .homeSection');
-            for (const section of sections) {
-                const titleEl = section.querySelector('.sectionTitle, h2, .headerText, .sectionTitle-sectionTitle');
-                const title = (titleEl?.textContent || '').toLowerCase().trim();
-                const isCW = title.startsWith('continue watching');
-                const isNextUp = title.startsWith('next up');
-                if (!isCW && !isNextUp) continue;
-
-                const cards = section.querySelectorAll('.card[data-positionticks], .card[data-id]');
-                let visibleCount = 0;
-                for (const card of cards) {
-                    if (card.classList.contains('je-hidden')) continue;
-                    if (card.style.display === 'none') continue;
-                    visibleCount++;
-                }
-                if (visibleCount === 0) section.style.display = 'none';
-            }
-        } catch (err) {
-            console.warn('🪼 Jellyfin Enhanced: hideEmptyHomeSections failed', err);
-        }
-    }
-    JE.hideEmptyHomeSections = hideEmptyHomeSections;
-
-    /**
-     * Creates the surface-specific "Remove from …" button for the per-item action sheet,
-     * rendered to match the sheet's native items. The bound item + surface are stamped onto
-     * the element so a reused action sheet can tell whether an existing button still matches.
-     * @param {HTMLElement} scroller The action-sheet scroller it will be inserted into.
-     * @param {string} itemId The ID of the item.
-     * @param {string} surface 'continuewatching' | 'nextup'.
-     * @param {Element} [card] The source card element, for a precise optimistic hide.
-     * @returns {HTMLElement} The created button element.
-     */
-    function createRemoveButton(scroller, itemId, surface, card) {
-        const config = REMOVE_SURFACES[surface] || REMOVE_SURFACES.continuewatching;
-        const button = buildNativeActionSheetItem(scroller, {
-            dataId: 'remove-continue-watching',
-            icon: 'visibility_off',
-            text: JE.t(config.labelKey)
+    const removals = /* @__PURE__ */ new Map();
+    function removeFromHomeSurface(itemId, surface, card, told = { failure: false }) {
+      const config = isHomeSurface(surface) ? REMOVE_SURFACES[surface] : void 0;
+      if (!lease(JE).api.getCurrentUserId() || !itemId || !config) {
+        showNotification(JE.t("remove_continue_watching_error"), "error");
+        return Promise.resolve(false);
+      }
+      const key = removalKey(surface, itemId), running = removals.get(key);
+      if (running) return running;
+      const removal = new Promise((resolve) => {
+        answerFirst(JE).press({
+          key,
+          state: true,
+          own: true,
+          show: () => hideRemovedCard(itemId, surface, card),
+          send() {
+            const send = () => sendRemoval(itemId, surface, config.path);
+            const sent = send().catch(async (error) => {
+              if (!await startedAnew(error, told)) throw error;
+              return send();
+            });
+            sent.then(() => {
+              resolve(true);
+            }, () => {
+              resolve(false);
+            });
+            return sent;
+          },
+          done(changed) {
+            if (changed) featureCtx.own.hiddenContent?.refreshNativeCardVisibility?.();
+          },
+          failed(error) {
+            if (error === NOT_SENT) return "";
+            if (told.failure) return null;
+            told.failure = true;
+            return JE.t("remove_continue_watching_error_api", { error: errorMessage(error, JE.t("unknown_error")) });
+          }
         });
-        button.dataset.jeItemId = itemId;
-        button.dataset.jeSurface = surface;
-
-        // Let jellyfin-web's actionSheet.ts close the sheet rather than trying to handle it ourselves.
-        button.addEventListener('click', async () => {
-            const success = await removeFromHomeSurface(itemId, surface, card);
-            if (success) {
-                showNotification(JE.t(config.successKey), "success");
-                hideEmptyHomeSections();
-            }
-        });
-
-        return button;
+      });
+      removals.set(key, removal);
+      const ended = () => {
+        if (removals.get(key) === removal) removals.delete(key);
+      };
+      void removal.then(ended);
+      return removal;
     }
-
-    /**
-     * Returns the scroller of the action sheet that is actually on screen. Jellyfin leaves
-     * dismissed action-sheet DOM behind, so the first `.actionSheetScroller` in the document
-     * can be a stale/hidden one — pick the newest visible scroller instead.
-     * @returns {HTMLElement|null}
-     */
-    function getActiveActionSheetScroller() {
-        const scrollers = document.querySelectorAll('.actionSheetScroller');
-        for (let i = scrollers.length - 1; i >= 0; i--) {
-            if (scrollers[i].offsetParent !== null) return scrollers[i];
-        }
-        return scrollers.length ? scrollers[scrollers.length - 1] : null;
-    }
-
-    /**
-     * Adds the Remove button to the per-item action sheet for the item whose menu was just
-     * opened. The action sheet content element is reused across opens, so a Remove button
-     * from a previous item can linger; this reconciles the button against the freshly-captured
-     * context (set on the menu mousedown / right-click) and removes any stale one.
-     *
-     * Two guards keep the button from leaking onto an unrelated sheet:
-     *   • it only acts on a recent trigger (REMOVE_CONTEXT_TTL_MS), and
-     *   • it only injects into a sheet that carries a media-item action (resume/play), so
-     *     non-item sheets (sort menus, OSD audio/subtitle pickers, multi-select) are skipped.
-     * The context is consumed once handled so a later sheet can't reuse it.
-     */
-    JE.addRemoveButton = () => {
-        if (!JE.currentSettings.removeContinueWatchingEnabled) return;
-
-        const scroller = getActiveActionSheetScroller();
-        if (!scroller) return;
-
-        const existing = scroller.querySelector('[data-id="remove-continue-watching"]');
-        // Only a media-item action sheet exposes play/resume; anything else isn't an item menu.
-        const insertionPoint = scroller.querySelector('[data-id="playallfromhere"]')
-            || scroller.querySelector('[data-id="resume"]')
-            || scroller.querySelector('[data-id="play"]');
-
-        // Non-item sheet (sort/OSD/multi-select). It must never host the per-item Remove button,
-        // so strip one that leaked in via a reused scroller — even with no fresh context — then bail.
-        if (!insertionPoint) { if (existing) existing.remove(); return; }
-
-        const ctx = JE.state.removeContext;
-        // Media-item sheet but no recent trigger: leave any existing button untouched (don't strip
-        // a still-valid button while its sheet is open; a fresh trigger reconciles it).
-        if (!ctx || !ctx.itemId || (Date.now() - (ctx.ts || 0)) > REMOVE_CONTEXT_TTL_MS) return;
-
-        const wantSurface = REMOVE_SURFACES[ctx.surface] ? ctx.surface : null;
-        if (existing) {
-            // Keep an already-correct button (avoids flicker on repeated observer fires).
-            if (wantSurface && existing.dataset.jeItemId === ctx.itemId && existing.dataset.jeSurface === wantSurface) {
-                JE.state.removeContext = null;
-                return;
-            }
-            existing.remove();
-        }
-        if (!wantSurface) { JE.state.removeContext = null; return; }
-
-        const removeButton = createRemoveButton(scroller, ctx.itemId, wantSurface, ctx.card);
-        insertionPoint.after(removeButton);
-        fitRemoveItemToMenu(removeButton, scroller);
-        // Consume the context: one menu-open yields one button; later observer fires (or an
-        // unrelated sheet opened within the TTL) must not re-inject from this same context.
-        JE.state.removeContext = null;
+    const newestShown = (selector) => {
+      const all = [...document.querySelectorAll(selector)].reverse();
+      return all.find((each) => each.offsetParent !== null) ?? all[0] ?? null;
     };
-
-    // Shared with the multi-select Remove menu (features-remove-multiselect.js).
+    function createRemoveButton(scroller, itemId, surface, card) {
+      const config = REMOVE_SURFACES[surface] || REMOVE_SURFACES.continuewatching;
+      const button = buildNativeActionSheetItem(scroller, {
+        dataId: "remove-continue-watching",
+        icon: "visibility_off",
+        text: JE.t(config.labelKey)
+      });
+      button.dataset.jeItemId = itemId;
+      button.dataset.jeSurface = surface;
+      const buttonToken = lease(JE, true);
+      button.addEventListener("click", async () => {
+        if (!buttonToken.current()) return;
+        pressOnce();
+        const success = await removeFromHomeSurface(itemId, surface, card);
+        if (success && buttonToken.current()) {
+          showNotification(JE.t(config.successKey), "success");
+        }
+      });
+      return button;
+    }
+    const getActiveActionSheetScroller = () => newestShown(".actionSheetScroller");
+    const menusCame = /* @__PURE__ */ new WeakSet();
+    const isMenuOf = (itemId) => {
+      const now = Date.now();
+      let presses = (JE.state.removePresses ?? []).filter(({ ts }) => now - ts < 3e4), known = true;
+      for (const menu of document.querySelectorAll(".actionSheetScroller")) {
+        if (menusCame.has(menu) || !menu.querySelector(ITEM_MENU_ROW)) continue;
+        menusCame.add(menu);
+        const ready = presses.filter(({ ts }) => ts <= now);
+        known && (known = ready.length ? ready.every((press) => press.itemId === itemId) : !presses.length);
+        const done = ready.pop();
+        if (!known) for (const press of ready) press.itemId = null;
+        presses = presses.filter((press) => press !== done && !press.read);
+      }
+      JE.state.removePresses = presses;
+      return known;
+    };
+    JE.addRemoveButton = () => {
+      if (!JE.currentSettings.removeContinueWatchingEnabled) return;
+      const scroller = getActiveActionSheetScroller();
+      if (!scroller) return;
+      noteMenu(scroller);
+      const ctx = JE.state.removeContext;
+      if (!isMenuOf(ctx?.itemId) && ctx) ctx.surface = null;
+      const existing = scroller.querySelector('[data-id="remove-continue-watching"]');
+      const insertionPoint = scroller.querySelector('[data-id="playallfromhere"]') || scroller.querySelector('[data-id="resume"]') || scroller.querySelector('[data-id="play"]');
+      if (!insertionPoint) {
+        if (existing) existing.remove();
+        return;
+      }
+      if (!ctx || !ctx.itemId || Date.now() - (ctx.ts || 0) > REMOVE_CONTEXT_TTL_MS) return;
+      const wantSurface = isHomeSurface(ctx.surface) ? ctx.surface : null;
+      if (existing) {
+        if (wantSurface && existing.dataset.jeItemId === ctx.itemId && existing.dataset.jeSurface === wantSurface) {
+          JE.state.removeContext = null;
+          return;
+        }
+        existing.remove();
+      }
+      if (!wantSurface) {
+        JE.state.removeContext = null;
+        return;
+      }
+      const removeButton = createRemoveButton(scroller, ctx.itemId, wantSurface, ctx.card);
+      insertionPoint.after(removeButton);
+      fitRemoveItemToMenu(removeButton, scroller);
+      fitMenu(scroller);
+      JE.state.removeContext = null;
+    };
+    JE.session?.onUserChange("hidden-content-home", () => {
+      homeSectionPrefs = null;
+      homeSectionPrefsUserId = null;
+      homeSectionPrefsInFlight = false;
+      configuredSectionsCache = /* @__PURE__ */ new WeakMap();
+      sectionSurfaceCache = /* @__PURE__ */ new WeakMap();
+      if (JE.state) JE.state.removeContext = null;
+      document.querySelectorAll('[data-id="remove-continue-watching"],[data-id="je-multiselect-remove"]').forEach((el) => el.remove());
+    });
     internal.showNotification = showNotification;
     internal.REMOVE_SURFACES = REMOVE_SURFACES;
     internal.buildNativeActionSheetItem = buildNativeActionSheetItem;
-    internal.setActionSheetItemIcon = setActionSheetItemIcon;
+    JE.homeRemoval = homeRemovalFacade(JE);
     internal.fitRemoveItemToMenu = fitRemoveItemToMenu;
     internal.removeFromHomeSurface = removeFromHomeSurface;
-    internal.closeOpenActionSheet = closeOpenActionSheet;
-    internal.hideEmptyHomeSections = hideEmptyHomeSections;
     internal.getActiveActionSheetScroller = getActiveActionSheetScroller;
-
-})(window.JellyfinEnhanced);
+  })(host.JellyfinEnhanced);
+})();
+})();
+//# sourceMappingURL=features-remove-home.js.map

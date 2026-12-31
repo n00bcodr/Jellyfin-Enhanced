@@ -90,7 +90,7 @@ Enter your connection details in JE to enable Seerr features.
 
     If a public proxy requires an interactive login, use an internal service address for API calls and a public address in the mappings.
 
-    Saved URL lines must parse as HTTP or HTTPS addresses; invalid lines are dropped. Proxy calls try configured addresses until one succeeds; some background tasks use only the first address.
+    Saved URL lines must parse as HTTP or HTTPS addresses; invalid lines are dropped. Proxy calls and background tasks try configured addresses until one succeeds. Only **Sync Watchlist Removals between Jellyfin and Seerr** and the profile pictures of Seerr accounts use just the first address.
 
     The shared **TMDB API Key** is required for automatic movie requests, studio-produced TV discovery, and streaming-provider displays. It also provides fallback collection metadata. Ordinary Seerr search does not require a separate TMDB key.
 
@@ -111,19 +111,19 @@ Let JE create missing Seerr accounts automatically, or import users when you cho
 | Setting | Default | What it does |
 | --- | --- | --- |
 | **Auto import Jellyfin users to Seerr** | Off | Imports missing accounts as needed and on a schedule. Already imported users are skipped. |
-| **Blocked Users** | None | Excludes selected Jellyfin accounts from JE's Seerr user lookup and import, and from watchlist monitoring/sync. |
+| **Blocked Users** | None | Excludes selected Jellyfin accounts from JE's Seerr user lookup and import, and from automatic requests and watchlist monitoring/sync. |
 
 !!! note "Import requirements and access"
 
-    **Import Users Now** is an administrator action. It works with automatic import off, but the saved integration must be enabled and saved URLs/key must be nonempty. Importing an account does not grant all request permissions. **Blocked Users** is not a universal gate on direct server automations; see [automation limits](seerr-features.md#auto-request-settings).
+    **Import Users Now** is an administrator action. It works with automatic import off, but the saved integration must be enabled and saved URLs/key must be nonempty. Importing an account does not grant all request permissions. **Blocked Users** also covers automatic requests; for what else applies to them, see [automation limits](seerr-features.md#auto-request-settings).
 
-The **Import Jellyfin Users to Seerr** scheduled task runs every six hours by default when automatic import is enabled. Change its trigger under **Dashboard** → **Scheduled Tasks**.
+The **Import Jellyfin Users to Seerr** scheduled task runs every six hours by default when automatic import is enabled. Change its trigger under **Dashboard** → **Scheduled Tasks**. It ends as **Failed** when Seerr does not say whether it imported the users; the import may still be running there.
 
 ??? note "Details"
 
     Just-in-time import can run during user resolution for search and other proxy operations.
 
-    The manual import endpoint, `POST /JellyfinEnhanced/jellyseerr/import-users`, rejects non-admins. Disabled integration returns HTTP 400 with `Jellyseerr integration is not enabled`; missing credentials return HTTP 400 with `Jellyseerr URL or API key not configured`. Imports normally have a 30-second throttle (HTTP 429: `Import was run recently. Please wait before retrying.`). If no users were imported and errors were returned, JE resets the throttle so you can fix the problem and retry.
+    The manual import endpoint, `POST /JellyfinEnhanced/jellyseerr/import-users`, rejects non-admins. Disabled integration returns HTTP 400 with `Jellyseerr integration is not enabled`; missing credentials return HTTP 400 with `Jellyseerr URL or API key not configured`. Imports normally have a 30-second throttle (HTTP 429: `Import was run recently. Please wait before retrying.`). If no users were imported and errors were returned, JE resets the throttle so you can fix the problem and retry. If Seerr did not say whether it imported the users, the 30 seconds count from then. While one import is running, another is refused the same way.
 
 For conflicting-email errors, inspect Seerr for an old or duplicate account before changing anything. Verify the account's stored Jellyfin user ID, then run [Permission Audit](permission-audit.md).
 
@@ -214,7 +214,7 @@ Choose how result posters and Seerr detail links open.
 | **Open results in "More Info" modal** | On | Opens non-library result details in JE's modal instead of following an external Seerr link. Also controls the Seerr detail-page link. |
 | **Link available items' posters straight to Jellyfin** | Off | Makes available posters open their Jellyfin item directly. Available title links already lead to Jellyfin. |
 | **Show Seerr link on item detail pages** | On | Adds a Seerr link to the **External Links** row for TMDB-identified movies/series, independently of *arr links. |
-| **Show as text instead of icon** | Off | Uses a text Seerr detail link. Depends on **Show Seerr link on item detail pages**. |
+| **Show as text instead of icon** | Off | Uses a text Seerr detail link. Depends on **Show Seerr link on item detail pages**. With **Enable Metadata Icons (Druidblack)** the link stays an icon. |
 
 ??? note "Details"
 
@@ -328,17 +328,18 @@ Add requested titles to the requester's Jellyfin watchlist as they reach the lib
 
 1. Enable the options you want.
 2. Save your settings.
-3. After enabling requested-media monitoring, restart Jellyfin or run **Jellyfin Enhanced Startup** once to start watching for library additions and updates.
+3. Library additions and updates count from then on.
 
 See [Watchlist Sync](seerr-features.md#watchlist-sync) for schedules, limits, and additive behavior.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| **Add requested media to Watchlist** | Off | Adds requested movies/series to the requester's Jellyfin watchlist when library additions or updates match them, including requests made outside JE. |
-| **Sync Seerr Watchlist → Jellyfin** | Off | Enables incoming scheduled watchlist sync. That task also includes requests when the requested-media switch is on. |
-| **Sync Jellyfin Watchlist → Seerr** | Off | Enables outgoing scheduled watchlist sync for linked accounts and TMDB-identified movies/series. |
-| **Prevent re-adding removed items** | On | Remembers processed items so removing one from Jellyfin's watchlist does not cause it to be added again during incoming sync/monitoring. |
-| **Memory retention (days):** | 365 | Keeps processed-item memory for this many days; input range 1–3650. Applies when re-addition prevention is on. |
+| **Requested media goes on the requester's watchlist** | Off | Puts a title requested through Seerr Search on the requester's Seerr watchlist as soon as the request is made, and adds requested movies/series to the requester's Jellyfin watchlist when library additions or updates match them, including requests made outside JE. A title requested for somebody else under **Request As** goes on nobody's Seerr watchlist, and on that person's Jellyfin watchlist when it arrives. |
+| **Seerr to Jellyfin: add Seerr watchlist items to Jellyfin** | Off | Enables incoming scheduled watchlist sync. That task also includes requests when the requested-media switch is on. |
+| **Jellyfin to Seerr: add Jellyfin watchlist items to Seerr** | Off | Enables outgoing scheduled watchlist sync for linked accounts and TMDB-identified movies/series. |
+| **Don't re-add items a user removed from Jellyfin** | On | Remembers processed items so removing one from Jellyfin's watchlist does not cause it to be added again during incoming sync/monitoring. Shown when removals are set to **Seerr decides** or **Never**. |
+| **Remember removed items for (days)** | 365 | Keeps processed-item memory for this many days; input range 1–3650. Applies when re-addition prevention is on. |
+| **When an item is removed from a watchlist** | Jellyfin decides | Chooses whose removals are copied to the other watchlist: **Jellyfin decides**, **Seerr decides**, **Both stay in sync** or **Never**. See [Watchlist Removals](#watchlist-removals). |
 
 ??? note "Details"
 
@@ -348,13 +349,13 @@ See [Watchlist Sync](seerr-features.md#watchlist-sync) for schedules, limits, an
 
 Bring Seerr watchlist entries into Jellyfin with a scheduled task. It runs daily at 03:00 by default.
 
-**How to use:** Enable **Sync Seerr Watchlist → Jellyfin**, then adjust or run **Sync Watchlist from Seerr to Jellyfin** under **Dashboard** → **Scheduled Tasks**. See [Watchlist Sync](seerr-features.md#watchlist-sync).
+**How to use:** Enable **Seerr to Jellyfin: add Seerr watchlist items to Jellyfin**, then adjust or run **Sync Watchlist from Seerr to Jellyfin** under **Dashboard** → **Scheduled Tasks**. See [Watchlist Sync](seerr-features.md#watchlist-sync).
 
 ### Sync Jellyfin Watchlist to Seerr
 
 Bring Jellyfin watchlist entries into Seerr with a scheduled task. It runs daily at 03:30 by default.
 
-**How to use:** Enable **Sync Jellyfin Watchlist → Seerr**, then adjust or run **Sync Watchlist from Jellyfin to Seerr** under **Dashboard** → **Scheduled Tasks**.
+**How to use:** Enable **Jellyfin to Seerr: add Jellyfin watchlist items to Seerr**, then adjust or run **Sync Watchlist from Jellyfin to Seerr** under **Dashboard** → **Scheduled Tasks**.
 
 ### Watchlist Removals
 Choose whose removals are copied to the other watchlist: **Jellyfin decides** (default), **Seerr decides**, **Both stay in sync**, or **Never**. Runs as **Sync Watchlist Removals between Jellyfin and Seerr**, daily at 04:00 by default. See [Watchlist Removal Sync](seerr-features.md#watchlist-removal-sync).
@@ -379,7 +380,7 @@ Request the next season or collection movie based on playback. These server auto
 **How to use:**
 
 1. Enable Seerr and the relevant automation below.
-2. Save, then restart Jellyfin or run **Jellyfin Enhanced Startup** once.
+2. Playback counts from the moment the option is saved.
 
 See [Auto-Request Settings](seerr-features.md#auto-request-settings) for triggers and policy limits.
 
@@ -412,12 +413,21 @@ Request the next collection movie based on playback.
 | **After X minutes watched** | On | Checks after playback reaches the position threshold. Seeking or resuming can meet it. |
 | **Minutes Watched Threshold:** | 20 | Playback-position threshold in minutes; input range 1–180. |
 | **Only request if released** | On | Skips a movie with a valid future release date. Missing/unparseable dates do not block a request. |
-| **Quality Profile Mode:** | **Default** | **Default** lets Seerr choose. **Original** copies settings from the watched movie's first Seerr request. **Custom** sends the configured selections below. A 4K Radarr server is requested as a 4K request. |
+| **Quality Profile Mode:** | **Default** | **Default** lets Seerr choose. **Original** copies settings from the watched movie's first Seerr request that was not declined. **Custom** sends the configured selections below. A 4K Radarr server is requested as a 4K request. |
 | **Use default instead of 4K fallback** | On | In **Original**, falls back to Seerr defaults when the copied request was 4K. Turn off to preserve those 4K settings. |
 | **Skip movies already in 4K** | Off | Skips the next movie when Seerr has it in 4K, or has a pending or processing 4K request for it, in every **Quality Profile Mode**. While off, only a 4K request is held back by a 4K copy, so a second, non-4K copy can be requested. |
 | **Radarr Server:** | Unset | Destination used only in **Custom**. A server marked **(4K)** is requested as a 4K request. |
 | **Quality Profile:** | Unset | Profile used only in **Custom**. |
 | **Root Folder:** | Empty | Folder used only in **Custom**. |
+
+!!! note "After changing to another Seerr"
+
+    The server, quality profile and root folder of **Custom** belong to the Seerr they were chosen in. Jellyfin Enhanced knows it by its API key, which every Seerr makes for itself.
+
+    - **You have to choose again** after you save another API key: that of another Seerr, or a new one you made in the same Seerr. Until then the old choice is not sent, movies are requested with Seerr's defaults, and the settings page says so above the three lists as soon as that Seerr answers with a Radarr server. When you save the former API key again, the old choice counts again.
+    - **Nothing changes** when the API key stays the same: Seerr moved to another address or behind `https`, or you added or removed an address.
+
+    A copy of your Seerr, or one that was given the same key with `API_KEY`, counts as the same Seerr. If its servers differ, choose again yourself.
 
 !!! note "Movie request requirements"
 
@@ -512,14 +522,14 @@ Show active downloads and recent import history alongside requests.
 | **Filter Downloads by User Requests** | On | Limits queue/history for non-admins to content they requested through Seerr. Without usable Seerr linkage or matching requests, their results can be empty. |
 | **Show Download History Section** | On | Adds paginated recent import history. |
 | **Restrict Download History to Admins** | Off | Restricts history to Jellyfin administrators, enforced by the server. |
-| **Show Pending Count on the Requests Tab** | Off | Shows how many requests wait for approval as a number on the Requests tab. Jellyfin administrators see it, and so do Seerr users with Admin or Manage Requests when **Filter Downloads by User Requests** is off, they have no rating limit, and the Requests page lists every request for them (the number must match that list). It needs the native or Custom Tabs tab. Recounted every Poll Interval (even with Auto-Refresh off) while Home or the header link is shown, and at once after you approve, decline or remove a request. |
+| **Show Pending Count on the Requests Tab** | Off | Shows how many requests wait for approval as a number on the Requests tab. Jellyfin administrators see it, and so do Seerr users with Admin or Manage Requests when the Requests page lists every request for them (the number must match that list) and they have no rating limit. It needs the native or Custom Tabs tab. Recounted every Poll Interval, but at most every 15 seconds (even with Auto-Refresh off), while Home or the header link is shown, and at once after you approve, decline or remove a request. |
 | **Colour the Requests Tab While Requests Are Waiting** | Off | Shown when the count is on. Also colours the tab label with the theme accent while the number is above zero. |
-| **Show Request Updates on the Requests Tab** | Off | Shows each user how many of their own requests were approved, declined or became available since they last opened the Requests page. Opening the page clears it. People who see the pending count keep that number instead. Each user can turn it off under **UI Settings** in their Enhanced panel (**Show Request Updates**). It needs the native or Custom Tabs tab and is recounted every Poll Interval. |
+| **Show Request Updates on the Requests Tab** | Off | Shows each user how many of their own requests were approved, declined or became available since they last opened the Requests page. Opening the page clears it. People who see the pending count keep that number instead. Each user can turn it off under **UI Settings** in their Enhanced panel (**Show Request Updates**). It needs the native or Custom Tabs tab and is recounted every Poll Interval (at most every 15 seconds). |
 | **Colour the Requests Tab While There Are Updates** | Off | Shown when the updates count is on. Also colours the tab label with the theme accent until the user opens the page. |
 
 !!! warning "Download visibility"
 
-    Administrators bypass download-user filtering. Turning it off exposes other users' queue/history entries to authenticated viewers, subject to the separate admin-only history setting.
+    Administrators bypass download-user filtering. Turning it off exposes other users' queue/history entries to authenticated viewers, subject to the separate admin-only history setting. Viewers with Jellyfin parental controls still see only titles within their limit.
 
 Request visibility has its own Seerr permission rules. For progress, import outcomes, history bounds, and download search, see [*arr features](../arr/arr-features.md).
 
@@ -592,11 +602,11 @@ Use these controls to investigate stale status or permissions.
 | Setting | Default | What it does |
 | --- | --- | --- |
 | **Disable server-side response cache** | Off | Fetches Seerr responses and account lookups without using the server cache. |
-| **Response Cache TTL (min)** | 10 | Minutes to keep cached Seerr responses, such as search and discovery. |
+| **Response Cache TTL (min)** | 10 | Minutes to keep cached Seerr responses, such as search and discovery, and the Seerr settings the request dialogs follow (partial requests, special episodes, streaming region). |
 | **User ID Cache TTL (min)** | 30 | Minutes to keep Jellyfin-to-Seerr account lookup results. |
 
 ??? info "How it works"
 
     Both TTL inputs have a minimum of 1 minute and no HTML maximum. The response cache also holds at most 256 MB of responses; past that the oldest go first and are fetched from Seerr again when next needed, so a long TTL cannot grow it without limit. Disabling the cache increases upstream calls; it does not clear every browser cache. With the cache on, account lookups that miss the cache together share one read of Seerr's user list instead of each reading it: JE sends a read 25 ms after the first lookup asks, and lookups that start while a read is on its way share one new read, sent when that read ends (after one second at most). A lookup that started before a save or a user import does not cache its answer.
 
-    Saving JE configuration clears its Seerr server caches. [Permission Audit](permission-audit.md) bypasses user lookup caching independently. A refresh control does not guarantee every cached layer has been cleared.
+    Changing the Seerr connection, its cache settings or its user import settings, the TMDB key, or a Sonarr or Radarr instance clears the Seerr server caches. Saving any other setting keeps them. [Permission Audit](permission-audit.md) bypasses user lookup caching independently. A refresh control does not guarantee every cached layer has been cleared.

@@ -1,0 +1,45 @@
+.emby-tab-button.je-requests-tab-accent .emby-button-foreground,
+#je-native-tab-link-requests.je-requests-tab-accent {
+  color: var(--je-requests-badge-accent);
+}
+.je-requests-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35em;
+  height: 1.35em;
+  padding: 0 0.4em;
+  margin-inline-start: 0.5em;
+  border-radius: 0.7em;
+  box-sizing: border-box;
+  background: var(--je-requests-badge-accent);
+  color: #fff;
+  font-size: 0.75em;
+  font-weight: 600;
+  line-height: 1;
+}
+.je-requests-tab-badge.je-requests-tab-badge-link {
+  position: absolute;
+  top: 0;
+  right: 0;
+  margin: 0;
+  font-size: 0.65em;
+  pointer-events: none;
+}
+/* The header link is a round button that clips its corners, so the badge sits inside the circle. */
+#je-native-tab-link-requests { position: relative; }
+#je-native-tab-link-requests > .je-requests-tab-badge.je-requests-tab-badge-link { top: 6px; right: 6px; }
+/* The More menu shows a copy of the link, badge included. */
+.je-launcher-icon:has(.je-requests-tab-badge-link) { position: relative; }
+/* The link is folded into the More menu: a dot on the More button says that there is a count inside. */
+.je-header-actions-host:has(#je-native-tab-link-requests.je-header-overflowed .je-requests-tab-badge) #je-header-launcher { position: relative; }
+.je-header-actions-host:has(#je-native-tab-link-requests.je-header-overflowed .je-requests-tab-badge) #je-header-launcher::after {
+  content: '';
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 0.6em;
+  height: 0.6em;
+  border-radius: 50%;
+  background: var(--je-requests-badge-accent);
+}

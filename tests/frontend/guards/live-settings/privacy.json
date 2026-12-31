@@ -1,0 +1,53 @@
+{
+  "todoAtMost": 0,
+  "config": {
+    "atUse": {
+      "part of the user's Hidden Content document, which the feature follows": [
+        "HiddenContentDefaultEnabled",
+        "HiddenContentDefaultExperimentalHideCollections",
+        "HiddenContentDefaultFilterCalendar",
+        "HiddenContentDefaultFilterContinueWatching",
+        "HiddenContentDefaultFilterDiscovery",
+        "HiddenContentDefaultFilterLibrary",
+        "HiddenContentDefaultFilterNextUp",
+        "HiddenContentDefaultFilterRecommendations",
+        "HiddenContentDefaultFilterRequests",
+        "HiddenContentDefaultFilterSearch",
+        "HiddenContentDefaultFilterUpcoming",
+        "HiddenContentDefaultShowButtonCast",
+        "HiddenContentDefaultShowButtonDetails",
+        "HiddenContentDefaultShowButtonJellyseerr",
+        "HiddenContentDefaultShowButtonLibrary",
+        "HiddenContentDefaultShowHideButtons",
+        "HiddenContentDefaultShowHideConfirmation"
+      ],
+      "the server reads it when something is added to the library": [
+        "SpoilerAutoEnableLibraryIds",
+        "SpoilerAutoEnableMovies",
+        "SpoilerAutoEnableOnLibraryAdd",
+        "SpoilerAutoEnableOnSeerrRequest",
+        "SpoilerAutoEnableSeries"
+      ],
+      "the server reads it when somebody plays or finishes something": [
+        "SpoilerAutoEnableOnFirstPlay"
+      ],
+      "the server reads it for each answer; what shows reviews asks again (`answers`)": [
+        "HideReviewsFromDisabledUsers",
+        "HideReviewsFromHiddenUsers"
+      ],
+      "the server reads it for each answer of Seerr": [
+        "JellyseerrAllowedTagExclusionPatterns"
+      ],
+      "read as a menu opens; rows of Home are asked for again with it (bootstrap/loader/kept-answers.ts)": [
+        "RemoveContinueWatchingEnabled"
+      ]
+    }
+  },
+  "settings": {
+    "atUse": {
+      "read as a menu opens": [
+        "removeContinueWatchingEnabled"
+      ]
+    }
+  }
+}

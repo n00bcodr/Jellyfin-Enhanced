@@ -1,147 +1,124 @@
-// /js/jellyseerr/recommendations/recommendations-init.js
-// Recommendations Page — sidebar link injection, navigation wiring, public
-// surface and bootstrap (split from recommendations.js).
-(function () {
-  "use strict";
-
-  const JE = window.JellyfinEnhanced;
-  JE.internals = JE.internals || {};
-  const P = (JE.internals.recommendationsPage = JE.internals.recommendationsPage || {});
-
-  // The page's styles, injected as its modules load (recommendations-styles.js
-  // injected only its global icon rule when it loaded).
-  P.injectTileStyles();
-
-  const logPrefix = '🪼 Jellyfin Enhanced: Recommendations:';
-  const state = P.state;
-  const sidebar = P.sidebar;
-  const pluginPagesExists = P.pluginPagesExists;
-  const showPage = P.showPage;
-  const hidePage = P.hidePage;
-  const hideCategoryPage = P.hideCategoryPage;
-
-  // --- Navigation ---
-
-  function handleNavigation() {
-    const hash = window.location.hash;
-
-    // A category's own address (opened from the Home tab; Back and Forward between the
-    // tab and its categories) is the category page's to follow.
-    if (P.followUrl?.()) return;
-
-    if (state.categoryPageVisible) hideCategoryPage();
-
-    if (P.isPageHash(hash)) {
-      showPage();
-    } else if (state.pageVisible) {
-      hidePage();
-    }
+(() => {
+"use strict";
+(() => {
+  // client/src/features/seerr/discovery/domain.ts
+  function isRecord(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
   }
 
-  function handleViewShow(e) {
-    const targetPage = e.target;
-    if (!targetPage) return;
-    if (state.pageVisible && targetPage.id !== "je-recommendations-page" && targetPage.id !== "je-recommendations-category-page") {
-      hidePage();
-    }
-    if (state.categoryPageVisible && targetPage.id !== "je-recommendations-category-page" && targetPage.id !== "je-recommendations-page") {
-      hideCategoryPage();
-    }
-    // The router showing Home (a reload, a link, Back from a title, Forward) at a category's
-    // address: that page opens over it once the router is done. (Not the page a category gave
-    // back on closing, which no longer names one.)
-    if (!e.detail?.jeRestored && targetPage.id !== "je-recommendations-category-page"
-      && JE.discoveryAddress?.isHomeHash(window.location.hash) && JE.discoveryAddress.categoryOfHash(window.location.hash)) {
-      requestAnimationFrame(() => { P.followUrl?.(); });
-    }
-  }
-
-  // --- Sidebar link injection ---
-
-  function injectNavigation() {
-    const config = JE.pluginConfig || {};
-    if (!config.RecommendationsPageEnabled) return;
-    if (pluginPagesExists && config.RecommendationsUsePluginPages) return;
-    if (config.RecommendationsUseCustomTabs) return;
-    if (config.RecommendationsUseNativeTab) return;
-
-    // Hide plugin page link if it exists
-    const pluginPageItem = sidebar?.querySelector(
-      'a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.RecommendationsPage"]'
-    );
-    if (pluginPageItem) {
-      pluginPageItem.style.setProperty('display', 'none', 'important');
-    }
-
-    if (document.querySelector(".je-nav-recommendations-item")) return;
-
-    const jellyfinEnhancedSection = document.querySelector('.jellyfinEnhancedSection');
-    if (!jellyfinEnhancedSection) {
-      console.log(`${logPrefix} jellyfinEnhancedSection not found, will wait for it`);
-      return;
-    }
-
-    const navItem = document.createElement("a", "emby-linkbutton");
-    navItem.className = "navMenuOption lnkMediaFolder emby-button je-nav-recommendations-item";
-    navItem.href = "#";
-    navItem.innerHTML = `
-      <span class="navMenuOptionIcon material-icons">auto_awesome</span>
-      <span class="sectionName navMenuOptionText">${JE.t("recommendations_title")}</span>
-    `;
-    navItem.addEventListener("click", (e) => {
-      e.preventDefault();
-      showPage();
-    });
-
-    jellyfinEnhancedSection.appendChild(navItem);
-    console.log(`${logPrefix} Navigation item injected`);
-  }
-
-  function setupNavigationWatcher() {
-    const config = JE.pluginConfig || {};
-    if (!config.RecommendationsPageEnabled) return;
-    if (pluginPagesExists && config.RecommendationsUsePluginPages) return;
-    if (config.RecommendationsUseCustomTabs) return;
-    if (config.RecommendationsUseNativeTab) return;
-
-    // Shared watcher (helpers.onSidebarRebuilt): runs only when the link is
-    // gone and the section exists, instead of a document-wide observer.
-    JE.helpers.onSidebarRebuilt('recommendations', '.je-nav-recommendations-item', () => {
-      const currentConfig = JE.pluginConfig || {};
-      if (pluginPagesExists && currentConfig.RecommendationsUsePluginPages) return;
-      if (currentConfig.RecommendationsUseCustomTabs) return;
-      if (currentConfig.RecommendationsUseNativeTab) return;
-      console.log(`${logPrefix} Sidebar rebuilt, re-injecting navigation`);
-      injectNavigation();
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE, feature) {
+    let started = false;
+    return JE.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
     });
   }
 
-  function init() {
-    const config = JE.pluginConfig || {};
-    if (!config.RecommendationsPageEnabled) return;
-
-    injectNavigation();
-    setupNavigationWatcher();
-
-    document.addEventListener("viewshow", handleViewShow);
-    JE.helpers.onNavigate(handleNavigation);
-    handleNavigation();
+  // client/src/host/context.ts
+  function featureContext(feature, core, slots) {
+    const shared = core.core?.featureContext;
+    if (typeof shared !== "function") {
+      throw new Error(`${feature}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);
+    }
+    return shared(feature, core, slots);
   }
 
-  P.handleNavigation = handleNavigation;
-  P.handleViewShow = handleViewShow;
-  P.injectNavigation = injectNavigation;
-  P.setupNavigationWatcher = setupNavigationWatcher;
-
-  window.JellyfinEnhanced.recommendationsPage = {
-    renderForCustomTab: P.renderForCustomTab,
-    showPage,
-    hidePage,
-  };
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
-  } else {
-    init();
+  // client/src/features/seerr/host-discovery.ts
+  function discoveryHost() {
+    const host = window;
+    const JE = host.JellyfinEnhanced ?? (host.JellyfinEnhanced = {});
+    return { JE, api: () => host.ApiClient };
   }
+  var discoveryContexts = /* @__PURE__ */ new WeakMap();
+  function discoveryContext(JE) {
+    let ctx = discoveryContexts.get(JE);
+    if (!ctx) {
+      ctx = featureContext("seerr", JE, {
+        internalSlots: ["recommendationsPage"],
+        internalsObject: () => JE.internals ?? (JE.internals = {})
+      });
+      discoveryContexts.set(JE, ctx);
+    }
+    return ctx;
+  }
+
+  // client/src/features/seerr/recommendations/stage.ts
+  var PAGE_ID = "je-recommendations-page";
+  var CATEGORY_PAGE_ID = "je-recommendations-category-page";
+  var isPageHash = (hash) => /^#\/recommendations(?:\?[^#]*)?(?:#.*)?$/.test(String(hash || ""));
+  function recommendationsHost() {
+    const { JE } = discoveryHost();
+    const own = discoveryContext(JE).own;
+    return { JE, P: own.recommendationsPage ?? (own.recommendationsPage = {}) };
+  }
+  function part(P, key) {
+    const value = P[key];
+    if (value === void 0 || value === null) throw new Error(`Recommendations module "${key}" is not loaded`);
+    return value;
+  }
+
+  // client/src/features/seerr/recommendations/recommendations-init.ts
+  (function() {
+    "use strict";
+    const { JE, P } = recommendationsHost();
+    part(P, "injectTileStyles")();
+    const state = part(P, "state");
+    const showPage = () => part(P, "showPage")();
+    const hidePage = () => part(P, "hidePage")();
+    const hideCategoryPage = () => part(P, "hideCategoryPage")();
+    function handleNavigation() {
+      part(P, "sweepRenders")();
+      if (part(P, "followUrl")()) return;
+      if (state.categoryPageVisible && part(P, "categoryOnOwnEntry")()) return;
+      if (state.categoryPageVisible) hideCategoryPage();
+      if (isPageHash(window.location.hash)) showPage();
+      else if (state.pageVisible) hidePage();
+      else P.dropRows?.();
+    }
+    function handleViewShow(event) {
+      if (!(event.target instanceof Element)) return;
+      const { id } = event.target;
+      if (id === PAGE_ID || id === CATEGORY_PAGE_ID) return;
+      if (state.pageVisible) hidePage();
+      if (state.categoryPageVisible) hideCategoryPage();
+      const detail = event instanceof CustomEvent && isRecord(event.detail) ? event.detail : {};
+      const restored = detail.jeRestored === true;
+      const address = JE.discoveryAddress;
+      if (!restored && address?.isHomeHash(window.location.hash) && address.categoryOfHash(window.location.hash)) {
+        requestAnimationFrame(() => {
+          part(P, "followUrl")();
+        });
+      }
+      if (!restored && detail.isRestored !== true) queueMicrotask(() => {
+        if (isPageHash(window.location.hash)) showPage();
+      });
+    }
+    const init = liveFeature(JE, {
+      name: "recommendations-page",
+      config: ["RecommendationsPageEnabled"],
+      enabled: () => !!JE.pluginConfig?.RecommendationsPageEnabled,
+      start(undo) {
+        document.addEventListener("viewshow", handleViewShow);
+        undo(() => {
+          document.removeEventListener("viewshow", handleViewShow);
+        });
+        undo(JE.helpers?.onNavigate?.(handleNavigation));
+        undo(() => {
+          if (state.pageVisible) hidePage();
+          if (state.categoryPageVisible) hideCategoryPage();
+          P.dropRows?.();
+        });
+        handleNavigation();
+      }
+    });
+    P.handleNavigation = handleNavigation;
+    P.handleViewShow = handleViewShow;
+    JE.recommendationsPage = { renderForCustomTab: (element) => part(P, "renderForCustomTab")(element), showPage, hidePage };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true });
+    else init();
+  })();
 })();
+})();
+//# sourceMappingURL=recommendations-init.js.map

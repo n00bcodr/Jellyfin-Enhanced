@@ -1,7 +1,7 @@
 using System.Text.Json;
-using Jellyfin.Plugin.JellyfinEnhanced.Model;
-using Jellyfin.Plugin.JellyfinEnhanced.Model.Arr;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr;
 using MediaBrowser.Model.Plugins;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Models;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
 {
@@ -220,6 +220,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             TagScale = "default";
             TagGap = "default";
             TagEdgeSpacing = "default";
+            TagKindLooks = null;
             TagLookRules = null;
             TagLookItemOverrides = null;
             TagShapeOverrides = null;
@@ -531,7 +532,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             SpoilerAutoEnableSeries = true;
             SpoilerAutoEnableMovies = true;
             SpoilerAutoEnableLibraryIds = "";
-            SpoilerBlurStrictRefresh = false;
             SpoilerKeepMoviePosters = true;
             SpoilerKeepSeasonPosters = false;
             SpoilerKeepEpisodeThumbnails = false;
@@ -637,6 +637,34 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public string ElsewhereCustomBrandingImageUrl { get; set; }
         public long ClearLocalStorageTimestamp { get; set; }
         public long ClearTranslationCacheTimestamp { get; set; }
+
+        /// <summary>
+        /// The <see cref="ClearTranslationCacheTimestamp"/> of <see cref="StandIn"/>. Who reads all settings then, and sends them
+        /// back later, sends it too.
+        /// </summary>
+        internal const long InPlaceOfTheStored = -1;
+
+        /// <summary>Whether these are not the administrator's settings: what those say is unknown.</summary>
+        internal bool IsStandIn => ClearTranslationCacheTimestamp == InPlaceOfTheStored;
+
+        /// <summary>
+        /// The settings in force while the stored ones cannot be read. Unknown is not "off": whatever protects is on, as strict as
+        /// it can be, for the titles somebody has hidden or guards. Everything else is JE's default, by which nothing is shown to
+        /// others, asked for or sent. Work that would keep or undo something by them asks for <see cref="IsStandIn"/> and waits.
+        /// </summary>
+        /// <returns>Settings that are never stored.</returns>
+        internal static PluginConfiguration StandIn() => new()
+        {
+            ClearTranslationCacheTimestamp = InPlaceOfTheStored,
+            HiddenContentEnabled = true,
+            HiddenContentAdmin = false,
+            SpoilerBlurEnabled = true,
+            SpoilerBlurArtwork = true,
+            SpoilerKeepMoviePosters = false,
+            SpoilerStripCastMode = "All",
+            SpoilerAutoEnableOnLibraryAdd = true,
+            TagCacheServerMode = false, // The stored cache is neither read, made nor dropped.
+        };
 
         // Default User Settings
         public bool AutoPauseEnabled { get; set; }
@@ -1087,6 +1115,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         /// <summary>Starting corners-layout edge spacing (default 6px, tight 3px, flush 0px).</summary>
         [AnalyticsInclude]
         public string TagEdgeSpacing { get; set; } = "default";
+        /// <summary>Starting opacity and size per tag kind (see TagKindLook); null keeps every kind as it was.</summary>
+        public List<TagKindLook>? TagKindLooks { get; set; }
         /// <summary>Starting tag look rules for new users (first match wins); null = none.</summary>
         public List<TagLookRule>? TagLookRules { get; set; }
         /// <summary>
@@ -1114,7 +1144,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         /// </summary>
         public string CustomTagRuleKey { get; set; } = string.Empty;
 
-        // Media Tags presets the administrator offers users (see Helpers/MediaTagsPortable.cs).
+        // Media Tags presets the administrator offers users (see Shared/MediaTags/MediaTagsPortable.cs).
         /// <summary>
         /// The presets offered to every user's Presets list: a JSON array of preset documents
         /// (<c>{"v":1,"kind":"je-media-tags-preset","id","name","description","settings":{…}}</c>), at most 20,
@@ -1267,6 +1297,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public int AutoMovieRequestCustomServerId { get; set; } // Radarr server ID for "custom" mode
         public int AutoMovieRequestCustomProfileId { get; set; } // Quality profile ID for "custom" mode
         public string AutoMovieRequestCustomRootFolder { get; set; } // Root folder path for "custom" mode
+        /// <summary>
+        /// A mark of the Seerr those three were chosen in, empty as long as nothing was. The settings page saves it with a
+        /// choice; any other save keeps it right (<c>Shared/Seerr/AutoMovieChoice.cs</c>).
+        /// </summary>
+        public string AutoMovieRequestCustomSeerr { get; set; } = string.Empty;
         public bool AutoMovieRequestFallbackOn4k { get; set; } // When original mode finds a 4K profile, fall back to default
         public bool AutoMovieRequestSkipIf4k { get; set; } // Also skip a non-4K request when Seerr already has the movie in 4K
 
@@ -1334,15 +1369,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         /// <summary>
         /// Non-admin users the admin trusts with what is otherwise admin-only, without making them
         /// administrators: comma-separated Jellyfin user ids (dashes optional), the same shape as
-        /// <see cref="JellyseerrImportBlockedUsers"/>. Read through <see cref="IsTrustedUser"/>.
+        /// <see cref="JellyseerrImportBlockedUsers"/>. Read only through <see cref="IsTrustedUser"/>, and never
+        /// sent to a non-administrator.
         /// Today: Active Streams, everyone's Activity Feed entries, Download History.
         /// </summary>
         public string TrustedUsers { get; set; } = string.Empty;
 
-        /// <summary>Whether <paramref name="userId"/> is on the <see cref="TrustedUsers"/> list.</summary>
-        public bool IsTrustedUser(Guid userId)
-            => userId != Guid.Empty
-               && Helpers.Jellyseerr.JellyseerrUserImportHelper.GetBlockedUserIds(TrustedUsers).Contains(userId.ToString("N"));
+        /// <summary>Whether <paramref name="userId"/> is on the <see cref="TrustedUsers"/> list: the one check for it.</summary>
+        public bool IsTrustedUser(Guid userId) => Infrastructure.Identity.UserIdList.Contains(TrustedUsers, userId);
 
         // Activity Feed Settings -- server-wide "recent activity" tab (recently
         // watched, favorited, reviewed). Each entry is filtered per-viewer by
@@ -1353,7 +1387,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public bool ActivityFeedShowReviewed { get; set; } = true;
         /// <summary>
         /// When true, non-admins only see their own entries in the Activity Feed.
-        /// Admins always see everyone.
+        /// Admins and <see cref="TrustedUsers"/> always see everyone.
         /// </summary>
         public bool ActivityFeedOwnOnlyForNonAdmins { get; set; }
         /// <summary>
@@ -1571,12 +1605,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public bool SpoilerAutoEnableSeries { get; set; } = true;
         public bool SpoilerAutoEnableMovies { get; set; } = true;
         public string SpoilerAutoEnableLibraryIds { get; set; } = "";
-        // True: toggling Spoiler Guard also fires a full page reload so DTO-derived
-        // text (Overview, titles, ratings) updates immediately. False (default):
-        // only the in-place image-URL refresh runs — image bytes flip at once but
-        // page text stays stale until the next navigation. Off by default for a
-        // smoother refresh (no full-page flash).
-        public bool SpoilerBlurStrictRefresh { get; set; } = false;
         // True (default): a listed movie's Primary/Thumb pass unblurred even with
         // the master switch on; its Chapter thumbs, Screenshots, and (if
         // SpoilerBlurArtwork) Backdrop/Art still follow protection. Movie posters

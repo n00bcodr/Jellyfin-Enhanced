@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { settle } from './runtime/clock.mjs';
 import { createHarness, jsRoot } from './harness.mjs';
 
 /** The ordered component modules (js/component-scripts.json without its "//" notes). */
@@ -10,7 +11,8 @@ export const manifestModules = () => JSON.parse(readFileSync(resolve(jsRoot, 'co
 export const rawGroups = () => JSON.parse(readFileSync(resolve(jsRoot, 'component-groups.json'), 'utf8')).groups;
 
 /**
- * Resolve the groups file against the manifest the way plugin.js and ClientScriptBundle.cs do:
+ * Resolve the groups file against the manifest the way the loader (client/src/bootstrap/loader/group-loader.ts) and
+ * ClientScriptBundle.cs do:
  * "core" first with every module no group lists, then the file's groups, modules in manifest order.
  * @param {string[]} manifest
  * @param {Array<{ id: string, after?: string[], modules: string[] }>} groups
@@ -120,7 +122,10 @@ export async function recordEvalReads(modules, { pluginConfig = {} } = {}) {
     return proxy;
   };
   const JE = wrap(root, '');
-  const h = createHarness({ JE, globals: { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } } });
+  // Nothing is provided on a module's behalf: in this tree a script reads the modules client/shared-modules.json
+  // shares (and core/ui-kit.js's feature context) from the scripts that ran before it, so a group that runs
+  // without the script that ships one fails to load here, as it would in the browser.
+  const h = createHarness({ JE, featureContext: false, sharedModules: false, globals: { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } } });
   const failures = [];
   try {
     for (const path of modules) {
@@ -130,8 +135,12 @@ export async function recordEvalReads(modules, { pluginConfig = {} } = {}) {
       current = null;
       const record = records.get(path);
       for (const [read, { defined }] of record.reads) if (!defined && record.writes.has(read)) record.reads.delete(read);
+      // The harness itself looks at the shared-module registry before every load (helpers/feature-context.cjs), so
+      // its presence says nothing about the module. A module that needs a shared module nobody published fails to
+      // load, which is reported as a failure.
+      record.reads.delete('core.sharedModules');
     }
-    await new Promise(done => setTimeout(done, 50));
+    await settle();
   } finally {
     try { h.close(); } catch (error) { failures.push(`teardown: ${error?.errors?.map(String).join('; ') ?? error}`); }
   }

@@ -1,7 +1,8 @@
 using System.Globalization;
 using System.Text.Json;
-using Jellyfin.Plugin.JellyfinEnhanced.Helpers;
-using Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Resolution;
+using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Assets;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Text;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolution;
 using Xunit;
 
 namespace JE.Tests;
@@ -49,6 +50,34 @@ public class PluralFormsTests
         }
     }
 
+    // The client's rule, tested for every language of jellyfin-web in tests/frontend/core/core-translations.test.mjs.
+    [Theory]
+    [InlineData("zh-TW", "zh-HK")]
+    [InlineData("zh-Hant-TW", "zh-HK")]
+    [InlineData("zh-HK", "zh-HK")]
+    [InlineData("zh-CN", "zh-CN")]
+    [InlineData("zh-SG", "zh-CN")]
+    [InlineData("nn", "no")]
+    [InlineData("nb", "no")]
+    [InlineData("nb-NO", "no")]
+    [InlineData("fr-CA", "fr")]
+    [InlineData("pt-BR", "pt-BR")]
+    [InlineData("ja", "en")]
+    public void WordsInAPosterAreFromTheFileThePageHas(string culture, string file)
+    {
+        using var stream = PackedResources.Open(typeof(StatusRules).Assembly, $"Jellyfin.Plugin.JellyfinEnhanced.js.locales.{file}.json")!;
+        var strings = JsonSerializer.Deserialize<Dictionary<string, string>>(stream)!;
+        Assert.Equal(strings["calendar_tomorrow"], StatusRules.Text("calendar_tomorrow", StatusRules.Culture(culture)));
+    }
+
+    [Fact]
+    public void OnlyAVariantWhoseWordsChangedHasAnotherToken()
+    {
+        foreach (var same in new[] { "en", "de", "de-DE", "zh-CN", "zh-HK", "no", "ja" }) Assert.Equal(same, LocaleFiles.Token(same));
+        Assert.Equal("zh-TW zh-HK", LocaleFiles.Token("zh-TW"));
+        Assert.Equal("nb no", LocaleFiles.Token("nb"));
+    }
+
     [Theory]
     [InlineData("1h 52m", false, "1h 52m")]
     [InlineData("1h 52m", true, "1h52")]
@@ -57,6 +86,6 @@ public class PluralFormsTests
     [InlineData("12h 05m", true, "12h05")]
     public void RuntimeTextReadsTheLabelInTheLocaleUnitsAndEnglishIsUnchanged(string label, bool compact, string expected)
     {
-        Assert.Equal(expected, Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Resolution.TechnicalQualityRules.RuntimeText(label, compact, CultureInfo.GetCultureInfo("en")));
+        Assert.Equal(expected, Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolution.TechnicalQualityRules.RuntimeText(label, compact, CultureInfo.GetCultureInfo("en")));
     }
 }

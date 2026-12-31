@@ -1,16 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHarness } from '../helpers/harness.mjs';
+import { createHarness, deferred } from '../helpers/harness.mjs';
+import { withoutIs } from '../helpers/old-selectors.mjs';
 
 async function until(fn) {
   const deadline = performance.now() + 3000;
   while (!fn() && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
   assert.ok(fn(), 'header update did not finish');
 }
-function header(t, width = 170) {
+function header(t, width = 170, loader = undefined) {
   let reset, signedIn = true;
   const h = createHarness({ html: '<div class="headerTop"><div class="headerRight"><button class="headerButton" id="foreign">Other plugin</button></div></div>',
-    JE: { t: key => key, session: { getUserId: () => signedIn ? 'user' : null, onUserChange: (_, callback) => { reset = callback; } }, helpers: {} },
+    JE: { t: key => key, loader, session: { getUserId: () => signedIn ? 'user' : null, onUserChange: (_, callback) => { reset = callback; } }, helpers: {} },
     globals: { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } } });
   t.after(() => h.close());
   h.JE.helpers = { getHeaderRightContainer: () => h.document.querySelector('.headerRight'), onBodyMutation() {},
@@ -19,7 +20,7 @@ function header(t, width = 170) {
   h.window.HTMLElement.prototype.getClientRects = function() { return [this.getBoundingClientRect()]; };
   h.window.HTMLElement.prototype.getBoundingClientRect = function() { return { left: 0, right: 40, top: 0, bottom: 40, width: 40, height: 40 }; };
   h.window.HTMLDialogElement.prototype.close = function() { this.removeAttribute('open'); };
-  h.window.HTMLDialogElement.prototype.showModal = function() { this.setAttribute('open', ''); };
+  h.window.HTMLDialogElement.prototype.show = function() { this.setAttribute('open', ''); };
   h.load('enhanced/header-actions.js');
   const tray = h.JE.headerActions.getTray();
   for (const id of ['randomItemButton', 'calendar', 'requests', 'bookmarks']) {
@@ -28,12 +29,13 @@ function header(t, width = 170) {
   }
   return { ...h, tray, resize(next) { width = next; h.window.dispatchEvent(new h.window.Event('resize')); }, logout() { signedIn = false; reset(); }, login() { signedIn = true; } };
 }
-function muiHeader(t, contents = '<div class="MuiBox-root" id="native"><button>SyncPlay</button><a>Search</a></div>') {
+function muiHeader(t, contents = '<div class="MuiBox-root" id="native"><button>SyncPlay</button><a>Search</a></div>', old = false) {
   let reset, userId = 'user';
   const h = createHarness({ html: `<div class="MuiAppBar-root"><div class="MuiToolbar-root"><button aria-label="Open Menu"></button>${contents}</div></div>`,
     JE: { t: key => key, session: { getUserId: () => userId, onUserChange: (name, callback) => { if (name === 'header-actions') reset = callback; } } },
     globals: { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } } });
   t.after(() => h.close());
+  if (old) withoutIs(t, h);
   Object.defineProperty(h.window.HTMLElement.prototype, 'offsetParent', { configurable: true, get() { return this.parentElement; } });
   for (const file of ['core/dom-observer.js', 'core/ui-kit.js', 'enhanced/helpers.js', 'enhanced/header-actions.js']) h.load(file);
   const tray = h.JE.headerActions.getTray();
@@ -223,6 +225,29 @@ test('MUI header removes the empty fallback after a user switch and late user me
   assert.equal(h.document.querySelector('[data-je-header-fallback]'), null);
 });
 
+test('MUI header never puts JE buttons inside another plugin\'s clickable box beside the user menu', async t => {
+  // The badge strip of the Achievement Badges plugin: a plain box with a click handler of its own, right before the avatar.
+  const h = muiHeader(t, '<div class="MuiBox-root" id="native"><button>SyncPlay</button><a>Search</a></div><div id="strip" title="Equipped Badges"></div><div id="user-menu"><button aria-controls="app-user-menu"></button></div>');
+  h.window.matchMedia = () => ({ matches: false });
+  const strip = h.document.getElementById('strip');
+  let opened = 0; strip.addEventListener('click', () => { opened++; });
+  const button = h.document.createElement('button'); button.id = 'requests'; button.className = 'headerButton'; h.tray.appendChild(button);
+  for (let i = 0; i < 2; i++) { await h.flush(); assert.equal(h.JE.headerActions.getTray(), h.tray); }
+  button.click();
+  assert.equal(opened, 0, 'the press on Requests stays its own');
+  assert.equal(strip.children.length, 0);
+  assert.equal(h.tray.closest('.headerRight').nextElementSibling, h.document.getElementById('user-menu'));
+  assert.equal(h.document.querySelectorAll('.headerRight').length, 1);
+});
+
+test('MUI header: JE\'s buttons are in Jellyfin\'s own box, and in nothing that can be pressed, in a browser before Chrome 88 too', t => {
+  const USER = '<div id="user-menu"><button aria-controls="app-user-menu"></button></div>';
+  assert.equal(muiHeader(t, `<div class="MuiBox-root" id="native"><button>SyncPlay</button></div>${USER}`, true).tray.parentElement.id, 'native');
+  for (const foreign of ['<button class="MuiBox-root" id="foreign"></button>', '<a class="MuiBox-root" id="foreign"></a>', '<div class="MuiBox-root" id="foreign" role="button"></div>']) {
+    assert.equal(muiHeader(t, foreign + USER, true).tray.parentElement.hasAttribute('data-je-header-fallback'), true, foreign);
+  }
+});
+
 test('MUI header keeps a stable fallback between a foreign button and the user menu', async t => {
   const h = muiHeader(t, '<div class="MuiBox-root" id="native"><button>SyncPlay</button><a>Search</a></div><button id="foreign">Moonfin</button><div id="user-menu"><button aria-controls="app-user-menu"></button></div>');
   const native = h.document.getElementById('native');
@@ -242,14 +267,21 @@ test('MUI header keeps a stable fallback between a foreign button and the user m
   }
 });
 
+test("a title's row of buttons may take a second line: with JE's buttons it is wider than a phone", t => {
+  const h = createHarness({ html: '<div class="mainDetailButtons"></div>', JE: { cdn: { font: name => name } } });
+  t.after(() => h.close()); h.load('enhanced/ui-styles.js'); h.JE.injectGlobalStyles();
+  assert.equal(h.window.getComputedStyle(h.document.querySelector('.mainDetailButtons')).flexWrap, 'wrap');
+});
+
 test('injected icon stylesheet keeps public full fonts distinct from JE subsets and respects theme classes', t => {
   const h = createHarness({ html: '<i id="foreign" class="material-symbols-rounded">public_icon</i><div class="mediaInfoItem-fileSize"><i id="own" class="material-icons">storage</i></div>',
     JE: { cdn: { font: name => `/JellyfinEnhanced/fonts/${name}` } } });
   t.after(() => h.close()); h.load('enhanced/ui-styles.js'); h.JE.injectGlobalStyles(); h.JE.injectGlobalStyles();
-  assert.equal(h.document.querySelectorAll('#jellyfin-enhanced-styles').length, 1);
+  assert.equal(h.document.querySelectorAll('#jellyfin-enhanced-styles, #jellyfin-enhanced-fonts').length, 2);
   assert.equal(h.window.getComputedStyle(h.document.getElementById('foreign')).fontFamily, '"Material Symbols Rounded"');
   assert.equal(h.window.getComputedStyle(h.document.getElementById('own')).fontFamily, '"JE Material Symbols Rounded"');
-  const faces = [...h.document.getElementById('jellyfin-enhanced-styles').sheet.cssRules].filter(rule => rule.type === 5);
+  const faces = [...h.document.getElementById('jellyfin-enhanced-fonts').sheet.cssRules];
+  assert.ok(faces.every(rule => rule.type === 5), 'nothing but fonts');
   for (const face of faces) {
     const family = face.style.getPropertyValue('font-family');
     const src = face.style.getPropertyValue('src');
@@ -307,6 +339,21 @@ test('crowded MUI header restores native actions on expansion and can overflow t
   assert.equal(h.document.querySelectorAll('#je-header-buttons-group').length, 1);
 });
 
+test('crowded MUI header moves only links with a web address into More', async t => {
+  const h = crowdedMuiHeader(t);
+  const link = h.document.querySelector('[href="#extra-a"]');
+  const overflowed = async href => {
+    h.resize(1000);
+    await until(() => !h.document.querySelector('#native .je-header-overflowed'));
+    link.setAttribute('href', href);
+    h.resize(330);
+    await until(() => h.document.querySelector('#native .je-header-overflowed'));
+    return link.classList.contains('je-header-overflowed');
+  };
+  for (const href of ['#/dashboard', '/web/#/home', 'details?id=1', 'https://other.example/x', 'http://other.example']) assert.equal(await overflowed(href), true, href);
+  for (const href of ['javascript:bad()', 'java\nscript:bad()', 'data:text/html,<script>bad()</script>', 'vbscript:bad']) assert.equal(await overflowed(href), false, JSON.stringify(href));
+});
+
 test('user switch restores native actions borrowed by the previous header overflow', async t => {
   const h = crowdedMuiHeader(t);
   const original = h.document.querySelector('[href="#extra-a"]');
@@ -337,4 +384,45 @@ test('a full-width item wrapped under the toolbar row takes no room from header 
   await h.flush(); await h.flush();
   assert.equal(h.tray.querySelectorAll('.je-header-overflowed').length, 0);
   assert.equal(h.document.querySelectorAll('.je-launcher-action').length, 0);
+});
+
+test('issue type icons are 20px and spaced from their labels (upstream e7182591)', t => {
+  const h = createHarness({ html: '<label class="jellyseerr-radio-option" id="option"><svg id="svg"></svg><span id="icon" class="material-icons" style="font-size: 1em">bug_report</span>Video</label>',
+    JE: { cdn: { font: name => `/JellyfinEnhanced/fonts/${name}` } } });
+  t.after(() => h.close()); h.load('enhanced/ui-styles.js'); h.JE.injectGlobalStyles();
+  const style = id => h.window.getComputedStyle(h.document.getElementById(id));
+  assert.equal(style('option').gap, '8px');
+  assert.equal(style('svg').width, '20px');
+  assert.equal(style('svg').height, '20px');
+  // jsdom lets an inline style win over !important, so the rule itself is checked: 20px, important.
+  const rule = [...h.document.getElementById('jellyfin-enhanced-styles').sheet.cssRules].find(r => r.selectorText === '.jellyseerr-radio-option > .material-icons');
+  assert.equal(rule?.style.getPropertyValue('font-size'), '20px');
+  assert.equal(rule?.style.getPropertyPriority('font-size'), 'important', 'beats the icon helper\'s inline 1em');
+});
+
+test('what every page loads at its start has no rules for the settings panel: they come with the panel', t => {
+  const h = createHarness({ JE: { cdn: { font: name => `/JellyfinEnhanced/fonts/${name}` } } });
+  t.after(() => h.close()); h.load('enhanced/ui-styles.js'); h.JE.injectGlobalStyles();
+  assert.doesNotMatch(h.document.head.textContent, /#jellyfin-enhanced-panel/);
+});
+
+test('the buttons of a page load show together, laid out once, when the last feature has started', async t => {
+  const done = deferred();
+  let starting = done.promise, measured = 0;
+  const h = header(t, 400, { starting: () => starting });
+  const read = h.window.HTMLElement.prototype.getBoundingClientRect;
+  h.window.HTMLElement.prototype.getBoundingClientRect = function () { if (this.id === 'je-header-launcher') measured++; return read.call(this); };
+  const frames = async count => { for (let i = 0; i < count; i++) await new Promise(resolve => h.window.requestAnimationFrame(resolve)); };
+  for (const id of ['streams', 'theme']) {
+    await frames(3);
+    const button = h.document.createElement('button'); button.id = id; button.className = 'headerButton';
+    h.tray.append(button);
+  }
+  await frames(3);
+  assert.deepEqual([h.tray.dataset.ready, measured], [undefined, 0], 'not while others are still to come');
+  starting = null;
+  done.resolve();
+  await until(() => h.tray.dataset.ready);
+  await frames(3);
+  assert.equal(measured, 1);
 });

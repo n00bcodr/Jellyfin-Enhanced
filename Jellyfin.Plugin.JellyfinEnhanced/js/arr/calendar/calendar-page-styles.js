@@ -1,18 +1,59 @@
-// /js/arr/calendar/calendar-page-styles.js
-// Calendar Page — CSS and theme-color injection (split from calendar-page.js).
-// Owns the single injection site for the feature's styles; all former call
-// sites route through P.injectStyles, deduped by style id via JE.core.ui.injectCss.
-(function () {
-  "use strict";
+(() => {
+"use strict";
+(() => {
+  var __defProp = Object.defineProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
 
-  const JE = window.JellyfinEnhanced;
-  // Private cross-module wiring for the split calendar page (js/arr/calendar/calendar-page-*.js).
-  // Not part of the public JE.* surface.
-  JE.internals = JE.internals || {};
-  const P = (JE.internals.calendarPage = JE.internals.calendarPage || {});
+  // client/src/host/context.ts
+  function featureContext(feature, core, slots) {
+    const shared = core.core?.featureContext;
+    if (typeof shared !== "function") {
+      throw new Error(`${feature}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);
+    }
+    return shared(feature, core, slots);
+  }
+  function publishSharedModules(modules) {
+    const JE = window.JellyfinEnhanced;
+    if (!JE) return;
+    const core = JE.core ?? (JE.core = {});
+    let registry = core.sharedModules;
+    if (!registry) {
+      registry = /* @__PURE__ */ Object.create(null);
+      Object.defineProperty(core, "sharedModules", { value: registry, configurable: true, writable: true, enumerable: false });
+    }
+    for (const [id, namespace] of Object.entries(modules)) registry[id] ?? (registry[id] = namespace);
+  }
 
-  // CSS Styles
-  const CSS_STYLES = `
+  // client/src/features/calendar/host.ts
+  var host_exports = {};
+  __export(host_exports, {
+    calendarHost: () => calendarHost
+  });
+  function calendarHost() {
+    var _a;
+    const host = window;
+    const JE = host.JellyfinEnhanced;
+    if (!JE) throw new Error("Calendar loaded before Jellyfin Enhanced");
+    JE.internals || (JE.internals = {});
+    const partial = (_a = JE.internals).calendarPage || (_a.calendarPage = {});
+    const P = partial;
+    const ctx = featureContext("calendar", JE, {
+      facades: ["initializeCalendarPage"],
+      internalSlots: ["calendarLifetime", "calendarPage"],
+      internalsObject: () => JE.internals || (JE.internals = {})
+    });
+    return { JE, ctx, host, P };
+  }
+
+  // client/generated-shared/publish/js/arr/calendar/calendar-page-styles.js.ts
+  publishSharedModules({ "features/calendar/host": host_exports });
+
+  // client/src/features/calendar/calendar-page.css
+  var calendar_page_default = `
+    :root { --je-ink: var(--jf-palette-text-primaryChannel, 255 255 255); --je-ground: var(--jf-palette-common-backgroundChannel, 0 0 0); }
 
     .je-msym-rounded {
       font-family: 'JE Material Symbols Rounded';
@@ -128,6 +169,12 @@
       font-size: 1.4em;
       font-weight: 600;
       margin: 0;
+    }
+
+    /* Not in Jellyfin's first web font: without a family of its own the browser looks through all five CJK ones for
+       the arrow before it draws the page (about half a second on Linux, see features/shared/icons.ts). */
+    .je-calendar-to {
+      font-family: sans-serif;
     }
 
     .je-calendar-actions {
@@ -418,6 +465,10 @@
     .je-calendar-day-cards > .je-calendar-card {
       height: 100%;
     }
+    /* (On a TV of 2016 there is no height that this is a part of.) */
+    @supports not (font-variant-caps: normal) {
+      .je-calendar-day-cards > .je-calendar-card { height: auto; }
+    }
 
     .je-calendar-nav-btn,
     .je-calendar-view-btn {
@@ -511,6 +562,15 @@
       min-width: 0;
     }
 
+    /* A busy month has thousands of elements: days off the screen are not laid out until they come near it. Their
+       height is a guess until then; the margin leaves room for a card's shadow. */
+    .je-calendar-day,
+    .je-calendar-agenda-row {
+      content-visibility: auto;
+      contain-intrinsic-height: auto 20em;
+      overflow-clip-margin: 26px;
+    }
+
     .je-calendar-day.je-calendar-today {
       border-color: var(--je-gray);
       box-shadow: none;
@@ -563,8 +623,8 @@
       border-left: 3px solid;
       padding-left: 0.7em;
       position: relative;
-      color: #f5f5f5;
-      text-shadow: 0 1px 2px rgba(0,0,0,0.85);
+      color: rgba(var(--je-ink) / .96);
+      text-shadow: 0 1px 2px rgba(var(--je-ground) / .85);
     }
 
     .je-calendar-event:hover {
@@ -611,6 +671,8 @@
       color: inherit;
       opacity: 0.75;
       cursor: pointer;
+      /* The page follows it with room for Jellyfin's header. */
+      scroll-margin: 6em 0 2em;
     }
 
     .je-calendar-group-toggle:hover {
@@ -769,7 +831,12 @@
       display: flex;
       align-items: center;
       gap: 0.5em;
+      margin: 0;
+      background: none;
+      color: inherit;
+      font: inherit;
       font-size: 0.9em;
+      text-align: inherit;
       padding: 0.5em 0.75em;
       border-radius: 6px;
       cursor: pointer;
@@ -1108,28 +1175,30 @@
         pointer-events: none;
       }
 
+      /* Gone, not only without height: Tab and a remote stop at what is merely out of sight. It goes when the bar has
+         closed (at once in a browser that cannot wait with it) and is back before the bar opens. */
       .je-calendar-sidebar.is-collapsed .je-calendar-legend {
+        display: none;
         padding: 0;
         border-width: 0;
+        transition: display 0.25s allow-discrete;
       }
     }
   `;
 
-  // Inject CSS styles into page
-  function injectStyles() {
-    if (document.getElementById("je-calendar-styles")) return;
-    JE.core.ui.injectCss("je-calendar-styles", CSS_STYLES);
-
-    // Inject dynamic theme colors
-    injectThemeColors();
-  }
-
-  // Inject dynamic theme colors
-  function injectThemeColors() {
-    const themeVars = JE.themer?.getThemeVariables() || {};
-    const primaryAccent = themeVars.primaryAccent || '#00a4dc';
-
-    JE.core.ui.injectCss("je-calendar-theme-colors", `
+  // client/src/features/calendar/calendar-page-styles.ts
+  (function() {
+    "use strict";
+    const { JE, P } = calendarHost();
+    const CSS_STYLES = calendar_page_default;
+    function injectStyles(opened = true) {
+      if (!document.getElementById("je-calendar-styles")) JE.core.ui.injectCss("je-calendar-styles", CSS_STYLES);
+      if (opened && !document.getElementById("je-calendar-theme-colors")) injectThemeColors();
+    }
+    function injectThemeColors() {
+      const themeVars = JE.themer?.getThemeVariables() || {};
+      const primaryAccent = themeVars.primaryAccent || "#00a4dc";
+      JE.core.ui.injectCss("je-calendar-theme-colors", `
       .je-calendar-view-btn.active {
         background: ${primaryAccent} !important;
         border-color: ${primaryAccent} !important;
@@ -1144,9 +1213,19 @@
       .je-calendar-day.je-calendar-today .je-calendar-day-number,
       .je-calendar-day.je-calendar-today .je-calendar-day-name {
         color: ${primaryAccent} !important;
+        /* Towards the theme's text, or it cannot be read on a light theme. */
+        color: color-mix(in srgb, ${primaryAccent} 60%, currentColor) !important;
+        opacity: 1;
+      }
+      @media (forced-colors: active) {
+        .je-calendar-view-btn.active, .je-calendar-mode-btn.active, .je-calendar-filter-btn.active,
+        .je-calendar-filter-invert.active, .je-calendar-legend-item.active { forced-color-adjust: none; background: Highlight !important; color: HighlightText; }
+        .je-calendar-legend-item.active > * { color: inherit !important; }
       }
     `);
-  }
-
-  P.injectStyles = injectStyles;
+    }
+    P.injectStyles = injectStyles;
+  })();
 })();
+})();
+//# sourceMappingURL=calendar-page-styles.js.map

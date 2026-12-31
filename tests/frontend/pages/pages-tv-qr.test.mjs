@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { createHarness } from '../helpers/harness.mjs';
+import { pressEnter } from '../helpers/window-keys.mjs';
+
+// Upstream 412f7c72 (tests/frontend/pages/pages-tv-qr.test.mjs): the TV layout's phone links and QR dialog in More Info.
+// Here the QR encoder (upstream's vendored more-info-qr.js) is bundled into more-info-modal-init.js, which draws the dialog.
 
 function setup(t) {
     const internal = { state: { currentModal: null } };
@@ -9,7 +14,6 @@ function setup(t) {
     h.load('core/ui-kit.js');
     h.document.documentElement.classList.add('layout-tv');
     h.load('jellyseerr/moreinfo/more-info-modal-badges.js');
-    h.load('jellyseerr/moreinfo/more-info-qr.js');
     return { ...h, internal };
 }
 
@@ -61,19 +65,25 @@ test('SIMKL facts use the exact title URL on TV and preserve non-TV links', t =>
     assert.equal(root.querySelector('.simkl'), null);
 });
 
-test('TV QR revalidates the target and restores focus after each Back', async t => {
-    const { JE, window, document, load, internal } = setup(t);
+/** Opens More Info on a title with one QR tile. */
+async function openWithTile(t) {
+    const h = setup(t);
+    const { JE, window, document, load, internal } = h;
     const fills = [];
     window.HTMLCanvasElement.prototype.getContext = () => ({ fillRect: (...args) => fills.push(args) });
     Object.assign(internal, {
         fetchMediaDetails: async id => ({ id }), fetchRatings: async () => null,
         buildModalContent: () => `<div class="modal-overlay"><button class="modal-close"></button>
             <button data-qr="${imdb}" aria-label="tv_phone_open"></button></div>`,
-        renderActions() {}, showError: assert.fail
+        renderActions() {}, placeRatings() {}, showError: assert.fail
     });
     load('jellyseerr/moreinfo/more-info-modal-init.js');
     await JE.jellyseerrMoreInfo.open(1, 'movie');
-    const tile = document.querySelector('[data-qr]');
+    return { ...h, fills, tile: document.querySelector('[data-qr]') };
+}
+
+test('TV QR revalidates the target and restores focus after each Back', async t => {
+    const { window, document, internal, fills, tile } = await openWithTile(t);
     tile.dataset.qr = imdb + '?next=x';
     tile.click();
     assert.equal(document.querySelector('.je-phone'), null);
@@ -98,4 +108,31 @@ test('TV QR revalidates the target and restores focus after each Back', async t 
         assert.equal(document.activeElement, tile);
         assert.ok(internal.state.currentModal.contains(tile));
     }
+});
+
+test('OK held too long on Close does not show the QR code again', async t => {
+    const { window, document, tile } = await openWithTile(t), h = { window, document };
+    tile.focus();
+    pressEnter(h);
+    assert.equal(document.activeElement, document.querySelector('.je-phone button'));
+    pressEnter(h);
+    assert.equal(document.activeElement, tile);
+    pressEnter(h, true);
+    assert.equal(document.querySelector('.je-phone'), null);
+});
+
+test('a pointer press beside the QR code closes only the code, and Back then still closes More Info', async t => {
+    const { window, document, internal, tile } = await openWithTile(t);
+    const modal = internal.state.currentModal;
+    tile.click();
+    assert.ok(document.querySelector('.je-phone'));
+    // Beside the panel the press lands on the modal itself: its overlay is hidden while the code is shown.
+    modal.click();
+    assert.equal(document.querySelector('.je-phone'), null);
+    assert.equal(document.activeElement, tile);
+    assert.ok(!modal._isClosing);
+    const pop = once(window, 'popstate', { signal: AbortSignal.timeout(2000) });
+    tile.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await pop;
+    assert.ok(modal._isClosing);
 });

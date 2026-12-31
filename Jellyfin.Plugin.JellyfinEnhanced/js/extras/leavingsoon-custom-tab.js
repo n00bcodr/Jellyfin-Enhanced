@@ -1,119 +1,161 @@
-/**
- * Leaving Soon Custom Tab
- * Creates <div class="jellyfinenhanced leavingsoon"></div>, either inside a tab panel managed by the external
- * Custom Tabs plugin (LeavingSoonPageUseCustomTabs), or inside a panel JE creates itself via the shared
- * native-tabs registry (LeavingSoonPageUseNativeTab, see enhanced/native-tabs.js). The rest of this file doesn't
- * care which one created the wrapping panel. Same mounting pattern as activity-custom-tab.js: a persistent
- * observer remounts when the home page DOM is rebuilt, and it suspends while navigated away.
- */
-
-(function () {
-  'use strict';
-
-  var cfg = window.JellyfinEnhanced?.pluginConfig;
-  if (!cfg?.LeavingSoonPageEnabled) return;
-
-  var useCustomTabs = !!cfg.LeavingSoonPageUseCustomTabs;
-  var useNativeTab = !!cfg.LeavingSoonPageUseNativeTab;
-  if (!useCustomTabs && !useNativeTab) return;
-
-  if (useNativeTab) {
-    window.JellyfinEnhanced.nativeTabs.register('leavingsoon', window.JellyfinEnhanced.t('leavingsoon_title') || 'Leaving Soon', function (panel) {
-      var marker = document.createElement('div');
-      marker.className = 'jellyfinenhanced leavingsoon';
-      panel.appendChild(marker);
-    }, 'auto_delete');
+(() => {
+"use strict";
+(() => {
+  // client/src/host/context.ts
+  function sharedModule(id) {
+    const namespace = window.JellyfinEnhanced?.core?.sharedModules?.[id];
+    if (!namespace) throw new Error(`${id} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);
+    return namespace;
+  }
+  function sharedExport(namespace, name) {
+    return namespace[name];
   }
 
-  var style = document.createElement('style');
-  style.textContent = [
-    '.backgroundContainer.withBackdrop:has(~ * #indexPage .tabContent.is-active .jellyfinenhanced.leavingsoon) {',
-    '  background: rgba(0, 0, 0, 0.7) !important;',
-    '  opacity: 1 !important;',
-    '}'
-  ].join('\n');
-  document.head.appendChild(style);
+  // client/generated-shared/stub/client/src/features/media-tags/host.ts
+  var shared = /* @__PURE__ */ sharedModule("features/media-tags/host");
+  var export5 = /* @__PURE__ */ sharedExport(shared, "tagRuntimeHost");
 
-  var lastMountedContainer = null;
-
-  function isOnHomePage() {
-    var hash = window.location.hash;
-    return hash === '' || hash === '#/home' || hash === '#/home.html'
-      || hash.indexOf('#/home?') !== -1 || hash.indexOf('#/home.html?') !== -1
-      // (Or only the Recommendations filters' fragment after it: see discovery-address.js.)
-      || hash.indexOf('#/home#') === 0 || hash.indexOf('#/home.html#') === 0;
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE, feature) {
+    let started = false;
+    return JE.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
   }
 
-  /** Wait for JE.leavingSoonPage (30s timeout). */
-  function waitForPage(callback) {
-    var attempts = 0;
-    var check = setInterval(function () {
-      if (++attempts > 300) { clearInterval(check); return; }
-      var JE = window.JE || window.JellyfinEnhanced;
-      if (JE?.leavingSoonPage) { clearInterval(check); callback(JE); }
-    }, 100);
-  }
-
-  /**
-   * The container inside the active (non-hidden) home page, never a stale cached copy.
-   * @param {NodeList} [matches] - The tab watcher's own query of this
-   *   selector, made just before; anything else queries the document.
-   * @returns {HTMLElement|null}
-   */
-  function findActiveContainer(matches) {
-    var all = matches instanceof NodeList ? matches : document.querySelectorAll('.jellyfinenhanced.leavingsoon');
-    for (var i = all.length - 1; i >= 0; i--) {
-      if (window.JellyfinEnhanced.helpers.isActiveTabContainer(all[i])) return all[i];
+  // client/src/features/shared/tab-container.ts
+  function findActiveTabContainer(helpers, selector, matches) {
+    const all = matches ?? document.querySelectorAll(selector);
+    for (let i = all.length - 1; i >= 0; i--) {
+      const element = all[i];
+      if (element instanceof HTMLElement && helpers?.isActiveTabContainer?.(element)) return element;
     }
     return null;
   }
-
-  function render(container, JE) {
-    container.classList.remove('hide');
-    container.style.display = '';
-    var child = document.createElement('div');
-    child.id = 'je-leavingsoon-container-tab';
-    container.textContent = '';
-    container.appendChild(child);
-    JE.leavingSoonPage.injectStyles();
-    JE.leavingSoonPage.renderForCustomTab(child);
-    lastMountedContainer = container;
-  }
-
-  function watchForContainer(JE) {
-    var wasOnHomePage = false;
-
-    /**
-     * @param {NodeList|Event} [matches] - The tab watcher's query of the
-     *   placeholders; a hashchange passes its event instead.
-     */
-    function tryMount(matches) {
-      var onHome = isOnHomePage();
-      if (!onHome) {
-        if (wasOnHomePage) { JE.leavingSoonPage.stopPolling?.(); lastMountedContainer = null; }
-        wasOnHomePage = false;
-        return;
-      }
-      var justReturned = !wasOnHomePage;
-      wasOnHomePage = true;
-
-      var container = findActiveContainer(matches);
+  var isHomeAddress = (hash) => /^(?:#!?\/home(?:\.html)?(?:[?#].*)?)?$/.test(hash);
+  var KEEP_MS = 30 * 6e4;
+  function watchTabPage(JE, page) {
+    let child = null;
+    let shown = false;
+    let leftAt = 0;
+    let ended = false;
+    let outdated = false;
+    const drop = () => {
+      child?.replaceChildren();
+      child?.remove();
+      child = null;
+    };
+    const leave = () => {
+      if (!shown) return;
+      shown = false;
+      leftAt = Date.now();
+      page.hide?.();
+      if (outdated) drop();
+    };
+    const forget = () => {
+      drop();
+      leave();
+    };
+    const outdate = () => {
+      outdated = true;
+      if (!shown) drop();
+    };
+    const reconcile = (matches) => {
+      const container = isHomeAddress(window.location.hash) ? findActiveTabContainer(JE.helpers, page.selector, matches) : null;
       if (!container) {
-        if (lastMountedContainer) JE.leavingSoonPage.stopPolling?.();
-        lastMountedContainer = null;
+        leave();
         return;
       }
-      var shouldMount = justReturned
-        || container !== lastMountedContainer
-        || !container.hasChildNodes()
-        || (lastMountedContainer && !document.contains(lastMountedContainer));
-      if (shouldMount) render(container, JE);
-    }
-
-    tryMount();
-    window.addEventListener('hashchange', tryMount);
-    JE.helpers.observeTabContainers('leavingsoon-custom-tab', '.jellyfinenhanced.leavingsoon', tryMount, { passMatches: true });
+      if (ended || shown && child?.parentElement === container) return;
+      const reading = JE.live?.kept.known?.ready;
+      if (reading) {
+        void reading.then(() => {
+          reconcile();
+        });
+        return;
+      }
+      const again = child !== null && !outdated && (shown || Date.now() - leftAt < KEEP_MS);
+      if (!child || !again) {
+        child = document.createElement("div");
+        child.id = page.childId;
+      }
+      outdated = false;
+      if (child.parentElement !== container) container.replaceChildren(child);
+      container.classList.remove("hide");
+      container.style.display = "";
+      shown = true;
+      page.show(child, again);
+    };
+    const onAddress = () => {
+      reconcile();
+    };
+    window.addEventListener("hashchange", onAddress);
+    window.addEventListener("je:spoiler-state-changed", outdate);
+    const stopListening = JE.session?.onUserChange?.(page.id, forget);
+    const watcher = JE.helpers?.observeTabContainers?.(page.id, page.selector, reconcile, { passMatches: true });
+    reconcile();
+    return { update(anew) {
+      if (anew) {
+        outdate();
+        if (!shown) return;
+        leave();
+        reconcile();
+      } else if (shown && child) page.show(child, true);
+    }, teardown() {
+      ended = true;
+      window.removeEventListener("hashchange", onAddress);
+      window.removeEventListener("je:spoiler-state-changed", outdate);
+      if (typeof stopListening === "function") stopListening();
+      if (typeof watcher === "function") watcher();
+      else if (typeof watcher === "object" && watcher !== null && "teardown" in watcher && typeof watcher.teardown === "function") watcher.teardown();
+      forget();
+    } };
   }
 
-  waitForPage(function (JE) { watchForContainer(JE); });
+  // client/src/features/media-tags/leaving-soon/leaving-soon-custom-tab.ts
+  function mountLeavingSoonTab(JE) {
+    liveFeature(JE, {
+      name: "leaving-soon-tab",
+      words: true,
+      config: ["LeavingSoonPageEnabled", "LeavingSoonPageUseCustomTabs", "LeavingSoonPageUseNativeTab"],
+      enabled: () => JE.pluginConfig?.LeavingSoonPageEnabled === true && (JE.pluginConfig.LeavingSoonPageUseCustomTabs === true || JE.pluginConfig.LeavingSoonPageUseNativeTab === true),
+      start(undo) {
+        if (JE.pluginConfig?.LeavingSoonPageUseNativeTab === true) {
+          JE.nativeTabs?.register("leavingsoon", JE.t("leavingsoon_title") || "Leaving Soon", (panel) => {
+            const marker = document.createElement("div");
+            marker.className = "jellyfinenhanced leavingsoon";
+            panel.appendChild(marker);
+          }, "auto_delete");
+        }
+        JE.core.ui?.injectCss?.("je-leavingsoon-tab", [
+          ".backgroundContainer.withBackdrop:has(~ div #indexPage .tabContent.is-active .jellyfinenhanced.leavingsoon) {",
+          "  background: rgba(var(--jf-palette-common-backgroundChannel, 0 0 0) / 0.7) !important;",
+          "  opacity: 1 !important;",
+          "}"
+        ].join("\n"));
+        const page = watchTabPage(JE, {
+          id: "leavingsoon-custom-tab",
+          selector: ".jellyfinenhanced.leavingsoon",
+          childId: "je-leavingsoon-container-tab",
+          show: (child, again) => {
+            JE.leavingSoonPage?.renderForCustomTab(child, again);
+          },
+          hide: () => {
+            JE.leavingSoonPage?.stopPolling();
+          }
+        });
+        undo(page);
+        return (change) => {
+          if (change.words) page.update(true);
+        };
+      }
+    })();
+  }
+
+  // client/src/features/media-tags/leaving-soon/leaving-soon-custom-tab-entry.ts
+  mountLeavingSoonTab(export5());
 })();
+})();
+//# sourceMappingURL=leavingsoon-custom-tab.js.map

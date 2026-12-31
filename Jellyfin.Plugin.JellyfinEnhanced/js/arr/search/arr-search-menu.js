@@ -1,430 +1,518 @@
-// @ts-check
-// /js/arr/search/arr-search-menu.js
-//
-// Administrators' Sonarr / Radarr rows in Jellyfin's item menu (the ⋮ action
-// sheet of cards, list rows and the detail page) for movies, series, seasons
-// and episodes: "Search in Sonarr/Radarr" (automatic search, then a toast),
-// "Interactive Search" (pick a release; not for a whole series) and "Manage in
-// Sonarr/Radarr" (monitor, add, follow downloads; its own switch). The rows
-// show whether or not the item is in an instance yet: the gates are the
-// switches, the item type, an enabled instance of its arr and the admin flag,
-// all read synchronously, so a non-administrator's menu never asks the server.
-//
-// Rows are added the way tags/maintainerr-item-menu.js adds its own
-// (jellyfin-web's itemContextMenu and actionsheet are not reachable from a
-// plugin): the item is captured when its ⋮ is pressed (click, right-click /
-// long-press, or a TV remote's menu command), the rows are added once the sheet
-// is in the document, and a row id the menu does not know makes the sheet just
-// close while the row's own click handler runs one tick later. Re-check this
-// with jellyfin-web item-menu changes (IE-1).
-//
-// The dialogs are the arr-search-dialogs group, loaded on the first open.
-// Public surface (tests): JE.arrSearch { inject, ROWS, runAutoSearch, openInteractive, openManage }.
-(function (JE) {
-    'use strict';
-
-    JE.internals = JE.internals || {};
-    const P = (JE.internals.arrSearch = JE.internals.arrSearch || {});
-    const LOG = '🪼 Jellyfin Enhanced [arr Search]:';
-
-    const ROWS = Object.freeze({ search: 'je-arr-search', interactive: 'je-arr-interactive', manage: 'je-arr-manage' });
-    const ROW_SELECTOR = Object.values(ROWS).map((id) => `[data-id="${id}"]`).join(', ');
-    const CONTEXT_TTL_MS = 5000;
-    /** Rows only the item menu (itemContextMenu.getCommands) has: a sheet without one is another menu. */
-    const ITEM_ROWS = ['addtocollection', 'addtoplaylist', 'share', 'edit', 'editimages', 'editsubtitles', 'identify', 'moremediainfo', 'refresh', 'delete', 'download', 'copy-stream', 'playallfromhere', 'queueallfromhere', 'resume', 'play', 'queue', 'shuffle', 'instantmix', 'multiSelect', 'removefromcollection'];
-    const ITEM_ROW_SELECTOR = ITEM_ROWS.map((id) => `[data-id="${id}"]`).join(', ');
-    /** The other JE rows: arr rows go before the first of them (then Maintainerr, Media Tags, Share). */
-    const ANCHOR_SELECTOR = '[data-id^="je-maintainerr-"], [data-id="je-media-tags"], [data-id="share"]';
-    const SHEET_SELECTOR = '.actionSheet, .actionSheetScroller, .dialogContainer';
-
-    /**
-     * @typedef {Object} MenuContext
-     * @property {string} itemId
-     * @property {string|null} type
-     * @property {Promise<any>|null} item
-     * @property {HTMLElement|null} opener
-     * @property {number} ts
-     * @property {number} epoch
-     * @property {number} gen The ⋮ press it came from (captureGen then).
-     * @property {string} route The page the ⋮ was pressed on (P.routeKey).
-     * @property {Element|null} page The detail page whose ⋮ it was (its version selector decides the item), else null.
-     */
-
-    /** @type {MenuContext|null} */
-    let context = null;
-    let scheduled = false;
-    // Bumped by every ⋮ press: a row action of an older press never runs.
-    let captureGen = 0;
-    /**
-     * The ⋮ press and page each row is for (a press of the same item again keeps its rows and rebinds them).
-     * @type {WeakMap<HTMLElement, {gen: number, route: string, page: Element|null}>}
-     */
-    const bindings = new WeakMap();
-
-    /** @returns {string} The page shown now, as P.routeKey sees it. */
-    function routeNow() {
-        return typeof P.routeKey === 'function' ? P.routeKey(window.location.href) : window.location.href;
+(() => {
+"use strict";
+(() => {
+  // client/src/host/context.ts
+  function featureContext(feature, core, slots) {
+    const shared = core.core?.featureContext;
+    if (typeof shared !== "function") {
+      throw new Error(`${feature}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);
     }
+    return shared(feature, core, slots);
+  }
 
-    /**
-     * Whether a row action still belongs to what the user did: no newer ⋮ press
-     * and no navigation to another page or item since its press.
-     * @param {number} gen
-     * @param {string} route
-     * @returns {boolean}
-     */
-    function stillBound(gen, route) {
-        return gen === captureGen && routeNow() === route;
-    }
+  // client/src/features/arr-search/host.ts
+  function arrSearchHost() {
+    var _a;
+    const JE2 = window.JellyfinEnhanced;
+    if (!JE2) throw new Error("arr Search loaded before Jellyfin Enhanced");
+    const ctx2 = featureContext("arr-search", JE2, {
+      internalSlots: ["arrSearch"],
+      internalsObject: () => JE2.internals ?? (JE2.internals = {})
+    });
+    return { JE: JE2, ctx: ctx2, registry: (_a = ctx2.own).arrSearch ?? (_a.arrSearch = {}) };
+  }
+  function arrSearchRuntime() {
+    const access = arrSearchHost();
+    if (!hasCore(access.registry)) throw new Error("arr Search: arr-search-core.js must load first");
+    return { ...access, runtime: access.registry };
+  }
+  var hasCore = (registry) => typeof registry.openDialog === "function";
+  var LOG = "🪼 Jellyfin Enhanced [arr Search]:";
 
-    /**
-     * @param {string} id
-     * @returns {string|null} The id as 32 lower-case hex, or null.
-     */
-    function normalizeId(id) {
-        const clean = String(id || '').replace(/-/g, '').toLowerCase();
-        return /^[0-9a-f]{32}$/.test(clean) ? clean : null;
-    }
-
-    /** @returns {string|null} The id of the item the visible detail page shows. */
-    function detailItemId() {
-        const query = (window.location.hash.split('?')[1] || window.location.search.slice(1) || '');
-        const id = new URLSearchParams(query).get('id');
-        return id ? normalizeId(id) : null;
-    }
-
-    /**
-     * The item a detail page's ⋮ is for, as jellyfin-web's own More menu picks it
-     * (itemDetails onMoreCommandsClick: `.selectSource` value || currentItem.Id):
-     * the version selected in that page's own version selector (cached views can
-     * leave several detail pages in the document), else the route's item.
-     * @param {Element} page The ⋮'s #itemDetailPage.
-     * @returns {string|null}
-     */
-    function detailVersionId(page) {
-        const select = /** @type {HTMLSelectElement|null} */ (page.querySelector('.selectSource'));
-        return (select && select.value ? normalizeId(select.value) : null) || detailItemId();
-    }
-
-    /**
-     * Whether a detail page's ⋮ still means the same item: the page is still in
-     * the document and its selected version has not changed since the press.
-     * Card and list-row presses (no page) always do.
-     * @param {Element|null} page
-     * @param {string} itemId
-     * @returns {boolean}
-     */
-    function sameVersion(page, itemId) {
-        return !page || (page.isConnected && detailVersionId(page) === itemId);
-    }
-
-    /**
-     * The detail page's item (for its type), from JE's shared item cache when there is one.
-     * @param {string} itemId
-     * @returns {Promise<any>} Resolves null on failure.
-     */
-    function loadItem(itemId) {
-        try {
-            const cached = JE.helpers?.getItemCached;
-            const p = typeof cached === 'function' ? cached(itemId) : ApiClient.getItem(ApiClient.getCurrentUserId(), itemId);
-            return Promise.resolve(p).catch(() => null);
-        } catch { return Promise.resolve(null); }
-    }
-
-    /**
-     * Remember the item whose menu is about to open: a card's ⋮ (click, also by
-     * keyboard), a right-click / long-press on a card, a TV remote's menu command
-     * on a card (U7), or the detail page's ⋮.
-     * @param {Event} e
-     */
-    function capture(e) {
-        if (e.type === 'command' && /** @type {CustomEvent} */ (e).detail?.command !== 'menu') return;
-        const el = /** @type {HTMLElement|null} */ (e.target instanceof Element ? e.target : null);
-        if (!el || el.closest('.actionSheet, .dialogContainer, .je-as-backdrop')) return;
-        const epoch = P.epoch ? P.epoch() : 0;
-        const more = /** @type {HTMLElement|null} */ (el.closest('.btnMoreCommands'));
-        const page = more ? more.closest('#itemDetailPage') : null;
-        if (more && page) {
-            const gen = ++captureGen;
-            // The selected version, like jellyfin-web's own More menu (S2): its type and the rows are that item's.
-            const itemId = detailVersionId(page);
-            if (!itemId) { context = null; return; }
-            // Only an administrator's menu ever looks the item up.
-            const item = P.searchEnabled?.() && P.isAdmin?.() ? loadItem(itemId) : null;
-            context = { itemId, type: null, item, opener: more, ts: Date.now(), epoch, gen, route: routeNow(), page };
-            return;
-        }
-        const trigger = /** @type {HTMLElement|null} */ (e.type === 'click' ? el.closest('button[data-action="menu"]') : el);
-        if (!trigger) return;
-        const card = /** @type {HTMLElement|null} */ (trigger.closest('.card[data-id], .listItem[data-id], [data-id][data-type]'));
-        const itemId = card ? normalizeId(card.dataset.id || '') : null;
-        if (!itemId) { if (e.type === 'click') { captureGen++; context = null; } return; }
-        const gen = ++captureGen;
-        context = { itemId, type: card?.dataset.type || null, item: null, opener: e.type === 'click' ? trigger : card, ts: Date.now(), epoch, gen, route: routeNow(), page: null };
-    }
-
-    /** @returns {HTMLElement|null} The action sheet on screen (the newest visible one). */
-    function activeScroller() {
-        const scrollers = document.querySelectorAll('.actionSheetScroller');
-        for (let i = scrollers.length - 1; i >= 0; i--) {
-            const el = /** @type {HTMLElement} */ (scrollers[i]);
-            if (el.offsetParent !== null || el.getClientRects().length) return el;
-        }
-        return /** @type {HTMLElement|null} */ (scrollers[scrollers.length - 1] || null);
-    }
-
-    /**
-     * A row with the native rows' markup (core's builder, or a copy of it).
-     * @param {HTMLElement} scroller
-     * @param {string} dataId
-     * @param {string} icon
-     * @param {string} text
-     * @returns {HTMLElement}
-     */
-    function buildRow(scroller, dataId, icon, text) {
-        const shared = JE.internals?.features?.buildNativeActionSheetItem;
-        if (typeof shared === 'function') return shared(scroller, { dataId, icon, text });
-        const ref = scroller.querySelector('.actionSheetMenuItem');
-        const button = document.createElement('button', { is: 'emby-button' });
-        button.type = 'button';
-        button.className = (ref?.getAttribute('class') || 'listItem listItem-button actionSheetMenuItem').replace(/\bselected\b/g, '').replace(/\s+/g, ' ').trim();
-        button.dataset.id = dataId;
-        const iconEl = document.createElement('span');
-        iconEl.className = `actionsheetMenuItemIcon listItemIcon listItemIcon-transparent material-icons ${icon}`;
-        iconEl.setAttribute('aria-hidden', 'true');
-        const body = document.createElement('div');
-        body.className = 'listItemBody actionsheetListItemBody';
-        const label = document.createElement('div');
-        label.className = 'listItemBodyText actionSheetItemText';
-        label.textContent = text;
-        body.appendChild(label);
-        button.append(iconEl, body);
-        return button;
-    }
-
-    /**
-     * Keep a sheet anchored on screen after rows made it taller.
-     * @param {HTMLElement} scroller
-     */
-    function fitSheet(scroller) {
-        const sheet = /** @type {HTMLElement|null} */ (scroller.closest('.actionSheet, .dialog'));
-        if (!sheet) return;
-        const top = parseFloat(sheet.style.top);
-        if (!Number.isFinite(top)) return;
-        const viewport = document.documentElement.clientHeight || window.innerHeight || 0;
-        const overflow = top + sheet.offsetHeight - (viewport - 10);
-        if (overflow > 0) sheet.style.top = `${Math.max(10, top - overflow)}px`;
-    }
-
-    /**
-     * Whether a deferred row action may still run: the row is still this item's,
-     * its ⋮ press is the latest and the page has not changed (stillBound), the
-     * same user is signed in, they are still an administrator with the switch
-     * on, and a detail page still has the same version selected (sameVersion).
-     * @param {HTMLElement} row
-     * @param {string} itemId
-     * @param {number} epoch
-     * @param {boolean} manage The action needs the Manage switch.
-     * @param {number} gen
-     * @param {string} route
-     * @param {Element|null} page
-     * @returns {boolean}
-     */
-    function stillValid(row, itemId, epoch, manage, gen, route, page) {
-        return row.dataset.jeItemId === itemId && stillBound(gen, route) && sameVersion(page, itemId) && P.isCurrent(epoch) && P.isAdmin() && (manage ? P.manageEnabled() : P.searchEnabled());
-    }
-
-    /**
-     * Load the dialogs (once) and open one; nothing happens if the user, the admin
-     * flag or the switches changed meanwhile.
-     * @param {'interactive'|'manage'} which
-     * @param {string} itemId
-     * @param {HTMLElement|null} opener
-     * @param {() => boolean} [valid] Extra check after loading (the row's own).
-     * @returns {Promise<boolean>} Whether a dialog opened.
-     */
-    async function openDialog(which, itemId, opener, valid) {
-        const epoch = P.epoch();
-        const route = routeNow();
-        const manage = which === 'manage';
-        /** @returns {boolean} Same user and page, still an administrator with the switch on, and the caller's own check. */
-        const allowed = () => P.isCurrent(epoch) && routeNow() === route && P.isAdmin() && (manage ? P.manageEnabled() : P.searchEnabled()) && (!valid || valid());
-        if (!allowed()) return false;
-        try {
-            if (JE.loader?.ensure) await JE.loader.ensure(['arr-search-dialogs']);
-        } catch (err) {
-            console.warn(LOG, 'could not load the dialogs:', err);
-            if (P.isCurrent(epoch)) P.toast(JE.t('unknown_error'), 'error', { fallback: true });
-            return false;
-        }
-        if (!allowed()) return false;
-        const open = manage ? P.openManage : P.openInteractive;
-        if (typeof open !== 'function') {
-            console.warn(LOG, `the ${which} dialog is not available`);
-            P.toast(JE.t('unknown_error'), 'error', { fallback: true });
-            return false;
-        }
-        open(itemId, opener && opener.isConnected ? opener : null);
-        return true;
-    }
-
-    /**
-     * Open Interactive Search for an item (loads the dialogs first).
-     * @param {string} itemId
-     * @param {HTMLElement|null} [opener] Focus returns here on close.
-     * @returns {Promise<boolean>}
-     */
-    function openInteractive(itemId, opener = null) { return openDialog('interactive', itemId, opener); }
-
-    /**
-     * Open Manage for an item (loads the dialogs first).
-     * @param {string} itemId
-     * @param {HTMLElement|null} [opener]
-     * @returns {Promise<boolean>}
-     */
-    function openManage(itemId, opener = null) { return openDialog('manage', itemId, opener); }
-
-    /**
-     * Wire one row: let jellyfin-web close the sheet, then act a tick later, if
-     * the row still belongs to this item, user, page and ⋮ press (A3). The
-     * dialogs may still have to load: a newer ⋮ press, a navigation or another
-     * version selected on the detail page meanwhile cancels the action too (the
-     * press and page are taken from the row's binding at the click, before
-     * anything is deferred).
-     * @param {HTMLElement} row
-     * @param {'search'|'interactive'|'manage'} kind
-     * @param {string} itemId
-     * @param {HTMLElement|null} opener
-     * @param {number} epoch
-     */
-    function wire(row, kind, itemId, opener, epoch) {
-        row.addEventListener('click', () => {
-            const binding = bindings.get(row);
-            // A row a reused sheet dropped (another item's), or one of an older press, is never acted on.
-            if (!row.isConnected || !binding || !stillBound(binding.gen, binding.route) || !sameVersion(binding.page, itemId)) return;
-            const { gen, route, page } = binding;
-            setTimeout(() => {
-                if (!stillValid(row, itemId, epoch, kind === 'manage', gen, route, page)) return;
-                if (kind === 'search') { P.runAutoSearch(itemId); return; }
-                openDialog(kind, itemId, opener, () => row.dataset.jeItemId === itemId && stillBound(gen, route) && sameVersion(page, itemId))
-                    .catch((err) => console.warn(LOG, 'could not open the dialog:', err));
-            }, 0);
-        });
-    }
-
-    /**
-     * Add the rows to the open item menu for the captured item, or drop rows a
-     * reused sheet still holds for another item (A3).
-     * @returns {Promise<void>}
-     */
-    async function inject() {
-        const scroller = activeScroller();
-        if (!scroller) return;
-        /** @returns {HTMLElement[]} The arr rows the sheet holds now. */
-        const existing = () => /** @type {HTMLElement[]} */ (Array.from(scroller.querySelectorAll(ROW_SELECTOR)));
-        // The multi-select / long-press sheet is never an item menu: clear it whatever the context.
-        if (scroller.querySelector('[data-id="selectall"]')) { for (const row of existing()) row.remove(); return; }
-        const ctx = context;
-        // No fresh ⋮ press: leave the sheet alone (our own rows trigger this observer too).
-        if (!ctx) return;
-        if (Date.now() - ctx.ts > CONTEXT_TTL_MS || !P.isCurrent(ctx.epoch)) { context = null; return; }
-        // A fresh press for another item: its rows go first, even if this item gets none.
-        for (const row of existing()) if (row.dataset.jeItemId !== ctx.itemId) row.remove();
-        // Not (yet) an item menu: keep the context for when the sheet's rows arrive.
-        if (!scroller.querySelector(ITEM_ROW_SELECTOR)) return;
-        if (existing().length) {
-            // The same item's ⋮ again: its rows stay and now belong to this press.
-            for (const row of existing()) bindings.set(row, { gen: ctx.gen, route: ctx.route, page: ctx.page });
-            context = null;
-            return;
-        }
-        if (!P.searchEnabled() || !P.isAdmin()) { context = null; return; }
-        let type = ctx.type;
-        if (!type && ctx.item) {
-            const item = await ctx.item;
-            // Another version selected meanwhile: the type is not that item's, so it gets no rows (like a stale route).
-            if (context !== ctx || !scroller.isConnected || !P.isCurrent(ctx.epoch)) return;
-            if (!sameVersion(ctx.page, ctx.itemId)) { context = null; return; }
-            type = item?.Type || null;
-        }
-        const service = P.serviceForType(type);
-        // One ⋮ press, one item menu: a later sheet never gets rows for this item.
-        context = null;
-        if (!service || !P.serviceConfigured(service) || existing().length) return;
-
-        const { itemId, opener, epoch, gen, route, page } = ctx;
-        /** @type {[string, 'search'|'interactive'|'manage', string, string][]} */
-        const plan = [[ROWS.search, 'search', 'search', JE.t('arr_search_action_search', { service: P.serviceLabel(service) })]];
-        if (P.supportsInteractive(type)) plan.push([ROWS.interactive, 'interactive', 'travel_explore', JE.t('arr_search_action_interactive')]);
-        if (P.manageEnabled()) plan.push([ROWS.manage, 'manage', 'dns', JE.t('arr_search_action_manage', { service: P.serviceLabel(service) })]);
-        const anchor = scroller.querySelector(ANCHOR_SELECTOR);
-        /** @type {HTMLElement|null} */
-        let last = null;
-        for (const [dataId, kind, icon, text] of plan) {
-            const row = buildRow(scroller, dataId, icon, text);
-            row.dataset.jeItemId = itemId;
-            bindings.set(row, { gen, route, page });
-            wire(row, kind, itemId, opener, epoch);
-            if (anchor) anchor.before(row); else scroller.appendChild(row);
-            last = row;
-        }
-        fitSheet(scroller);
-        if (last) { try { JE.internals?.features?.fitRemoveItemToMenu?.(last, scroller); } catch { /* native sizing */ } }
-    }
-
-    /**
-     * @param {MutationRecord[]} mutations
-     * @returns {boolean} The batch touched an action sheet.
-     */
-    function touchesSheet(mutations) {
-        for (const m of mutations) {
-            if (/** @type {Element} */ (m.target).closest?.(SHEET_SELECTOR)) return true;
-            for (const node of m.addedNodes) {
-                if (node.nodeType === 1 && (/** @type {Element} */ (node).matches(SHEET_SELECTOR) || /** @type {Element} */ (node).querySelector(SHEET_SELECTOR))) return true;
-            }
-        }
-        return false;
-    }
-
-    /** Run inject once in the next frame. */
-    function schedule() {
-        if (scheduled) return;
-        scheduled = true;
-        requestAnimationFrame(() => {
-            scheduled = false;
-            inject().catch((err) => console.warn(LOG, 'could not add the rows to the item menu:', err));
-        });
-    }
-
-    /**
-     * A Home or library tab switch cancels a row action still waiting on the
-     * dialogs (S7): the card it came from is no longer on screen. jellyfin-web's
-     * emby-tabs dispatches a non-bubbling beforetabchange on the tab strip
-     * before it switches (also for a TV remote or a programmatic select), while
-     * a clicked tab leaves the address as it is, so neither routeNow nor
-     * P.routeKey can see it. Bumping the press generation fails stillBound for
-     * every pending row action; the open dialogs themselves are not affected.
-     */
-    function onTabChange() { captureGen++; }
-
-    document.addEventListener('click', capture, true);
-    document.addEventListener('contextmenu', capture, true);
-    document.addEventListener('command', capture, true);
-    // Capture phase: the event does not bubble from the tab strip.
-    document.addEventListener('beforetabchange', onTabChange, true);
-    JE.core.dom?.onBodyMutation?.('arr-search-item-menu', (mutations) => {
-        if (scheduled || !touchesSheet(mutations)) return;
-        // Without a fresh press only a multi-select sheet holding our rows needs work.
-        if (!context && !document.querySelector(`.actionSheetScroller [data-id="selectall"]`)) return;
-        schedule();
-    }, { priority: 1 });
-    JE.session?.onUserChange?.('arr-search-item-menu', () => { context = null; P.reset?.(); });
-
-    JE.arrSearch = {
-        inject,
-        ROWS,
-        runAutoSearch: (/** @type {string} */ itemId) => P.runAutoSearch(itemId),
-        openInteractive,
-        openManage,
+  // client/src/features/shared/about-to-press.ts
+  var REST_MS = { pointer: 60, focus: 200 };
+  function aboutToPress(row, ask) {
+    let resting;
+    let still = null;
+    const at = (event) => `${event.clientX},${event.clientY}`;
+    const rest = (ms) => {
+      window.clearTimeout(resting);
+      resting = window.setTimeout(ask, ms);
     };
-})(window.JellyfinEnhanced);
+    const leave = () => {
+      window.clearTimeout(resting);
+      still = null;
+    };
+    row.addEventListener("pointerenter", (event) => {
+      still = at(event);
+    });
+    row.addEventListener("pointermove", (event) => {
+      if (still === null || still === at(event) && !event.movementX && !event.movementY) return;
+      still = null;
+      rest(REST_MS.pointer);
+    });
+    row.addEventListener("focus", () => {
+      rest(REST_MS.focus);
+    });
+    row.addEventListener("pointerdown", () => {
+      leave();
+      ask();
+    });
+    row.addEventListener("pointerleave", leave);
+    row.addEventListener("blur", leave);
+  }
+
+  // client/src/features/shared/item-menu.ts
+  var plainId = (id) => String(id ?? "").replace(/-/g, "").toLowerCase();
+  function pageItemType(page, itemId) {
+    const button = page?.querySelector(".btnPlaystate[data-id][data-type]");
+    if (!page || !button) return null;
+    const shown = plainId(button.dataset.id);
+    const versions = () => [...page.querySelectorAll("select.selectSource option")].map((option) => plainId(option.value));
+    return shown === itemId || versions().includes(itemId) && versions().includes(shown) ? button.dataset.type || null : null;
+  }
+  function showsAnother(page, itemId) {
+    return !!page.querySelector(".btnPlaystate[data-id]") && !pageItemType(page, itemId);
+  }
+  function leavesHeld(event, opener) {
+    const { target } = event;
+    if (event.type !== "click" || !opener || !(target instanceof Element)) return false;
+    return !!target.closest(".btnToggleContextMenu") || !opener.matches('[data-action="menu"], .btnMoreCommands') && !opener.contains(target) && !target.closest(".actionSheet, .dialogContainer");
+  }
+  var ON_SCREEN = "jeMenuOnScreen";
+  var sheetOf = (scroller) => scroller.closest(".actionSheet, .dialog");
+  var lowest = () => (document.documentElement.clientHeight || window.innerHeight || 0) - 10;
+  function noteMenu(scroller) {
+    const sheet = sheetOf(scroller);
+    if (sheet && !sheet.dataset[ON_SCREEN]) window.requestAnimationFrame(() => {
+      sheet.dataset[ON_SCREEN] = "1";
+    });
+  }
+  function fitMenu(scroller) {
+    const sheet = sheetOf(scroller), top = parseFloat(sheet?.style.top ?? "");
+    if (!sheet || !Number.isFinite(top) || sheet.dataset[ON_SCREEN]) return;
+    const overflow = top + sheet.offsetHeight - lowest();
+    if (overflow > 0) sheet.style.top = `${Math.max(10, top - overflow)}px`;
+  }
+  function addMenuRows(scroller, rows, anchor) {
+    const sheet = sheetOf(scroller);
+    if (sheet?.dataset[ON_SCREEN]) {
+      const top = parseFloat(sheet.style.top), height = sheet.offsetHeight;
+      sheet.style.maxHeight = `${Math.max(height, Number.isFinite(top) ? lowest() - top : 0)}px`;
+      sheet.style.width = `${sheet.offsetWidth}px`;
+      if (!Number.isFinite(top)) scroller.style.maxHeight = `${scroller.offsetHeight}px`;
+      scroller.append(...rows);
+      return;
+    }
+    if (anchor) anchor.before(...rows);
+    else scroller.append(...rows);
+    fitMenu(scroller);
+  }
+
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE2, feature) {
+    let started = false;
+    return JE2.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
+  }
+
+  // client/src/features/shared/host.ts
+  function client() {
+    const host = window;
+    if (!host.ApiClient) throw new Error("Jellyfin ApiClient unavailable");
+    return host.ApiClient;
+  }
+
+  // client/src/features/shared/menu-turns.ts
+  var ANSWER_MS = 3e4;
+  function createMenuTurns() {
+    let presses = [], pressing = null;
+    let tap = null;
+    const sure = /* @__PURE__ */ new WeakMap();
+    const inPress = () => pressing?.event.eventPhase ? pressing.press : null;
+    const waiting = () => presses = presses.filter(({ until }) => until === null || until > Date.now());
+    function hear(client2) {
+      if (tap?.client === client2) return;
+      hearNoMore();
+      const ask = client2.getItem, own = Object.getOwnPropertyDescriptor(client2, "getItem");
+      const pass = (userId, itemId) => {
+        const answer = ask.call(client2, userId, itemId), press = inPress();
+        if (press && (pressing?.page || press.title === itemId.replace(/-/g, "").toLowerCase())) {
+          if (!press.reads++) press.until = null;
+          press.open++;
+          answer.then(
+            () => {
+              press.open--;
+              press.until ?? (press.until = Date.now() + ANSWER_MS);
+            },
+            () => {
+              press.open--;
+              if (!--press.reads && press.until === null) presses = presses.filter((other) => other !== press);
+            }
+          );
+        }
+        return answer;
+      };
+      client2.getItem = pass;
+      tap = { client: client2, own, pass };
+    }
+    function hearNoMore() {
+      if (tap?.client.getItem !== tap?.pass) return;
+      if (tap?.own) Object.defineProperty(tap.client, "getItem", tap.own);
+      else if (tap) Reflect.deleteProperty(tap.client, "getItem");
+      tap = null;
+    }
+    return {
+      /** A click or a menu command, and what it was on: noted when a menu comes of it. */
+      heard(event, on) {
+        const { target } = event, page = target instanceof Element && !!target.closest(".btnMoreCommands");
+        if (event.type === "command" ? !on || page : event.type !== "click" || !(target instanceof Element) || !!target.closest(".card")?.querySelector(".itemSelectionPanel") || on === void 0 && !target.closest(".btnToggleContextMenu")) return;
+        const press = { title: on?.itemId ?? "", until: Date.now() + ANSWER_MS, reads: 0, open: page || on?.opener?.closest('[data-playlistid], [data-type="Playlist"]') ? 1 : 0 };
+        waiting().push(press);
+        pressing = on || page ? { press, event, page } : null;
+        if (pressing) hear(client());
+      },
+      /** Whether a menu, or the one of `title`, may still come. */
+      waits(title) {
+        return waiting().some((press) => title === void 0 || press.title === title);
+      },
+      /** This menu is here: whether it is known to be the one of `title`, the one pressed last. */
+      came(menu, title) {
+        let known = sure.get(menu);
+        if (known === void 0) {
+          const all = waiting(), ready = all.filter(({ until }) => until !== null);
+          known = ready.length ? ready.every((press) => press.title !== null && press.title === title) : !all.length;
+          sure.set(menu, known);
+          const mixed = ready.some((press) => press.title !== ready[0]?.title), done = mixed ? ready.pop() : ready.shift();
+          presses = all.filter((press) => press !== done && (!press.reads || press.open));
+          if (mixed) for (const press of ready) press.title = null;
+        }
+        return known;
+      },
+      /** Nothing is waited for any more, and nothing listened to. */
+      forget() {
+        presses = [];
+        pressing = null;
+        hearNoMore();
+      }
+    };
+  }
+
+  // client/src/features/arr-search/core/item-id.ts
+  function normalizeItemId(id) {
+    const clean = String(id ?? "").replace(/-/g, "").toLowerCase();
+    return /^[0-9a-f]{32}$/.test(clean) ? clean : null;
+  }
+
+  // client/src/features/arr-search/menu/item-press.ts
+  function routeItemId() {
+    const query = window.location.hash.split("?")[1] ?? window.location.search.slice(1);
+    return normalizeItemId(new URLSearchParams(query).get("id"));
+  }
+  var versionId = (page) => normalizeItemId(page.querySelector(".selectSource")?.value) ?? routeItemId();
+  function createPressTracker(ctx2, runtime2) {
+    const JE2 = ctx2.core;
+    let latest = null;
+    const routeNow = () => runtime2.routeKey(window.location.href);
+    async function readType(itemId) {
+      try {
+        const item = await JE2.helpers?.getItemCached?.(itemId);
+        return typeof item === "object" && item !== null && "Type" in item && typeof item.Type === "string" ? item.Type : null;
+      } catch {
+        return null;
+      }
+    }
+    function pressOf(event) {
+      if (event.type === "command" && !(event instanceof CustomEvent && event.detail?.command === "menu")) return void 0;
+      const { target } = event;
+      if (!(target instanceof Element) || target.closest(".actionSheet, .dialogContainer, .je-as-backdrop")) return void 0;
+      const common = { at: Date.now(), epoch: runtime2.epoch(), route: routeNow() };
+      const more = target.closest(".btnMoreCommands");
+      const page = more?.closest("#itemDetailPage");
+      if (more && page) {
+        const itemId2 = versionId(page);
+        if (!itemId2 || showsAnother(page, itemId2)) return null;
+        const type = pageItemType(page, itemId2);
+        const item = !type && runtime2.searchEnabled() && runtime2.isAdmin() ? readType(itemId2) : null;
+        return { ...common, itemId: itemId2, type, item, opener: more, page };
+      }
+      const byClick = event.type === "click";
+      const trigger = byClick ? target.closest('button[data-action="menu"]') : target;
+      if (!trigger) return void 0;
+      const card = trigger.closest(".card[data-id], .listItem[data-id], [data-id][data-type]");
+      const itemId = normalizeItemId(card?.dataset.id);
+      if (!card || !itemId) return byClick ? null : void 0;
+      return { ...common, itemId, type: card.dataset.type ?? null, item: null, opener: byClick && trigger instanceof HTMLElement ? trigger : card, page: null };
+    }
+    const sameVersion = (press) => !press.page || press.page.isConnected && versionId(press.page) === press.itemId;
+    return {
+      routeNow,
+      sameVersion,
+      /** Take note of an event; the press it made, null when it was on an item of no use, undefined when it was no press. */
+      capture(event) {
+        const press = pressOf(event);
+        if (press !== void 0) latest = press;
+        return press;
+      },
+      /**
+       * Whether an action still belongs to what the user did: no newer press, the same page and version, and the same
+       * user signed in.
+       */
+      isCurrent: (press) => press === latest && routeNow() === press.route && sameVersion(press) && runtime2.isCurrent(press.epoch),
+      /**
+       * Drop the press: another Home or library tab is shown (the address does not change for that), so a row action
+       * still waiting for the dialogs came from a card that is gone.
+       */
+      forget() {
+        latest = null;
+      }
+    };
+  }
+
+  // client/src/features/shared/dom.ts
+  function createCustomElement(tag, is) {
+    const create = document.createElement;
+    const element = create.call(document, tag, is);
+    if (element.getAttribute("is") !== is) element.setAttribute("is", is);
+    return element;
+  }
+
+  // client/src/features/arr-search/menu/sheet.ts
+  var ITEM_ROWS = [
+    "addtocollection",
+    "addtoplaylist",
+    "share",
+    "edit",
+    "editimages",
+    "editsubtitles",
+    "identify",
+    "moremediainfo",
+    "refresh",
+    "delete",
+    "download",
+    "copy-stream",
+    "playallfromhere",
+    "queueallfromhere",
+    "resume",
+    "play",
+    "queue",
+    "shuffle",
+    "instantmix",
+    "multiSelect",
+    "removefromcollection"
+  ].map((id) => `[data-id="${id}"]`).join(", ");
+  var ANCHOR = '[data-id^="je-maintainerr-"], [data-id="je-media-tags"], [data-id="share"]';
+  var SHEET = ".actionSheet, .actionSheetScroller, .dialogContainer";
+  var MULTI_SELECT = '[data-id="selectall"]';
+  var isItemMenu = (scroller) => scroller.querySelector(ITEM_ROWS) !== null;
+  var isMultiSelect = (scroller) => scroller.querySelector(MULTI_SELECT) !== null;
+  var multiSelectOnScreen = () => document.querySelector(`.actionSheetScroller ${MULTI_SELECT}`) !== null;
+  function activeScroller() {
+    const scrollers = [...document.querySelectorAll(".actionSheetScroller")].reverse();
+    return scrollers.find((scroller) => scroller.offsetParent !== null || scroller.getClientRects().length > 0) ?? scrollers[0] ?? null;
+  }
+  function touchesSheet(mutations) {
+    return mutations.some(({ target, addedNodes }) => target instanceof Element && target.closest(SHEET) !== null || [...addedNodes].some((node) => node instanceof Element && (node.matches(SHEET) || node.querySelector(SHEET) !== null)));
+  }
+  function buildRow(ctx2, scroller, row) {
+    const shared = ctx2.peer("homeRemoval")?.buildNativeActionSheetItem;
+    if (shared) return shared(scroller, row);
+    const button = createCustomElement("button", "emby-button");
+    button.type = "button";
+    const native = scroller.querySelector(".actionSheetMenuItem")?.getAttribute("class") ?? "listItem listItem-button actionSheetMenuItem";
+    button.classList.add(...native.split(/\s+/).filter((name) => name && name !== "selected"));
+    button.dataset.id = row.dataId;
+    const icon = document.createElement("span");
+    icon.className = "actionsheetMenuItemIcon listItemIcon listItemIcon-transparent material-icons";
+    icon.classList.add(row.icon);
+    icon.setAttribute("aria-hidden", "true");
+    const label = document.createElement("div");
+    label.className = "listItemBodyText actionSheetItemText";
+    label.textContent = row.text;
+    const body = document.createElement("div");
+    body.className = "listItemBody actionsheetListItemBody";
+    body.append(label);
+    button.append(icon, body);
+    return button;
+  }
+  function addRows(ctx2, scroller, rows) {
+    addMenuRows(scroller, rows, scroller.querySelector(ANCHOR));
+    const last = rows[rows.length - 1];
+    if (last) ctx2.peer("homeRemoval")?.fitRemoveItemToMenu?.(last, scroller);
+  }
+
+  // client/src/features/arr-search/menu/menu.ts
+  var ROWS = Object.freeze({ search: "je-arr-search", interactive: "je-arr-interactive", manage: "je-arr-manage" });
+  var ROW_SELECTOR = Object.values(ROWS).map((id) => `[data-id="${id}"]`).join(", ");
+  var PRESS_TTL_MS = 5e3;
+  function createMenu(ctx2, runtime2) {
+    const JE2 = ctx2.core;
+    const presses = createPressTracker(ctx2, runtime2);
+    let waiting = null;
+    const turns = createMenuTurns();
+    const pressOfRow = /* @__PURE__ */ new WeakMap();
+    let scheduled = false;
+    const allowed = (kind) => runtime2.isAdmin() && (kind === "manage" ? runtime2.manageEnabled() : runtime2.searchEnabled());
+    async function openDialog(kind, itemId, opener, stillWanted = () => true) {
+      const epoch = runtime2.epoch();
+      const route = presses.routeNow();
+      const wanted = () => runtime2.isCurrent(epoch) && presses.routeNow() === route && allowed(kind) && stillWanted();
+      if (!wanted()) return false;
+      try {
+        await JE2.loader?.ensure?.(["arr-search-dialogs"]);
+      } catch (error) {
+        console.warn(LOG, "could not load the dialogs:", error);
+        if (runtime2.isCurrent(epoch)) runtime2.toast(JE2.t("unknown_error"), "error", { fallback: true });
+        return false;
+      }
+      if (!wanted()) return false;
+      const open = kind === "manage" ? runtime2.openManage : runtime2.openInteractive;
+      if (!open) {
+        console.warn(LOG, `the ${kind} dialog is not available`);
+        runtime2.toast(JE2.t("unknown_error"), "error", { fallback: true });
+        return false;
+      }
+      void open(itemId, opener?.isConnected ? opener : null);
+      return true;
+    }
+    function onRowClick(row, kind) {
+      const press = pressOfRow.get(row);
+      if (!press || !row.isConnected || !presses.isCurrent(press)) return;
+      window.setTimeout(() => {
+        if (!presses.isCurrent(press) || !allowed(kind)) return;
+        if (kind === "search") void runtime2.runAutoSearch(press.itemId);
+        else void openDialog(kind, press.itemId, press.opener, () => presses.isCurrent(press));
+      }, 0);
+    }
+    function askAhead(row, kind) {
+      const press = pressOfRow.get(row);
+      if (!press || !row.isConnected || !presses.isCurrent(press) || !allowed(kind)) return;
+      JE2.loader?.ensure?.(["arr-search-dialogs"]).catch(() => {
+      });
+      runtime2.aboutToOpen(press.itemId, kind === "manage");
+    }
+    function planRows(type) {
+      const service = runtime2.serviceForType(type);
+      if (!service || !runtime2.serviceConfigured(service)) return [];
+      const name = { service: runtime2.serviceLabel(service) };
+      const rows = [{ kind: "search", icon: "search", text: JE2.t("arr_search_action_search", name) }];
+      if (runtime2.supportsInteractive(type)) rows.push({ kind: "interactive", icon: "travel_explore", text: JE2.t("arr_search_action_interactive") });
+      if (runtime2.manageEnabled()) rows.push({ kind: "manage", icon: "dns", text: JE2.t("arr_search_action_manage", name) });
+      return rows;
+    }
+    async function inject() {
+      const scroller = activeScroller();
+      if (!scroller) return;
+      noteMenu(scroller);
+      const rows = () => [...scroller.querySelectorAll(ROW_SELECTOR)];
+      if (isMultiSelect(scroller)) {
+        for (const row of rows()) row.remove();
+        return;
+      }
+      const menu = isItemMenu(scroller), sure = !menu || turns.came(scroller, waiting?.itemId);
+      if (!sure && !(waiting && turns.waits(waiting.itemId))) waiting = null;
+      const press = sure ? waiting : null;
+      if (!press) return;
+      if (Date.now() - press.at > PRESS_TTL_MS || !presses.isCurrent(press)) {
+        waiting = null;
+        return;
+      }
+      for (const row of rows()) if (row.dataset.jeItemId !== press.itemId) row.remove();
+      if (!menu) return;
+      const existing = rows();
+      if (existing.length || !allowed("search")) {
+        for (const row of existing) pressOfRow.set(row, press);
+        waiting = null;
+        return;
+      }
+      const type = press.type ?? await press.item;
+      if (waiting !== press) return;
+      if (!scroller.isConnected || !runtime2.isCurrent(press.epoch)) return;
+      waiting = null;
+      if (!type || !presses.isCurrent(press)) return;
+      addRows(ctx2, scroller, planRows(type).map(({ kind, icon, text }) => {
+        const row = buildRow(ctx2, scroller, { dataId: ROWS[kind], icon, text });
+        row.dataset.jeItemId = press.itemId;
+        pressOfRow.set(row, press);
+        row.addEventListener("click", () => {
+          onRowClick(row, kind);
+        });
+        if (kind !== "search") aboutToPress(row, () => {
+          askAhead(row, kind);
+        });
+        return row;
+      }));
+    }
+    function schedule() {
+      if (scheduled) return;
+      scheduled = true;
+      window.requestAnimationFrame(() => {
+        scheduled = false;
+        inject().catch((error) => {
+          console.warn(LOG, "could not add the rows to the item menu:", error);
+        });
+      });
+    }
+    const dropRows = (gone) => {
+      for (const kind of Object.keys(ROWS)) if (gone(kind)) document.querySelectorAll(`[data-id="${ROWS[kind]}"]`).forEach((row) => {
+        row.remove();
+      });
+    };
+    const lifecycle = JE2.core.lifecycle.register("arr-search-item-menu");
+    liveFeature(JE2, {
+      name: "arr-search-menu",
+      config: ["ArrSearchEnabled", "ArrSearchManageEnabled"],
+      enabled: runtime2.searchEnabled,
+      start(undo) {
+        lifecycle.teardown();
+        undo(lifecycle);
+        undo(() => {
+          waiting = null;
+          turns.forget();
+          dropRows(() => true);
+        });
+        for (const type of ["click", "contextmenu", "command"]) {
+          lifecycle.addListener(document, type, (event) => {
+            const press = presses.capture(event);
+            if (allowed("search")) turns.heard(event, press);
+            if (press !== void 0) waiting = press;
+            else if (leavesHeld(event, waiting?.opener)) waiting = null;
+          }, true);
+        }
+        lifecycle.addListener(document, "beforetabchange", () => {
+          presses.forget();
+          waiting = null;
+        }, true);
+        const sheets = JE2.core.dom?.onBodyMutation?.("arr-search-item-menu", (mutations) => {
+          if (!scheduled && touchesSheet(mutations) && (waiting || turns.waits() || multiSelectOnScreen())) schedule();
+        }, { priority: 1, outsideCards: true });
+        undo(() => {
+          sheets?.unsubscribe();
+        });
+        return () => {
+          dropRows((kind) => !allowed(kind));
+        };
+      }
+    })();
+    JE2.session?.onUserChange("arr-search-item-menu", () => {
+      waiting = null;
+      turns.forget();
+    });
+    return {
+      inject,
+      ROWS,
+      runAutoSearch: (itemId) => runtime2.runAutoSearch(itemId),
+      openInteractive: (itemId, opener = null) => openDialog("interactive", itemId, opener),
+      openManage: (itemId, opener = null) => openDialog("manage", itemId, opener)
+    };
+  }
+
+  // client/src/features/arr-search/menu/menu-entry.ts
+  var { JE, ctx, runtime } = arrSearchRuntime();
+  JE.arrSearch = createMenu(ctx, runtime);
+})();
+})();
+//# sourceMappingURL=arr-search-menu.js.map

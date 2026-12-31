@@ -77,6 +77,7 @@ export function fakeIntersections() {
   return {
     FakeIntersectionObserver,
     observed: () => [...observers].flatMap(o => [...o.targets]),
+    options: () => [...observers].map(o => o.options),
     intersect(cards, inView = true) {
       for (const o of observers) {
         const entries = cards.filter(c => o.targets.has(c)).map(target => ({ target, isIntersecting: inView }));
@@ -106,9 +107,9 @@ export const detailsHtml = (type = 'Episode', id) => `<div id="itemDetailPage" c
 /**
  * The real arr-progress modules with fast timings.
  * @param {import('node:test').TestContext} t
- * @param {{html?: string, hash?: string, server?: object, config?: object, admin?: boolean, apiClient?: object, items?: object, start?: boolean}} [options]
+ * @param {{live?: object, html?: string, hash?: string, server?: object, config?: object, admin?: boolean, apiClient?: object, items?: object, start?: boolean}} [options]
  */
-export function setupProgress(t, { html = '', hash = '#/home', server = fakeServer(), config = {}, admin = true, apiClient = {}, items = {}, start = true } = {}) {
+export function setupProgress(t, { html = '', hash = '#/home', server = fakeServer(), config = {}, admin = true, apiClient = {}, items = {}, start = true, live } = {}) {
   const io = fakeIntersections();
   const itemReads = [];
   const replays = [];
@@ -127,6 +128,7 @@ export function setupProgress(t, { html = '', hash = '#/home', server = fakeServ
     JE: {
       pluginConfig: { ArrProgressActive: true, ArrArrivalActive: true, ...config },
       currentSettings: { isAdmin: admin },
+      live: live?.live,
       t: englishT,
       helpers: {
         // As enhanced/helpers.js: the signed-in user's server-computed settings, which plugin.js clears on a switch.

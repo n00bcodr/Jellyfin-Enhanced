@@ -1,18 +1,149 @@
-// /js/arr/requests/requests-page-styles.js
-// Requests Page — CSS and theme-color injection (split from requests-page.js).
-// Owns the single injection site for the feature's styles; all former call
-// sites route through P.injectStyles, deduped by style id via JE.core.ui.injectCss.
-(function () {
-  "use strict";
+(() => {
+"use strict";
+(() => {
+  var __defProp = Object.defineProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
 
-  const JE = window.JellyfinEnhanced;
-  // Private cross-module wiring for the split requests page (js/arr/requests/requests-page-*.js).
-  // Not part of the public JE.* surface.
-  JE.internals = JE.internals || {};
-  const P = (JE.internals.requestsPage = JE.internals.requestsPage || {});
+  // client/src/host/context.ts
+  function featureContext(feature, core, slots) {
+    const shared = core.core?.featureContext;
+    if (typeof shared !== "function") {
+      throw new Error(`${feature}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);
+    }
+    return shared(feature, core, slots);
+  }
+  function publishSharedModules(modules) {
+    const JE = window.JellyfinEnhanced;
+    if (!JE) return;
+    const core = JE.core ?? (JE.core = {});
+    let registry = core.sharedModules;
+    if (!registry) {
+      registry = /* @__PURE__ */ Object.create(null);
+      Object.defineProperty(core, "sharedModules", { value: registry, configurable: true, writable: true, enumerable: false });
+    }
+    for (const [id, namespace] of Object.entries(modules)) registry[id] ?? (registry[id] = namespace);
+  }
 
-  // CSS Styles - minimal styling to fit Jellyfin's theme
-  const CSS_STYLES = `
+  // client/src/features/downloads/runtime.ts
+  var runtime_exports = {};
+  __export(runtime_exports, {
+    runtime: () => runtime
+  });
+
+  // client/src/features/downloads/active-container.ts
+  var CONTAINER_ID = "je-downloads-container";
+  function standaloneContainer(state) {
+    if (!state.pageVisible) return null;
+    const page = document.getElementById("je-downloads-page");
+    return page && !page.classList.contains("hide") ? page.querySelector(`#${CONTAINER_ID}`) : null;
+  }
+  function tabContainer(state) {
+    const tab = state._customTabContainer;
+    return tab && document.contains(tab) && !window.location.hash.includes("userpluginsettings") ? tab : null;
+  }
+  function activeContainer(state) {
+    return standaloneContainer(state) ?? tabContainer(state) ?? document.getElementById(CONTAINER_ID);
+  }
+
+  // client/src/features/shared/tab-container.ts
+  var isHomeAddress = (hash) => /^(?:#!?\/home(?:\.html)?(?:[?#].*)?)?$/.test(hash);
+  var KEEP_MS = 30 * 6e4;
+
+  // client/src/features/downloads/runtime.ts
+  function runtime(deps) {
+    if (deps.P.runtime) return deps.P.runtime;
+    const { JE, P, host } = deps;
+    let generation = 0, disposed = false;
+    const place = () => !host.document ? null : isHomeAddress(host.location.hash) ? "home" : host.location.pathname + host.location.hash;
+    let workRoute = place();
+    const lanes = /* @__PURE__ */ new Map();
+    const removers = [];
+    const identityLease = () => {
+      const api = host.ApiClient, epoch = JE.session?.getEpoch();
+      const serverId = () => typeof api?.serverId === "function" ? api.serverId() : api?.serverId;
+      const identity = api?.getCurrentUserId(), server = api?.serverAddress?.(), base = api?.getUrl("/"), token = api?.accessToken?.(), id = serverId();
+      return { current: () => !disposed && !!host.document && host.ApiClient === api && (epoch === void 0 || JE.session?.isCurrent(epoch) === true) && api?.getCurrentUserId() === identity && api?.serverAddress?.() === server && api?.getUrl("/") === base && api?.accessToken?.() === token && serverId() === id };
+    };
+    const owner = {
+      cleanup(callback) {
+        removers.push(callback);
+      },
+      installed: /* @__PURE__ */ new Set(),
+      captureIdentity: identityLease,
+      capture(lane) {
+        const version = generation, identity = identityLease();
+        const route = workRoute = place();
+        const container = P.state ? activeContainer(P.state) : document.getElementById("je-downloads-container");
+        const serial = lane ? (lanes.get(lane) || 0) + 1 : 0;
+        if (lane) lanes.set(lane, serial);
+        const here = () => !disposed && identity.current() && (!container || container.isConnected && !container.closest(".hide, [hidden]") && (!container.closest(".tabContent") || container.closest(".tabContent")?.classList.contains("is-active") === true)) && place() === route;
+        return { here, current: () => generation === version && (!lane || lanes.get(lane) === serial) && here() };
+      },
+      invalidate() {
+        generation++;
+        if (P.state) {
+          P.state.isLoading = false;
+        }
+      },
+      listen(target, event, callback, capture = false) {
+        target.addEventListener(event, callback, capture);
+        removers.push(() => target.removeEventListener(event, callback, capture));
+      },
+      dispose() {
+        disposed = true;
+        owner.invalidate();
+        removers.splice(0).forEach((remove) => remove());
+        if (P.state?.pollTimer) {
+          clearInterval(P.state.pollTimer);
+          P.state.pollTimer = null;
+        }
+      }
+    };
+    P.runtime = owner;
+    const navigated = () => {
+      if (place() !== workRoute) owner.invalidate();
+    };
+    owner.listen(host, "hashchange", navigated);
+    owner.listen(host, "popstate", navigated);
+    owner.listen(host, "je:navigate", navigated);
+    owner.listen(document, "viewhide", (event) => {
+      if (event.target instanceof Element && (event.target.id === "je-downloads-page" || event.target.contains(P.state ? activeContainer(P.state) : document.getElementById("je-downloads-container")))) owner.invalidate();
+    });
+    JE.core?.lifecycle?.register("arr-requests-page").track(() => owner.dispose());
+    return owner;
+  }
+
+  // client/src/features/downloads/host.ts
+  var host_exports = {};
+  __export(host_exports, {
+    downloadsHost: () => downloadsHost
+  });
+  function downloadsHost() {
+    var _a;
+    const host = window;
+    const JE = host.JellyfinEnhanced;
+    if (!JE) throw new Error("Downloads loaded before Jellyfin Enhanced");
+    const ctx = featureContext("downloads", JE, {
+      facades: ["downloadsPage", "initializeDownloadsPage", "requestsTabBadge"],
+      internalSlots: ["requestsPage"],
+      internalsObject: () => JE.internals || (JE.internals = {})
+    });
+    const P = (_a = ctx.own).requestsPage || (_a.requestsPage = {});
+    return { JE, P, host, ctx, getApi: () => {
+      if (!host.ApiClient) throw new Error("API client unavailable");
+      return host.ApiClient;
+    } };
+  }
+
+  // client/generated-shared/publish/js/arr/requests/requests-page-styles.js.ts
+  publishSharedModules({ "features/downloads/runtime": runtime_exports, "features/downloads/host": host_exports });
+
+  // client/src/features/downloads/downloads.css
+  var downloads_default = `
+        :root { --je-ink: var(--jf-palette-text-primaryChannel, 255 255 255); --je-ground: var(--jf-palette-common-backgroundChannel, 0 0 0); }
         .je-msym-rounded {
             font-family: 'JE Material Symbols Rounded';
             font-weight: normal;
@@ -55,9 +186,10 @@
         }
         .je-downloads-grid {
           display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+          grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
           gap: 1.1em;
         }
+        .je-requests-more { margin-top: 1.1em; }
         .je-download-card, .je-request-card {
             background: rgba(128,128,128,0.1);
             border-radius: 0.25em;
@@ -112,15 +244,18 @@
             flex-wrap: wrap;
             margin-top: auto;
         }
-        .je-download-badge, .je-request-status {
+        .je-download-badge {
           font-size: 0.72rem;
           padding: 0.3rem 0.6rem;
           border-radius: 999px;
           text-transform: uppercase;
           font-weight: 700;
           color: #fff;
+          /* Darkens the colour of the state, or white cannot be read on it. */
+          box-shadow: inset 0 0 0 10em rgba(0,0,0,0.55);
         }
         .je-arr-badge {
+          box-shadow: none;
           display: inline-flex;
           align-items: center;
           justify-content: center;
@@ -218,12 +353,18 @@
         }
         .je-request-title-link {
             cursor: pointer;
+            color: inherit;
+            text-decoration: none;
         }
-        .je-request-title-link:hover {
+        .je-request-title-link:hover,
+        .je-request-title-link:focus-visible,
+        .layout-tv .je-request-title-link:focus {
             text-decoration: underline;
         }
-        .je-request-status {
-            flex-shrink: 0;
+        .je-request-title-link:focus-visible,
+        .layout-tv .je-request-title-link:focus {
+            outline: 2px solid currentColor;
+            outline-offset: -2px;
         }
         .je-request-meta {
           display: flex;
@@ -294,20 +435,20 @@
         }
         .je-request-approve-btn { background: #4caf50; color: #fff; }
         .je-request-decline-btn { background: #f44336; color: #fff; }
-        .je-request-approve-btn:hover { background: #43a047; }
-        .je-request-decline-btn:hover { background: #e53935; }
+        .je-request-approve-btn:hover:not(:disabled):not([aria-disabled="true"]) { background: #43a047; }
+        .je-request-decline-btn:hover:not(:disabled):not([aria-disabled="true"]) { background: #e53935; }
         .je-request-options-btn { background: rgba(255,255,255,0.12); color: inherit; }
-        .je-request-options-btn:hover { background: rgba(255,255,255,0.25); }
+        .je-request-options-btn:hover:not(:disabled):not([aria-disabled="true"]) { background: rgba(255,255,255,0.25); }
         .je-request-remove-btn { background: rgba(255,255,255,0.12); color: #ff8a80; }
-        .je-request-remove-btn:hover { background: #c62828; color: #fff; }
+        .je-request-remove-btn:hover:not(:disabled):not([aria-disabled="true"]) { background: #c62828; color: #fff; }
         .je-request-approve-btn .material-icons,
         .je-request-decline-btn .material-icons,
         .je-request-options-btn .material-icons,
         .je-request-remove-btn .material-icons { font-size: 20px; }
-        .je-request-approve-btn:disabled,
-        .je-request-decline-btn:disabled,
-        .je-request-options-btn:disabled,
-        .je-request-remove-btn:disabled { opacity: 0.5; cursor: default; }
+        .je-request-approve-btn:disabled, .je-request-approve-btn[aria-disabled="true"],
+        .je-request-decline-btn:disabled, .je-request-decline-btn[aria-disabled="true"],
+        .je-request-options-btn:disabled, .je-request-options-btn[aria-disabled="true"],
+        .je-request-remove-btn:disabled, .je-request-remove-btn[aria-disabled="true"] { opacity: 0.5; cursor: default; }
         .je-issues-section h2 {
           font-size: 1.5em;
           margin-bottom: 1em;
@@ -333,6 +474,13 @@
           flex-wrap: wrap;
           gap: 0.4em;
           min-width: 0;
+        }
+        .je-skeleton-text.je-issue-untitled {
+          display: inline-block;
+          width: 9em;
+          max-width: 100%;
+          margin: 0;
+          vertical-align: middle;
         }
         .je-issue-title {
           font-weight: 600;
@@ -386,8 +534,8 @@
           border-radius: 999px;
           border: 1px solid rgba(255,255,255,0.12);
         }
-        .je-issue-status-open { background: rgba(234, 179, 8, 0.25); color: #f0f9ff; border-color: rgba(234, 179, 8, 0.5); }
-        .je-issue-status-resolved { background: rgba(34, 197, 94, 0.25); color: #f0f9ff; border-color: rgba(34, 197, 94, 0.5); }
+        .je-issue-status-open { background: rgba(234, 179, 8, 0.25); color: rgba(var(--je-ink) / .96); border-color: rgba(234, 179, 8, 0.5); }
+        .je-issue-status-resolved { background: rgba(34, 197, 94, 0.25); color: rgba(var(--je-ink) / .96); border-color: rgba(34, 197, 94, 0.5); }
         .je-issue-type-chip {
           font-size: 0.7em;
           font-weight: 700;
@@ -397,7 +545,7 @@
           border-radius: 999px;
           background: rgba(59, 130, 246, 0.25);
           border: 1px solid rgba(59, 130, 246, 0.5);
-          color: #f0f9ff;
+          color: rgba(var(--je-ink) / .96);
         }
         .je-pagination {
             display: flex;
@@ -441,19 +589,19 @@
           letter-spacing: 0.02em;
           font-size: 0.72rem;
           text-transform: uppercase;
-          background: rgba(255, 255, 255, 0.08);
-          border: 1px solid rgba(255, 255, 255, 0.12);
+          background: rgba(var(--je-ink) / 0.08);
+          border: 1px solid rgba(var(--je-ink) / 0.18);
+          color: rgba(var(--je-ink) / .96);
         }
-        .je-requests-status-chip.je-chip-available { background: rgba(34, 197, 94, 0.25); color: #f0f9ff; border-color: rgba(34, 197, 94, 0.5); }
-        .je-requests-status-chip.je-chip-partial { background: rgba(234, 179, 8, 0.25); color: #f0f9ff; border-color: rgba(234, 179, 8, 0.5); }
-        .je-requests-status-chip.je-chip-processing { background: rgba(59, 130, 246, 0.25); color: #f0f9ff; border-color: rgba(59, 130, 246, 0.5); }
-        .je-requests-status-chip.je-chip-requested { background: rgba(168, 85, 247, 0.25); color: #f0f9ff; border-color: rgba(168, 85, 247, 0.5); }
-        .je-requests-status-chip.je-chip-pending { background: rgba(234, 179, 8, 0.25); color: #f0f9ff; border-color: rgba(234, 179, 8, 0.5); }
-        .je-requests-status-chip.je-chip-rejected,
-        .je-requests-status-chip.je-chip-declined { background: rgba(248, 113, 113, 0.25); color: #f0f9ff; border-color: rgba(248, 113, 113, 0.5); }
-        .je-requests-status-chip.je-chip-blocklisted { background: rgba(245, 158, 11, 0.25); color: #f0f9ff; border-color: rgba(245, 158, 11, 0.5); }
-        .je-requests-status-chip.je-chip-deleted { background: rgba(220, 38, 38, 0.22); color: #ffe4e6; border-color: rgba(248, 113, 113, 0.55); }
-        .je-requests-status-chip.je-chip-coming-soon { background: rgba(156, 39, 176, 0.25); color: #f0f9ff; border-color: rgba(156, 39, 176, 0.5); }
+        .je-requests-status-chip.je-chip-available { background: rgba(34, 197, 94, 0.25); color: rgba(var(--je-ink) / .96); border-color: rgba(34, 197, 94, 0.5); }
+        .je-requests-status-chip.je-chip-partial { background: rgba(234, 179, 8, 0.25); color: rgba(var(--je-ink) / .96); border-color: rgba(234, 179, 8, 0.5); }
+        .je-requests-status-chip.je-chip-processing { background: rgba(59, 130, 246, 0.25); color: rgba(var(--je-ink) / .96); border-color: rgba(59, 130, 246, 0.5); }
+        .je-requests-status-chip.je-chip-requested { background: rgba(168, 85, 247, 0.25); color: rgba(var(--je-ink) / .96); border-color: rgba(168, 85, 247, 0.5); }
+        .je-requests-status-chip.je-chip-pending { background: rgba(234, 179, 8, 0.25); color: rgba(var(--je-ink) / .96); border-color: rgba(234, 179, 8, 0.5); }
+        .je-requests-status-chip.je-chip-declined { background: rgba(248, 113, 113, 0.25); color: rgba(var(--je-ink) / .96); border-color: rgba(248, 113, 113, 0.5); }
+        .je-requests-status-chip.je-chip-blocklisted { background: rgba(245, 158, 11, 0.25); color: rgba(var(--je-ink) / .96); border-color: rgba(245, 158, 11, 0.5); }
+        .je-requests-status-chip.je-chip-deleted { background: rgba(220, 38, 38, 0.22); color: rgba(var(--je-ink) / .96); border-color: rgba(248, 113, 113, 0.55); }
+        .je-requests-status-chip.je-chip-coming-soon { background: rgba(156, 39, 176, 0.25); color: rgba(var(--je-ink) / .96); border-color: rgba(156, 39, 176, 0.5); }
         .je-requests-status-chip.je-chip-orphaned { background: rgba(148, 163, 184, 0.14); color: #aab4c4; border: 1px dashed rgba(148, 163, 184, 0.6); }
         .je-request-card-orphaned { opacity: 0.82; }
         .je-request-card-orphaned .je-request-poster { filter: grayscale(0.7); }
@@ -469,7 +617,7 @@
           text-transform: uppercase;
           background: rgba(156, 39, 176, 0.25);
           border: 1px solid rgba(156, 39, 176, 0.5);
-          color: #f0f9ff;
+          color: rgba(var(--je-ink) / .96);
         }
         /* Centred in the row the icon still rides a little above the capitals (about 0.75px in Quicksand);
            a transform, unlike top, is not rounded to a whole pixel. */
@@ -548,6 +696,12 @@
           opacity: 1;
           background: rgba(255,255,255,0.15);
         }
+        @media (forced-colors: active) {
+          .je-downloads-tab.emby-button.active, .je-requests-tab.emby-button.active, .je-issues-tab.emby-button.active,
+          .je-downloads-search-toggle.active { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+          .je-download-progress { outline: 1px solid CanvasText; }
+          .je-download-progress-bar { forced-color-adjust: none; }
+        }
         .je-downloads-search-toggle .material-icons {
           font-size: 20px;
         }
@@ -609,25 +763,21 @@
         }
     `;
 
-  /**
-   * Inject CSS styles
-   */
-  function injectStyles() {
-    if (document.getElementById("je-downloads-styles")) return;
-    JE.core.ui.injectCss("je-downloads-styles", CSS_STYLES);
-
-    // Inject dynamic theme colors
-    injectThemeColors();
-  }
-
-  /**
-   * Inject dynamic theme colors
-   */
-  function injectThemeColors() {
-    const themeVars = JE.themer?.getThemeVariables() || {};
-    const primaryAccent = themeVars.primaryAccent || '#00a4dc';
-
-    JE.core.ui.injectCss("je-downloads-theme-colors", `
+  // client/src/features/downloads/styles.ts
+  function install(deps) {
+    const { JE, P } = deps;
+    const life = runtime(deps);
+    if (life.installed.has("styles")) return;
+    life.installed.add("styles");
+    const CSS_STYLES = downloads_default;
+    function injectStyles(opened = true) {
+      if (!document.getElementById("je-downloads-styles")) JE.core.ui.injectCss("je-downloads-styles", CSS_STYLES);
+      if (opened && !document.getElementById("je-downloads-theme-colors")) injectThemeColors();
+    }
+    function injectThemeColors() {
+      const themeVars = JE.themer?.getThemeVariables() || {};
+      const primaryAccent = themeVars.primaryAccent || "#00a4dc";
+      JE.core.ui.injectCss("je-downloads-theme-colors", `
       .je-requests-tab.emby-button.active,
       .je-issues-tab.emby-button.active,
       .je-downloads-tab.emby-button.active {
@@ -638,7 +788,12 @@
         background: ${primaryAccent} !important;
       }
     `);
+    }
+    P.injectStyles = injectStyles;
   }
 
-  P.injectStyles = injectStyles;
+  // client/src/features/downloads/styles-entry.ts
+  install(downloadsHost());
 })();
+})();
+//# sourceMappingURL=requests-page-styles.js.map

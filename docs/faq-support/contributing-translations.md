@@ -74,9 +74,9 @@ A passing check does not replace reviewing grammar, meaning, or layout.
 Merged translations normally reach your installed plugin with a plugin release. They do not immediately replace translations included with the version you already have.
 
 1. To select a language, open personal **Settings** → **Language Settings** → **Display Language**.
-2. Choose your language. JE saves your choice to your account and browser, then reloads the page.
+2. Choose your language. JE saves your choice to your account and browser, and the page speaks it at once.
 
-**Clear Translation Cache** removes this browser's saved translations and reloads. It normally loads the translation included with your installed plugin again.
+**Clear Translation Cache** removes this browser's saved translations and fetches them again. It normally loads the translation included with your installed plugin again.
 
 ??? info "How it works"
 
@@ -92,7 +92,7 @@ Merged translations normally reach your installed plugin with a plugin release. 
 
     The language menu lists translations included with your plugin and checks GitHub for newly added languages. Seeing a new language in the menu does not mean the translations you already have were updated from the repository.
 
-    **Refresh Translation Cache** asks all clients to clear their saved translations on their next page load. This scheduled task runs when Jellyfin starts by default.
+    **Refresh Translation Cache** has all clients fetch their saved translations again: open pages at once, others when they are opened. This scheduled task runs when Jellyfin starts by default.
 
 See [How do I change the plugin's language?](faq.md#how-do-i-change-the-plugins-language) for administrator defaults and personal overrides.
 

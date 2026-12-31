@@ -1,0 +1,207 @@
+{
+  "description": "Budget for what the plugin assembly, Jellyfin.Plugin.JellyfinEnhanced.dll, embeds (client assets, pages, tag assets). embeddedBytes: the summed length of its manifest resources as embedded (a packed one at its packed length). The DLL is these plus about 3.1 MB of code. The budget counts the resources, not the DLL file, because gate T runs with coverage and the file on disk is then the instrumented copy (0.65 MB longer); the resources are the same bytes either way. Checked by tests/backend/Api/PackedResourcesTests.cs (gate T). Set high on purpose, to catch accidents only: a feature needs no entry here. A history entry that raises the limit must give a reason. `limits` is always the last history entry's.",
+  "limits": {
+    "embeddedBytes": 100000000
+  },
+  "history": [
+    {
+      "date": "2026-11-10",
+      "change": "perf-runtime: client text assets embedded packed (scripts/pack-embedded.mjs); measured on restructure/integration 09ec6381 with this change",
+      "measured": {
+        "embeddedBytes": 11257660,
+        "dllBytes": 14396928
+      },
+      "limits": {
+        "embeddedBytes": 11430000
+      },
+      "reason": "First budget: the Release build with the scripts, source maps, minified twins and locales packed (23.8 MB of text as 6.2 MB), plus 1.5% headroom. Unpacked (measured on 2917a115) the assembly embedded 28,690,075 bytes and the DLL was 31,700,992 bytes, packed 11,172,368 and 14,271,488; the release this replaces (upstream 2e0f9251) embeds 11,701,908 bytes in a DLL of 14,956,032, so the limit stays below that."
+    },
+    {
+      "date": "2026-11-13",
+      "change": "upstream sync: port of upstream ec470d75 (#1044), branch sync/auto-20261113-0100",
+      "measured": {
+        "embeddedBytes": 11474196
+      },
+      "limits": {
+        "embeddedBytes": 11593913
+      },
+      "reason": "Raised by exactly what the port adds, so the headroom left before it stays as it was: upstream's discovery section join, Filters menu, role lines, busy state and their four stylesheets, bundled into discovery-filter-utils.js (its script, minified twin and both source maps, packed). Measured with PackedResourcesTests: 11,310,283 bytes on adfefdcf, 11,474,196 with the port, so +163,913 on the previous limit 11,430,000. The new limit stays below what upstream's release 2e0f9251 embeds (11,701,908)."
+    },
+    {
+      "date": "2026-11-16",
+      "change": "upstream sync: ports of upstream c165a07b to ff75fbfa (release 12.16.0.0 and the fix after it), branch sync/auto-20261116-0700",
+      "measured": {
+        "embeddedBytes": 11725053
+      },
+      "limits": {
+        "embeddedBytes": 11761386
+      },
+      "reason": "Raised by exactly what the ports add, so the headroom left before them stays as it was. Measured with PackedResourcesTests on each commit: 11,557,580 bytes on ab0cb833, 11,725,053 with the ports, so +167,473 on the previous limit 11,593,913. By port: subtitle sync (9d1d5e8f: its five modules and stylesheet in auto-skip.js, 32 strings, the icon font subset) +63,808; hiding individual tags (e907396d) +32,526; player shortcuts without a <video> (3f8e4724: the OSD reader in playback.js and bookmarks.js, the seek history, the settings menu) +31,811; Weblate #1067 (36 keys in 32 locales) +22,439; tag text (25a168ae, 186121ed) +7,073; removing watched requests (6916b31b) +5,039; the Recommendations Back fixes (c165a07b) +3,789; Weblate #1070 +732; the discovery section's order (ff75fbfa) +228; incomplete custom rules (90c721ef) +28. A script counts with its minified twin and both source maps, packed. The new limit stays below what upstream's own build of ff75fbfa embeds, 12,663,961 bytes."
+    },
+    {
+      "date": "2026-11-17",
+      "change": "upstream sync: ports of upstream da0ea773, c451730b and 5b92e29f, branch sync/auto-20261117-1650",
+      "measured": {
+        "embeddedBytes": 11858280
+      },
+      "limits": {
+        "embeddedBytes": 11893955
+      },
+      "reason": "Raised by exactly what the ports add, so the headroom left before them stays as it was. Measured with PackedResourcesTests on each commit: 11,725,711 bytes on 5043e2db, 11,858,280 with the ports, so +132,569 on the previous limit 11,761,386. By port: Reclaimerr and the Leaving Soon page (459e643a: the page, its tab and the item menu's Reclaimerr rows in tag-item-menu.js with its minified twin and source maps, the generated Plugin Pages page, the admin cards in sections.js, the strings in en.json; all packed) +116,173; the series' rows on season and episode pages (d423fb20, item-details.js) +1,156; the Weblate translations (09aadd25, 32 locale files) +15,240."
+    },
+    {
+      "date": "2026-11-18",
+      "change": "upstream sync: ports of upstream cdc38b53, c8625921 and 782a8364, branch sync/auto-20261118-0214",
+      "measured": {
+        "embeddedBytes": 11902184
+      },
+      "limits": {
+        "embeddedBytes": 11922650
+      },
+      "reason": "Raised by exactly what the ports add, so the headroom left before them stays as it was. Measured with PackedResourcesTests on each commit, on top of 2315155c: 11,873,489 bytes on 2315155c, 11,874,672 on 21ac33dc (+1,183: the 30 translated locale files), 11,895,660 on f4514232 (+20,988: the Elsewhere branding icon in elsewhere.js, the admin page's upload slot, URL check and sections, the bootstrap contract reader, and their minified twins and maps), 11,902,184 on 1b027a34 (+6,524: the MDBList list kept in step on the Services tab, in the admin page's script and sections). +28,695 in all."
+    },
+    {
+      "date": "2026-11-18",
+      "change": "upstream sync: ports of upstream 5201d47b and d617312f (#1084), branch sync/auto-20261118-1631",
+      "measured": {
+        "embeddedBytes": 12036754
+      },
+      "limits": {
+        "embeddedBytes": 12049175
+      },
+      "reason": "Raised by exactly what the ports add, so the headroom left before them stays as it was. Measured with PackedResourcesTests on each commit: 11,910,229 bytes on 55ad63b0, 11,911,205 on 05cf85bc (+976: 5201d47b's address rules in the admin page's script, configPage.html and jeAdmin.js with its map), 12,036,754 on cf203615 (+125,549: upstream's #1084, the Seerr filters, the address module, saved filters and Undo in the discovery and Recommendations scripts with their minified twins and source maps, the navigation core, native tabs and custom tabs, the admin descriptions and en.json). +126,525 in all."
+    },
+    {
+      "date": "2026-11-19",
+      "change": "upstream sync: ports of upstream 801e1f1b (#1086), 3ada0a4e with ba49f5f2 and 34c70f16, and 4effcf59, branch sync/auto-20261119-1950",
+      "measured": {
+        "embeddedBytes": 12058053
+      },
+      "limits": {
+        "embeddedBytes": 12069530
+      },
+      "reason": "Raised by exactly what the ports add, so the headroom left before them stays as it was. Measured with PackedResourcesTests on each commit: 12,037,698 bytes on a3befa41; the same on 5e9ce7ce (upstream's docs restructure embeds nothing); 12,057,852 on ab0fb0e6 (+20,154: the Reclaimerr card's Create accounts group and its button, in the admin page's sections and script with its map, and configPage.html); 12,058,053 on b607a06b (+201: the Active Streams name in activity-page.js and its minified twin and maps). +20,355 in all."
+    },
+    {
+      "date": "2026-11-20",
+      "change": "upstream sync: port of upstream 1de354c0, branch sync/auto-20261120-0115",
+      "measured": {
+        "embeddedBytes": 12072376
+      },
+      "limits": {
+        "embeddedBytes": 12076124
+      },
+      "reason": "Raised by exactly what the port adds, so the headroom left before it stays as it was. Measured with PackedResourcesTests in a scratch worktree with the limit set to 1: 12,065,782 bytes on 26e472da before the port, 12,072,376 on 6d5dfdc5 with it (+6,594: the Leaving soon page's approve timing in tags/tag-item-menu.js and its minified twin and maps, and the five new strings in en.json)."
+    },
+    {
+      "date": "2026-11-20",
+      "change": "upstream sync: port of upstream abcaa16d (#1088, lazy feature bundles and cheaper tags), branch sync/lazy-abcaa16d",
+      "measured": {
+        "embeddedBytes": 12337755
+      },
+      "limits": {
+        "embeddedBytes": 12341503
+      },
+      "reason": "Raised by exactly what the port adds, so the headroom left before it stays as it was: the painter's script, twin and maps (tags/status-tag-backdrop.js), the larger tag layout, tag and loader scripts with their twins and maps (core/tag-layout.js, tags/*, plugin.js with the component-group loader), js/component-groups.json, and shared-module copies in scripts of groups that load without the provider. Measured with PackedResourcesTests: 12,072,376 bytes on 6d5dfdc5 (unchanged on 1651839c, the base), 12,337,755 with the port (+265,379)."
+    },
+    {
+      "date": "2026-11-21",
+      "change": "upstream sync: ports of upstream fc9b58ea with 26b62383, 65161c52 and 961b67bd, branch sync/auto-20261121-0520",
+      "measured": {
+        "embeddedBytes": 12366843
+      },
+      "limits": {
+        "embeddedBytes": 12368769
+      },
+      "reason": "Raised by exactly what the ports add, so the headroom left before them stays as it was (1,926 bytes). Measured with PackedResourcesTests with the limit set to 1: 12,339,577 bytes on 0616ffa8 (the base); 12,338,123 on ab87736e (-1,454: fc9b58ea drops the removal date dialog's footer from tags/tag-item-menu.js, its minified twin and maps, and one string from every locale; 26b62383 is tests only); 12,368,894 with 65161c52 (ca2aa651, +30,771: 72 translated Leaving soon and discovery filter strings in each of the 32 locales, packed); 12,366,843 on 90e39853 (-2,051: 961b67bd drops four unused discovery filter strings from every locale). +27,266 in all."
+    },
+    {
+      "date": "2026-11-23",
+      "change": "upstream sync: ports of upstream da3d9ee9 (#1091), 54a6f418 and 7762f8e1 (#1097), branch sync/reclaimerr-da3d9ee9",
+      "measured": {
+        "embeddedBytes": 12383224
+      },
+      "limits": {
+        "embeddedBytes": 12384726
+      },
+      "reason": "Raised by exactly what the ports add, so the headroom left before them stays as it was (1,502 bytes). The assembly embeds the admin page (configPage.html and Configuration/admin/sections.js with their maps: the Reclaimerr card's Import Jellyfin users and User audit instead of the service account, the user map and Create service account), jeAdmin.css (the audit's grey unchecked names), tags/tag-item-menu.js with its twin and maps, and en.json's one new string. Measured with PackedResourcesTests with the limit set to 1: 12,367,267 bytes on ba6cdbdf8 (the base), 12,383,224 with the ports (+15,957)."
+    },
+    {
+      "date": "2026-11-24",
+      "change": "upstream sync: ports of upstream f83971e3 (#1023), b0cabd9f (#1024), 00ec8b46 (#1025) and 235dc152 (#1103), branch sync/auto-20261124-1605",
+      "measured": {
+        "embeddedBytes": 12453000
+      },
+      "limits": {
+        "embeddedBytes": 12454502
+      },
+      "reason": "Raised by exactly what the ports add, so the headroom left before them stays as it was (1,502 bytes). The assembly embeds the changed client scripts with their minified twins and maps: core/ui-kit.js, plugin.js (the replaceChildren polyfill), the Seerr, More Info, chrome, player, settings-panel and language-tag modules, and the createCustomElement helper bundled into each of the 30 modules that make a jellyfin-web custom element. Measured with PackedResourcesTests with the limit set to 1: 12,383,224 bytes on f6c47dc6 (the base), 12,453,000 with the ports (+69,776)."
+    },
+    {
+      "date": "2026-11-24",
+      "change": "upstream sync: ports of upstream 03875081 (#1101) and 49ee210d (#1071), branch sync/auto-20261124-1710",
+      "measured": {
+        "embeddedBytes": 12455100
+      },
+      "limits": {
+        "embeddedBytes": 12456602
+      },
+      "reason": "Raised by exactly what the ports add, so the headroom left before them stays as it was (1,502 bytes). The assembly embeds the changed client scripts with their minified twins and maps (others/mdblist-ratings.js, others/doesthedogdie.js, which bundles the same provider module, enhanced/config.js and contracts/bootstrap.js) and the admin page (configPage.html and Configuration/admin/sections.js with their maps: the Rating Scale control). Measured with PackedResourcesTests: 12,453,000 bytes on add28a67d (the base, the same embedded resources as 73e76050, measured by the previous sync with the limit set to 1), 12,455,100 with the ports (+2,100), from the test's own failure message on 431046055."
+    },
+    {
+      "date": "2026-11-25",
+      "change": "upstream sync: port of upstream 417c00d8 (#1094), branch sync/auto-20261125-2335",
+      "measured": {
+        "embeddedBytes": 12457848
+      },
+      "limits": {
+        "embeddedBytes": 12459350
+      },
+      "reason": "Raised by exactly what the port adds, so the headroom left before it stays as it was (1,502 bytes). The assembly embeds the changed client scripts with their minified twins and maps (enhanced/player/playback.js, enhanced/events.js, and the maps of enhanced/player/now-playing.js, playback-rating-badge.js and subtitles.js, which share the player's host types). Measured with PackedResourcesTests: 12,455,100 bytes on a808c5f3d (the base, the same embedded resources as 43104605, measured by the previous sync), 12,457,848 with the port (+2,748), from the test's own failure message on 289bd75ae."
+    },
+    {
+      "date": "2026-11-30",
+      "change": "upstream sync: ports of upstream b6bc98e0 to 533279e9 (12.18.0.0), branch sync/auto-20261130-1826",
+      "measured": {
+        "embeddedBytes": 12535253
+      },
+      "limits": {
+        "embeddedBytes": 12536755
+      },
+      "reason": "Raised by exactly what the ports add, so the headroom left before them stays as it was (1,502 bytes). Most of it is the 63 new Custom tag icons (upstream 3e0c2386): the native poster glyph outlines, Assets/PosterTags/icons.json, grow from 23,726 to 68,877 bytes (+45,151) and the bundled Material Symbols Outlined subset from 6,156 to 13,364 bytes (+7,208). The rest is the three Weblate updates (32 locale files) and the changed client scripts with their minified twins and maps (player, settings panel, spoiler guard, media tags admin, Seerr, bookmarks, the admin page's sections and per-user list, the bootstrap contract reader). Measured with PackedResourcesTests: 12,457,848 bytes on d56be1273 (the base; the same embedded resources as 289bd75ae, measured by the previous sync), 12,535,253 with the ports (+77,405), from the test's own failure message on a5054e306."
+    },
+    {
+      "date": "2026-12-21",
+      "change": "upstream sync: ports of upstream 6234fbec to d28591a9 (12.19.0.0), branch sync/auto-20261221-1056",
+      "measured": {
+        "embeddedBytes": 12664384
+      },
+      "limits": {
+        "embeddedBytes": 12665886
+      },
+      "reason": "Raised by exactly what the ports add, so the headroom left before them stays as it was (1,502 bytes). Most of it is the locale files: four Weblate updates (6234fbec, b4476284, 95ba301f, 2c7f5dcb, 5bc9adfa) add 302,527 bytes of JSON before packing, much of it the translations of upstream's deferred item-menu arr search, which wait unused until that port lands; the rest is the built scripts and maps of the ports (the minified twins alone +38,284 bytes). Measured with PackedResourcesTests: 12,535,253 bytes on ee12f6b29 (the base; the same embedded resources as fcf24a826, measured by the previous sync), 12,664,384 with the ports (+129,131), from the test's own failure message on 0e11c95b6."
+    },
+    {
+      "date": "2026-12-21",
+      "change": "upstream sync: ports of upstream fd63ab32 to 7e9612ee, branch sync/auto-20261221-1056",
+      "measured": {
+        "embeddedBytes": 12862089
+      },
+      "limits": {
+        "embeddedBytes": 12863591
+      },
+      "reason": "Raised by exactly what the ports add, so the headroom left before them stays as it was (1,502 bytes). Before packing, the locale files grow 168,245 bytes (five Weblate updates: deb535d6, c358aca2, 257be104, 312f09c3 and 1991000f, part of it translations of deferred ports that wait unused), the built scripts 111,607 bytes and their maps 250,252, the minified twins 48,743 and their maps 59,320, and Configuration/configPage.html 21,131 bytes (mostly the configuration page fixes 841a50c3, 1f77b54b and 89b776d1, less 5,391 for the dropped Jellyfin 10.11 leftovers). Measured with PackedResourcesTests: 12,664,384 bytes on 2fd2dd06e (the base; the same embedded resources as 0e11c95b6, measured by the previous landing), 12,862,089 with the ports (+197,705), from the test's own failure message on 9b117ba7d."
+    },
+    {
+      "date": "2026-12-23",
+      "change": "the limit of the plugin file becomes a guard against accidents",
+      "measured": {
+        "embeddedBytes": 12368058
+      },
+      "limits": {
+        "embeddedBytes": 100000000
+      },
+      "reason": "The maintainer's decision: the size of the plugin and of all scripts together does not hold a feature back. A server downloads the plugin once per version, and 100 MB is little beside a media library. The limit only catches an accident."
+    }
+  ]
+}

@@ -884,7 +884,7 @@ JE checks identifying root CSS variables for Jellyfish, ElegantFin, and Zesty, i
 | ElegantFin | `--elegantFinFooterText` | `--headerColor`, `--drawerColor`, `--activeColor`, `--textColor`, `--selectorBackgroundColor`, `--blurDefault` |
 | Zesty | `--honey-yellow` | `--darkest`, `--dark`, `--accent`, `--white`, `--dark-highlight`, `--rounding` |
 
-Reopen the panel after changing theme values. Reload to redetect a different theme.
+Reopen the panel after changing theme values or switching to a different theme.
 
 ??? note "Theme fallbacks and cached detection"
 
@@ -1019,7 +1019,7 @@ Conditional controls appear only when their feature is available.
 | Random selection | `#randomButtonToggle`, `#randomUnwatchedOnly`, `#randomIncludeMovies`, `#randomIncludeShows`, `#randomScopeCurrentContainer`, `#randomSourceSelect` |
 | Detail display | `#showWatchProgressToggle`, `#watchProgressModeSelect`, `#watchProgressTimeFormatSelect`, `#showFileSizesToggle`, `#showAudioLanguagesToggle` |
 | Tags and removal | Conditional `#nativePosterTagsToggle`; `#qualityTagsToggle`, `#genreTagsToggle`, `#languageTagsToggle`, `#ratingTagsToggle`, `#ageRatingTagsToggle`, `#statusTagsToggle`, `#logoTagsToggle`, `#peopleTagsToggle`, `#tagsHideOnHoverToggle`, `#removeContinueWatchingToggle` |
-| Tag group editor | `#jeTagGroupEditor` (`.je-tge`), `.je-tge-head`, `#tagLayoutSelect`, `#tagLabelDensitySelect`, `#jeTgeReset`; rows `.je-tge-rows` > `.je-tge-row[data-group]` (`--je-tge-swatch`), `.je-tge-row-head`, `.je-tge-move[data-dir]`, `.je-tge-swatch`, `.je-tge-expand` (`aria-expanded`), `.je-tge-name`, `.je-tge-summary`, `.je-tge-enable`; open editor `.je-tge-body` (`#jeTgeBody-<group>`), `.je-tge-pill[data-slot]` (`aria-pressed`), `.je-tge-stepper`, `.je-tge-step[data-step]`, `.je-tge-cap`, `.je-tge-toggle-pill`, `[data-include-key]` |
+| Tag group editor | `#jeTagGroupEditor` (`.je-tge`), `.je-tge-head`, `#tagLayoutSelect`, `#tagLabelDensitySelect`, `#jeTgeReset`; rows `.je-tge-rows` > `.je-tge-row[data-group]` (`--je-tge-swatch`), `.je-tge-row-head`, `.je-tge-move[data-dir]`, `.je-tge-swatch`, `.je-tge-expand` (`aria-expanded`), `.je-tge-name`, `.je-tge-summary`, `.je-tge-enable`; open editor `.je-tge-body` (`#jeTgeBody-<group>`), `.je-tge-pill[data-slot]` (`aria-pressed`), `.je-tge-stepper`, `.je-tge-step[data-step]`, `.je-tge-cap`, `.je-tge-toggle-pill` |
 | Tag preview | `#jeTgePreview`, `.je-tge-card` (gets `.je-tag-reveal` for **Hover**), `.je-tge-card-art`, `.je-tge-card-title`, `.je-tge-view [data-view]` |
 | Category layout | `.je-tge-cats`, `.je-tge-cat`, `.je-quality-cat-list`, `.je-quality-cat-row`, `.je-quality-cat-label-wrap`, `.je-quality-cat-label`, `.je-cat-btn`, `.je-cat-up`, `.je-cat-down`, `.je-quality-audio-lang` |
 | Quality category controls | `#qualityTagsSubToggles`, `#qualityTagsAudioLanguageSelect`, `#showResolutionTagToggle`, `#showSourceTagToggle`, `#showDynamicRangeTagToggle`, `#showSpecialFormatTagToggle`, `#showVideoCodecTagToggle`, `#showAudioInfoTagToggle` |

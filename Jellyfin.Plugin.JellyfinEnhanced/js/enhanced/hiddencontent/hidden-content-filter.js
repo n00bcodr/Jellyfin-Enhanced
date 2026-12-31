@@ -1,573 +1,610 @@
-/**
- * @file Hidden Content — the client-side filter engine: scope-aware surface
- * detection, native card filtering, parent-series cascading, and the
- * navigation/mutation observers that drive it.
- * Split from hidden-content.js (code motion; bodies verbatim). This module is
- * jank-sensitive: injection/observation timing is identical to the original —
- * debouncedFilterNative is built at script parse time and setupNativeObserver
- * registers the same onViewPage hook and priority-10 body-mutation subscriber.
- */
-(function (JE) {
-    'use strict';
+(() => {
+"use strict";
+(() => {
+  // client/src/features/shared/tab-container.ts
+  var KEEP_MS = 30 * 6e4;
 
-    JE.internals = JE.internals || {};
-    const internal = JE.internals.hiddenContent = JE.internals.hiddenContent || {};
+  // client/src/host/context.ts
+  function sharedModule(id) {
+    const namespace = window.JellyfinEnhanced?.core?.sharedModules?.[id];
+    if (!namespace) throw new Error(`${id} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);
+    return namespace;
+  }
+  function sharedExport(namespace, name) {
+    return namespace[name];
+  }
 
-    const { hiddenIdSet, normalizeId, getSettings, shouldFilterSurface, getHiddenData, getHiddenCount } = internal;
-    // Late-bound cross-module reference (defined in hidden-content-buttons.js).
-    const addLibraryHideButtons = (...args) => internal.addLibraryHideButtons(...args);
-
-    const parentSeriesCache = new Map();
-    const parentSeriesRequestMap = new Map();
-
-    // Item lookups were fetched as the previous user (library access and
-    // spoiler stripping differ per user) — drop them on a user switch, and
-    // un-hide + un-mark every card the previous user's policy touched so the
-    // new user's list is re-evaluated from scratch (the "checked" marker
-    // would otherwise keep the old verdict until a full re-render).
-    window.JellyfinEnhanced.session?.onUserChange('hidden-content-filter', () => {
-        parentSeriesCache.clear();
-        parentSeriesRequestMap.clear();
-        try {
-            document.querySelectorAll('.je-hidden').forEach((el) => el.classList.remove('je-hidden'));
-            document.querySelectorAll(`[${PROCESSED_ATTR}]`).forEach((el) => {
-                el.removeAttribute(PROCESSED_ATTR);
-                el.removeAttribute(HIDDEN_PARENT_ATTR);
-                el.removeAttribute(HIDDEN_DIRECT_ATTR);
-            });
-        } catch (e) {
-            console.warn('🪼 Jellyfin Enhanced: hidden-content DOM reset on user switch failed', e);
-        }
+  // client/src/features/hidden-content/host.ts
+  var browser = window;
+  if (!browser.JellyfinEnhanced || !browser.ApiClient) throw new Error("Hidden Content host unavailable");
+  var host = { JellyfinEnhanced: browser.JellyfinEnhanced, Dashboard: browser.Dashboard };
+  function getApi() {
+    const api = browser.ApiClient;
+    if (!api) throw new Error("Hidden Content API unavailable");
+    return api;
+  }
+  function registry(JE, name) {
+    const internals = JE.internals ?? (JE.internals = {});
+    if (name === "features") return internals.features ?? (internals.features = {});
+    if (name === "hiddenContentPage") return internals.hiddenContentPage ?? (internals.hiddenContentPage = {});
+    const surface = internals.hiddenContent ?? (internals.hiddenContent = {});
+    return new Proxy(surface, { get(target, key) {
+      if (typeof key !== "string") return Reflect.get(target, key);
+      const value = Reflect.get(target, key);
+      if (value === void 0) throw new Error(`Missing hidden-content loader dependency: ${key}`);
+      return value;
+    } });
+  }
+  function runtime(JE) {
+    const internals = JE.internals ?? (JE.internals = {});
+    if (internals.hiddenContentRuntime) return internals.hiddenContentRuntime;
+    const state = { modules: /* @__PURE__ */ new Set(), arrived() {
+      counted = location.href;
+    }, view: 0, policy: 0, queues: /* @__PURE__ */ new Map(), cleanups: /* @__PURE__ */ new Set(), identityCleanups: /* @__PURE__ */ new Set() };
+    internals.hiddenContentRuntime = state;
+    let counted = location.href;
+    const invalidate = () => {
+      counted = location.href;
+      state.view++;
+      for (const cleanup of [...state.cleanups]) cleanup();
+    };
+    const navigated = () => {
+      if (location.href !== counted) invalidate();
+    };
+    window.addEventListener("hashchange", navigated);
+    window.addEventListener("popstate", navigated);
+    document.addEventListener("viewhide", invalidate);
+    const invalidateIdentity = () => {
+      invalidate();
+      for (const cleanup of [...state.identityCleanups]) cleanup();
+    };
+    window.addEventListener("pagehide", (event) => {
+      if ((event.target === window || event.target === document) && !event.persisted) invalidateIdentity();
     });
-    const sectionSurfaceCache = new WeakMap();
-
-    /** Delay for first detail-page rescan (async episode loading). */
-    const DETAIL_RESCAN_DELAY_MS = 500;
-    /** Delay for final detail-page rescan. */
-    const DETAIL_FINAL_RESCAN_DELAY_MS = 1200;
-    /** Debounce interval for the MutationObserver card filter. */
-    const NATIVE_FILTER_DEBOUNCE_MS = 50;
-    /** Data attribute marking a card as already scanned. */
-    const PROCESSED_ATTR = 'data-je-hidden-checked';
-    /** Data attribute storing the parent series ID that caused hiding. */
-    const HIDDEN_PARENT_ATTR = 'data-je-hidden-parent-series-id';
-    /** Data attribute marking a directly-hidden card. */
-    const HIDDEN_DIRECT_ATTR = 'data-je-hidden-direct';
-    /** Selector for any hideable card/list-item. */
-    const CARD_SEL = '.card[data-id], .card[data-itemid], .listItem[data-id]';
-    /** Selector for not-yet-scanned cards only. */
-    const CARD_SEL_NEW = '.card[data-id]:not([data-je-hidden-checked]), .card[data-itemid]:not([data-je-hidden-checked]), .listItem[data-id]:not([data-je-hidden-checked])';
-
-    /**
-     * Fetches the parent series ID for an episode/season item from the API.
-     * Results are cached in `parentSeriesCache`; in-flight requests are
-     * de-duplicated via `parentSeriesRequestMap`.
-     * @param {string} itemId Jellyfin item ID (episode or season).
-     * @returns {Promise<string|null>} The series ID, or `null` if unavailable.
-     */
-    async function getParentSeriesId(itemId) {
-        if (parentSeriesCache.has(itemId)) {
-            return parentSeriesCache.get(itemId);
-        }
-        if (parentSeriesRequestMap.has(itemId)) {
-            return parentSeriesRequestMap.get(itemId);
-        }
-        const requestEpoch = JE.session ? JE.session.getEpoch() : 0;
-        const request = (async () => {
-            try {
-                const userId = ApiClient.getCurrentUserId();
-                const item = await ApiClient.ajax({
-                    type: 'GET',
-                    url: ApiClient.getUrl(`/Users/${userId}/Items/${itemId}`, { Fields: 'SeriesId' }),
-                    dataType: 'json'
-                });
-                if (JE.session && !JE.session.isCurrent(requestEpoch)) return null;
-                const seriesId = normalizeId(item?.SeriesId) || null;
-                parentSeriesCache.set(itemId, seriesId);
-                return seriesId;
-            } catch (e) {
-                if (JE.session && !JE.session.isCurrent(requestEpoch)) return null;
-                console.warn('🪼 Jellyfin Enhanced: Failed to fetch parent series for', itemId, e);
-                parentSeriesCache.set(itemId, null);
-                return null;
-            } finally {
-                if (!JE.session || JE.session.isCurrent(requestEpoch)) parentSeriesRequestMap.delete(itemId);
-            }
-        })();
-        parentSeriesRequestMap.set(itemId, request);
-        return request;
-    }
-
-    // ============================================================
-    // Scope-aware filtering
-    // ============================================================
-
-    /**
-     * Detects which home surface a card is displayed on.
-     *
-     * Delegates to the Remove feature's row detector, so a card is classified the same way
-     * when it is hidden and when it is filtered back out. The two used to disagree: this one
-     * matched only the English headings "Next Up" / "Continue Watching", so on a translated
-     * client it classified nothing and scope-hidden items came back on the next render.
-     * Note this is the strict, row-gated detector — a Continue Watching hide must not blank
-     * the same item where it also appears in, say, a Recently Added row.
-     * @param {HTMLElement} card The card element to check.
-     * @returns {'nextup'|'continuewatching'|null} The detected surface or null.
-     */
-    function getCardSurface(card) {
-        if (typeof JE.detectCardRowSurface === 'function') return JE.detectCardRowSurface(card);
-
-        // Fallback for the (unsupported) case of the Remove module not being loaded.
-        const section = card.closest('.section, .verticalSection, .homeSection');
-        if (!section) return null;
-        if (sectionSurfaceCache.has(section)) return sectionSurfaceCache.get(section);
-        const titleEl = section.querySelector('.sectionTitle, h2, .headerText, .sectionTitle-sectionTitle');
-        const title = (titleEl?.textContent || '').toLowerCase();
-        let surface = null;
-        if (title.includes('next up')) surface = 'nextup';
-        else if (title.includes('continue watching')) surface = 'continuewatching';
-        sectionSurfaceCache.set(section, surface);
-        return surface;
-    }
-
-    /**
-     * Checks if an item should be hidden on a specific surface, respecting hide scope.
-     * Items with scope 'global' are hidden everywhere.
-     * Items with scope 'nextup' or 'continuewatching' are only hidden on their respective surfaces.
-     * The 'homesections' scope matches both 'nextup' and 'continuewatching'.
-     * @param {string} itemId The Jellyfin item ID.
-     * @param {string} surface The surface to check ('nextup', 'continuewatching', or 'library').
-     * @returns {boolean} `true` if the item is hidden on this surface.
-     */
-    function isHiddenOnSurface(itemId, surface) {
-        if (!itemId) return false;
-        const settings = getSettings();
-        if (!settings.enabled) return false;
-
-        const data = getHiddenData();
-        const items = data.items || {};
-        const wanted = normalizeId(itemId);
-
-        for (const key of Object.keys(items)) {
-            const item = items[key];
-            if (normalizeId(item.itemId) !== wanted) continue;
-            const scope = item.hideScope || 'global';
-            if (scope === 'global') return true;
-            if (scope === surface) return true;
-            if (scope === 'homesections' && (surface === 'nextup' || surface === 'continuewatching')) return true;
-        }
+    JE.session?.onUserChange("hidden-content-runtime", invalidateIdentity);
+    return state;
+  }
+  function installOnce(JE, name) {
+    const modules = runtime(JE).modules;
+    if (modules.has(name)) return false;
+    modules.add(name);
+    return true;
+  }
+  function lease(JE, view = false) {
+    JE.session?.checkNow?.("hidden-content-operation");
+    const state = runtime(JE), version = state.view, api = getApi();
+    const epoch = JE.session?.getEpoch(), userId = api.getCurrentUserId(), root = api.getUrl("/"), token = api.accessToken?.(), route = location.hash;
+    return { api, destination: JSON.stringify([root, userId]), current: () => {
+      try {
+        return !!browser.document && browser.ApiClient === api && (epoch === void 0 || JE.session?.isCurrent(epoch) === true) && api.getCurrentUserId() === userId && api.getUrl("/") === root && api.accessToken?.() === token && (!view || state.view === version && browser.location.hash === route);
+      } catch {
         return false;
-    }
+      }
+    } };
+  }
+  function policyLease(JE) {
+    const token = lease(JE, true), state = runtime(JE), policy = state.policy;
+    return { current: () => token.current() && state.policy === policy };
+  }
 
-    // ============================================================
-    // Native card filtering
-    // ============================================================
+  // client/generated-shared/stub/client/src/features/hidden-content/model.ts
+  var shared = /* @__PURE__ */ sharedModule("features/hidden-content/model");
+  var export3 = /* @__PURE__ */ sharedExport(shared, "decodeLibraryItem");
+  var export15 = /* @__PURE__ */ sharedExport(shared, "normalizeId");
+  var export17 = /* @__PURE__ */ sharedExport(shared, "record");
 
-    /**
-     * Extracts the Jellyfin item ID from a card or list-item element.
-     * @param {HTMLElement} el The card element.
-     * @returns {string|null} The item ID, or null if not found.
-     */
-    function getCardItemId(el) {
-        // Normalised so it can be compared against store keys directly — the store
-        // holds dashed GUIDs when the server wrote the entry, undashed when the client did.
-        if (el.dataset && el.dataset.id) return normalizeId(el.dataset.id);
-        if (el.dataset && el.dataset.itemid) return normalizeId(el.dataset.itemid);
-        return null;
-    }
+  // client/src/features/hidden-content/home-model.ts
+  var removalKey = (surface, itemId) => `home-row:${surface}:${export15(itemId)}`;
+  var hidingKey = (surface, itemId) => `home-hide:${surface}:${export15(itemId)}`;
+  var REMOVED_FROM = "data-je-removed-from";
 
-    /**
-     * Determines the current native Jellyfin surface from the URL hash.
-     * @returns {'details'|'search'|'upcoming'|'library'} The current surface name.
-     */
-    function getCurrentNativeSurface() {
-        const hash = (window.location.hash || '').toLowerCase();
-        if (hash.indexOf('/details') !== -1) return 'details';
-        if (hash.indexOf('/search') !== -1) return 'search';
-        if (hash.indexOf('/upcoming') !== -1) return 'upcoming';
-        return 'library';
-    }
-
-    /**
-     * Asynchronously checks whether a card's parent series is hidden and,
-     * if so, hides the card.  Used for episode/season cards in library views.
-     * @param {HTMLElement} card The card element.
-     * @param {string} itemId The episode/season's Jellyfin item ID.
-     */
-    function checkAndHideByParentSeries(card, itemId) {
-        if (!card || !itemId) return;
-        if (!getSettings().enabled || !shouldFilterSurface(getCurrentNativeSurface())) return;
-        if (hiddenIdSet.size === 0) return;
-
-        const requestEpoch = JE.session ? JE.session.getEpoch() : 0;
-        getParentSeriesId(itemId).then((seriesId) => {
-            if (JE.session && !JE.session.isCurrent(requestEpoch)) return;
-            if (!seriesId) return;
-            if (!card.isConnected) return;
-            if (!getSettings().enabled || !shouldFilterSurface(getCurrentNativeSurface())) return;
-
-            if (hiddenIdSet.has(seriesId)) {
-                card.classList.add('je-hidden');
-                card.setAttribute(HIDDEN_PARENT_ATTR, seriesId);
-                card.removeAttribute(HIDDEN_DIRECT_ATTR);
-            } else if (card.getAttribute(HIDDEN_PARENT_ATTR) === seriesId && card.classList.contains('je-hidden')) {
-                card.classList.remove('je-hidden');
-                card.removeAttribute(HIDDEN_PARENT_ATTR);
-            }
-        }).catch((e) => {
-            console.warn('🪼 Jellyfin Enhanced: Parent series check failed for', itemId, e);
-        });
-    }
-
-    /**
-     * Batch-checks parent series IDs for multiple cards in a single API call.
-     * Cards whose parent series is in `hiddenIdSet` are hidden; others are left alone.
-     * @param {Array<{card: HTMLElement, itemId: string}>} cardEntries Cards needing lookup.
-     */
-    async function batchCheckParentSeries(cardEntries) {
-        if (!cardEntries || cardEntries.length === 0) return;
-        if (!getSettings().enabled || !shouldFilterSurface(getCurrentNativeSurface())) return;
-        if (hiddenIdSet.size === 0) return;
-
-        const requestEpoch = JE.session ? JE.session.getEpoch() : 0;
-        const canApply = () => (!JE.session || JE.session.isCurrent(requestEpoch))
-            && getSettings().enabled && shouldFilterSurface(getCurrentNativeSurface());
-
-        // Separate cached from uncached
-        const cached = [];
-        const uncached = [];
-        for (let i = 0; i < cardEntries.length; i++) {
-            const entry = cardEntries[i];
-            if (parentSeriesCache.has(entry.itemId)) {
-                cached.push({ ...entry, seriesId: parentSeriesCache.get(entry.itemId) });
-            } else {
-                uncached.push(entry);
-            }
-        }
-
-        // Process cached entries immediately
-        if (cached.length > 0) {
-            requestAnimationFrame(() => {
-                if (!canApply()) return;
-                for (let i = 0; i < cached.length; i++) {
-                    const { card, seriesId } = cached[i];
-                    if (!card.isConnected || !seriesId) continue;
-                    if (hiddenIdSet.has(seriesId)) {
-                        card.classList.add('je-hidden');
-                        card.setAttribute(HIDDEN_PARENT_ATTR, seriesId);
-                        card.removeAttribute(HIDDEN_DIRECT_ATTR);
-                    }
-                }
-            });
-        }
-
-        // Fetch uncached entries in batches of 50
-        if (uncached.length === 0) return;
-
-        const BATCH_SIZE = 50;
-        const userId = ApiClient.getCurrentUserId();
-
-        for (let start = 0; start < uncached.length; start += BATCH_SIZE) {
-            const chunk = uncached.slice(start, start + BATCH_SIZE);
-            const ids = chunk.map(e => e.itemId).join(',');
-
-            try {
-                const result = await ApiClient.ajax({
-                    type: 'GET',
-                    url: ApiClient.getUrl(`/Users/${userId}/Items`, { Ids: ids, Fields: 'SeriesId' }),
-                    dataType: 'json'
-                });
-
-                if (!canApply()) return;
-                const itemsById = new Map();
-                const responseItems = result?.Items || [];
-                for (let i = 0; i < responseItems.length; i++) {
-                    const item = responseItems[i];
-                    const itemId = normalizeId(item.Id);
-                    const seriesId = normalizeId(item.SeriesId) || null;
-                    itemsById.set(itemId, seriesId);
-                    parentSeriesCache.set(itemId, seriesId);
-                }
-
-                // Also cache items that weren't in the response (deleted, etc.)
-                for (let i = 0; i < chunk.length; i++) {
-                    if (!itemsById.has(chunk[i].itemId)) {
-                        parentSeriesCache.set(chunk[i].itemId, null);
-                    }
-                }
-
-                // Batch apply hiding
-                requestAnimationFrame(() => {
-                    if (!canApply()) return;
-                    for (let i = 0; i < chunk.length; i++) {
-                        const { card, itemId } = chunk[i];
-                        if (!card.isConnected) continue;
-                        const seriesId = parentSeriesCache.get(itemId);
-                        if (seriesId && hiddenIdSet.has(seriesId)) {
-                            card.classList.add('je-hidden');
-                            card.setAttribute(HIDDEN_PARENT_ATTR, seriesId);
-                            card.removeAttribute(HIDDEN_DIRECT_ATTR);
-                        }
-                    }
-                });
-            } catch (e) {
-                if (!canApply()) return;
-                console.warn('🪼 Jellyfin Enhanced: Batch parent series check failed', e);
-                // Fall back to individual lookups for this chunk
-                for (let i = 0; i < chunk.length; i++) {
-                    checkAndHideByParentSeries(chunk[i].card, chunk[i].itemId);
-                }
-            }
-        }
-    }
-
-    /**
-     * Restores visibility for cards matching a set of item IDs.
-     * Used when un-hiding items to immediately show them again.
-     * @param {Set<string>} idsToRestore Set of item IDs to restore.
-     */
-    function restoreNativeCardsForIds(idsToRestore) {
-        if (!idsToRestore || idsToRestore.size === 0) return;
-        // Callers pass IDs straight from the store or from an unhide argument, so they may be
-        // dashed; the IDs they are matched against here are not. Canonicalise once, up front.
-        const wanted = new Set();
-        idsToRestore.forEach((id) => {
-            const norm = normalizeId(id);
-            if (norm) wanted.add(norm);
-        });
-        if (wanted.size === 0) return;
-        document.querySelectorAll(CARD_SEL).forEach((card) => {
-            card.removeAttribute(PROCESSED_ATTR);
-            const cardId = getCardItemId(card);
-            const hiddenBySeriesId = normalizeId(card.getAttribute(HIDDEN_PARENT_ATTR));
-            if (hiddenBySeriesId && wanted.has(hiddenBySeriesId) && card.classList.contains('je-hidden')) {
-                card.classList.remove('je-hidden');
-                card.removeAttribute(HIDDEN_PARENT_ATTR);
-                card.removeAttribute(HIDDEN_DIRECT_ATTR);
-            } else if ((cardId && wanted.has(cardId)) || card.getAttribute(HIDDEN_DIRECT_ATTR) === '1') {
-                card.classList.remove('je-hidden');
-                card.removeAttribute(HIDDEN_DIRECT_ATTR);
-            }
-        });
-    }
-
-    /**
-     * Triggers a full re-filter of all native cards.  If filtering is disabled,
-     * restores any previously-hidden cards instead.
-     */
-    function refreshNativeCardVisibility() {
-        if (!getSettings().enabled || !shouldFilterSurface(getCurrentNativeSurface())) {
-            restoreNativeCardsForIds(hiddenIdSet);
-            return;
-        }
-        requestAnimationFrame(() => {
-            filterAllNativeCards();
-            if (typeof JE.hideEmptyHomeSections === 'function') {
-                JE.hideEmptyHomeSections();
-            }
-        });
-    }
-
-    /**
-     * Filters only newly-added (not yet scanned) native cards.
-     * Called by the debounced MutationObserver callback.
-     */
-    function filterNativeCards() {
-        const nativeSurface = getCurrentNativeSurface();
-        if (!shouldFilterSurface(nativeSurface)) return;
-        const settings = getSettings();
-        if (!settings.enabled) return;
-        if (getHiddenCount() === 0) return;
-        const isDetailPage = nativeSurface === 'details';
-
-        const toHide = [];
-        const toShow = [];
-        const pendingParentChecks = [];
-        const cards = document.querySelectorAll(CARD_SEL_NEW);
-        for (let i = 0; i < cards.length; i++) {
-            const card = cards[i];
-            // Skip image editor cards (they have data-imagetype attribute)
-            if (card.hasAttribute('data-imagetype')) continue;
-            const itemId = getCardItemId(card);
-            card.setAttribute(PROCESSED_ATTR, '1');
-            card.removeAttribute(HIDDEN_PARENT_ATTR);
-            if (!itemId) continue;
-
-            // Check scope-aware hiding for cards in Next Up / Continue Watching sections
-            const cardSurface = getCardSurface(card);
-            if (cardSurface) {
-                if (shouldFilterSurface(cardSurface) && isHiddenOnSurface(itemId, cardSurface)) {
-                    toHide.push(card);
-                    card.setAttribute(HIDDEN_DIRECT_ATTR, '1');
-                    continue;
-                }
-            }
-
-            if (hiddenIdSet.has(itemId)) {
-                toHide.push(card);
-                card.setAttribute(HIDDEN_DIRECT_ATTR, '1');
-            } else {
-                if (card.getAttribute(HIDDEN_DIRECT_ATTR) === '1' && card.classList.contains('je-hidden')) {
-                    toShow.push(card);
-                    card.removeAttribute(HIDDEN_DIRECT_ATTR);
-                }
-                if (!isDetailPage) {
-                    const cardType = card.dataset.type || '';
-                    if (cardType === 'Episode' || cardType === 'Season') {
-                        pendingParentChecks.push({ card, itemId });
-                    }
-                }
-            }
-        }
-
-        // Batch apply visibility changes
-        if (toHide.length > 0 || toShow.length > 0) {
-            requestAnimationFrame(() => {
-                for (let i = 0; i < toHide.length; i++) toHide[i].classList.add('je-hidden');
-                for (let i = 0; i < toShow.length; i++) toShow[i].classList.remove('je-hidden');
-            });
-        }
-
-        // Batch parent series checks
-        if (pendingParentChecks.length > 0) {
-            batchCheckParentSeries(pendingParentChecks);
-        }
-    }
-
-    /**
-     * Filters ALL native cards on the page (including previously scanned ones).
-     * Used after settings changes or when the hidden-items set has been modified.
-     */
-    function filterAllNativeCards() {
-        const nativeSurface = getCurrentNativeSurface();
-        if (!shouldFilterSurface(nativeSurface)) return;
-        const settings = getSettings();
-        if (!settings.enabled) return;
-        const isDetailPage = nativeSurface === 'details';
-
-        const toHide = [];
-        const toShow = [];
-        const pendingParentChecks = [];
-        const cards = document.querySelectorAll(CARD_SEL);
-        for (let i = 0; i < cards.length; i++) {
-            const card = cards[i];
-            const itemId = getCardItemId(card);
-            card.setAttribute(PROCESSED_ATTR, '1');
-            card.removeAttribute(HIDDEN_PARENT_ATTR);
-            if (!itemId) continue;
-
-            const cardSurface = getCardSurface(card);
-            let hiddenByScope = false;
-            if (cardSurface && shouldFilterSurface(cardSurface) && isHiddenOnSurface(itemId, cardSurface)) {
-                toHide.push(card);
-                card.setAttribute(HIDDEN_DIRECT_ATTR, '1');
-                hiddenByScope = true;
-            }
-
-            if (!hiddenByScope) {
-                if (hiddenIdSet.has(itemId)) {
-                    toHide.push(card);
-                    card.setAttribute(HIDDEN_DIRECT_ATTR, '1');
-                } else {
-                    if (card.classList.contains('je-hidden')) {
-                        toShow.push(card);
-                        card.removeAttribute(HIDDEN_DIRECT_ATTR);
-                    }
-                    if (!isDetailPage) {
-                        const cardType = card.dataset.type || '';
-                        if (cardType === 'Episode' || cardType === 'Season') {
-                            pendingParentChecks.push({ card, itemId });
-                        }
-                    }
-                }
-            }
-        }
-
-        // Batch apply visibility changes
-        if (toHide.length > 0 || toShow.length > 0) {
-            requestAnimationFrame(() => {
-                for (let i = 0; i < toHide.length; i++) toHide[i].classList.add('je-hidden');
-                for (let i = 0; i < toShow.length; i++) toShow[i].classList.remove('je-hidden');
-            });
-        }
-
-        // Batch parent series checks
-        if (pendingParentChecks.length > 0) {
-            batchCheckParentSeries(pendingParentChecks);
-        }
-    }
-
-    // ============================================================
-    // Native observer setup
-    // ============================================================
-
-    const debouncedFilterNative = JE.helpers?.debounce
-        ? JE.helpers.debounce(() => { requestAnimationFrame(filterNativeCards); }, NATIVE_FILTER_DEBOUNCE_MS)
-        : filterNativeCards;
-
-    /**
-     * Sets up page-navigation and MutationObserver hooks to trigger card
-     * filtering and button injection when new cards appear in the DOM.
-     */
-    function setupNativeObserver() {
-        // Use onViewPage for page navigation — much cheaper than a body MutationObserver
-        if (JE.helpers?.onViewPage) {
-            JE.helpers.onViewPage(() => {
-                // Detail pages load episodes asynchronously — staggered re-scans catch late-rendered cards
-                if (getCurrentNativeSurface() === 'details') {
-                    const rescan = () => {
-                        refreshNativeCardVisibility();
-                        if (getSettings().showButtonLibrary) addLibraryHideButtons();
-                    };
-                    setTimeout(rescan, DETAIL_RESCAN_DELAY_MS);
-                    setTimeout(rescan, DETAIL_FINAL_RESCAN_DELAY_MS);
-                }
-            });
-        }
-
-        // Lightweight observer for card/list containers
-        if (typeof JE?.helpers?.onBodyMutation === 'function') {
-            // Priority 10: hidden-content must run before other subscribers (tags, bookmarks, etc.)
-            // so it can filter/hide cards before other modules waste time processing them
-            JE.helpers.onBodyMutation('hidden-content', (mutations) => {
-                const settings = getSettings();
-                if (!settings.enabled) return;
-                const shouldFilter = getHiddenCount() > 0;
-                const shouldAddButtons = settings.showHideButtons && settings.showButtonLibrary;
-                if (!shouldFilter && !shouldAddButtons) return;
-                let hasNewItems = false;
-                for (let i = 0; i < mutations.length; i++) {
-                    const added = mutations[i].addedNodes;
-                    for (let j = 0; j < added.length; j++) {
-                        const node = added[j];
-                        if (node.nodeType === 1 && (
-                            node.classList?.contains('card') ||
-                            node.classList?.contains('listItem') ||
-                            node.querySelector?.('.card[data-id], .listItem[data-id]')
-                        )) {
-                            hasNewItems = true;
-                            break;
-                        }
-                    }
-                    if (hasNewItems) break;
-                }
-                if (hasNewItems) {
-                    if (shouldFilter) debouncedFilterNative();
-                    if (shouldAddButtons) addLibraryHideButtons();
-                }
-            }, { priority: 10 });
-        }
-    }
-
-    Object.assign(internal, {
-        getCardSurface,
-        getCardItemId,
-        isHiddenOnSurface,
-        restoreNativeCardsForIds,
-        refreshNativeCardVisibility,
-        filterNativeCards,
-        filterAllNativeCards,
-        setupNativeObserver,
+  // client/src/features/shared/scroller.ts
+  function stepPastHidden(event) {
+    const button = event.target instanceof Element ? event.target.closest(".emby-scrollbuttons-button") : null;
+    const row = button?.parentElement?.nextElementSibling;
+    const widths = Array.from(row?.querySelectorAll(".scrollSlider > *") ?? [], (card) => card.offsetWidth);
+    if (!button || !row?.scrollToPosition || !widths.includes(0)) return;
+    event.stopImmediatePropagation();
+    button.parentElement?.dispatchEvent(new MouseEvent("click", event));
+    const width = widths.find(Boolean), direction = document.documentElement.dir === "rtl" ? -1 : 1;
+    if (!width) return;
+    const at = (row.getScrollPosition?.() ?? 0) * direction, seen = row.offsetWidth;
+    const to = button.getAttribute("data-direction") === "left" ? at - Math.floor(seen / width) * width : at + seen;
+    row.scrollToPosition(Math.floor(to / width) * width * direction);
+  }
+  function measureAgain(inside) {
+    const row = inside?.closest(".emby-scroller");
+    if (row?.getScrollEventName?.() !== "scrollanimate" || document.documentElement.classList.contains("layout-tv")) return;
+    if (row.clientWidth > 0) row.scroller?.reload();
+  }
+  function keepMeasured(inside) {
+    const row = inside.closest(".emby-scroller");
+    if (!row || row.jeKept || typeof ResizeObserver !== "function") return;
+    row.jeKept = true;
+    const sizes = new ResizeObserver(() => {
+      const cards = row.querySelector(".scrollSlider");
+      if (cards && row.getScrollSize?.() !== Math.max(cards.offsetWidth, cards.scrollWidth)) measureAgain(row);
+      if (row.isConnected) return;
+      sizes.disconnect();
+      changes.disconnect();
+      row.jeKept = false;
     });
+    const look = () => {
+      sizes.unobserve(row);
+      sizes.observe(row);
+    };
+    const changes = new MutationObserver(look);
+    changes.observe(row, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+    look();
+  }
 
-})(window.JellyfinEnhanced);
+  // client/src/features/hidden-content/hide-card.ts
+  var ROWS_STYLE_ID = "je-hidden-rows-style";
+  var ROWS = [".verticalSection", ".section", ".homeSection"];
+  var EMPTY_ROW = "je-hidden-row";
+  var hasHas = () => typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("selector(:has(*))");
+  var LEFT_PAGE = ".mainAnimatedPage.hide";
+  var unwatch;
+  var watched = /* @__PURE__ */ new WeakSet();
+  function followRows(card) {
+    for (let row = card.closest(ROWS.join()); row; row = row.parentElement?.closest(ROWS.join()) ?? null) {
+      if (watched.has(row)) continue;
+      watched.add(row);
+      const followed = row;
+      const mark = () => {
+        const hidden = followed.querySelector(".card.je-hidden");
+        const empty = !!hidden && !followed.querySelector(".card:not(.je-hidden)");
+        if (followed.classList.contains(EMPTY_ROW) !== empty) followed.classList.toggle(EMPTY_ROW);
+        if (hidden) return;
+        watcher.disconnect();
+        watched.delete(followed);
+      };
+      const watcher = new MutationObserver(mark);
+      watcher.observe(row, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+      mark();
+    }
+  }
+  function putStyle(id, css) {
+    if (!document.getElementById(id)) document.head.append(Object.assign(document.createElement("style"), { id, textContent: css }));
+  }
+  function passFocusOn(card) {
+    if (!host.JellyfinEnhanced.core?.ui?.isTvLayout?.()) return;
+    card.focus = (options) => {
+      [ROWS.join(), ".page"].flatMap((area) => {
+        const cards = [...card.closest(area)?.querySelectorAll(".card") ?? []], at = cards.indexOf(card);
+        return [...cards.slice(at), ...cards.slice(0, at).reverse()];
+      }).some((other) => {
+        if (!other.getClientRects().length) return false;
+        HTMLElement.prototype.focus.call(other, options);
+        return other === document.activeElement;
+      });
+    };
+    if (card.contains(document.activeElement)) card.focus();
+  }
+  function hideCard(card) {
+    card.classList.add("je-hidden");
+    if (!card.classList.contains("card")) return;
+    document.addEventListener("click", stepPastHidden, true);
+    keepMeasured(card);
+    passFocusOn(card);
+    if (!hasHas()) followRows(card);
+    if (document.getElementById(ROWS_STYLE_ID)) return;
+    unwatch ?? (unwatch = host.JellyfinEnhanced.helpers?.onViewPage?.(cardsShown));
+    cardsShown();
+  }
+  function cardsShown() {
+    const hidden = Array.from(document.querySelectorAll(".card.je-hidden"));
+    if (hidden.every((card) => card.closest(LEFT_PAGE))) document.getElementById(ROWS_STYLE_ID)?.remove();
+    else putStyle(ROWS_STYLE_ID, (hasHas() ? ROWS.map((row) => `${row}:has(.card.je-hidden):not(:has(.card:not(.je-hidden)))`).join() : `.${EMPTY_ROW}`) + "{display:none!important}");
+    if (hidden.length) return;
+    document.removeEventListener("click", stepPastHidden, true);
+    unwatch?.();
+    unwatch = void 0;
+  }
+
+  // client/src/features/hidden-content/hidden-content-filter.ts
+  (function(JE) {
+    if (!installOnce(JE, "hidden-content-filter")) return;
+    "use strict";
+    const internal = registry(JE, "hiddenContent");
+    const { hiddenIdSet, hiddenIdsByScope, normalizeId, getSettings, shouldFilterSurface, getHiddenData, getHiddenCount, refresh } = internal;
+    const addLibraryHideButtonsSoon = () => internal.addLibraryHideButtonsSoon();
+    const parentSeriesCache = /* @__PURE__ */ new Map();
+    const parentSeriesRequestMap = /* @__PURE__ */ new Map();
+    let showsLearnt = () => {
+    };
+    host.JellyfinEnhanced.session?.onUserChange("hidden-content-filter", () => {
+      parentSeriesCache.clear();
+      parentSeriesRequestMap.clear();
+      ofUnknownShow.clear();
+      asking.clear();
+      try {
+        document.querySelectorAll(".je-hidden").forEach((el) => el.classList.remove("je-hidden"));
+        cardsShown();
+        document.querySelectorAll(`[${PROCESSED_ATTR}]`).forEach((el) => {
+          el.removeAttribute(PROCESSED_ATTR);
+          el.removeAttribute(HIDDEN_PARENT_ATTR);
+          el.removeAttribute(HIDDEN_DIRECT_ATTR);
+        });
+      } catch (e) {
+        console.warn("🪼 Jellyfin Enhanced: hidden-content DOM reset on user switch failed", e);
+      }
+    });
+    const sectionSurfaceCache = /* @__PURE__ */ new WeakMap();
+    const DETAIL_RESCAN_DELAY_MS = 500;
+    const DETAIL_FINAL_RESCAN_DELAY_MS = 1200;
+    const SHOW_LOOKUP_DEBOUNCE_MS = 50;
+    const PROCESSED_ATTR = "data-je-hidden-checked";
+    const HIDDEN_PARENT_ATTR = "data-je-hidden-parent-series-id";
+    const HIDDEN_DIRECT_ATTR = "data-je-hidden-direct";
+    const CARD_SEL = ".card[data-id], .card[data-itemid], .listItem[data-id]";
+    const CARD_SEL_HIDDEN = CARD_SEL.split(", ").flatMap((sel) => [`${sel}.je-hidden`, `${sel}[${HIDDEN_PARENT_ATTR}]`]).join(", ");
+    const CARD_SEL_NEW = ".card[data-id]:not([data-je-hidden-checked]), .card[data-itemid]:not([data-je-hidden-checked]), .listItem[data-id]:not([data-je-hidden-checked])";
+    async function getParentSeriesId(itemId) {
+      if (parentSeriesCache.has(itemId)) {
+        return parentSeriesCache.get(itemId);
+      }
+      if (parentSeriesRequestMap.has(itemId)) {
+        return parentSeriesRequestMap.get(itemId);
+      }
+      const requestToken = lease(JE, true), api = requestToken.api;
+      const requestEpoch = JE.session ? JE.session.getEpoch() : 0;
+      const request = (async () => {
+        try {
+          const userId = api.getCurrentUserId();
+          const item = await api.ajax({
+            type: "GET",
+            url: api.getUrl(`/Items/${itemId}`, { userId, Fields: "SeriesId" }),
+            dataType: "json"
+          });
+          if (!requestToken.current() || JE.session && !JE.session.isCurrent(requestEpoch)) return null;
+          const seriesId = normalizeId(export3(item).SeriesId) || null;
+          parentSeriesCache.set(itemId, seriesId);
+          return seriesId;
+        } catch (e) {
+          if (!requestToken.current() || JE.session && !JE.session.isCurrent(requestEpoch)) return null;
+          console.warn("🪼 Jellyfin Enhanced: Failed to fetch parent series for", itemId, e);
+          return null;
+        } finally {
+          if (!JE.session || JE.session.isCurrent(requestEpoch)) parentSeriesRequestMap.delete(itemId);
+        }
+      })();
+      parentSeriesRequestMap.set(itemId, request);
+      return request;
+    }
+    function getCardSurface(card) {
+      if (typeof JE.detectCardRowSurface === "function") return JE.detectCardRowSurface(card) ?? card.getAttribute(REMOVED_FROM);
+      const section = card.closest(".section, .verticalSection, .homeSection");
+      if (!section) return null;
+      if (sectionSurfaceCache.has(section)) return sectionSurfaceCache.get(section) ?? null;
+      const titleEl = section.querySelector(".sectionTitle, h2, .headerText, .sectionTitle-sectionTitle");
+      const title = (titleEl?.textContent || "").toLowerCase();
+      let surface = null;
+      if (title.includes("next up")) surface = "nextup";
+      else if (title.includes("continue watching")) surface = "continuewatching";
+      sectionSurfaceCache.set(section, surface);
+      return surface;
+    }
+    function isHiddenOnSurface(itemId, surface) {
+      if (!itemId) return false;
+      const settings = getSettings();
+      if (!settings.enabled) return false;
+      const id = normalizeId(itemId);
+      return hiddenIdSet.has(id) || !!hiddenIdsByScope.get(surface)?.has(id) || (surface === "nextup" || surface === "continuewatching") && !!hiddenIdsByScope.get("homesections")?.has(id);
+    }
+    function getCardItemId(el) {
+      if (el.dataset && el.dataset.id) return normalizeId(el.dataset.id);
+      if (el.dataset && el.dataset.itemid) return normalizeId(el.dataset.itemid);
+      return null;
+    }
+    function getCurrentNativeSurface() {
+      const hash = (window.location.hash || "").toLowerCase();
+      if (hash.indexOf("/details") !== -1) return "details";
+      if (hash.indexOf("/search") !== -1) return "search";
+      if (hash.indexOf("/upcoming") !== -1) return "upcoming";
+      return "library";
+    }
+    function getPageSurface(card) {
+      const page = card.closest(".page"), shown = getCurrentNativeSurface();
+      if (!page) return shown;
+      if (page.id === "itemDetailPage") return "details";
+      return shown === "details" || page.classList.contains("hide") ? "library" : shown;
+    }
+    function filtersCard(card) {
+      return !card.hasAttribute("data-imagetype") && !card.classList.contains("chapterCard") && shouldFilterSurface(getCardSurface(card) ?? getPageSurface(card));
+    }
+    function goesWithShow(card) {
+      return (card.dataset.type === "Episode" || card.dataset.type === "Season") && getPageSurface(card) !== "details";
+    }
+    function filtersAnyCard() {
+      return [getCurrentNativeSurface(), "library", "nextup", "continuewatching"].some(shouldFilterSurface);
+    }
+    function hidesNothing() {
+      return getHiddenCount() === 0 && JE.core?.answerFirst?.busy() !== true;
+    }
+    function isHiddenCard(card, itemId) {
+      const row = getCardSurface(card);
+      return hiddenIdSet.has(itemId) || row !== null && isHiddenOnSurface(itemId, row) || [removalKey, hidingKey].some((key) => JE.core?.answerFirst?.unconfirmed(key(row ?? "library", itemId)) !== void 0);
+    }
+    function checkAndHideByParentSeries(card, itemId) {
+      if (!card || !itemId || !filtersCard(card)) return;
+      if (hiddenIdSet.size === 0) return;
+      const requestToken = lease(JE, true);
+      const requestEpoch = JE.session ? JE.session.getEpoch() : 0;
+      getParentSeriesId(itemId).then((seriesId) => {
+        if (!requestToken.current() || JE.session && !JE.session.isCurrent(requestEpoch)) return;
+        if (!seriesId) return;
+        if (!card.isConnected || getCardItemId(card) !== normalizeId(itemId)) return;
+        if (!filtersCard(card)) return;
+        if (hiddenIdSet.has(seriesId)) {
+          markHiddenByShow(card, seriesId);
+        } else if (card.getAttribute(HIDDEN_PARENT_ATTR) === seriesId && card.classList.contains("je-hidden")) {
+          card.classList.remove("je-hidden");
+          card.removeAttribute(HIDDEN_PARENT_ATTR);
+          cardsShown();
+        }
+      }).catch((e) => {
+        console.warn("🪼 Jellyfin Enhanced: Parent series check failed for", itemId, e);
+      });
+    }
+    const ofUnknownShow = /* @__PURE__ */ new Map();
+    const asking = /* @__PURE__ */ new Set();
+    const askForShows = () => {
+      const asked = [...ofUnknownShow.values()];
+      ofUnknownShow.clear();
+      for (const { itemId } of asked) asking.add(itemId);
+      void batchCheckParentSeries(asked).finally(() => {
+        for (const { itemId } of asked) asking.delete(itemId);
+      });
+    };
+    const askForShowsSoon = JE.helpers?.debounce ? JE.helpers.debounce(askForShows, SHOW_LOOKUP_DEBOUNCE_MS) : askForShows;
+    function hideByShow(cards) {
+      if (hiddenIdSet.size === 0) return;
+      for (const entry of cards) {
+        const seriesId = getCardShow(entry.card, entry.itemId);
+        if (seriesId === void 0) ofUnknownShow.set(entry.card, entry);
+        else if (seriesId && hiddenIdSet.has(seriesId)) markHiddenByShow(entry.card, seriesId);
+      }
+      if (ofUnknownShow.size > 0) askForShowsSoon();
+    }
+    function getCardShow(card, itemId) {
+      if (card.dataset.type !== "Episode" && card.dataset.type !== "Season") return null;
+      if (!parentSeriesCache.get(itemId)) {
+        const link = 'a[data-type="Series"][data-id]';
+        const named = card.querySelector(link) ?? card.closest("#itemDetailPage")?.querySelector(`.nameContainer ${link}, .btnPlaystate[data-type="Series"][data-id]`);
+        if (named?.dataset.id) rememberShow(itemId, named.dataset.id);
+      }
+      return parentSeriesCache.get(itemId);
+    }
+    function askForCardShow(card, itemId) {
+      if (hiddenIdSet.size === 0 || asking.has(itemId)) return;
+      ofUnknownShow.set(card, { card, itemId });
+      askForShowsSoon();
+    }
+    function rememberShow(itemId, seriesId) {
+      parentSeriesCache.set(normalizeId(itemId), normalizeId(seriesId));
+    }
+    function markHiddenByShow(card, seriesId) {
+      hideCard(card);
+      card.setAttribute(HIDDEN_PARENT_ATTR, seriesId);
+      card.removeAttribute(HIDDEN_DIRECT_ATTR);
+    }
+    async function batchCheckParentSeries(uncached) {
+      if (hiddenIdSet.size === 0) return;
+      const requestToken = lease(JE), api = requestToken.api;
+      const requestEpoch = JE.session ? JE.session.getEpoch() : 0;
+      const canApply = () => requestToken.current() && (!JE.session || JE.session.isCurrent(requestEpoch));
+      const mayHide = (card) => filtersCard(card) && goesWithShow(card);
+      const BATCH_SIZE = 50;
+      const userId = api.getCurrentUserId();
+      for (let start = 0; start < uncached.length; start += BATCH_SIZE) {
+        if (!canApply()) return;
+        const chunk = uncached.slice(start, start + BATCH_SIZE);
+        const ids = chunk.map((e) => e.itemId).join(",");
+        try {
+          const result = await api.ajax({
+            type: "GET",
+            url: api.getUrl("/Items", { userId, Ids: ids, Fields: "SeriesId" }),
+            dataType: "json"
+          });
+          if (!canApply()) return;
+          const itemsById = /* @__PURE__ */ new Map();
+          const responseItems = export17(result).Items;
+          if (!Array.isArray(responseItems)) throw new Error("Invalid item list");
+          for (let i = 0; i < responseItems.length; i++) {
+            const item = export3(responseItems[i]);
+            if (!item.Id) throw new Error("Missing parent lookup item ID");
+            const itemId = normalizeId(item.Id);
+            const seriesId = normalizeId(item.SeriesId) || null;
+            itemsById.set(itemId, seriesId);
+            parentSeriesCache.set(itemId, seriesId);
+          }
+          for (const entry of chunk) {
+            if (!itemsById.has(entry.itemId)) {
+              parentSeriesCache.set(entry.itemId, null);
+            }
+          }
+          requestAnimationFrame(() => {
+            if (!canApply()) return;
+            for (const { card, itemId } of chunk) {
+              if (!card.isConnected || getCardItemId(card) !== normalizeId(itemId) || !mayHide(card)) continue;
+              const seriesId = parentSeriesCache.get(itemId);
+              if (seriesId && hiddenIdSet.has(seriesId)) markHiddenByShow(card, seriesId);
+            }
+            showsLearnt();
+          });
+        } catch (e) {
+          if (!canApply()) return;
+          console.warn("🪼 Jellyfin Enhanced: Batch parent series check failed", e);
+          for (const entry of chunk) {
+            if (mayHide(entry.card)) checkAndHideByParentSeries(entry.card, entry.itemId);
+          }
+        }
+      }
+    }
+    function restoreNativeCardsForIds(idsToRestore) {
+      if (!idsToRestore || idsToRestore.size === 0) return;
+      const wanted = /* @__PURE__ */ new Set();
+      idsToRestore.forEach((id) => {
+        const norm = normalizeId(id);
+        if (norm) wanted.add(norm);
+      });
+      if (wanted.size === 0) return;
+      document.querySelectorAll(CARD_SEL).forEach((card) => {
+        card.removeAttribute(PROCESSED_ATTR);
+        const cardId = getCardItemId(card);
+        const hiddenBySeriesId = normalizeId(card.getAttribute(HIDDEN_PARENT_ATTR));
+        if (hiddenBySeriesId && wanted.has(hiddenBySeriesId) && card.classList.contains("je-hidden")) {
+          card.classList.remove("je-hidden");
+          card.removeAttribute(HIDDEN_PARENT_ATTR);
+          card.removeAttribute(HIDDEN_DIRECT_ATTR);
+        } else if (cardId && wanted.has(cardId)) {
+          card.classList.remove("je-hidden");
+          card.removeAttribute(HIDDEN_DIRECT_ATTR);
+        }
+      });
+      cardsShown();
+    }
+    function refreshNativeCardVisibility() {
+      const frameToken = policyLease(JE);
+      if (!getSettings().enabled) {
+        document.querySelectorAll(CARD_SEL).forEach((card) => {
+          card.classList.remove("je-hidden");
+          card.removeAttribute(HIDDEN_DIRECT_ATTR);
+          card.removeAttribute(HIDDEN_PARENT_ATTR);
+          card.removeAttribute(PROCESSED_ATTR);
+        });
+        cardsShown();
+        return;
+      }
+      requestAnimationFrame(() => {
+        if (!frameToken.current()) return;
+        filterAllNativeCards();
+      });
+    }
+    function filterNativeCards() {
+      if (!filtersAnyCard() || hidesNothing()) return;
+      const toHide = [];
+      const toShow = [];
+      const pendingParentChecks = [];
+      const cards = document.querySelectorAll(CARD_SEL_NEW);
+      for (const card of cards) {
+        if (!filtersCard(card)) continue;
+        const itemId = getCardItemId(card);
+        card.setAttribute(PROCESSED_ATTR, "1");
+        card.removeAttribute(HIDDEN_PARENT_ATTR);
+        if (!itemId) continue;
+        if (isHiddenCard(card, itemId)) {
+          toHide.push(card);
+          card.setAttribute(HIDDEN_DIRECT_ATTR, "1");
+        } else {
+          if (card.getAttribute(HIDDEN_DIRECT_ATTR) === "1" && card.classList.contains("je-hidden")) {
+            toShow.push(card);
+            card.removeAttribute(HIDDEN_DIRECT_ATTR);
+          }
+          if (goesWithShow(card)) pendingParentChecks.push({ card, itemId });
+        }
+      }
+      for (const card of toHide) hideCard(card);
+      for (const card of toShow) card.classList.remove("je-hidden");
+      cardsShown();
+      hideByShow(pendingParentChecks);
+    }
+    function filterAllNativeCards() {
+      if (!getSettings().enabled) return;
+      const toHide = [];
+      const toShow = [];
+      const pendingParentChecks = [];
+      const cards = document.querySelectorAll(hidesNothing() ? CARD_SEL_HIDDEN : CARD_SEL);
+      for (const card of cards) {
+        const itemId = getCardItemId(card), filtered = filtersCard(card);
+        card.toggleAttribute(PROCESSED_ATTR, filtered);
+        card.removeAttribute(HIDDEN_PARENT_ATTR);
+        if (!itemId) continue;
+        if (filtered && isHiddenCard(card, itemId)) {
+          toHide.push(card);
+          card.setAttribute(HIDDEN_DIRECT_ATTR, "1");
+          continue;
+        }
+        if (card.classList.contains("je-hidden")) {
+          toShow.push(card);
+          card.removeAttribute(HIDDEN_DIRECT_ATTR);
+        }
+        if (filtered && goesWithShow(card)) pendingParentChecks.push({ card, itemId });
+      }
+      for (const card of toHide) hideCard(card);
+      for (const card of toShow) card.classList.remove("je-hidden");
+      cardsShown();
+      hideByShow(pendingParentChecks);
+    }
+    const isHomePage = () => /^!?\/?(home(\.html)?)?(\?.*)?$/i.test(window.location.hash.replace(/^#/, ""));
+    async function rereadContinueWatchingHides() {
+      const held = Object.values(getHiddenData().items).some((item) => ["continuewatching", "homesections"].includes((item.hideScope || "").toLowerCase()));
+      if (!held) return;
+      const token = lease(JE);
+      if (!await refresh() && token.current()) await refresh();
+    }
+    let observerInstalled = false;
+    function setupNativeObserver() {
+      if (observerInstalled) return;
+      observerInstalled = true;
+      if (JE.helpers?.onViewPage) {
+        JE.helpers.onViewPage(() => {
+          if (getCurrentNativeSurface() === "details") {
+            const rescan = () => {
+              refreshNativeCardVisibility();
+              addLibraryHideButtonsSoon();
+            };
+            setTimeout(rescan, DETAIL_RESCAN_DELAY_MS);
+            setTimeout(rescan, DETAIL_FINAL_RESCAN_DELAY_MS);
+          }
+          if (isHomePage()) void rereadContinueWatchingHides();
+        });
+      }
+      if (typeof JE?.helpers?.onBodyMutation === "function") {
+        JE.helpers.onBodyMutation("hidden-content", (mutations) => {
+          const settings = getSettings();
+          if (!settings.enabled) return;
+          const shouldFilter = !hidesNothing();
+          const shouldAddButtons = settings.showHideButtons && (settings.showButtonLibrary || settings.showButtonCast);
+          if (!shouldFilter && !shouldAddButtons) return;
+          let hasNewItems = false;
+          for (let i = 0; i < mutations.length; i++) {
+            const added = mutations[i]?.addedNodes;
+            if (!added) continue;
+            for (let j = 0; j < added.length; j++) {
+              const node = added[j];
+              if (node instanceof Element && (node.classList?.contains("card") || node.classList?.contains("listItem") || node.querySelector?.(".card[data-id], .listItem[data-id]"))) {
+                hasNewItems = true;
+                break;
+              }
+            }
+            if (hasNewItems) break;
+          }
+          if (hasNewItems) {
+            if (shouldFilter) filterNativeCards();
+            if (shouldAddButtons) addLibraryHideButtonsSoon();
+          }
+        }, { priority: 10 });
+      }
+    }
+    Object.assign(internal, {
+      getCardSurface,
+      getCardItemId,
+      isHiddenOnSurface,
+      rememberShow,
+      getCardShow,
+      askForCardShow,
+      onShowsLearnt: (told) => {
+        showsLearnt = told;
+      },
+      restoreNativeCardsForIds,
+      refreshNativeCardVisibility,
+      filterNativeCards,
+      filterAllNativeCards,
+      setupNativeObserver
+    });
+  })(host.JellyfinEnhanced);
+})();
+})();
+//# sourceMappingURL=hidden-content-filter.js.map

@@ -1,36 +1,27 @@
 {
     "notes": [
-        "Which component modules load together, and so which can stay unloaded until a page needs them.",
+        "Which component modules load together, and so which can stay unloaded until a page needs them (upstream abcaa16d's file, written for this tree's module list).",
         "Every module of js/component-scripts.json that no group here lists belongs to the implicit group \"core\", which every page loads.",
-        "The server serves any set of groups as one script (GET /JellyfinEnhanced/bundle.js?g=core,tags; Services/ClientScriptBundle.cs) and plugin.js decides",
-        "which groups a page needs (FEATURE_GROUPS) and which stage-6 initializer belongs to which group (FEATURE_INITIALIZERS).",
+        "The server serves any set of groups as one script (GET /JellyfinEnhanced/bundle.js?g=core,tags; Features/Platform/Services/ClientScriptBundle.cs) and the loader",
+        "decides which groups a page needs (FEATURE_GROUPS) and which stage-6 initializer belongs to which group (FEATURE_INITIALIZERS), in client/src/bootstrap/loader/.",
         "Rules: a module is in one group; inside a group modules run in manifest order; \"after\" names groups (listed earlier in this file) whose modules",
         "must have run first, because this group reads their exports while loading or cannot work without them. The order of this file is the order groups",
         "run in when several load together. A new module that is not listed here loads on every page: list it in a group unless every page needs it.",
+        "A module of client/shared-modules.json is published by its provider: every script that reads it must be in the provider's group, a group it is after, or core, after the provider (the client build checks this).",
+        "Upstream modules this tree folds into another output are not listed: osd-playback and subtitle-sync are in the player group's playback.js and auto-skip.js,",
+        "discovery-address in the seerr group's discovery-entry.js and the other discovery modules in the seerr-discovery group's discovery-filter-utils.js, and maintainerr-item-menu (upstream group removal-menu)",
+        "in tags/tag-item-menu.js, whose group (tags) therefore loads wherever upstream loads either of those two groups.",
         "tests/frontend/bootstrap/bootstrap-groups.test.mjs checks the split (each group loads with only what it is after); bootstrap-bundle-budget.test.mjs checks the sizes against scripts/bundle-budgets.json."
     ],
     "groups": [
         {
-            "id": "page-chrome",
-            "note": "The title row (icon, name, count, actions, refresh button) every JE page shares, and the empty and error states. Never loaded on its own: the pages that use it name it in \"after\".",
-            "modules": [
-                "core/page-chrome.js"
-            ]
-        },
-        {
-            "id": "themer-themes",
-            "note": "The extra community themes JE.themer recognises (Catppuccin and Evergreen, Scyfin and Flow, Finity, Jamfin, Abyss, Finimalism, infinitv, JellySkin, Ultrachromic, Glassmorphism). Never in a page's list: enhanced/themer.js loads it by itself once one of their marker variables is on the page.",
-            "modules": [
-                "enhanced/themer-themes.js"
-            ]
-        },
-        {
             "id": "tags",
-            "note": "Poster tags on cards: the shared renderer, layout, look rules, cache store, pipeline, the nine poster renderers, web tag styles, the review-rating add-on and the item menu's Media Tags row with its editor. Loaded at boot when any poster tag type is on for the user.",
+            "note": "Poster tags on cards: the shared renderer, layout, look rules, rating sources, cache store, pipeline, the nine poster renderers, web tag styles, the review-rating add-on and the item menu's Media Tags row. tags/tag-item-menu.js also carries upstream's removal-menu module (the Maintainerr / removal-request rows in the item menu). Loaded at boot when any poster tag type is on for the user or the server offers the removal rows, and with the Leaving Soon page.",
             "modules": [
                 "core/tag-renderer-base.js",
                 "core/tag-layout.js",
                 "core/tag-look.js",
+                "tags/rating-sources.js",
                 "tags/tag-cache-store.js",
                 "tags/tag-pipeline.js",
                 "tags/tag-layout-styles.js",
@@ -46,8 +37,17 @@
                 "tags/customtags.js",
                 "tags/tag-styles.js",
                 "tags/userreviewtags.js",
-                "tags/tag-item-editor.js",
                 "tags/tag-item-menu.js"
+            ]
+        },
+        {
+            "id": "tag-item-editor",
+            "after": [
+                "tags"
+            ],
+            "note": "The dialog that edits one item's Media Tags look. Loaded when it is opened from the item menu, and with the settings panel's Media Tags section, whose locked items open it.",
+            "modules": [
+                "tags/tag-item-editor.js"
             ]
         },
         {
@@ -88,13 +88,6 @@
             ]
         },
         {
-            "id": "removal-menu",
-            "note": "Maintainerr / removal-request rows in the item menu (also used by the Leaving Soon page). Loaded at boot when the server offers them.",
-            "modules": [
-                "tags/maintainerr-item-menu.js"
-            ]
-        },
-        {
             "id": "spoiler-guard",
             "note": "Spoiler Guard. Loaded at boot when it is enabled.",
             "modules": [
@@ -123,14 +116,20 @@
         },
         {
             "id": "player",
-            "note": "Player features. Loaded when the video page opens or a video starts.",
+            "note": "Player features, including now-playing item resolution. Loaded when the video page opens or a video starts.",
             "modules": [
-                "enhanced/player/osd-playback.js",
                 "enhanced/player/playback.js",
+                "enhanced/player/now-playing.js",
                 "enhanced/player/auto-skip.js",
-                "enhanced/player/subtitle-sync.js",
                 "enhanced/player/osd-rating.js",
                 "enhanced/player/pausescreen.js"
+            ]
+        },
+        {
+            "id": "subtitles",
+            "note": "How subtitles look: the styles, sizes and fonts to choose from, and what puts the chosen ones on. Loaded with the player, and with the settings panel, which shows them. The file also carries what puts JE's styles into words a browser without :is() knows (Chromium 80 to 87, older TVs): there, and only there, the core asks for this group as it starts.",
+            "modules": [
+                "enhanced/player/subtitles.js"
             ]
         },
         {
@@ -165,7 +164,6 @@
         {
             "id": "hidden-content-page",
             "after": [
-                "page-chrome",
                 "hidden-content",
                 "hidden-content-page-entry"
             ],
@@ -182,9 +180,6 @@
         },
         {
             "id": "catchup",
-            "after": [
-                "page-chrome"
-            ],
             "note": "The Catch Up page.",
             "modules": [
                 "enhanced/catchup/catchup-core.js",
@@ -197,6 +192,9 @@
         },
         {
             "id": "settings",
+            "after": [
+                "subtitles"
+            ],
             "note": "The settings panel without its Media Tags section. Loaded when it is opened (the panel then asks for settings-media-tags), and on the plugin's admin configuration page.",
             "modules": [
                 "enhanced/settingspanel/ui-release-notes.js",
@@ -216,6 +214,7 @@
                 "tag-direct-play",
                 "tag-poster-colours",
                 "tag-people",
+                "tag-item-editor",
                 "settings"
             ],
             "note": "The settings panel's Media Tags section: the hub, group editor, rules and locks, live preview and presets. After every tag group, so switching a type on there finds its code loaded. The open panel asks for it; also loaded on the plugin's admin configuration page (whose Media Tags tab uses its preview and editors) and by the item tag editor (its preview).",
@@ -236,21 +235,20 @@
         },
         {
             "id": "bookmarks-library-entry",
-            "note": "The Bookmarks library's CSS and its stand-in while the page is delivered standalone: the sidebar link and taking over its address, until the page loads when it is opened. Loaded at boot then, and always with the page.",
+            "note": "The Bookmarks library's stand-in while the page is delivered standalone: the sidebar link and taking over its address, until the page loads when it is opened. Loaded at boot then, and always with the page.",
             "modules": [
-                "enhanced/bookmarks/bookmarks-library-styles.js",
                 "enhanced/bookmarks/bookmarks-library-entry.js"
             ]
         },
         {
             "id": "bookmarks-library",
             "after": [
-                "page-chrome",
                 "bookmarks",
                 "bookmarks-library-entry"
             ],
-            "note": "The Bookmarks library page.",
+            "note": "The Bookmarks library page and its CSS.",
             "modules": [
+                "enhanced/bookmarks/bookmarks-library-styles.js",
                 "enhanced/bookmarks/bookmarks-library-page.js",
                 "enhanced/bookmarks/bookmarks-library-render.js",
                 "enhanced/bookmarks/bookmarks-library-items.js",
@@ -261,6 +259,9 @@
         },
         {
             "id": "elsewhere",
+            "after": [
+                "details"
+            ],
             "note": "Streaming providers on details pages.",
             "modules": [
                 "elsewhere/elsewhere.js"
@@ -268,6 +269,9 @@
         },
         {
             "id": "reviews",
+            "after": [
+                "details"
+            ],
             "note": "Reviews on details pages.",
             "modules": [
                 "elsewhere/reviews.js"
@@ -275,6 +279,9 @@
         },
         {
             "id": "awards",
+            "after": [
+                "details"
+            ],
             "note": "Awards on details pages.",
             "modules": [
                 "awards/awards.js"
@@ -282,6 +289,9 @@
         },
         {
             "id": "mdblist",
+            "after": [
+                "details"
+            ],
             "note": "MDBList ratings on details pages.",
             "modules": [
                 "others/mdblist-ratings.js"
@@ -289,6 +299,9 @@
         },
         {
             "id": "content-warnings",
+            "after": [
+                "details"
+            ],
             "note": "Content warnings (Does the Dog Die) on details pages.",
             "modules": [
                 "others/doesthedogdie.js"
@@ -296,11 +309,12 @@
         },
         {
             "id": "seerr-api",
-            "note": "The Seerr API client and status helpers. Loaded at boot when Seerr is enabled.",
+            "note": "The Seerr API client, status helpers and Home Screen Sections discover-card handler. Loaded at boot when Seerr is enabled.",
             "modules": [
                 "jellyseerr/seerr-status.js",
                 "jellyseerr/request-manager.js",
-                "jellyseerr/api.js"
+                "jellyseerr/api.js",
+                "jellyseerr/hss-discovery-handler.js"
             ]
         },
         {
@@ -337,7 +351,6 @@
                 "jellyseerr/item-details.js",
                 "jellyseerr/issue-reporter.js",
                 "jellyseerr/seamless-scroll.js",
-                "jellyseerr/discovery/discovery-address.js",
                 "jellyseerr/discovery/discovery-entry.js"
             ]
         },
@@ -352,7 +365,6 @@
                 "jellyseerr/moreinfo/more-info-modal-render.js",
                 "jellyseerr/moreinfo/more-info-modal-actions-tv.js",
                 "jellyseerr/moreinfo/more-info-modal-actions.js",
-                "jellyseerr/moreinfo/more-info-qr.js",
                 "jellyseerr/moreinfo/more-info-modal-init.js"
             ]
         },
@@ -363,13 +375,6 @@
             ],
             "note": "The Seerr discovery sections. Loaded on genre, studio and tag list pages when their section is on, on Person and BoxSet details pages (seerr's discovery-entry.js asks for it once the item is known), and with the Recommendations page.",
             "modules": [
-                "jellyseerr/discovery/discovery-styles.js",
-                "jellyseerr/discovery/discovery-busy.js",
-                "jellyseerr/discovery/discovery-menu.js",
-                "jellyseerr/discovery/discovery-roles.js",
-                "jellyseerr/discovery/discovery-section.js",
-                "jellyseerr/discovery/discovery-filters.js",
-                "jellyseerr/discovery/discovery-filter-panel.js",
                 "jellyseerr/discovery/discovery-filter-utils.js",
                 "jellyseerr/discovery/discovery-base.js",
                 "jellyseerr/discovery/network-discovery.js",
@@ -390,7 +395,6 @@
         {
             "id": "recommendations",
             "after": [
-                "page-chrome",
                 "seerr",
                 "seerr-discovery",
                 "recommendations-entry"
@@ -415,6 +419,9 @@
         },
         {
             "id": "arr-tag-links",
+            "after": [
+                "details"
+            ],
             "note": "*arr tags as links on details pages.",
             "modules": [
                 "arr/arr-tag-links.js"
@@ -461,7 +468,6 @@
         {
             "id": "requests-page",
             "after": [
-                "page-chrome",
                 "requests-page-entry"
             ],
             "note": "The Requests / Downloads page.",
@@ -493,7 +499,6 @@
         {
             "id": "calendar-page",
             "after": [
-                "page-chrome",
                 "calendar-page-entry"
             ],
             "note": "The Calendar page.",
@@ -531,9 +536,6 @@
         },
         {
             "id": "activity-page",
-            "after": [
-                "page-chrome"
-            ],
             "note": "The Activity page.",
             "modules": [
                 "extras/activity-page.js",
@@ -543,10 +545,9 @@
         {
             "id": "leavingsoon-page",
             "after": [
-                "page-chrome",
-                "removal-menu"
+                "tags"
             ],
-            "note": "The Leaving Soon page.",
+            "note": "The Leaving Soon page and its Home tab. After the tags: Keep and Change date on it are the item menu's actions (upstream has it after removal-menu, which tags/tag-item-menu.js carries here).",
             "modules": [
                 "extras/leavingsoon-page.js",
                 "extras/leavingsoon-custom-tab.js"
@@ -554,6 +555,9 @@
         },
         {
             "id": "letterboxd",
+            "after": [
+                "details"
+            ],
             "note": "Letterboxd links on details pages.",
             "modules": [
                 "others/letterboxd-links.js"

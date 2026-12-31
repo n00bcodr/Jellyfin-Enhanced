@@ -91,6 +91,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
 
         /// <summary>When the item was locked, Unix milliseconds (the oldest locks go first past the limit).</summary>
         public long LockedAt { get; set; }
+
+        [System.Runtime.Serialization.OnDeserialized]
+        private void WithoutNulls(System.Runtime.Serialization.StreamingContext context)
+            => Slots?.RemoveAll(slot => slot is null);
     }
 
     /// <summary>
@@ -132,8 +136,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
 
         private static readonly string[] Fields = { "library", "type", "genre", "ageRating" };
         private static readonly string[] Densities = { "full", "compact" };
-        private static readonly Regex RuleIdPattern = new Regex("^[A-Za-z0-9_-]{1,40}$", RegexOptions.CultureInvariant);
-        private static readonly Regex PresetPattern = new Regex("^[a-z0-9_-]{1,64}$", RegexOptions.CultureInvariant);
+        private static readonly Regex RuleIdPattern = new Regex("^[A-Za-z0-9_-]{1,40}\\z", RegexOptions.CultureInvariant);
+        private static readonly Regex PresetPattern = new Regex("^[a-z0-9_-]{1,64}\\z", RegexOptions.CultureInvariant);
 
         /// <summary>
         /// An item or library id in N format (32 lowercase hex), or null when
@@ -197,6 +201,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         /// kept. Null in, null out (inherit); an empty list stays empty.
         /// </summary>
         public static List<TagLookRule>? NormalizeRules(IEnumerable<TagLookRule?>? rules)
+            => NormalizeRules(rules, null);
+
+        // Persistence uses the exact source-to-result correspondence, including repaired IDs.
+        // keepPositions: what the administrator's page stores also has the positions of a rule's earlier layout.
+        internal static List<TagLookRule>? NormalizeRules(IEnumerable<TagLookRule?>? rules, Action<TagLookRule, TagLookRule>? onNormalized, bool keepPositions = false)
         {
             if (rules == null) return null;
             var result = new List<TagLookRule>();
@@ -226,7 +235,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                 }
 
                 ids.Add(id);
-                result.Add(new TagLookRule
+                var normalized = new TagLookRule
                 {
                     Id = id,
                     Enabled = rule.Enabled,
@@ -234,12 +243,23 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                     Layout = layout,
                     Density = density,
                     ColourPreset = NormalizePreset(rule.ColourPreset),
-                    Slots = TagLayoutRules.NormalizeProfile(layout, rule.Slots == null ? null : new TagLayoutProfile { Groups = rule.Slots })?.Groups,
+                    Slots = keepPositions ? KeepPositions(layout, rule.Slots) : TagShapeRules.NormalizeSlots(layout, rule.Slots, null),
                     Shapes = TagShapeRules.NormalizeDefaults(rule.Shapes),
-                });
+                };
+                result.Add(normalized);
+                onNormalized?.Invoke(rule, normalized);
             }
 
             return result;
+        }
+
+        /// <summary>The positions valid in this layout, then those of the groups without one that another layout has.</summary>
+        private static List<TagLayoutGroupSlot>? KeepPositions(string layout, List<TagLayoutGroupSlot>? slots)
+        {
+            var own = TagShapeRules.NormalizeSlots(layout, slots, null) ?? new List<TagLayoutGroupSlot>();
+            var all = TagShapeRules.NormalizeSlots(null, slots, null) ?? new List<TagLayoutGroupSlot>();
+            own.AddRange(all.Where(other => !own.Exists(slot => slot.Group == other.Group)).ToList());
+            return own.Count == 0 ? null : own;
         }
 
         /// <summary>
@@ -249,6 +269,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         /// <see cref="MaxLocks"/> the oldest go. Null in, null out.
         /// </summary>
         public static Dictionary<string, TagLayoutLock>? NormalizeLocks(IDictionary<string, TagLayoutLock?>? locks)
+            => NormalizeLocks(locks, null);
+
+        internal static Dictionary<string, TagLayoutLock>? NormalizeLocks(IDictionary<string, TagLayoutLock?>? locks, Action<TagLayoutLock, TagLayoutLock>? onNormalized)
         {
             if (locks == null) return null;
             var byId = new Dictionary<string, TagLayoutLock>(StringComparer.Ordinal);
@@ -273,6 +296,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                     Scope = string.Equals(value.Scope?.Trim(), "item", StringComparison.OrdinalIgnoreCase) ? "item" : null,
                     LockedAt = Math.Max(0, value.LockedAt),
                 };
+                onNormalized?.Invoke(value, normalized);
                 if (!byId.TryGetValue(id, out var existing) || existing.LockedAt < normalized.LockedAt)
                 {
                     byId[id] = normalized;

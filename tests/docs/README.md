@@ -1,22 +1,24 @@
 # Regression testing
 
-JE builds for Jellyfin 12 on .NET 10. Tests exercise production code, browser modules, and disposable Jellyfin servers. See [the coverage matrix](coverage-matrix.md) for tested behavior and remaining gaps; a green run does not mean every feature or combination is covered.
+This rewrite supports Jellyfin 12.x only (`jf12`, .NET 10). Tests exercise production code, browser modules, and disposable Jellyfin servers. See [the coverage matrix](coverage-matrix.md) for tested behavior and remaining gaps; a green run does not mean every feature or combination is covered.
 
 ## Setup
 
 The complete suite is validated on native Linux. The native renderer test packages and direct container-IP access are Linux-specific; Windows, macOS, and Docker Desktop runs are not validated.
 
-Use Python 3.10+, Node.js 26.2.0 for the full suite (22.14+ suffices for frontend/browser tests), npm, a .NET 10 SDK and the .NET 10 ASP.NET Core runtime. Install current servicing patches: an older runtime patch can fail to launch the test host even when compilation succeeds. `dotnet --list-sdks` and `dotnet --list-runtimes` show what the selected executable uses. If installing .NET in a separate directory, put its `dotnet` executable first on `PATH` and set `DOTNET_ROOT` to that directory.
+Use Python 3.10+, Node.js 26.2.0 for the full suite (22.14+ suffices for frontend/browser tests), npm, a .NET 10 SDK, and the .NET 10 ASP.NET Core runtime. The backend tests also need the library `libfontconfig1`, and the tests of the runners the program `jq`; both runners say so when they are missing. [First time setup](../../CONTRIBUTING.md#first-time-setup) has the commands for all of it, and a dev container that brings it. Install current servicing patches: an older runtime patch can fail to launch the test host even when compilation succeeds. `dotnet --list-sdks` and `dotnet --list-runtimes` show what the selected executable uses. If installing .NET in a separate directory, put its `dotnet` executable first on `PATH` and set `DOTNET_ROOT` to that directory.
 
 ```sh
 npm ci
-npx playwright install --with-deps chromium firefox
+npx playwright install --with-deps chromium firefox    # not on Node 26, see below
 python3 tests/run.py fast
 ```
 
-The real-host suite additionally requires a running Linux Docker engine accessible to your user. It creates an internal network, temporary configuration/media, and disposable users, builds the plugin, and installs it in the newest official Jellyfin 12 image (`jellyfin/jellyfin:12`, pulled fresh on every run). The run's `report.json` records the exact image digest and Jellyfin server version that were tested. It never needs your Jellyfin server, personal library, or provider credentials. Container IP access currently requires native Linux Docker; Docker Desktop is not a validated environment.
+The pinned Playwright never finishes unpacking a browser on Node 26 ([its issue](https://github.com/microsoft/playwright/issues/40724)): it stands still at 100%. Install the browsers with an older Node, such as `nvm exec 22.14.0 npx playwright install --with-deps chromium firefox`; the tests themselves run on either.
 
-The strict poster language-parity checks use Node 26.2.0 / ICU 78.3, matching the generated production language tables; a different ICU version can legitimately produce different names. Initial package/browser/container downloads require network access. Provider integration tests use deterministic local or in-process responses; they do not call live provider accounts. NuGet dependencies are pinned in a `packages.lock.json` file for both projects, and the backend runner restores in locked mode. `package-lock.json` records the npm dependency graph. After an intentional NuGet dependency change, run `dotnet restore tests/backend/JE.Tests.csproj --force-evaluate`, then review the lockfile changes.
+The real-host suite additionally requires a running Linux Docker engine accessible to your user. It creates an internal network, temporary configuration/media, and disposable users, builds the plugin, and installs it in the newest official Jellyfin image of the supported compatibility line (`jellyfin/jellyfin:12`, pulled fresh on every run). Each target's `report.json` records the exact image digest and Jellyfin server version that were tested. It never needs your Jellyfin server, personal library, or provider credentials. Container IP access currently requires native Linux Docker; Docker Desktop is not a validated environment.
+
+The strict poster language-parity checks use Node 26.2.0 / ICU 78.3, matching the generated production language tables; a different ICU version can legitimately produce different names. Initial package/browser/container downloads require network access. Provider integration tests use deterministic local or in-process responses; they do not call live provider accounts. NuGet dependencies have a `packages.jf12.lock.json` file beside each of the plugin and backend test projects, and the backend runner restores in locked mode. `package-lock.json` records the npm dependency graph. After an intentional NuGet dependency change, regenerate both project locks with `dotnet restore tests/backend/JE.Tests.csproj -p:JellyfinTarget=jf12 --force-evaluate`, then review the lockfile changes.
 
 ## Commands
 
@@ -24,38 +26,39 @@ Run commands from the repository root:
 
 | Command | Scope |
 | --- | --- |
-| `python3 tests/run.py fast` | Inventory freshness, backend, frontend with coverage |
-| `python3 tests/run.py backend` | Backend behavior and HTTP pipeline |
+| `python3 tests/run.py fast` | Inventory freshness, backend on Jellyfin 12, frontend with coverage |
+| `python3 tests/run.py backend --target jf12` | Backend behavior and HTTP pipeline, one build target |
 | `python3 tests/run.py frontend` | JavaScript behavioral tests and full-source coverage |
 | `python3 tests/run.py browser` | Mock-host browser component tests, including visual assertions |
 | `python3 tests/run.py visual` | Visual subset only |
-| `python3 tests/run.py host` | Actual Jellyfin host API and Chromium UI journeys |
+| `python3 tests/run.py host --target all` | Actual Jellyfin host API and Chromium UI journeys on both compatibility lines |
 | `python3 tests/runner/poster.py` | Existing native pipeline, offline JS/C# parity, embedded poster assets |
-| `python3 tests/runner/mutations.py` | Isolated representative fault injection |
-| `python3 tests/run.py history` | Replay selected historical issue/PR faults in disposable copies |
+| `python3 tests/runner/mutations.py --target jf12` | Isolated representative fault injection |
+| `python3 tests/run.py history` | Replay selected historical issue/PR faults in disposable copies, the Jellyfin 12 backend |
 | `python3 tests/run.py all` | Complete regression entry point |
 | `python3 tests/inventory/generate.py` | Regenerate production inventory after source changes |
 | `python3 tests/runner/clean.py` | Install dependencies and run the full suite in a fresh copy of tracked and unignored local files |
 
 The results of the latest complete run are recorded in [validation](validation.md).
 
-Direct test commands support focused iteration:
+`--target jf12` and `--target all` both select Jellyfin 12. `--target jf10` and other targets fail explicitly before running tests. Keep backend artifacts inside this checkout: HTTP/browser integration tests locate their source helpers by walking up from the test assembly directory. Direct test commands support focused iteration:
 
 ```sh
-dotnet test tests/backend/JE.Tests.csproj --artifacts-path artifacts/focused --filter 'FullyQualifiedName~JE.Tests.Core'
+python3 tests/backend/fast.py JE.Tests.Core
+dotnet test tests/backend/JE.Tests.csproj -p:JellyfinTarget=jf12 --artifacts-path artifacts/focused-jf12 --filter 'FullyQualifiedName~JE.Tests.Core'
 node --test tests/frontend/core/*.test.mjs
 npx playwright test --config tests/browser/playwright.config.cjs --project=firefox
 ```
 
-Use distinct `--artifacts-path` directories for concurrent .NET builds. Normal regression orchestration does this automatically.
+Use distinct `--artifacts-path` directories for concurrent .NET builds, especially when switching targets. Normal regression orchestration does this automatically.
 
 ## Test layers and evidence
 
-- Backend xUnit tests load the actual plugin and use isolated files, controlled HTTP responses, and host interfaces. Item-look HTTP regressions also launch Node (22.14+) with the production page/store/transport in jsdom against the real controller and validator; run `npm ci` before backend tests too (no Playwright browser install is needed for this bridge). ASP.NET TestServer checks routing, authorization, and middleware; these are not a substitute for real-host tests.
+- Backend xUnit tests load the actual plugin and use isolated files, controlled HTTP responses, and host interfaces. Item-look HTTP regressions and the wire-contract tests also use one Node process (22.14+) for the whole suite; the item-look ones run the production page/store/transport in jsdom against the real controller and validator; run `npm ci` before backend tests too (no Playwright browser install is needed for this bridge). ASP.NET TestServer checks routing, authorization, and middleware; these are not a substitute for real-host tests.
 - Frontend files run four at a time with a 300-second timeout per file on Node 22. The Media Tags admin page specs are split by concern, sharing `tests/frontend/helpers/admin-tags-page.mjs`; immutable script sources are cached per process while every test keeps its own DOM and mocked server.
 - Frontend tests evaluate actual production scripts in jsdom. They cover state, requests, rendering, user changes, lifecycle cleanup, and failure handling. Expected errors are declared explicitly; unexpected requests/errors fail tests.
 - Playwright runs Chromium desktop/mobile and Firefox against a minimal mock-host page loading production modules. Its component fixtures do not represent a complete Jellyfin browser session or actual native-client validation. See [browser details](../../tests/browser/README.md).
-- Host tests run the actual built plugin in official Jellyfin containers. The main runner enables real Chromium login, injected bootstrap, settings-panel save, and reload checks; `python3 tests/host/run.py` runs the API-only subset. Their reports list each verified scenario; host smoke coverage is deliberately distinguished from full application E2E coverage.
+- Host tests run the actual built plugin in official Jellyfin containers. The main runner enables real Chromium login, injected bootstrap, settings-panel save, and reload checks; `python3 tests/host/run.py --target all` runs the API-only subset. Their reports list each verified scenario; host smoke coverage is deliberately distinguished from full application E2E coverage.
 - Poster tests compare production JavaScript and C# outputs using synthetic fixtures and validate native image pipeline/assets without a media server or live metadata.
 - Mutation checks copy sources into temporary workspaces and verify selected injected faults fail their target tests. They do not alter the working copy.
 

@@ -8,7 +8,7 @@ const cards = (row, count) => Array.from({ length: count }, (_, i) => `<div clas
   + '<div class="cardScalable"><div class="cardImageContainer"></div><div class="cardOverlayContainer"></div></div></div>').join('');
 const labels = (row, from, to) => Array.from({ length: to - from + 1 }, (_, i) => `${row}c${from + i}`);
 
-// The tag scan draws the cards on screen first (tags/tag-pipeline.js orderByTier), with real layout and clipping.
+// The tag scan draws the cards on screen first (client/src/features/media-tags/pipeline/scan-order.ts), with real layout and clipping.
 // Two rows start at the page's left padding, as a details page's rows do: the first is scrolled along, so a card
 // scrolled out of it lies inside the screen, left of the row, where the row clips it away. Only the pipeline and
 // a renderer recording what it draws run; the scan's idle slices run one after another.
@@ -52,13 +52,20 @@ test('the tag scan draws the cards a row shows before one scrolled out of it', a
     window.JellyfinEnhanced = { pluginConfig: { TagCacheServerMode: false }, currentSettings: {},
       core: { tagRenderer: { applyCornerStacking() {}, scheduleCornerStacking() {} } }, session: { onUserChange() {} } };
   });
-  await page.addScriptTag({ path: path.join(plugin, 'js/tags/tag-pipeline.js') });
-  const drawn = await page.evaluate(() => {
-    const order = [];
+  // The pipeline's shared modules come with the kit and the tag renderer base (client/shared-modules.json).
+  for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'tags/tag-pipeline.js']) {
+    await page.addScriptTag({ path: path.join(plugin, 'js', file) });
+  }
+  const drawn = await page.evaluate(async () => {
+    const order = [], painted = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const labelOf = id => String.fromCharCode(...id.replace(/(00)+$/, '').match(/../g).map(hex => parseInt(hex, 16)));
     JellyfinEnhanced.tagPipeline.registerRenderer('probe', { isEnabled: () => true, render() {},
       renderFromCache: (el, id) => { order.push(labelOf(id)); return true; } });
-    for (let i = 0; i < 100 && idle.length; i++) idle.shift()({ timeRemaining: () => 50, didTimeout: false });
+    // Where the cards lie is read when the browser has laid the page out for the next frame.
+    for (let frame = 0; frame < 5; frame++) {
+      for (let i = 0; i < 100 && idle.length; i++) idle.shift()({ timeRemaining: () => 50, didTimeout: false });
+      await painted();
+    }
     return order;
   });
   expect(drawn).toEqual([

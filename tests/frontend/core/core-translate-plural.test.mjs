@@ -1,17 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { createHarness } from '../helpers/harness.mjs';
 
-// JE.t as plugin.js defines it: the window object's own function, before any bootstrap runs.
+// JE.t as the loader defines it (plugin.js `t: createTranslator(liveNamespace)`): createTranslator compiled from
+// client/src/bootstrap/loader/translate.ts, reading window.JellyfinEnhanced on every call.
+const root = fileURLToPath(new URL('../../../', import.meta.url));
+const translatorSource = createRequire(import.meta.url)('esbuild').buildSync({
+  absWorkingDir: root, bundle: true, write: false, format: 'iife', globalName: '__jeTranslate', target: 'es2020', logLevel: 'silent',
+  entryPoints: ['client/src/bootstrap/loader/translate.ts'],
+}).outputFiles[0].text;
+
 function translator(t, { translations, lang = 'en', fromEnglish = null }) {
   const h = createHarness({ html: '' });
   t.after(() => h.close());
-  const source = readFileSync(new URL('../../../Jellyfin.Plugin.JellyfinEnhanced/js/plugin.js', import.meta.url), 'utf8');
-  const literal = source.slice(source.indexOf('        t: (key, params = {}) => {'), source.indexOf('        loadSettings: () =>'));
   const JE = { translations, translationsLang: lang, translationsFromEnglish: fromEnglish ? new Set(fromEnglish) : null, IconName: {} };
   h.window.JellyfinEnhanced = JE;
-  return h.window.eval(`({${literal}})`).t;
+  const { createTranslator } = h.window.eval(`${translatorSource};__jeTranslate`);
+  return createTranslator(() => h.window.JellyfinEnhanced);
 }
 
 const en = JSON.parse(readFileSync(new URL('../../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json', import.meta.url), 'utf8'));
@@ -45,6 +53,18 @@ test('every plural form in en.json belongs to a base string and a CLDR category,
     const holes = s => [...s.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort();
     assert.deepEqual(holes(value), holes(en[match[1]]), key);
   }
+});
+
+test('a text written for one or many has a singular, and its count goes through JE.t, which picks it', () => {
+  // (No form fits a text with two counts: {versions}.)
+  const either = Object.keys(en).filter(key => /\{(count|days|n|items|hours|minutes|seconds)\}.*\(s\)/.test(en[key]) && !key.endsWith('_one') && !en[key].includes('{versions}'));
+  assert.ok(either.length > 10);
+  assert.deepEqual(either.filter(key => !(`${key}_one` in en)), []);
+  // JE.t('key').replace('{count}', …) fills the plural: JE.t was not told how many there are.
+  const folder = `${root}client/src/`, filled = /['"](\w+)['"]\)\??\s*\??\.replace\(['"]\{(?:count|days|n|items|hours|minutes|seconds)\}/g;
+  const plural = readdirSync(folder, { recursive: true }).filter(file => file.endsWith('.ts'))
+    .flatMap(file => [...readFileSync(folder + file, 'utf8').matchAll(filled)].filter(match => `${match[1]}_one` in en).map(match => `${file}: ${match[1]}`));
+  assert.deepEqual(plural, []);
 });
 
 test('a locale uses its own forms by its own rules, and never an English form for its own sentence', t => {

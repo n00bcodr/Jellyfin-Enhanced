@@ -1,0 +1,62 @@
+
+        /* Rows that can hold several lines: the label sits level with the first one. */
+        .je-more-info-stat-row.je-more-info-stat-row-list {
+            align-items: baseline;
+        }
+
+        /* A date stays whole: where the name leaves it no room (one long word in German), it stands below. On a TV every value does. */
+        html:not(.layout-tv) .je-more-info-stat-row-dates {
+            display: flex;
+            flex-wrap: wrap;
+            gap: .25rem 1rem;
+        }
+
+        html:not(.layout-tv) .je-more-info-stat-row-dates > .je-more-info-stat-value {
+            flex: 1 1 auto;
+        }
+
+        /* Its box, one square however long the icon's name is: ui-styles.ts, .je-msym-rounded. */
+        .je-more-info-modal .je-more-info-release-icon {
+            font-family: 'JE Material Symbols Rounded';
+            font-weight: normal;
+            font-style: normal;
+            font-size: 1.2em;
+            line-height: 1;
+            letter-spacing: normal;
+            text-transform: none;
+            display: inline-block;
+            white-space: nowrap;
+            word-wrap: normal;
+            direction: ltr;
+            -webkit-font-feature-settings: 'liga';
+            font-feature-settings: 'liga';
+            vertical-align: middle;
+            margin-right: 6px;
+            opacity: 0.7;
+        }
+
+        /* (An inline margin would go by the icon's own direction, which is that of its name.) */
+        html[dir="rtl"] .je-more-info-modal .je-more-info-release-icon {
+            margin-right: 0;
+            margin-left: 6px;
+        }
+
+        .je-more-info-studios-toggle {
+            background: none;
+            border: 0;
+            padding: 2px 0;
+            color: inherit;
+            font: inherit;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .je-more-info-studios-toggle:hover,
+        .je-more-info-studios-toggle:focus-visible {
+            text-decoration: underline;
+        }
+
+        html.layout-tv .je-more-info-studios-toggle:focus {
+            outline: 3px solid currentColor;
+            outline-offset: 3px;
+        }

@@ -1,14 +1,12 @@
 // The discovery sections keep their filters in their own page's address (All / Movies / Series, the order and the
-// further filters), so a link, a reload and Back show what was set. Real shipped scripts on the real core runtime;
+// further filters), so a link, a reload and Back show what was set (upstream d617312f). Real shipped scripts on the real core runtime;
 // only Seerr's answers, its card renderer and its user-status call are fixtures, as in pages-discovery.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, englishT, jsonResponse, plain } from '../helpers/harness.mjs';
 
-const DISCOVERY = ['jellyseerr/discovery/discovery-styles.js', 'jellyseerr/discovery/discovery-busy.js',
-  'jellyseerr/discovery/discovery-menu.js', 'jellyseerr/discovery/discovery-roles.js', 'jellyseerr/discovery/discovery-section.js',
-  'jellyseerr/discovery/discovery-filters.js', 'jellyseerr/discovery/discovery-filter-panel.js',
-  'jellyseerr/discovery/discovery-filter-utils.js', 'jellyseerr/discovery/discovery-address.js', 'jellyseerr/discovery/discovery-base.js'];
+// (Here discovery-filter-utils.js bundles the sections' parts, upstream's separate scripts: see its header.)
+const DISCOVERY = ['jellyseerr/discovery/discovery-filter-utils.js', 'jellyseerr/discovery/discovery-base.js'];
 const RUNTIME = ['core/navigation.js', 'core/session.js', 'core/lifecycle.js', 'core/dom-observer.js', 'core/ui-kit.js',
   'core/api-client.js', 'enhanced/helpers.js', 'jellyseerr/seerr-status.js', 'jellyseerr/request-manager.js',
   'jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-entry.js', ...DISCOVERY];
@@ -340,4 +338,17 @@ test("a saved profile chosen in a section sets its type, order and filters, its 
   assert.equal(section.querySelector('.jellyseerr-discovery-filter .emby-tab-button-active').dataset.mode, 'movies');
   assert.equal(section.querySelector('.itemsContainer').classList.contains('filter-movies'), true);
   assert.deepEqual(h.said(section), ['Score from 7']);
+});
+
+test("a content rating as any country writes it survives the address: a slash, an accent, another script; markup and separators don't", t => {
+  const h = setup(t, { hash: '#/list?genreId=1' });
+  const { filtersOfHash, filterPairs } = h.JE.discoveryAddress;
+  for (const rating of ['M/12', 'U/A 13+', 'Från 7 år', 'Genel İzleyici (Kitlesi)', 'Restricted Screening', 'น 13+', 'PG-13']) {
+    const picked = [{ id: `movie:PT:${rating}`, name: rating }, { id: `tv:PT:${rating}`, name: rating }];
+    const pairs = filterPairs({ mode: 'mixed', selection: { rating: picked }, sort: '' }, false);
+    assert.deepEqual(plain(filtersOfHash(`#/list?genreId=1&${pairs.join('&')}`).selection.rating), picked, rating);
+  }
+  for (const rating of ['<b>', 'a|b', 'a:b', 'x'.repeat(41), 'a\u0000b', '']) {
+    assert.equal(filtersOfHash(`#/list?genreId=1&jeRating=movie:PT:${encodeURIComponent(rating)}`).selection.rating, undefined, JSON.stringify(rating));
+  }
 });

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHarness } from '../helpers/harness.mjs';
 
 // Audit follow-ups to #1158: what the request dialogs send, which servers they offer and which card a request marks.
+// (Upstream's "Request as" tests are in request-advanced-options and requests-approve-with-options.)
 
 function modalSetup(t) {
   const h = createHarness({ JE: {
@@ -40,42 +41,6 @@ test('the server list is left whole when no server matches the request mode', t 
   modal.populateAdvancedOptions(el, data, 'movie', true);
   run();
   assert.deepEqual([...el.querySelectorAll('#movie-server option')].map(o => o.value).filter(Boolean), ['1']);
-});
-
-test('"Request as" sends no userId for the caller themselves, and the other user when picked', t => {
-  const { h, modal, el, data, run } = modalSetup(t);
-  modal.populateAdvancedOptions(el, data, 'movie', false);
-  run();
-  const settings = () => modal.readAdvancedOptions(el, 'movie');
-  assert.equal(el.querySelector('#movie-user').value, '5');
-  assert.equal('userId' in settings(), false, 'own account is not named');
-  el.querySelector('#movie-user').value = '9';
-  assert.equal(settings().userId, 9);
-  assert.ok(h);
-});
-
-function apiSetup(t, status, isAdmin = true) {
-  const h = createHarness({ JE: {
-    pluginConfig: { JellyseerrEnabled: true }, t: key => key, helpers: { isAdmin: () => isAdmin },
-    session: { getEpoch: () => 0, isCurrent: () => true, onUserChange: () => {} },
-    core: { api: { fetch: async () => status } },
-  } });
-  t.after(() => h.close());
-  h.load('jellyseerr/api.js');
-  return h.JE.jellyseerrAPI;
-}
-
-test('the "Request as" picker follows what Seerr lets this account do', async t => {
-  for (const [status, admin, expected] of [
-    [{ active: true, userFound: true, canSetRequestUser: false }, true, false],
-    [{ active: true, userFound: true, canSetRequestUser: true }, true, true],
-    [{ active: true, userFound: true, canSetRequestUser: null }, true, true],
-    [{ active: true, userFound: true, canSetRequestUser: true }, false, false],
-  ]) {
-    const api = apiSetup(t, status, admin);
-    await api.checkUserStatus();
-    assert.equal(api.canSetRequestUser(), expected);
-  }
 });
 
 function resultsSetup(t) {
@@ -205,16 +170,6 @@ test('a user-limited rule applies only to the listed Seerr users', async t => {
 test('a deleted season with an active request is blocked', async t => {
   const { box } = await seasonModal(t, [{ is4k: false, seasons: [{ seasonNumber: 1, status: 1 }] }], [{ seasonNumber: 1, status: 7 }]);
   assert.equal(box(1).disabled, true);
-});
-
-test('handing an existing request to yourself still sends your id, and keeping its owner sends none', t => {
-  const { modal, el, data, run } = modalSetup(t);
-  modal.populateAdvancedOptions(el, data, 'movie', false, { userId: 9 });
-  run();
-  assert.equal(el.querySelector('#movie-user').value, '9');
-  assert.equal('userId' in modal.readAdvancedOptions(el, 'movie'), false, 'owner unchanged');
-  el.querySelector('#movie-user').value = '5';
-  assert.equal(modal.readAdvancedOptions(el, 'movie').userId, 5, 'the caller takes it over');
 });
 
 test('only rules of the default non-4K server count, as in Seerr', async t => {

@@ -1,23 +1,20 @@
-const { test, expect } = require('@playwright/test');
-const path = require('node:path');
-const root = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced/js');
-const english = require('../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json');
+const { test, expect, openPage, runScripts } = require('./helpers/shared-page.cjs');
 
 /** Use the real admin seed and shared preview with no tag renderers initialized. */
 async function setup(page, personal, defaults, admin = true) {
   // The configuration page holding the Media Tags tab (#media-tags), as configPage.html has it.
-  await page.setContent('<div id="adminPage" data-role="page"><div id="media-tags"><div class="je-tag-admin" style="width:340px"><div id="preview"></div></div></div></div><a id="movies" href="#/movies">Movies</a>');
-  await page.evaluate(({ personal, defaults, english }) => {
+  await openPage(page, '<div id="adminPage" data-role="page"><div id="media-tags"><div class="je-tag-admin" style="width:340px"><div id="preview"></div></div></div></div><a id="movies" href="#/movies">Movies</a>', { phone: admin === 'page' });
+  await runScripts(page, ['english']);
+  await page.evaluate(({ personal, defaults }) => {
+    const english = JSON.parse(window.jeSources.english);
     window.JellyfinEnhanced = { currentSettings: { tagLayoutSettingsVersion: 1, ...personal }, pluginConfig: {},
       t: (key, params = {}) => Object.entries(params).reduce((s, [key, value]) => s.replace(`{${key}}`, value), english[key] || key),
       helpers: {}, tagPipeline: { registerRenderer() { throw new Error('preview activated a renderer'); } } };
     window.defaults = { TagLayout: 'corners', StatusTagsTrending: true, ...defaults };
-  }, { personal, defaults, english });
-  for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'core/tag-look.js',
+  }, { personal, defaults });
+  await runScripts(page, ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'core/tag-look.js',
     'tags/tag-layout-styles.js', 'tags/rating-sources.js', 'tags/status-vocabulary.js', 'tags/statustags.js', 'tags/genretags.js',
-    'enhanced/admintags/admin-tags.js', 'enhanced/settingspanel/ui-panel-tag-preview.js']) {
-    await page.addScriptTag({ path: path.join(root, file) });
-  }
+    'enhanced/admintags/admin-tags.js', 'enhanced/settingspanel/ui-panel-tag-preview.js']);
   await page.evaluate(async admin => {
     const JE = window.JellyfinEnhanced;
     if (admin === 'page') {
@@ -56,7 +53,6 @@ test('admin preview styles server-enabled Status and Genre with both personal gr
 });
 
 test('navigation away releases admin-only sheets and returning reloads them', async ({ page }) => {
-  await page.goto('/');
   await setup(page, { statusTagsEnabled: false, genreTagsEnabled: false }, { StatusTagsEnabled: true, GenreTagsEnabled: true }, 'page');
   const owned = page.locator('style[data-je-tag-preview-owned]');
   await expect(owned).toHaveCount(2);
@@ -96,6 +92,11 @@ test('hub preview keeps personal group switches when server defaults disagree', 
   await expect(page.locator('.genre-tag').first()).toHaveCSS('background-color', 'rgba(10, 10, 10, 0.8)');
 });
 
+/** The longest transition declared on these elements, its delay included, in seconds. (openPage ends every transition at once: none is waited for.) */
+const longestTransition = locator => locator.evaluateAll(els => {
+  const list = value => value.split(',').map(parseFloat);
+  return Math.max(...els.flatMap(el => { const { transitionDuration, transitionDelay } = getComputedStyle(el); const delays = list(transitionDelay); return list(transitionDuration).map((s, i) => s + delays[i % delays.length]); }));
+});
 
 test('real sample hover and keyboard focus expand genre names and Summary reveal through shared styles', async ({ page }) => {
   await setup(page, { genreTagsEnabled: true, tagLayout: 'corners' }, {}, false);
@@ -111,6 +112,7 @@ test('real sample hover and keyboard focus expand genre names and Summary reveal
   await expect(movieName).toHaveCSS('opacity', '0');
   await series.focus();
   await expect(series.locator('.genre-text').first()).toHaveCSS('opacity', '1');
+  expect(await longestTransition(page.locator('.genre-text'))).toBeLessThanOrEqual(1);
   await page.evaluate(() => { document.activeElement.blur(); JellyfinEnhanced.currentSettings.tagLayout = 'summary'; window.preview.refresh(); });
   const reveal = movie.locator('[data-je-slot="hover"]');
   await expect(reveal).toHaveCSS('opacity', '0');
@@ -119,6 +121,7 @@ test('real sample hover and keyboard focus expand genre names and Summary reveal
   await expect(series.locator('[data-je-slot="hover"]')).toHaveCSS('opacity', '0');
   await page.locator('[data-view="hover"]').click();
   await expect(series.locator('[data-je-slot="hover"]')).toHaveCSS('opacity', '1');
+  expect(await longestTransition(page.locator('[data-je-slot="hover"]'))).toBeLessThanOrEqual(1);
 });
 
 test('the real item editor sample reveals Summary on hover, focus and the touch pin', async ({ page }) => {
@@ -136,12 +139,13 @@ test('the real item editor sample reveals Summary on hover, focus and the touch 
       if (master) L.commitGroup(card.firstElementChild, group, master.cloneNode(true));
     }
   });
-  await page.addScriptTag({ path: path.join(root, 'tags/tag-item-editor.js') });
+  await runScripts(page, ['tags/tag-item-editor.js']);
   await page.evaluate(() => JellyfinEnhanced.tagItemEditor.open('a'.repeat(32), { item: { Id: 'a'.repeat(32), Type: 'Movie', Name: 'Movie sample' } }));
   const sample = page.locator('.je-tie-card');
   const reveal = sample.locator('.je-tag-slot[data-je-slot="hover"]');
   await expect(sample).toHaveAttribute('tabindex', '0');
   await expect(sample).toHaveAccessibleName('Live preview: Movie sample');
+  expect(await longestTransition(reveal)).toBeLessThanOrEqual(1);
   await expect(reveal).toHaveCSS('opacity', '0');
   await sample.hover();
   await expect(reveal).toHaveCSS('opacity', '1');

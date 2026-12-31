@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHarness } from '../helpers/harness.mjs';
+import { contractValue } from '../contracts/fixtures.mjs';
 
 const STORE = 'JE_panelSize_user-a';
 
@@ -54,11 +55,11 @@ function setup(t, { width = 1400, height = 900, stored = null, storage } = {}) {
   if (storage) Object.defineProperty(window, 'localStorage', { configurable: true, value: storage });
   else if (stored !== null) window.localStorage.setItem(STORE, stored);
 
-  // The panel's box from its inline style: px, or the built-in min(…) default.
+  // The panel's box from its inline style: px, and no more than its max-width and max-height.
   const length = (value, viewport) => {
     if (value.endsWith('px')) return parseFloat(value);
-    const m = /^min\((\d+)px, (\d+)v[wh]\)$/.exec(value);
-    if (m) return Math.min(+m[1], viewport * m[2] / 100);
+    const [, share, less = 0] = /^(\d+)v[wh]$/.exec(value) ?? /^calc\((\d+)v[wh] - (\d+)px\)$/.exec(value) ?? [];
+    if (share) return viewport * share / 100 - less;
     throw new Error(`unexpected length ${value}`);
   };
   window.Element.prototype.getClientRects = function () { return [{ width: 1, height: 1 }]; };
@@ -67,7 +68,7 @@ function setup(t, { width = 1400, height = 900, stored = null, storage } = {}) {
     if (this.id !== 'jellyfin-enhanced-panel') return baseRect.call(this);
     // The panel has a 1px border: a content-box size measures 2px larger.
     const border = this.style.boxSizing === 'border-box' ? 0 : 2;
-    const w = length(this.style.width, view.width) + border, hh = length(this.style.height, view.height) + border;
+    const [w, hh] = [['Width', view.width], ['Height', view.height]].map(([side, viewport]) => Math.min(length(this.style[side.toLowerCase()], viewport), length(this.style[`max${side}`], viewport)) + border);
     const moved = this.style.transform === 'none';
     const left = moved ? parseFloat(this.style.left) : (view.width - w) / 2;
     const top = moved ? parseFloat(this.style.top) : (view.height - hh) / 2;
@@ -139,8 +140,8 @@ test('desktop: the size group, presets and grip show; nothing stored means the b
   assert.equal(h.grip().getAttribute('aria-label'), 'panel_size_grip');
   assert.equal(h.edge('x'), null, 'no resize zone over the scrollbar');
   assert.equal(h.edge('y').hidden, false);
-  assert.equal(h.panel().style.width, 'min(1040px, 94vw)');
-  assert.equal(h.panel().style.height, 'min(720px, 90vh)');
+  assert.equal(h.panel().style.width, '1040px');
+  assert.equal(h.panel().style.height, '720px');
   assert.deepEqual(h.size(), [1042, 722]);
   assert.equal(h.stored(), null);
 });
@@ -308,6 +309,23 @@ test('arrow keys on the grip resize in steps (Shift for big steps) and store the
   assert.equal(h.panel(), null);
 });
 
+test('on a TV the remote passes by the grip, which is there for a mouse only', async t => {
+  const h = setup(t);
+  h.document.documentElement.classList.add('layout-tv');
+  await h.open();
+  const grip = h.grip(), first = h.preset('default');
+  assert.equal(grip.hidden, false);
+  assert.equal(grip.matches(':not([tabindex="-1"])'), false, 'what jellyfin-web asks of a button before it stops there (focusManager.js)');
+  h.key(first, 'Tab', { shiftKey: true });
+  assert.notEqual(h.document.activeElement, grip, 'nor does the Tab key of a keyboard');
+  h.drag(grip, 20, 20);
+  const size = h.size(), passed = [];
+  assert.notDeepEqual(size, [1042, 722], 'a mouse changes the size');
+  h.document.addEventListener('keydown', event => { passed.push(event.key); });
+  h.key(grip, 'ArrowUp');
+  assert.deepEqual([passed, h.size()], [['ArrowUp'], size], 'an arrow after that leads on');
+});
+
 test('below 900px the controls and grip are hidden and the built-in size applies; widening brings the stored size back', async t => {
   const h = setup(t, { width: 420, height: 800, stored: '{"preset":"large"}' });
   await h.open();
@@ -315,7 +333,7 @@ test('below 900px the controls and grip are hidden and the built-in size applies
   assert.equal(h.grip().hidden, true);
   assert.equal(h.edge('x'), null);
   assert.equal(h.edge('y').hidden, true);
-  assert.equal(h.panel().style.width, 'min(1040px, 94vw)');
+  assert.equal(h.panel().style.width, '1040px');
   h.pointer(h.grip(), 'pointerdown', 10, 10);
   assert.equal(h.panel().classList.contains('je-panel-resizing'), false);
   h.key(h.grip(), 'ArrowRight');
@@ -325,7 +343,7 @@ test('below 900px the controls and grip are hidden and the built-in size applies
   assert.deepEqual(h.size(), [1260, 810]);
   h.resizeWindow(899, 900);
   assert.equal(h.grip().hidden, true);
-  assert.equal(h.panel().style.width, 'min(1040px, 94vw)');
+  assert.equal(h.panel().style.width, '1040px');
 });
 
 test('focus containment holds with the new controls: Tab wraps from the grip to the first preset and back', async t => {
@@ -350,26 +368,36 @@ test('focus containment holds with the new controls: Tab wraps from the grip to 
   assert.equal(h.document.activeElement, opener);
 });
 
-test('the page behind is inert while the dialog is open: outside focus comes back, the grip stays in the trap, close releases it', async t => {
+test('the page behind is out of reach while the dialog is open: outside focus comes back, the grip stays in the trap, close releases it', async t => {
   const h = setup(t);
+  const line = h.document.body.appendChild(h.document.createElement('div'));
+  line.id = 'je-messages';
   const opener = h.$('#opener');
   opener.focus();
   await h.open();
   const panel = h.panel();
-  assert.equal(opener.hasAttribute('inert'), true, 'the page behind is inert');
-  assert.equal(panel.hasAttribute('inert'), false);
-  assert.equal(panel.closest('[inert]'), null, 'the dialog itself is not');
-  assert.equal(h.grip().closest('[inert]'), null, 'the grip is inside the dialog');
-  assert.equal(h.preset('large').closest('[inert]'), null, 'so are the size presets');
+  assert.equal(opener.getAttribute('aria-hidden'), 'true', 'assistive tech skips the page behind');
+  assert.equal(line.closest('[aria-hidden]'), null, 'JE\'s messages are read while the panel is open');
+  const sheet = h.$('#jePanelSheet');
+  assert.equal(sheet.nextElementSibling, panel, 'a clear sheet lies between the page and the dialog');
+  assert.match(sheet.style.cssText, /position: fixed; top: 0px; right: 0px; bottom: 0px; left: 0px/, 'over the whole page, without `inset`, which old TVs do not know');
+  assert.ok(Number(sheet.style.zIndex) < Number(panel.style.zIndex));
+  assert.equal(h.document.querySelector('[inert]'), null, 'inert would restyle every element of the page, twice');
+  assert.equal(panel.closest('[aria-hidden]'), null, 'the dialog itself is not hidden');
+  assert.equal(h.grip().closest('[aria-hidden]'), null, 'the grip is inside the dialog');
+  assert.equal(h.preset('large').closest('[aria-hidden]'), null, 'so are the size presets');
 
-  // A script (or a browser without inert) focusing the page behind: focus comes back to where it was.
+  // A script focusing the page behind: focus comes back to where it was.
   const grip = h.grip();
   grip.focus();
   opener.focus();
   assert.equal(h.document.activeElement, grip, 'focus returns to the last control inside');
   const press = new h.window.MouseEvent('mousedown', { bubbles: true, cancelable: true });
-  opener.dispatchEvent(press);
-  assert.equal(press.defaultPrevented, true, 'a press on the page behind does not blur the dialog');
+  sheet.dispatchEvent(press);
+  assert.equal(press.defaultPrevented, true, 'a press beside the dialog does not blur it');
+  const download = new h.window.MouseEvent('click', { bubbles: true, cancelable: true });
+  opener.dispatchEvent(download);
+  assert.equal(download.defaultPrevented, false, 'what a script clicks goes through: a file is downloaded by the click on a link');
   const inside = new h.window.MouseEvent('mousedown', { bubbles: true, cancelable: true });
   h.preset('large').dispatchEvent(inside);
   assert.equal(inside.defaultPrevented, false, 'presses inside the dialog are untouched');
@@ -384,7 +412,8 @@ test('the page behind is inert while the dialog is open: outside focus comes bac
   assert.equal(h.document.activeElement, h.preset('default'));
 
   h.close();
-  assert.equal(opener.hasAttribute('inert'), false, 'close releases the page');
+  assert.equal(opener.hasAttribute('aria-hidden'), false, 'close releases the page');
+  assert.equal(h.$('#jePanelSheet'), null);
   assert.equal(h.document.activeElement, opener, 'focus goes back to the opener');
   card.focus();
   opener.focus();
@@ -392,6 +421,14 @@ test('the page behind is inert while the dialog is open: outside focus comes bac
   const after = new h.window.MouseEvent('mousedown', { bubbles: true, cancelable: true });
   opener.dispatchEvent(after);
   assert.equal(after.defaultPrevented, false, 'and its presses are no longer guarded');
+});
+
+test('the rules for the content of the panel come into the head when the panel is built: Custom CSS in the body still wins over them', async t => {
+  const h = setup(t);
+  assert.equal(h.$('#je-panel-content'), null, 'not before anybody opens the settings');
+  await h.open();
+  assert.equal(h.$('#je-panel-content').parentElement, h.document.head);
+  assert.match(h.$('#je-panel-content').textContent, /max-width: 768px[^]*max-width: 420px[^]*#jellyfin-enhanced-panel kbd [^]*\.je-quality-cat-row /);
 });
 
 test('body-retargeted presses and focusout with no destination keep focus inside', async t => {
@@ -429,7 +466,7 @@ test('an element that was already inert before the panel opened stays inert afte
   await h.JE.showEnhancedPanel(); // the toggle closes it
   assert.equal(h.panel(), null);
   assert.equal(already.hasAttribute('inert'), true);
-  assert.equal(h.$('#opener').hasAttribute('inert'), false);
+  assert.equal(h.$('#opener').hasAttribute('aria-hidden'), false);
 });
 
 test('closing drops the window listeners: a resize after close changes nothing and a new panel wires its own', async t => {
@@ -580,7 +617,7 @@ for (const method of ['pushState', 'replaceState']) test(`shared navigation ${me
   const panel = h.panel();
   h.window.history[method]({}, '', '#/hidden-content');
   assert.equal(h.panel(), null);
-  assert.equal(h.$('#opener').hasAttribute('inert'), false);
+  assert.equal(h.$('#opener').hasAttribute('aria-hidden'), false);
   assert.equal(nav.getNavCallbackCount(), baseline);
   assert.equal(cleanups, 1);
   const outside = h.document.createElement('button');
@@ -617,7 +654,7 @@ for (const page of [true, false]) test(`Manage Hidden Content closes before open
   h.context().onClose(() => steps.push('close'));
   btn.click();
   assert.equal(h.panel(), null);
-  assert.equal(h.$('#opener').hasAttribute('inert'), false);
+  assert.equal(h.$('#opener').hasAttribute('aria-hidden'), false);
   assert.deepEqual(steps, ['close', page ? 'page' : 'modal']);
 });
 
@@ -627,14 +664,19 @@ for (const transition of ['user', 'round-trip', 'server', 'unannounced', 'reject
     let user = 'user-a', server = 'server-a', resolve, reject;
     h.window.ApiClient.getCurrentUserId = () => user;
     h.window.ApiClient.serverId = () => server;
+    h.window.ApiClient.getCurrentUser = async () => ({ Policy: { IsAdministrator: false } });
     h.load('core/navigation.js');
     h.load('core/session.js');
     const pending = new Promise((yes, no) => { resolve = yes; reject = no; });
     h.window.ApiClient.ajax = () => pending;
-    h.JE.toCamelCase = data => ({ owner: data.Owner });
+    // The panel refreshes the revisioned settings document through the generated contract.
+    h.load('contracts/bootstrap.js');
+    h.JE.toCamelCase = data => ({ owner: data.LastOpenedTab });
     let loads = 0, shortcuts = 0;
     h.JE.loadSettings = () => { loads++; return h.JE.userConfig.settings; };
     h.JE.initializeShortcuts = () => shortcuts++;
+    // Nothing loaded that could be shown at once: the panel waits for the document.
+    h.JE.userConfig.settingsRevision = null;
     const opening = h.open();
     assert.equal(h.panel(), null, 'the GET is still pending');
     if (transition === 'server') server = 'server-b';
@@ -645,10 +687,12 @@ for (const transition of ['user', 'round-trip', 'server', 'unannounced', 'reject
       h.JE.session.checkNow('test-return');
     }
     const incoming = { owner: 'incoming' };
-    h.JE.userConfig.settings = incoming;
-    h.JE.currentSettings = incoming;
+    if (transition !== 'unchanged') {
+      h.JE.userConfig.settings = incoming;
+      h.JE.currentSettings = incoming;
+    }
     if (transition === 'rejection') reject(new Error('old identity request failed'));
-    else resolve({ Owner: 'opening-user' });
+    else resolve(contractValue('RevisionedSettingsResponse', { Revision: 'opening-revision', Settings: { IsAdmin: false, LastOpenedTab: 'opening-user' } }));
     await opening;
     if (transition === 'unchanged') {
       assert.equal(h.JE.userConfig.settings.owner, 'opening-user');
@@ -661,7 +705,7 @@ for (const transition of ['user', 'round-trip', 'server', 'unannounced', 'reject
       assert.equal(loads, 0);
       assert.equal(shortcuts, 0);
       assert.equal(h.panel(), null, 'stale opening cannot create a dialog');
-      assert.equal(h.$('#opener').hasAttribute('inert'), false);
+      assert.equal(h.$('#opener').hasAttribute('aria-hidden'), false);
     }
   });
 }

@@ -5,9 +5,9 @@ import { resolve } from 'node:path';
 import { createHarness, deferred, jsRoot, plain } from '../helpers/harness.mjs';
 import { manifestModules, rawGroups, resolveGroups } from '../helpers/eval-reads.mjs';
 import { TAB_MODULES, bootLoader, defines, until } from '../helpers/loader-harness.mjs';
-import { pluginDefaults } from '../helpers/bundle-budget.mjs';
+import { pluginDefaults, publicConfigFrom } from '../helpers/bundle-budget.mjs';
 
-// The Seerr code a page loads (js/component-groups.json, js/plugin.js FEATURE_GROUPS): `seerr` on Seerr's
+// The Seerr code a page loads (js/component-groups.json, client/src/bootstrap/loader/group-rules.ts): `seerr` on Seerr's
 // search, details and list pages; the discovery sections (`seerr-discovery`) only where one can draw; the More
 // Info modal (`seerr-more-info`) in idle time after the page, or at once for a call made before that. The loader
 // and the two entry modules (jellyseerr/discovery/discovery-entry.js, jellyseerr/moreinfo/more-info-entry.js)
@@ -19,10 +19,10 @@ const ownerOf = new Map(resolveGroups(manifest, groups).flatMap(group => group.s
 const SECTIONS = ['genre', 'network', 'tag', 'person', 'collection'].map(key => `jellyseerr/discovery/${key}-discovery.js`);
 const ENTRY = 'jellyseerr/discovery/discovery-entry.js';
 const MORE_INFO_ENTRY = 'jellyseerr/moreinfo/more-info-entry.js';
-const REAL = [...TAB_MODULES, 'jellyseerr/discovery/discovery-address.js', ENTRY];
+const REAL = [...TAB_MODULES, ENTRY];
 // Every Seerr setting at its stock value (PluginConfiguration.cs: every discovery section on, the studio and
-// network one included), with Seerr on.
-const SEERR = { ...Object.fromEntries(Object.entries(pluginDefaults()).filter(([key]) => key.startsWith('Jellyseerr'))), JellyseerrEnabled: true };
+// network one included), with Seerr on; only the keys the bootstrap contract carries.
+const SEERR = { ...Object.fromEntries(Object.entries(publicConfigFrom(pluginDefaults())).filter(([key]) => key.startsWith('Jellyseerr'))), JellyseerrEnabled: true };
 const modulesRun = log => log.filter(entry => entry.endsWith('.js'));
 const flush = async window => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)); await new Promise(resolve => window.setTimeout(resolve, 0)); };
 
@@ -43,14 +43,14 @@ test('the discovery sections are their own group, after seerr; the More Info mod
   for (const section of SECTIONS) assert.equal(ownerOf.get(section), 'seerr-discovery', section);
   for (const part of ['badges', 'render', 'actions-tv', 'actions', 'init']) assert.equal(ownerOf.get(`jellyseerr/moreinfo/more-info-modal-${part}.js`), 'seerr-more-info');
   // What every Seerr page keeps: More Info's styles (their place in the cascade), data and seasons check, and the two entries.
-  // The More Info styles load with seerr from the seerr-styles group (#5), which seerr is after.
+  // The More Info styles load with seerr from the seerr-styles group, which seerr is after.
   assert.equal(ownerOf.get('jellyseerr/moreinfo/more-info-modal-styles.js'), 'seerr-styles');
   for (const path of ['jellyseerr/moreinfo/more-info-modal-data.js', 'jellyseerr/moreinfo/more-info-modal-seasons.js',
-    MORE_INFO_ENTRY, 'jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-address.js', ENTRY]) assert.equal(ownerOf.get(path), 'seerr', path);
+    MORE_INFO_ENTRY, 'jellyseerr/seamless-scroll.js', ENTRY]) assert.equal(ownerOf.get(path), 'seerr', path);
   const byId = new Map(groups.map(group => [group.id, group]));
   assert.deepEqual(byId.get('seerr-discovery').after, ['seerr']);
   assert.deepEqual(byId.get('seerr-more-info').after, ['seerr']);
-  assert.deepEqual(byId.get('recommendations').after, ['page-chrome', 'seerr', 'seerr-discovery', 'recommendations-entry']);
+  assert.deepEqual(byId.get('recommendations').after, ['seerr', 'seerr-discovery', 'recommendations-entry']);
 });
 
 test('a Movie details page, search and a plain list load seerr alone: no discovery sections, no More Info modal yet', async t => {
@@ -221,6 +221,36 @@ test('a Person or BoxSet page whose section is off, and a lookup answered after 
   assert.deepEqual(late.asked, ['core,seerr-api', 'details,seerr-styles,seerr'], 'the Person answer came after the viewer had moved on');
 });
 
+test('a Person page of which Jellyfin did not say what it is loads the sections once it does, without another navigation; a page that was left is not asked about', async t => {
+  let away = true;
+  const items = { get p1() { if (away) throw Object.assign(new Error('away'), { status: 503 }); return { Id: 'p1', Type: 'Person' }; }, m1: { Id: 'm1', Type: 'Movie' } };
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const open = async () => {
+    away = true;
+    const boot = seerrBoot(t, { items });
+    await boot.booted();
+    await boot.navigate('#/details?id=p1&serverId=s1');
+    await until(() => boot.lookups.includes('p1'));
+    await flush(boot.window);
+    boot.lookups.length = 0;
+    return boot;
+  };
+  const boot = await open();
+  away = false;
+  await pause(5100);
+  await until(() => boot.asked.at(-1) === 'seerr-discovery', 'the sections were asked for');
+
+  const left = await open();
+  await left.navigate('#/details?id=m1&serverId=s1');
+  away = false;
+  await pause(600000);
+  assert.equal(left.lookups.includes('p1'), false);
+
+  const stays = await open();
+  await pause(600000);
+  assert.deepEqual(stays.lookups, ['p1', 'p1', 'p1'], 'three times more, then no more on this visit');
+});
+
 test('the sweep of posters whose cards left the page runs on each navigation and user switch of a Seerr page without the sections', async t => {
   const sweeps = [];
   const boot = seerrBoot(t, { items: { m1: { Id: 'm1', Type: 'Movie' } }, modules: {
@@ -339,7 +369,7 @@ test('a More Info call from a page without seerr (Home Screen Sections, Hidden C
   const boot = seerrBoot(t, { real: MORE_INFO_REAL, modules: moreInfoModules(async () => false) });
   await boot.booted();
   assert.equal(boot.plugin.jellyseerrMoreInfo.open.jeLazyGroup, 'seerr', 'the loader\'s stand-in');
-  assert.deepEqual(plain(boot.plugin.loader.catalog().groups.find(group => group.id === 'seerr').exportGroups), { 'jellyseerrMoreInfo.open': ['seerr-more-info'] });
+  assert.deepEqual(plain(boot.plugin.loader.catalog().groups.seerr.exportGroups), { 'jellyseerrMoreInfo.open': ['seerr-more-info'] });
   assert.equal(await boot.plugin.jellyseerrMoreInfo.open(5, 'movie'), 'result:jellyseerrMoreInfo.open');
   assert.deepEqual(boot.asked, ['core,seerr-api', 'seerr-styles,seerr,seerr-more-info']);
   assert.deepEqual(plain(boot.calls), [{ path: 'jellyseerrMoreInfo.open', args: [5, 'movie'] }]);
@@ -480,10 +510,42 @@ test('every group a stand-in loads along with its own is a real group after it',
   const boot = seerrBoot(t);
   await boot.booted();
   const byId = new Map(groups.map(group => [group.id, group]));
-  for (const group of boot.plugin.loader.catalog().groups) {
-    for (const [path, extra] of Object.entries(group.exportGroups)) {
-      assert.ok(group.exports.includes(path), `${group.id}: ${path} is not one of its exports`);
-      for (const id of extra) assert.ok(byId.get(id)?.after?.includes(group.id), `${group.id}: ${id} is not a group after it`);
+  for (const [name, { exports, exportGroups = {} }] of Object.entries(boot.plugin.loader.catalog().groups)) {
+    for (const [path, extra] of Object.entries(exportGroups)) {
+      assert.ok(exports.includes(path), `${name}: ${path} is not one of its exports`);
+      for (const id of extra) assert.ok(byId.get(id)?.after?.includes(name), `${name}: ${id} is not a group after it`);
     }
   }
+});
+
+test('Home Screen Sections discover-card handler loads with seerr-api, not core, and opens More Info on the first click', async t => {
+  assert.equal(ownerOf.get('jellyseerr/hss-discovery-handler.js'), 'seerr-api');
+
+  const off = seerrBoot(t, { config: { JellyseerrEnabled: false }, real: [...REAL, 'jellyseerr/hss-discovery-handler.js'] });
+  await off.booted();
+  assert.ok(!off.log.includes('jellyseerr/hss-discovery-handler.js'), 'not loaded when Seerr is off');
+
+  const boot = seerrBoot(t, {
+    real: [...MORE_INFO_REAL, 'jellyseerr/hss-discovery-handler.js'],
+    modules: moreInfoModules(async () => false),
+  });
+  await boot.booted();
+  assert.deepEqual(boot.asked, ['core,seerr-api']);
+  assert.ok(boot.log.includes('jellyseerr/hss-discovery-handler.js'), 'loaded at boot with seerr-api when Seerr is on');
+
+  const card = boot.document.createElement('a');
+  card.className = 'discover-card';
+  card.dataset.tmdbId = '550';
+  card.dataset.mediaType = 'movie';
+  card.href = 'https://seerr.example/movie/550';
+  boot.document.body.appendChild(card);
+
+  const click = new boot.window.MouseEvent('click', { bubbles: true, cancelable: true });
+  card.dispatchEvent(click);
+  assert.equal(click.defaultPrevented, true, 'first click is intercepted before leaving the page');
+
+  await until(() => boot.calls.length === 1, 'More Info opened from the first discover-card click');
+  await boot.plugin.loader.settled();
+  assert.deepEqual(boot.asked, ['core,seerr-api', 'seerr-styles,seerr,seerr-more-info']);
+  assert.deepEqual(plain(boot.calls), [{ path: 'jellyseerrMoreInfo.open', args: ['550', 'movie'] }]);
 });

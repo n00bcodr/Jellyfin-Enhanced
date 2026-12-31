@@ -1,10 +1,8 @@
-const { test, expect } = require('@playwright/test');
-const path = require('node:path');
-const root = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced/js');
+const { test, expect, loadScripts } = require('./helpers/tag-page.cjs');
 
 // Quality tag images (#958): an image chip keeps the text chip's own box (padding, border, line height), so it is
 // exactly as tall as the text chips beside it in every layout, tag size, density and viewport rule, and as wide as
-// the image's shape gives at that height. Native posters: tests/backend/PosterTags/QualityTagImageTests.cs.
+// the image's shape gives at that height. Native posters: tests/backend/Features/MediaTags/PosterTags/QualityTagImageTests.cs.
 
 // 3:1 and 2:1 images; the server's QualityTagImages entries carry these sizes.
 const IMAGES = { '4K': { Slug: '4k', Version: 'a', Width: 120, Height: 40 }, HEVC: { Slug: 'hevc', Version: 'b', Width: 80, Height: 40 } };
@@ -29,7 +27,6 @@ const CASES = [
 
 for (const c of CASES) {
   test(`image chips are as tall as text chips: ${c.layout}, ${c.tagScale}, ${c.density}, ${c.width}px card, ${c.viewport}px${c.mobile ? ' phone layout' : ''}`, async ({ page }) => {
-    test.setTimeout(30000);
     await page.setViewportSize({ width: c.viewport, height: 900 });
     await page.setContent(`<html class="${c.mobile ? 'layout-mobile' : ''}"><body><style>
       .cardScalable { position:relative; width:${c.width}px; height:${Math.round(c.width * 1.5)}px }
@@ -47,7 +44,7 @@ for (const c of CASES) {
         pluginConfig: { QualityTagImages: images }, t: (k) => k,
         tagPipeline: { registerRenderer(name, renderer) { this[name] = renderer; }, clearProcessed() {}, scheduleScan() {} } };
     }, { c, images: IMAGES });
-    for (const f of ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/qualitytags.js']) await page.addScriptTag({ path: path.join(root, f) });
+    await loadScripts(page, ['core/ui-kit.js', 'core/media-language.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/qualitytags.js']);
     await page.evaluate((entry) => {
       const JE = window.JellyfinEnhanced;
       JE.initializeQualityTags(); JE.tagPipeline.quality.injectCss();

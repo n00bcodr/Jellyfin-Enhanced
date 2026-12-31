@@ -11,11 +11,31 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests/runner"))
+import needs
+
+GRACE = 20                                              # seconds for a suite's own teardown
+
+
+def stop(process):
+    """Asks all that a suite started to end, and ends what is left of it: a test host outlives the `dotnet test` that started it."""
+    asked = time.monotonic()
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+        while time.monotonic() < asked + GRACE:
+            process.poll()                              # collects the first one, so that only running ones are found
+            os.killpg(process.pid, 0)
+            time.sleep(0.05)
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:                          # nobody is left
+        pass
+    process.wait()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suite", choices=["fast", "tooling", "backend", "frontend", "browser", "visual", "host", "poster", "mutation", "history", "all"], nargs="?", default="fast")
+    parser.add_argument("--target", choices=["jf12", "all"], default="all")
     parser.add_argument("--project", choices=["chromium", "mobile-chromium", "firefox"], help="Run only this Playwright project (browser/visual suites), e.g. to shard CI")
     parser.add_argument("--artifacts", type=Path, default=ROOT / "artifacts" / "regression")
     args = parser.parse_args()
@@ -24,6 +44,7 @@ def main():
     artifacts.mkdir(parents=True, exist_ok=True)
     results = []
     (artifacts / "summary.json").write_text("[]\n")
+    targets = ["jf12"] if args.target == "all" else [args.target]
 
     def execute(name, command):
         print("\nRunning " + name + ": " + " ".join(map(str, command)), flush=True)
@@ -41,12 +62,7 @@ def main():
                 except KeyboardInterrupt:
                     # Forward cancellation to this suite's process tree so its
                     # own teardown can remove containers/browser fixtures.
-                    os.killpg(process.pid, signal.SIGTERM)
-                    try:
-                        process.wait(timeout=20)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(process.pid, signal.SIGKILL)
-                        process.wait()
+                    stop(process)
                     code = 130
             except OSError as error:
                 output.write(str(error))
@@ -74,6 +90,9 @@ def main():
     missing = sorted(tool for tool in required if not shutil.which(tool))
     if missing:
         prerequisite_error("Missing prerequisites: " + ", ".join(missing) + ". See tests/docs/README.md.")
+    unmet = needs.missing(*[need for suite, need in [("tooling", "jq"), ("backend", "fontconfig")] if suite in suites])
+    if unmet:
+        prerequisite_error("\n".join(unmet))
     if "npm" in required and not (ROOT / "node_modules").exists():
         prerequisite_error("Missing JavaScript dependencies. Run npm ci first.")
 
@@ -81,27 +100,31 @@ def main():
         execute("inventory", [sys.executable, "tests/inventory/generate.py", "--check"])
     for suite in suites:
         if suite == "tooling":
-            execute("tooling", [sys.executable, "-m", "unittest", "discover", "-s", "tests/runner/tests", "-v"])
+            execute("tooling", [sys.executable, "tests/runner/tests/run.py"])
         elif suite == "backend":
-            results_path = artifacts / "backend"
-            if results_path.exists():
-                shutil.rmtree(results_path)
-            if execute("backend", ["dotnet", "test", "tests/backend/JE.Tests.csproj", "-c", "Release", "-p:RestoreLockedMode=true", "--artifacts-path", artifacts / "build", "--results-directory", results_path, "--logger", "trx", "--collect:XPlat Code Coverage"]):
-                execute("coverage", [sys.executable, "tests/runner/coverage.py", results_path])
+            for target in targets:
+                results_path = artifacts / "backend" / target
+                if results_path.exists():
+                    shutil.rmtree(results_path)
+                if execute("backend-" + target, ["dotnet", "test", "tests/backend/JE.Tests.csproj", "-c", "Release", "-p:JellyfinTarget=" + target, "-p:RestoreLockedMode=true", "--artifacts-path", artifacts / "build" / target, "--results-directory", results_path, "--logger", "trx", "--collect:XPlat Code Coverage",
+                                                "--blame-hang", "--blame-hang-timeout", "5m", "--blame-hang-dump-type", "none"]):  # names a test that stands still, and ends it
+                    execute("coverage-" + target, [sys.executable, "tests/runner/coverage.py", results_path])
         elif suite == "frontend":
             execute("frontend", ["npm", "run", "test:frontend:coverage"])
         elif suite in ["browser", "visual"]:
             execute(suite, ["npm", "run", "test:" + suite] + (["--", "--project", args.project] if args.project else []))
         elif suite == "host":
-            execute("host", [sys.executable, "tests/host/run.py", "--browser", "--artifacts", artifacts / "host"])
+            execute("host", [sys.executable, "tests/host/run.py", "--target", args.target, "--browser", "--artifacts", artifacts / "host"])
         elif suite == "poster":
             execute("poster", [sys.executable, "tests/runner/poster.py", "--artifacts", artifacts / "poster"])
         elif suite == "mutation":
-            execute("mutation", [sys.executable, "tests/runner/mutations.py", "--artifacts", artifacts / "mutations"])
+            for target in targets:
+                execute("mutation-" + target, [sys.executable, "tests/runner/mutations.py", "--target", target, "--artifacts", artifacts / "mutations" / target])
         elif suite == "history":
             for group in ("early", "middle", "recent"):
                 execute("history-" + group, [sys.executable, "tests/runner/mutations.py", "--cases", "tests/history/" + group + "-mutations.json", "--layer", "frontend", "--artifacts", artifacts / "history" / group])
-            execute("history-backend", [sys.executable, "tests/runner/mutations.py", "--cases", "tests/history/backend-mutations.json", "--artifacts", artifacts / "history" / "backend"])
+            for target in targets:
+                execute("history-backend-" + target, [sys.executable, "tests/runner/mutations.py", "--cases", "tests/history/backend-mutations.json", "--target", target, "--artifacts", artifacts / "history" / target])
     print("\n" + "\n".join(result["name"] + ": " + result["status"] for result in results))
     return 1 if any(result["status"] != "passed" for result in results) else 0
 

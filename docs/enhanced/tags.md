@@ -12,14 +12,12 @@ You can choose tags for your own account. If you administer the server, you can 
 **How to use — personal preferences:**
 
 1. Open the **Jellyfin Enhanced** panel from the user profile menu, or from the sidebar in the Legacy layout. You can also press ++question++.
-2. Select **Media Tags** and choose your tags on its tabs (see [The Media Tags section](#the-media-tags-section)). Changes save automatically to your Jellyfin account on the server.
-3. Refresh another open client to load changes you made elsewhere.
+2. Select **Media Tags** and choose your tags on its tabs (see [The Media Tags section](#the-media-tags-section)). Changes save automatically to your Jellyfin account on the server, and your other open pages follow by themselves.
 
 **How to use — admin defaults:**
 
 1. Open [**Media Tags**](../open-in-jellyfin.md?jeSection=media-tags) on your server's Jellyfin Enhanced configuration page. Its sections are [Overview](../open-in-jellyfin.md?jeSection=media-tags&tab=overview){ .je-quiet }, [Layout defaults](../open-in-jellyfin.md?jeSection=media-tags&tab=layout){ .je-quiet }, [Groups](../open-in-jellyfin.md?jeSection=media-tags&tab=groups){ .je-quiet }, [Rules](../open-in-jellyfin.md?jeSection=media-tags&tab=rules){ .je-quiet }, [Colours](../open-in-jellyfin.md?jeSection=media-tags&tab=colours){ .je-quiet }, [Status badges](../open-in-jellyfin.md?jeSection=media-tags&tab=badges){ .je-quiet } and [Server](../open-in-jellyfin.md?jeSection=media-tags&tab=server){ .je-quiet }.
-2. Change settings. Each change saves on its own and joins the page's [history](../getting-started/settings-overview.md#saving-and-undo).
-3. Refresh affected web clients.
+2. Change settings. Each change saves on its own and joins the page's [history](../getting-started/settings-overview.md#saving-and-undo). Open web pages follow by themselves.
 
 ![The Media Tags tab of the configuration page: its sections in the sidebar, the Overview cards and the live preview of a new user's cards](../images/media-tags-admin-overview.png)
 
@@ -38,8 +36,8 @@ Sections of the tab:
 | Tab | What it holds |
 |---|---|
 | **Overview** | Which tag groups new users start with (select one to open it), the default look, the server tag cache (items cached and last change, or **Idle** while nothing reads it, and **Rebuild cache**), Native Poster Tags and tag colours at a glance |
-| **Layout defaults** | Default layout, **Label density**, **Tag size**, **Tag gap** and **Edge spacing**, each group's order, limit and position under **Group placement** (nine anchors for Corners, the layout's slots otherwise; **Reorder groups** shows the order buttons), **Card shapes** for episode thumbnails and list rows (each with its own look, edited with **Edit look**), **Hide tags on hover**, **No tags on the search page**, and **Apply defaults to all users** |
-| **Groups** | The **Tag groups** card: one row per group (Quality, Genre, Language, Rating, Age Rating, Status, Awards, Logos, Custom, People) with a summary of its choice and its switch for new users; **Edit** opens its server settings (Quality's display and audio-language options under **Display behaviour** and **Audio language defaults**) |
+| **Layout defaults** | Default layout, **Label density**, **Tag size**, **Tag gap** and **Edge spacing**, **Size and opacity per tag** (each kind of tag's opacity and size for users who have not set their own), each group's order, limit and position under **Group placement** (nine anchors for Corners, the layout's slots otherwise; **Reorder groups** shows the order buttons), **Card shapes** for episode thumbnails and list rows (each with its own look, edited with **Edit look**), **Hide tags on hover**, **No tags on the search page**, and **Apply defaults to all users** |
+| **Groups** | The **Tag groups** card: one row per group (Quality, Genre, Language, Rating, Age Rating, Status, Awards, Logos, Custom, People) with a summary of its choice and its switch for new users (Awards: for everyone); **Edit** opens its server settings (Quality's display and audio-language options under **Display behaviour** and **Audio language defaults**) |
 | **Rules** | The default [tag look rules](tags-layouts.md#rules-and-locked-items): a list with **Edit**, the same add/edit form as each user's own **Rules & locks** (one to five conditions, then the look), and **Edit as JSON**; and the [server-wide item looks](tags-layouts.md#one-items-look) with **Edit** and remove; **How user-locked looks work** explains users' own locks |
 | **Colours** | The [Tag Styles](tags-server.md#tag-styles-and-css) editor |
 | **Status badges** | The badge families new users start with, the **Just added** and **New release** windows, and whether the TMDB key is set |
@@ -63,7 +61,7 @@ Every personal poster tag setting lives in one section of the panel, **Media Tag
 
 | Tab | What you set there |
 |---|---|
-| **Layout** | Your default look: one tile per [layout](tags-layouts.md#layouts) with a line describing the selected one, **Label density** (**Full** / **Compact**), **Tag size**, **Gap**, per-shape looks for **Episode thumbnails** and **List rows**, and the quick switches **Hide tags on hover**, **Show Tags in Native Clients** (only while the administrator has [Native Poster Tags](tags-server.md#native-poster-tags-experimental) on), **Show People Tags**. |
+| **Layout** | Your default look: one tile per [layout](tags-layouts.md#layouts) with a line describing the selected one, **Label density** (**Full** / **Compact**), **Tag size**, **Gap**, **Size and opacity per tag** (opacity and size for each kind of tag, e.g. a large solid resolution tag beside small half-transparent sound and language tags), per-shape looks for **Episode thumbnails** and **List rows**, and the quick switches **Hide tags on hover**, **Show Tags in Native Clients** (only while the administrator has [Native Poster Tags](tags-server.md#native-poster-tags-experimental) on), **Show People Tags**. |
 | **Groups** | The [tag groups](tags-layouts.md#tag-groups-order-position-limits) in priority order: move buttons, the on/off switch, and per group its position, **Show up to** and **Include** choices, plus **Reset to defaults**. The Status row's **Badges** button opens the next tab. |
 | **Status badges** | Which [status badges](tags-status.md#status-tags) the Status group may show: **Just Added**, **New releases**, **Trending**, **Schedule**, **Milestones**, **Series status**, **Leaving soon** and **Direct-play warning**, each with a sample badge. The two time windows the administrator chose are shown beside Just Added and New releases. **Status position and limit in Groups** goes back to the Status row. |
 | **Rules & locks** | Your [rules and locked items](tags-layouts.md#rules-and-locked-items) on the left, the **Add a rule** form on the right. |
@@ -93,7 +91,7 @@ You'll see poster badges in library grids, home rows, Jellyfin search results, a
 |---|---|---|
 | [Quality Tags](tags-quality.md#quality-tags) | Resolution, source, HDR, special format, video codec, sound, edition | Supported library cards; series/season quality follows your aggregation policy |
 | [Genre Tags](tags-quality.md#genre-tags) | Genre icons (three by default), with names on hover | Supported library cards with genre metadata |
-| [Language Tags](tags-quality.md#language-tags) | Distinct flags (three by default) or a no-dialogue symbol | Supported library cards; cached series/season flags cover their episodes, collection flags cover linked movies and series |
+| [Language Tags](tags-quality.md#language-tags) | Distinct flags (three by default) or a no-dialogue symbol | Supported library cards; cached series/season flags cover their episodes, collection flags cover its movies and series |
 | [Rating Tags](tags-groups.md#rating-tags) | Community star score and critic percentage | Supported library cards |
 | [User-review chips](tags-groups.md#user-review-chips) | Average visible review rating, or an optional dash | Movie, series, season, and episode cards with a usable review identity |
 | [Age Rating Tags](tags-groups.md#age-rating-tags) | Official parental/content classification | Supported library cards with classification metadata |

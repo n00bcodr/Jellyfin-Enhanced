@@ -35,13 +35,10 @@ For the panel, tags, and browser playback tools, open the web interface served b
 | --- | --- |
 | Jellyfin web served by your server | The injected panel, page navigation, tags, search integration, and browser playback tools are available when their settings and requirements are met. |
 | Official Android and iOS apps using the embedded web interface | Web enhancements can run when the app loads the server's injected web page. Playback tools need browser playback. |
+| The browser of a smart TV, and LG's Jellyfin app | The same web enhancements, on LG TVs from 2016 on and Samsung TVs from 2017 on. See [older browsers and smart TVs](#older-browsers-and-smart-tvs). |
 | Jellyfin Desktop and other desktop web wrappers | Web enhancements depend on loading the server's web interface. With Jellyfin Desktop's built-in mpv player, player shortcuts and bookmarks work through Jellyfin's own player controls (frame stepping and Subtitle Sync excepted); JE's other browser playback tools aren't available in an external or native player. |
 | Android TV, Roku, Swiftfin, and other native clients | JE's injected panel, pages, buttons, and shortcuts aren't added to their native interface. Enabled server features can still affect their Jellyfin requests, images, and saved user data. |
 | Independently hosted web clients | Connecting to a JE server alone doesn't add JE's web enhancements to a separately hosted client. |
-
-!!! note "Minimum browser and TV WebView engine"
-
-    JE's injected client scripts use ES2020+ syntax (such as optional chaining `?.` and nullish coalescing `??`) and require **Chromium 80+** (or an equivalent modern browser/WebView engine). Older smart TV WebViews such as **LG webOS 6 and older** (Chromium ≤ 79) cannot parse the injected scripts and will not show JE's web interface features, though [server features](#what-works-for-native-clients) still apply.
 
 Browser playback tools include the pause screen, subtitle styling, long-press speed changes, automatic skipping, and picture-in-picture. What you can use also depends on your browser's playback capabilities.
 
@@ -51,7 +48,20 @@ Browser playback tools include the pause screen, subtitle styling, long-press sp
 
     JE's browser playback tools (the ones listed above) control a browser video element, which external and native players don't provide. Player shortcuts and bookmarks are the exception for Jellyfin Desktop's built-in mpv player: they work through Jellyfin's own player controls instead. Independently hosted web clients don't automatically pass through JE's injection middleware; connecting to a JE server alone doesn't install JE's client scripts in a separately served web shell.
 
-    Auto-skip seeks a browser video element. Progressive transcoding can limit seeking, and the seek isn't synchronized to other SyncPlay members.
+    Auto-skip seeks a browser video element. Progressive transcoding can limit seeking. In a SyncPlay group a skip moves everybody.
+
+### Older browsers and smart TVs
+
+JE's web interface features need **Chromium 38 or newer**. A browser older than Chromium 80 can't read JE's normal scripts, so your server sends it a copy written for older browsers. There's nothing to turn on, and other browsers get the same files as before.
+
+| TV | Its browser | What to expect |
+| --- | --- | --- |
+| LG webOS 6 (2021), Samsung Tizen 5.5 and 6.0 (2020 and 2021) | Chromium 69 to 79 | As in a current browser, apart from small visual differences. |
+| LG webOS 5 (2020), Samsung Tizen 5.0 (2019) | Chromium 63 to 68 | The same. |
+| LG webOS 4 (2018 and 2019), Samsung Tizen 4 (2018) | Chromium 53 to 56 | Works. Some boxes are arranged more simply. |
+| LG webOS 3 (2016 and 2017), Samsung Tizen 3 (2017) | Chromium 38 to 47 | Works, with a slow start and simpler looks. Bookmarks, Calendar and JE's other pages don't open if the separate Plugin Pages plugin delivers them. |
+
+This was tested with these versions of Chromium on a computer, not on the TVs themselves. The TV has to load the web interface **from your server**, as its own browser and LG's Jellyfin app do. An app that brings its own copy of the web interface, such as most Jellyfin apps for Samsung TVs, doesn't load JE's scripts at any version; [server features](#what-works-for-native-clients) still apply there. JE's admin pages need Chromium 80 or newer. TVs from before 2016 aren't supported.
 
 ### What works for native clients
 
@@ -61,7 +71,7 @@ Native apps can benefit from JE's server features even though they don't show it
 | --- | --- |
 | Automatic requests | Season and movie requests triggered by qualifying playback activity, plus server-side watchlist monitoring when enabled. |
 | Native Poster Tags | Personalized supported artwork for identified native clients when admin **Enable Native Poster Tags** and personal **Show Tags in Native Clients** are on. |
-| Hidden Content | Filtering on supported item, search, and Home-row responses when the server feature and your applicable filters are on. |
+| Hidden Content | Filtering on supported item, search, **More Like This**, movie **Suggestions**, and Home-row responses when the server feature and your applicable filters are on. |
 | Spoiler Guard | Filtering of supported images and Jellyfin metadata. |
 | Saved Jellyfin data | Watched status and configured MDBList community/critic rating synchronization. Watchlist synchronization also stores Jellyfin data. |
 
@@ -121,7 +131,7 @@ Connect only the services your chosen features need. The table shows where to se
 
 1. Open the admin page and enter credentials and instance settings in the relevant tab.
 2. Use addresses reachable from the Jellyfin server for API calls. Set browser-facing URL mappings separately.
-3. Click **Apply** and refresh your client.
+3. Click **Apply**. Open pages follow by themselves.
 
 !!! tip "Addresses inside containers"
 

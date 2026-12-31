@@ -6,7 +6,7 @@
 //
 // Per profile it boots the modules the way plugin.js does (JE.loadSettings,
 // then the Stage 6 initializers in plugin.js order), then renders each entry
-// exactly like the pipeline's server-cache path (tag-pipeline.js processChunk:
+// exactly like the pipeline's server-cache path (tag-pipeline.js renderCard:
 // every enabled renderer's renderFromServerCache into one tag host, in
 // registration order), waits for the async user-review chips, and reads the
 // resulting groups from the layout controller in arrival order (their corner
@@ -20,6 +20,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import sharedRuntime from '../../frontend/helpers/feature-context.cjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const jsRoot = join(here, '..', '..', '..', 'Jellyfin.Plugin.JellyfinEnhanced', 'js');
@@ -73,7 +74,7 @@ function localeStrings(settings) {
 const qualitySource = sources['tags/qualitytags.js'];
 const qualityArrays = {};
 for (const name of ['resolutionOrder', 'sourceOrder', 'dynamicRangeOrder', 'specialFormatOrder', 'codecOrder', 'audioOrder']) {
-    const m = qualitySource.match(new RegExp(`const ${name} = (\\[[^\\]]*\\]);`));
+    const m = qualitySource.match(new RegExp(`(?:const|var) ${name} = (\\[[^\\]]*\\]);`));
     qualityArrays[name] = JSON.parse(m[1].replace(/'/g, '"'));
 }
 const CATEGORY_OF_ARRAY = { resolutionOrder: 'resolution', sourceOrder: 'source', dynamicRangeOrder: 'dynamicRange', specialFormatOrder: 'specialFormat', codecOrder: 'videoCodec', audioOrder: 'audioInfo' };
@@ -110,7 +111,7 @@ class Element {
         this.children = [];
         this.parentElement = null;
         this.dataset = {};
-        this.style = { setProperty(name, value) { this[name] = value; }, removeProperty(name) { const old = this[name] || ""; delete this[name]; return old; } };
+        this.style = { setProperty(name, value) { this[name] = value; }, getPropertyValue(name) { return this[name] || ""; }, removeProperty(name) { const old = this[name] || ""; delete this[name]; return old; } };
         this.attributes = {};
         this._text = '';
         this.classList = new ClassList(this);
@@ -140,7 +141,9 @@ class Element {
     remove() { if (this.parentElement) this.parentElement.removeChild(this); }
     setAttribute(n, v) { this.attributes[n] = String(v); }
     getAttribute(n) { return Object.prototype.hasOwnProperty.call(this.attributes, n) ? this.attributes[n] : null; }
+    hasAttribute(n) { return Object.prototype.hasOwnProperty.call(this.attributes, n); }
     removeAttribute(n) { delete this.attributes[n]; }
+    toggleAttribute(n, force = !this.hasAttribute(n)) { if (force) this.setAttribute(n, ''); else this.removeAttribute(n); return force; }
     _matches(selector) {
         // Only the simple ".a" / ".a.b" class selectors the tag modules query with.
         const parts = selector.trim().split('.').filter(Boolean);
@@ -243,7 +246,7 @@ function createSandbox(profile, pluginConfig, webSettings, reviews) {
         localStorage: { getItem: () => null, setItem() {}, removeItem() {}, key: () => null, length: 0 },
         MutationObserver: class { observe() {} disconnect() {} },
         fetch: async () => { throw new Error('no network'); },
-        setTimeout, clearTimeout, setInterval, clearInterval, Promise, Intl, Map, Set, WeakSet, WeakMap, JSON, Math,
+        setTimeout, clearTimeout, setInterval, clearInterval, performance, Promise, Intl, Map, Set, WeakSet, WeakMap, JSON, Math,
         Date: profile.now ? class extends Date { static now() { return profile.now; } } : Date,
         Object, Array, String, Number, RegExp, Error,
         encodeURIComponent, decodeURIComponent, AbortController, URL, URLSearchParams,
@@ -252,8 +255,16 @@ function createSandbox(profile, pluginConfig, webSettings, reviews) {
     };
     context.window = context;
     context.globalThis = context;
+    // Compiled modules narrow with instanceof; this stub DOM has one element class.
+    context.HTMLElement = Element;
     vm.createContext(context);
-    for (const script of SCRIPTS) vm.runInContext(sources[script], context, { filename: script });
+    // What the bundle's other scripts publish before these (featureContext from core/ui-kit.js, canopy K1; the shared
+    // modules of client/shared-modules.json, canopy K1b), compiled from the same source.
+    const run = (code) => vm.runInContext(code, context);
+    for (const script of SCRIPTS) {
+        sharedRuntime.provideSharedRuntime(run, sources[script], script);
+        vm.runInContext(sources[script], context, { filename: script });
+    }
     return { context, JE, css };
 }
 

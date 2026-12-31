@@ -5,14 +5,15 @@ import coverage from 'istanbul-lib-coverage';
 import { createInstrumenter } from 'istanbul-lib-instrument';
 import { createContext } from 'istanbul-lib-report';
 import reports from 'istanbul-reports';
-import { discoverTests, repositoryRoot, testArguments, testEnvironment } from './discovery.mjs';
+import { repositoryRoot } from './discovery.mjs';
 process.chdir(repositoryRoot);
 const out = resolve('artifacts/frontend-coverage');
 const raw = join(out, 'raw');
 rmSync(out, { recursive: true, force: true });
 mkdirSync(raw, { recursive: true });
-const files = discoverTests();
-const result = spawnSync(process.execPath, ['--test', ...testArguments, ...files], { stdio: 'inherit', env: testEnvironment({ JE_COVERAGE_DIR: raw }) });
+// Counting makes the code and what a test holds of it larger: bootstrap-groups.test.mjs takes 1,800 MB, in a process that may have up to 1,200 from
+// the files before it (pool/watchdog.cjs).
+const result = spawnSync(process.execPath, ['tests/frontend/run.mjs'], { stdio: 'inherit', env: { JE_TEST_MAX_MEMORY: '4000', ...process.env, JE_COVERAGE_DIR: raw } });
 const map = coverage.createCoverageMap({});
 // Include every production JS module, including those never loaded by a test.
 function inventory(dir) {

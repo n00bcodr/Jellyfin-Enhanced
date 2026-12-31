@@ -1,13 +1,17 @@
-// @ts-check
-// /js/jellyseerr/moreinfo/more-info-modal-styles.js
-// CSS for the Jellyseerr more-info modal, injected once at load.
-(function(JE) {
-    'use strict';
+(() => {
+"use strict";
+(() => {
+  // client/src/features/seerr/host-details.ts
+  function bridge() {
+    const host = window;
+    if (!host.JellyfinEnhanced) throw new Error("Seerr details loaded before Jellyfin Enhanced");
+    return host.JellyfinEnhanced;
+  }
 
-
-// Add styles to the page (CSS text is verbatim from the pre-split module)
-const css = `
+  // client/src/features/seerr/details/moreinfo/more-info.css
+  var more_info_default = `
         .je-more-info-modal {
+            outline: none; /* it has the focus only until Tab or the remote reaches a control */
             position: fixed;
             top: 0;
             left: 0;
@@ -23,8 +27,10 @@ const css = `
             overflow: hidden;
         }
 
+        /* It leaves slowly, and is there at once: a click is answered by what it opens. */
         .je-more-info-modal.active {
             opacity: 1;
+            transition-duration: 0.08s;
         }
 
         .je-more-info-modal .modal-overlay {
@@ -392,7 +398,7 @@ const css = `
             overflow: hidden;
         }
 
-        .je-download-row {
+        .je-download-bars .je-download-row {
             background: rgba(255, 255, 255, 0.05);
             border: 1px solid rgba(255, 255, 255, 0.08);
             border-radius: 8px;
@@ -403,7 +409,7 @@ const css = `
             width: 100%;
         }
 
-        .je-download-title {
+        .je-download-bars .je-download-title {
             font-weight: 600;
             font-size: 0.9rem;
             margin-bottom: 0.2rem;
@@ -411,7 +417,7 @@ const css = `
             white-space: normal;
         }
 
-        .je-download-progress {
+        .je-download-bars .je-download-progress {
             position: relative;
             height: 6px;
             background: rgba(255, 255, 255, 0.08);
@@ -419,14 +425,14 @@ const css = `
             overflow: hidden;
         }
 
-        .je-download-progress .fill {
+        .je-download-bars .je-download-progress .fill {
             position: absolute;
             inset: 0;
             background: linear-gradient(90deg, #31bcd1, #4450df);
             border-radius: inherit;
         }
 
-        .je-download-meta {
+        .je-download-bars .je-download-meta {
             display: flex;
             justify-content: space-between;
             gap: 0.35rem;
@@ -437,7 +443,7 @@ const css = `
             word-break: break-word;
         }
 
-        .je-download-eta {
+        .je-download-bars .je-download-eta {
             margin-left: auto;
             color: #cbd5e1;
             opacity: 0.9;
@@ -643,9 +649,11 @@ const css = `
             display: flex; flex-direction: column; align-items: center; justify-content: center;
             width: 96vw; max-height: 98vh; color: white; text-align: center; overflow-y: auto;
         }
+        /* 16:9 inside 96vw by 88vh, without min(), which older TV engines lack. */
         .je-tv-clip .je-clip-screen {
-            width: min(96vw, 156.44vh); height: min(54vw, 88vh); min-width: 200px; min-height: 200px;
+            width: 96vw; max-width: 156.44vh; height: 54vw; max-height: 88vh; min-width: 200px; min-height: 200px;
         }
+        .je-tv-clip .je-clip-screen[hidden] { display: none; }
         .je-clip-screen iframe { display: block; width: 100%; height: 100%; border: 0; }
         .je-tv-clip .je-clip-controls { display: flex; flex-wrap: nowrap; align-items: center;
             justify-content: center; gap: .3em; max-width: 100%; white-space: nowrap; }
@@ -786,6 +794,12 @@ const css = `
             top: 1rem;
             max-height: calc(100vh - 2rem);
             overflow-y: auto;
+        }
+
+        /* A remote has no wheel for a second scroller, and what sticks does not come into view with its focus. */
+        html.layout-tv .je-more-info-right-panel {
+            position: static;
+            max-height: none;
         }
 
         .je-more-info-ratings-row {
@@ -1208,17 +1222,17 @@ const css = `
                 gap: 0.25rem;
             }
 
-            .je-download-row {
+            .je-download-bars .je-download-row {
                 padding: 0.4rem 0.6rem;
                 width: 100%;
             }
 
-            .je-download-title {
+            .je-download-bars .je-download-title {
                 font-size: 0.8rem;
                 word-break: break-word;
             }
 
-            .je-download-meta {
+            .je-download-bars .je-download-meta {
                 font-size: 0.65rem;
                 gap: 0.25rem;
             }
@@ -1360,7 +1374,9 @@ const css = `
         @media (max-width: 768px) {
             .je-more-info-modal .modal-container {
                 max-width: 100vw;
+                height: 100vh;
                 height: 100dvh;
+                max-height: 100vh;
                 max-height: 100dvh;
                 border-radius: 0;
                 box-shadow: none;
@@ -1435,7 +1451,11 @@ const css = `
         }
     `;
 
-    // Inject styles when module loads
-    JE.core.ui.injectCss('je-more-info-modal-styles', css);
+  // client/src/features/seerr/details/moreinfo/styles-css.ts
+  var MORE_INFO_CSS = more_info_default;
 
-})(window.JellyfinEnhanced);
+  // client/src/features/seerr/details/moreinfo/styles-entry.ts
+  bridge().core?.ui?.injectCss?.("je-more-info-modal-styles", MORE_INFO_CSS);
+})();
+})();
+//# sourceMappingURL=more-info-modal-styles.js.map

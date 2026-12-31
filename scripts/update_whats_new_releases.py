@@ -10,7 +10,7 @@ out takes no more settings: they belong to the next one, so the script stops and
     python3 scripts/update_whats_new_releases.py 12.21.0.0   # build.sh does this before building
     python3 scripts/update_whats_new_releases.py             # list the settings not in a release yet
 
-The id patterns mirror Services/WhatsNewService.cs (ExtractSettingIds); CoreWhatsNewTests fails when they differ.
+The id patterns mirror Features/Admin/Services/WhatsNewService.cs (ExtractSettingIds); CoreWhatsNewTests fails when they differ.
 """
 import json
 import re

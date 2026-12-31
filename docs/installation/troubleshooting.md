@@ -23,7 +23,7 @@ This release supports Jellyfin 12.x. On Jellyfin 13 and newer the administrator 
 
 ??? info "How it works"
 
-    For administrator diagnostics, authenticated `GET /JellyfinEnhanced/host-compat` reports the build target, server version, whether the server is unsupported and whether the plugin file changed after it was loaded. A signed-out request or an ordinary user cannot use it. There is no configuration switch to disable the check.
+    For administrator diagnostics, authenticated `GET /JellyfinEnhanced/host-compat` reports the build target, server version, whether the server is unsupported and whether the plugin file changed after it was loaded. A signed-out request or an ordinary user cannot use it. There is no configuration switch to disable the compatibility check.
 
 ## Scripts Not Loading
 
@@ -61,6 +61,8 @@ Check the script requests for a failed download or a response that contains the 
 2. Check the status, response type, and response body of the script request and the `/JellyfinEnhanced/bundle.js?g=…&v=…` requests. JE makes one when the page loads and more later, as you open pages or features that need other scripts.
 3. Check browser messages for blocked scripts, browser extensions, content-security-policy errors, or failed assets.
 
+A TV or another browser from before Chromium 80 first reports a syntax error in `/JellyfinEnhanced/script`, then asks for it again with `old=1` at the end of the address. That is normal: the second answer is the copy for older browsers. If JE is missing on such a device only, check that your proxy passes the whole address on, and that the browser is [new enough](../getting-started/compatibility.md#older-browsers-and-smart-tvs).
+
 Administrator diagnostic setting, under [**Admin** → **Developer Settings**](../open-in-jellyfin.md?tab=admin&card=developer-settings):
 
 ![Developer Settings with the Dev Mode switch](../images/admin/developer.webp)
@@ -83,7 +85,7 @@ Run **Jellyfin Enhanced Startup** manually after fixing an error that stopped JE
 
 ??? info "How it works"
 
-    **Jellyfin Enhanced Startup** runs when Jellyfin starts. It starts JE's background services and runs **Refresh Tag Cache** if the server tag cache is enabled and empty, unless the cache is idle because nothing reads it (then nothing is loaded or built until something does). JE normally adds its script when Jellyfin serves the web page.
+    **Jellyfin Enhanced Startup** runs when Jellyfin starts. On a slow start Jellyfin may pass over the task, and the task list then still shows the run of an earlier start; JE does the same work without it, as soon as Jellyfin is ready. The first run by hand within a minute of that adds nothing, the next one does all of it again. The task starts JE's background services and runs **Refresh Tag Cache** if the server tag cache is enabled and empty, unless the cache is idle because nothing reads it (then nothing is loaded or built until something does). JE normally adds its script when Jellyfin serves the web page.
 
     If you deliberately chose the older method that writes to `index.html`, running the task also retries that operation.
 
@@ -102,12 +104,12 @@ Confirm Jellyfin restarted with the updated plugin, then check for an old page o
 
 ### Preferences changed after an upgrade
 
-If your preferences changed after an upgrade, check for a user-folder migration error before trying to recover the data. The recovery steps below apply to a failed migration that left a `.case-rename-…` folder.
+If your preferences, bookmarks or hidden titles disappeared after an upgrade on Linux, update JE and restart Jellyfin. JE then puts back what an earlier version left in a `.case-rename-…` folder. Of two copies of a file it keeps the newer one, so settings you have saved since are not replaced by older ones.
 
-To recover from this failure:
+If something is still missing:
 
-1. Find `Failed to migrate user dir` in the server log and identify the affected user folder.
-2. Stop Jellyfin and back up both the lowercase folder and the leftover `.case-rename-…` folder.
+1. Look for `Failed to migrate` in the server log. It names the user folder and the reason, for example a full disk. JE leaves such a folder as it is, so once the reason is gone another restart brings the rest back. If it does not, go on.
+2. Stop Jellyfin and back up the lowercase folder and every folder whose name starts with the same ID.
 3. Compare their files and copy the versions you want to keep into the lowercase folder. Replacing a file replaces all the settings or bookmarks inside it; keep the backups.
 4. Start Jellyfin and reload your client to check the restored data.
 
@@ -115,7 +117,7 @@ To recover from this failure:
 
     JE stores each user's data in a folder named with their lowercase ID, without hyphens. When Jellyfin starts, JE checks older uppercase or hyphenated folders and renames them if the lowercase folder is missing. If a hyphenated old folder and the lowercase folder both exist, JE tries to keep the newer copy of each file; the lowercase folder's copy wins when modification times match. It chooses whole files rather than combining the bookmarks or settings inside them. Keep `.pre-case-merge-…` file backups and `.migrated-…` copies of old folders when investigating unexpected changes.
 
-    On a case-sensitive filesystem, such as a typical Linux installation, you can have separate uppercase and lowercase folders for the same user. If their names differ only in capitalization, JE can move the uppercase folder to a `.case-rename-…` name and then fail because the lowercase folder already exists. The old data stays in that `.case-rename-…` folder without a file merge. JE checks old ID-named folders again on later starts, but skips folders with the `.case-rename-…` suffix, so restarting does not recover that data automatically.
+    On a case-sensitive filesystem, such as a typical Linux installation, you can have separate uppercase and lowercase folders for the same user. JE merges them in the same way. Earlier versions could move the uppercase folder to a `.case-rename-…` name and then stop because the lowercase folder already existed; JE recognizes those folders at every start and merges them too.
 
 ## Plugin Restart Required
 
@@ -188,8 +190,8 @@ Use the action that matches the stale or missing content. Clearing all browser s
 | Symptom | Targeted action |
 | --- | --- |
 | Old scripts after an update | Hard-refresh; inspect the script version and proxy cache using [Scripts Not Loading](#scripts-not-loading). |
-| Stale translation strings | Personal **Language Settings** → **Clear Translation Cache** reloads this browser. **Refresh Translation Cache** signals clients to refresh translations on their next page load. See [Translation Updates](../faq-support/contributing-translations.md#translation-updates) for bundled-locale limits. |
-| Stale browser tag data | With **Server-Side Tag Cache** off, use administrator **Overview** → **Quick Actions** → **Clear all client tag caches**, or [**Media Tags** → **Server** → **Clear All Client Caches**](../open-in-jellyfin.md?jeSection=media-tags&tab=server), then reload affected clients. |
+| Stale translation strings | Personal **Language Settings** → **Clear Translation Cache** has this browser fetch its translations again. **Refresh Translation Cache** does so for all clients. See [Translation Updates](../faq-support/contributing-translations.md#translation-updates) for bundled-locale limits. |
+| Stale browser tag data | With **Server-Side Tag Cache** off, use administrator **Overview** → **Quick Actions** → **Clear all client tag caches**, or [**Media Tags** → **Server** → **Clear All Client Caches**](../open-in-jellyfin.md?jeSection=media-tags&tab=server). Open pages drop their tags at once, others when they are opened. |
 | Stale server tag data | **Refresh Tag Cache** updates changed entries and rebuilds the cache when needed. [**Media Tags** → **Server**](../open-in-jellyfin.md?jeSection=media-tags&tab=server) → **Rebuild Server Tag Cache** starts a full rebuild. |
 | Missing locally mirrored icons or other CDN assets | Check asset requests and server logs; run **Refresh CDN Assets** after repairing upstream connectivity. See the details below for the request path. |
 

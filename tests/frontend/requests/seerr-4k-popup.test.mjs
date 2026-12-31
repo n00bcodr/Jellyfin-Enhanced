@@ -122,7 +122,8 @@ test('scrolling closes the fixed-position 4K popup', t => {
   h.document.dispatchEvent(new h.window.Event('scroll'));
   assert.equal(h.document.querySelector('.jellyseerr-4k-popup'), popup, 'a scroll as it opens leaves it');
   assert.equal(popup.style.top, '100px', 'and puts it back under its button');
-  popup.jeOpenedAt = Date.now() - 1000;
+  // This tree keeps the opening time with the popup's source, not on the element (upstream sets popup.jeOpenedAt).
+  h.JE.internals.jellyseerrUi.fourKSources.get(popup).openedAt -= 1000;
   h.document.dispatchEvent(new h.window.Event('scroll'));
   assert.equal(h.document.querySelector('.jellyseerr-4k-popup'), null);
   assert.equal(h.JE.internals.jellyseerrUi.state.active4KPopup, null);
@@ -144,17 +145,22 @@ test('a direct 4K request marks the card item as requested and closes the popup'
   assert.equal(document.querySelector('.jellyseerr-4k-popup'), null);
 });
 
-test('a refused 4K request keeps the popup and gives the item back its label', async t => {
+test('a 4K request closes the popup with the press, and says it when Seerr refuses it', async t => {
+  const toasts = [];
   const { h } = setup(t, { advanced: false, requestMedia: async () => { throw { status: 403, responseJSON: { message: 'You do not have permission to make 4K movie requests.' } }; } });
   const { document } = h;
   const group = document.createElement('div');
   group.className = 'jellyseerr-button-group';
   document.body.appendChild(group);
-  h.JE.internals.jellyseerrUi.show4KPopup(group, { id: 12, mediaType: 'movie' });
-  const item = document.querySelector('.jellyseerr-4k-popup-item');
-  item.click();
+  h.JE.toast = text => toasts.push(text);
+  const popup = () => document.querySelector('.jellyseerr-4k-popup');
+  const item = { id: 12, mediaType: 'movie', title: 'Heat' };
+  h.JE.internals.jellyseerrUi.show4KPopup(group, item);
+  popup().querySelector('.jellyseerr-4k-popup-item').click();
+  assert.equal(popup(), null, 'with the press');
   await new Promise(r => setTimeout(r, 0));
-  assert.ok(document.querySelector('.jellyseerr-4k-popup'), 'popup stays');
-  assert.equal(item.disabled, false);
-  assert.ok(item.textContent.includes('jellyseerr_btn_request_4k'));
+  assert.deepEqual(toasts, ['jellyseerr_not_requested You do not have permission to make 4K movie requests.']);
+  assert.equal(item.mediaInfo?.status4k, undefined);
+  h.JE.internals.jellyseerrUi.show4KPopup(group, item);
+  assert.equal(popup().querySelector('.jellyseerr-4k-popup-item').disabled, false, 'it can be asked for again');
 });

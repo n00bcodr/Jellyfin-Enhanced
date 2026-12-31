@@ -1,9 +1,33 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json.Serialization;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
 {
+    /// <summary>
+    /// A document of one person that is read without what does not fit: a word where a number belongs gives that field its
+    /// default, as if it were not there, and all the rest counts. An empty file is none. Without the mark one such value
+    /// refuses the whole file, and that stays so where a default would show what somebody hid (Hidden Content, Spoiler
+    /// Guard), would ask again for what they took off a list (the watchlist's memory), or would be a right or a limit.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Class)]
+    internal sealed class KeepsWhatFitsAttribute : Attribute
+    {
+        internal static bool Marks(Type document) => IsDefined(document, typeof(KeepsWhatFitsAttribute), inherit: true);
+    }
+
+    /// <summary>
+    /// A document that hides or guards. Moved aside like any other damaged file it would count as none, and everything would
+    /// show: it stays where it is and is refused on every read, until it is repaired or its owner starts it anew.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Class)]
+    internal sealed class StaysWhenDamagedAttribute : Attribute
+    {
+        internal static bool Marks(Type document) => IsDefined(document, typeof(StaysWhenDamagedAttribute), inherit: true);
+    }
+
+    [KeepsWhatFits]
     public class JellyfinEnhancedUserSettings
     {
         public bool AutoPauseEnabled { get; set; }
@@ -180,6 +204,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         // How close corners-layout chips sit to the card edge (default 6px, tight 3px,
         // flush 0px); null follows the admin's default (normalized documents only).
         public string? TagEdgeSpacing { get; set; }
+        /// <summary>Own opacity and size per tag kind (see TagKindLook); null follows the administrator's (normalized documents only).</summary>
+        public List<TagKindLook>? TagKindLooks { get; set; }
         // Tag Styles preset this user picked (TagStyleKeys.Presets); null follows the
         // admin's preset. Only honoured while TagStylesAllowUserPreset is on.
         public string? TagStylePreset { get; set; }
@@ -208,6 +234,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public string DisplayLanguage { get; set; } = string.Empty;
         public string CalendarDisplayMode { get; set; } = "list";
         public string CalendarDefaultViewMode { get; set; } = "agenda";
+
+        // A file edited by hand can hold a null entry in a list or map, which makes the browser refuse the whole start answer.
+        [System.Runtime.Serialization.OnDeserialized]
+        private void WithoutNulls(System.Runtime.Serialization.StreamingContext context)
+        {
+            if (RatingTagsSources != null) RatingTagsSources = Array.FindAll(RatingTagsSources, source => source is not null);
+            if (LanguageTagsPriority != null && Array.Exists(LanguageTagsPriority, language => language is null)) LanguageTagsPriority = null;
+            TagGroupOrder?.RemoveAll(group => group is null);
+            TagKindLooks?.RemoveAll(look => look is null);
+            if (TagLayoutLocks != null)
+                foreach (var key in TagLayoutLocks.Keys.Where(key => TagLayoutLocks[key] is null).ToArray()) TagLayoutLocks.Remove(key);
+        }
     }
 
     // Per-user Spoiler Guard state. Stored in spoilerblur.json alongside
@@ -300,8 +338,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public bool SkipDisableConfirm { get; set; }
     }
 
+    [StaysWhenDamaged]
     public class UserSpoilerBlur
     {
+        /// <summary>
+        /// Only in what the page sends: a stored file that is damaged is to be started anew with what can still be read of
+        /// it. The lists beside it do not count then. Never stored, and no answer has it.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        [System.Runtime.Serialization.IgnoreDataMember]
+        public bool StartAnew { get; set; }
+
         // Keyed by series ID in N format (no dashes), case-insensitive — matches
         // UserHiddenContent. The setter re-wraps incoming dictionaries with
         // StringComparer.OrdinalIgnoreCase because System.Text.Json deserialization
@@ -360,13 +407,52 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         // empty Prefs object (all nullable bools = null), so unmigrated
         // spoilerblur.json files continue to honor admin policy unchanged.
         public SpoilerBlurUserPrefs Prefs { get; set; } = new SpoilerBlurUserPrefs();
+
+        // Titles whose guard is still to come, for a state the resolver read. Not public, so it is never written.
+        internal IArrivingGuards? Arriving { get; set; }
     }
 
+    /// <summary>What a user's Spoiler Guard state says about titles whose guard is still to come (Shared/SpoilerGuard/ArrivingTitles.cs).</summary>
+    internal interface IArrivingGuards
+    {
+        /// <summary>Gets a value indicating whether <see cref="MayGuard"/> is true for either kind.</summary>
+        bool MayGuardAny { get; }
+
+        /// <summary>
+        /// Gets what was handed out for arriving titles, for a revision that covers it: it moves when one that counted as
+        /// guarded stops to. Null while none ever did, so a user without guards has nothing to be told.
+        /// </summary>
+        string? Stamp { get; }
+
+        /// <summary>Whether any title of the kind could count as guarded without an entry in the state.</summary>
+        /// <param name="series">Series, or films.</param>
+        /// <returns>False when the state alone answers.</returns>
+        bool MayGuard(bool series);
+
+        /// <summary>Whether a title without an entry in the state counts as guarded, because its guard is still to come.</summary>
+        /// <param name="id">The series or film.</param>
+        /// <param name="series">Which of the two it is.</param>
+        /// <returns>True when it does, or when that could not be found out.</returns>
+        bool Guards(Guid id, bool series);
+
+        /// <summary>Whether a guarded title with this number has gone, and what is stored does not say yet what became of its guard.</summary>
+        /// <param name="key">The number, as <see cref="UserSpoilerBlur.PendingTmdb"/> has it.</param>
+        /// <returns>True while that is so.</returns>
+        bool Guards(string key);
+    }
+
+    [KeepsWhatFits]
     public class UserShortcuts
     {
         public List<Shortcut> Shortcuts { get; set; } = new List<Shortcut>();
+
+        // A file edited by hand can hold a null entry, which makes the browser refuse the whole start answer.
+        [System.Runtime.Serialization.OnDeserialized]
+        private void WithoutNulls(System.Runtime.Serialization.StreamingContext context)
+            => Shortcuts?.RemoveAll(shortcut => shortcut is null);
     }
 
+    [KeepsWhatFits]
     public class BookmarkItem
     {
         public string ItemId { get; set; } = string.Empty;
@@ -383,20 +469,31 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public int? EpisodeNumber { get; set; }
     }
 
+    [KeepsWhatFits]
     public class UserBookmark
     {
         public Dictionary<string, BookmarkItem> Bookmarks { get; set; } = new Dictionary<string, BookmarkItem>();
     }
 
+    [KeepsWhatFits]
     public class ElsewhereSettings
     {
         public string Region { get; set; } = string.Empty;
         public List<string> Regions { get; set; } = new List<string>();
         public List<string> Services { get; set; } = new List<string>();
         public bool SeasonProviders { get; set; } = true;
+
+        // A file edited by hand can hold a null in a list. It names nothing, and the browser would refuse the whole start answer for it.
+        [System.Runtime.Serialization.OnDeserialized]
+        private void WithoutNulls(System.Runtime.Serialization.StreamingContext context)
+        {
+            Regions.RemoveAll(region => region is null);
+            Services.RemoveAll(service => service is null);
+        }
     }
 
     /// <summary>Per-user DoesTheDogDie trigger picks (topic ids), stored in ddd-triggers.json.</summary>
+    [KeepsWhatFits]
     public class DddSettings
     {
         public List<int> Triggers { get; set; } = new List<int>();
@@ -407,22 +504,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
     {
         /// <summary>The Seerr user the snapshot belongs to; 0 until the first one is taken.</summary>
         public int SeerrUserId { get; set; }
-        /// <summary>The latest change (Seerr's updatedAt, UTC) the snapshot includes.</summary>
+        /// <summary>Which Seerr the snapshot came from (address and key digest, see SeerrCaches.SourceOf); null for files written before this field existed.</summary>
+        public string? Seerr { get; set; }
+        /// <summary>Which database that Seerr had (see SeerrDatabases): the numbers are other requests in another one. Null when nobody said, and in files written before this field existed.</summary>
+        public string? Database { get; set; }
+        /// <summary>The latest change (Seerr's updatedAt, UTC) the snapshot includes; in a database without requests of theirs, the one from before.</summary>
         public System.DateTime? SeenUpTo { get; set; }
         /// <summary>Status by request id.</summary>
         public Dictionary<string, string> States { get; set; } = new Dictionary<string, string>();
-    }
-
-    public class PendingWatchlistItem
-    {
-        public int TmdbId { get; set; }
-        public string MediaType { get; set; } = string.Empty; // "movie" or "tv"
-        public System.DateTime RequestedAt { get; set; }
-    }
-
-    public class PendingWatchlistItems
-    {
-        public List<PendingWatchlistItem> Items { get; set; } = new List<PendingWatchlistItem>();
+        /// <summary>The snapshot of the database there was before this one, for when it is back. Only that one: it has none of its own.</summary>
+        public RequestsSeen? Former { get; set; }
     }
 
     public class ProcessedWatchlistItem
@@ -442,6 +533,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
     public class ProcessedWatchlistItems
     {
         public List<ProcessedWatchlistItem> Items { get; set; } = new List<ProcessedWatchlistItem>();
+
+        /// <summary>Requested titles that go on the watchlist as soon as Jellyfin has given back what the person had of them, also after a restart.</summary>
+        public List<WaitingWatchlistItem> Waiting { get; set; } = new List<WaitingWatchlistItem>();
+    }
+
+    public class WaitingWatchlistItem
+    {
+        /// <summary>The title in the library.</summary>
+        public System.Guid ItemId { get; set; }
+        public int TmdbId { get; set; }
+        public string MediaType { get; set; } = string.Empty; // "movie" or "tv"
+        /// <summary>Whether it goes on the watchlist also when they have seen it: the request is one of the newest.</summary>
+        public bool Recent { get; set; }
     }
 
     /// <summary>
@@ -454,6 +558,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
     {
         public List<string> Synced { get; set; } = new List<string>(); // "movie:603" / "tv:1399"
         public System.DateTime? UpdatedAt { get; set; }
+
+        /// <summary>
+        /// The Seerr whose lists these were (a hash of its address and key), and the person's account there. A title missing
+        /// from another one was not removed there. Null in a file from before this was kept: its titles count.
+        /// </summary>
+        public string? Seerr { get; set; }
+
+        /// <summary>
+        /// When that account was made, as Seerr said then. The accounts of a new database have the same numbers. Null when Seerr
+        /// did not say, and in a file from before this was kept.
+        /// </summary>
+        public System.DateTime? AccountMadeAt { get; set; }
     }
 
     public class HiddenContentItem
@@ -492,10 +608,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public bool ExperimentalHideCollections { get; set; } = false;
     }
 
+    [StaysWhenDamaged]
     public class UserHiddenContent
     {
+        /// <inheritdoc cref="UserSpoilerBlur.StartAnew"/>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        [System.Runtime.Serialization.IgnoreDataMember]
+        public bool StartAnew { get; set; }
+
         public Dictionary<string, HiddenContentItem> Items { get; set; } = new Dictionary<string, HiddenContentItem>();
         public HiddenContentSettings Settings { get; set; } = new HiddenContentSettings();
+
+        // A file edited by hand can hold a null entry, which makes the browser refuse the whole start answer.
+        [System.Runtime.Serialization.OnDeserialized]
+        private void WithoutNulls(System.Runtime.Serialization.StreamingContext context)
+        {
+            if (Items == null) return;
+            foreach (var key in Items.Keys.Where(key => Items[key] is null).ToArray()) Items.Remove(key);
+        }
     }
 
     /// <summary>

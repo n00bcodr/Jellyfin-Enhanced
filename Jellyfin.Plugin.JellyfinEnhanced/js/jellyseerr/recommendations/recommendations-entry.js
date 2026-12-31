@@ -1,156 +1,211 @@
-// /js/jellyseerr/recommendations/recommendations-entry.js
-// Recommendations Page — what stands in for the page while it is delivered standalone
-// (its sidebar link; no Home tab, not Plugin Pages). The page's own modules, and the
-// Seerr group they need, then load when it is opened (js/plugin.js, isEntryDelivered).
-// As it loads, where the page's start-up used to run at boot, this module adds the
-// same sidebar link; using it loads the page and shows it. The page's own addresses
-// (its page, a category over Home) load it through the loader's rules, as for a Home tab.
-// This module also resolves, as it loads, the drawer and the Plugin Pages link that
-// the page's modules read (recommendations-data.js did so when it always loaded at boot).
-// It loads with the page in every delivery, and does nothing once the page has run.
-(function () {
-  "use strict";
-
-  const JE = window.JellyfinEnhanced;
-  JE.internals = JE.internals || {};
-  const P = (JE.internals.recommendationsPage = JE.internals.recommendationsPage || {});
-
-  /** The page's component group (js/component-groups.json). */
-  const GROUP = "recommendations";
-
-  // Resolved once at load, exactly as the pre-split module did: the sidebar
-  // node and whether the Plugin Pages link for this page already exists.
-  const sidebar = document.querySelector('.mainDrawer-scrollContainer');
-  const pluginPagesExists = !!sidebar?.querySelector(
-    'a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.RecommendationsPage"]'
-  );
-  P.sidebar = sidebar;
-  P.pluginPagesExists = pluginPagesExists;
-
-  const logPrefix = '🪼 Jellyfin Enhanced: Recommendations:';
-
-  /**
-   * The page's own show function, once its modules have run.
-   * @returns {Function|null}
-   */
-  function pageShow() {
-    const page = JE.recommendationsPage;
-    return page && typeof page.showPage === "function" ? page.showPage : null;
-  }
-
-  /**
-   * Whether the page's own modules have run, or have been asked for: its own
-   * start-up then adds the link.
-   * @returns {boolean}
-   */
-  function pageLoaded() {
-    return !!pageShow() || !!(JE.loader && JE.loader.state()[GROUP]);
-  }
-
-  /** Shows the page, loading it first if it has not loaded. */
-  function openPage() {
-    if (JE.loader) JE.loader.openPage(GROUP, pageShow);
-  }
-
-  /** Starts loading the page when the pointer or focus reaches its link. */
-  function prefetchPage() {
-    if (JE.loader && !pageLoaded()) JE.loader.prefetch(GROUP);
-  }
-
-  /**
-   * Whether an address is the page's own: `#/recommendations`, with or without
-   * a query (the same test as recommendations-page.js).
-   * @param {string} hash
-   * @returns {boolean}
-   */
-  function isPageHash(hash) {
-    return /^#\/recommendations(?:\?[^#]*)?(?:#.*)?$/.test(String(hash || ''));
-  }
-
-  /**
-   * Injects the sidebar link: the markup and place of recommendations-init.js's
-   * own link, opening the page through the loader.
-   */
-  function injectNavigation() {
-    const config = JE.pluginConfig || {};
-    if (!config.RecommendationsPageEnabled) return;
-    if (pluginPagesExists && config.RecommendationsUsePluginPages) return;
-    if (config.RecommendationsUseCustomTabs) return;
-    if (config.RecommendationsUseNativeTab) return;
-
-    // Hide plugin page link if it exists
-    const pluginPageItem = sidebar?.querySelector(
-      'a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.RecommendationsPage"]'
-    );
-    if (pluginPageItem) {
-      pluginPageItem.style.setProperty('display', 'none', 'important');
-    }
-
-    if (document.querySelector(".je-nav-recommendations-item")) return;
-
-    const jellyfinEnhancedSection = document.querySelector('.jellyfinEnhancedSection');
-    if (!jellyfinEnhancedSection) {
-      console.log(`${logPrefix} jellyfinEnhancedSection not found, will wait for it`);
-      return;
-    }
-
-    const navItem = document.createElement("a", "emby-linkbutton");
-    navItem.className = "navMenuOption lnkMediaFolder emby-button je-nav-recommendations-item";
-    navItem.href = "#";
-    navItem.innerHTML = `
-      <span class="navMenuOptionIcon material-icons">auto_awesome</span>
-      <span class="sectionName navMenuOptionText">${JE.t("recommendations_title")}</span>
-    `;
-    navItem.addEventListener("click", (e) => {
-      e.preventDefault();
-      openPage();
-    });
-    navItem.addEventListener("pointerenter", prefetchPage);
-    navItem.addEventListener("focus", prefetchPage);
-
-    jellyfinEnhancedSection.appendChild(navItem);
-    console.log(`${logPrefix} Navigation item injected`);
-  }
-
-  /**
-   * Puts the link back when Jellyfin rebuilds the sidebar (the same watcher id
-   * as the page, whose own registration replaces this one when it loads).
-   */
-  function setupNavigationWatcher() {
-    const config = JE.pluginConfig || {};
-    if (!config.RecommendationsPageEnabled) return;
-    if (pluginPagesExists && config.RecommendationsUsePluginPages) return;
-    if (config.RecommendationsUseCustomTabs) return;
-    if (config.RecommendationsUseNativeTab) return;
-
-    JE.helpers.onSidebarRebuilt('recommendations', '.je-nav-recommendations-item', () => {
-      const currentConfig = JE.pluginConfig || {};
-      if (pluginPagesExists && currentConfig.RecommendationsUsePluginPages) return;
-      if (currentConfig.RecommendationsUseCustomTabs) return;
-      if (currentConfig.RecommendationsUseNativeTab) return;
-      console.log(`${logPrefix} Sidebar rebuilt, re-injecting navigation`);
-      injectNavigation();
+(() => {
+"use strict";
+(() => {
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE2, feature) {
+    let started = false;
+    return JE2.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
     });
   }
 
-  /**
-   * As the page's start-up did when it loaded at boot: when the page has not
-   * loaded, adds its sidebar link, and opens it when the address is its own.
-   */
-  function init() {
-    if (pageLoaded()) return;
-    const config = JE.pluginConfig || {};
-    if (!config.RecommendationsPageEnabled) return;
-
-    injectNavigation();
-    setupNavigationWatcher();
-
-    if (isPageHash(window.location.hash)) openPage();
+  // client/src/features/shared/dom.ts
+  function createCustomElement(tag, is) {
+    const create = document.createElement;
+    const element = create.call(document, tag, is);
+    if (element.getAttribute("is") !== is) element.setAttribute("is", is);
+    return element;
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
-  } else {
-    init();
+  // client/src/features/shared/standalone-page.ts
+  var pageHeading = () => document.querySelector(".headerLeft .pageTitle");
+  var showsTitle = (name, heading = pageHeading()) => !!name && document.title === name && (!heading || heading.textContent === name);
+  var DRAWER = ".mainDrawer-scrollContainer";
+  var pluginPageLink = (page) => `a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.${page}"]`;
+  var findPluginPageLink = (pluginPage) => document.querySelector(DRAWER)?.querySelector(pluginPageLink(pluginPage)) ?? null;
+  function buildLink(page, open) {
+    const item = createCustomElement("a", "emby-linkbutton");
+    item.classList.add("navMenuOption", "lnkMediaFolder", "emby-button", page.link.className);
+    item.href = "#";
+    const icon = document.createElement("span");
+    icon.className = "navMenuOptionIcon material-icons";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = page.link.icon;
+    const label = document.createElement("span");
+    label.className = "sectionName navMenuOptionText";
+    label.textContent = page.link.title();
+    item.append(icon, label);
+    item.addEventListener("click", (event) => {
+      event.preventDefault();
+      open();
+    });
+    return item;
   }
+  function retitle(view, title) {
+    const before = view?.getAttribute("data-title");
+    if (!view || !before || before === title) return;
+    view.setAttribute("data-title", title);
+    const heading = pageHeading();
+    if (!showsTitle(before, heading)) return;
+    document.title = title;
+    if (heading) heading.textContent = title;
+  }
+  var listed = (page) => page.forPluginPages() && (!!findPluginPageLink(page.pluginPage) || !!document.querySelector(`a[data-plugin-pages][href$="/JellyfinEnhanced/${page.pluginPage}" i]`));
+  var onPluginPages = (page) => page.forPluginPages() && !!findPluginPageLink(page.pluginPage);
+  var hasAddress = (page) => page.enabled() && (page.opensBesideTab === true || !page.tabbed());
+  var opensAtAddress = (page) => hasAddress(page) && !onPluginPages(page);
+  async function openPage(JE2, group, resolveShow, at = () => false) {
+    const shown = await JE2.loader?.openPage?.(group, resolveShow);
+    const { hash, pathname } = window.location;
+    if (shown === false && !resolveShow() && !(at({ hash: hash.replace(/\?.*/, ""), pathname }) && document.querySelector(".je-page-wait"))) JE2.toast?.(JE2.t?.("page_load_failed") ?? "", void 0, { failed: true });
+  }
+  function createPageEntry(JE2, page, resolveShow) {
+    const at = (url) => page.ownsAddress(url.hash, url.pathname);
+    const open = () => {
+      void openPage(JE2, page.group, resolveShow, at);
+    };
+    function interceptNavigation(event) {
+      const url = event instanceof HashChangeEvent && event.newURL ? new URL(event.newURL) : window.location;
+      if (!page.intercepts?.(url.hash, url.pathname) || !opensAtAddress(page)) return;
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      window.dispatchEvent(event instanceof PopStateEvent ? new PopStateEvent("je:popstate", { state: event.state }) : new Event("je:hashchange"));
+      open();
+    }
+    const ownLink = () => document.querySelector(`.${page.link.className}`);
+    const ownView = () => [...document.querySelectorAll(".page[data-url][data-title]")].find((view) => page.ownsAddress(view.getAttribute("data-url") ?? "", "")) ?? null;
+    function placeLink() {
+      if (!page.enabled() || page.tabbed() || listed(page)) {
+        ownLink()?.remove();
+        return;
+      }
+      if (ownLink()) return;
+      const section = document.querySelector(".jellyfinEnhancedSection");
+      if (!section) return;
+      const item = buildLink(page, open);
+      const approach = () => {
+        JE2.loader?.prefetch(page.group);
+      };
+      item.addEventListener("pointerenter", approach);
+      item.addEventListener("focus", approach);
+      const previous = (page.link.after ?? []).map((name) => section.querySelector(`.${name}`)).find(Boolean);
+      section.insertBefore(item, previous?.nextSibling ?? null);
+    }
+    const leave = () => {
+      if (at(window.location)) window.location.hash = "#/home";
+    };
+    return {
+      words: true,
+      enabled: () => hasAddress(page),
+      start(undo) {
+        undo(leave);
+        undo(() => {
+          ownLink()?.remove();
+        });
+        if (page.intercepts) for (const type of ["hashchange", "popstate"]) {
+          window.addEventListener(type, interceptNavigation);
+          undo(() => {
+            window.removeEventListener(type, interceptNavigation);
+          });
+        }
+        let arrival;
+        const awaitPluginPages = () => {
+          arrival?.unsubscribe();
+          arrival = page.forPluginPages() && typeof PluginPages !== "undefined" ? JE2.helpers?.onBodyMutation?.(`${page.watcher}-plugin-pages`, () => {
+            if (!listed(page)) return;
+            arrival?.unsubscribe();
+            placeLink();
+          }, { outsideCards: true }) : void 0;
+        };
+        undo(() => {
+          arrival?.unsubscribe();
+        });
+        const place = () => {
+          placeLink();
+          awaitPluginPages();
+        };
+        undo(JE2.helpers?.onSidebarRebuilt?.(page.watcher, `.${page.link.className}`, place));
+        place();
+        if (at(window.location) && opensAtAddress(page) && !JE2.loader?.state()[page.group]) open();
+        return (change) => {
+          if (change.words) {
+            ownLink()?.remove();
+            retitle(ownView(), page.link.title());
+          }
+          place();
+        };
+      }
+    };
+  }
+
+  // client/src/host/context.ts
+  function featureContext(feature, core, slots) {
+    const shared = core.core?.featureContext;
+    if (typeof shared !== "function") {
+      throw new Error(`${feature}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);
+    }
+    return shared(feature, core, slots);
+  }
+
+  // client/src/features/seerr/host-discovery.ts
+  function discoveryHost() {
+    const host = window;
+    const JE2 = host.JellyfinEnhanced ?? (host.JellyfinEnhanced = {});
+    return { JE: JE2, api: () => host.ApiClient };
+  }
+  var discoveryContexts = /* @__PURE__ */ new WeakMap();
+  function discoveryContext(JE2) {
+    let ctx = discoveryContexts.get(JE2);
+    if (!ctx) {
+      ctx = featureContext("seerr", JE2, {
+        internalSlots: ["recommendationsPage"],
+        internalsObject: () => JE2.internals ?? (JE2.internals = {})
+      });
+      discoveryContexts.set(JE2, ctx);
+    }
+    return ctx;
+  }
+  function translate(JE2, key, params) {
+    return JE2.t?.(key, params) ?? key;
+  }
+
+  // client/src/features/seerr/recommendations/stage.ts
+  var LOG_PREFIX = "🪼 Jellyfin Enhanced: Recommendations:";
+  var isPageHash = (hash) => /^#\/recommendations(?:\?[^#]*)?(?:#.*)?$/.test(String(hash || ""));
+  function recommendationsHost() {
+    const { JE: JE2 } = discoveryHost();
+    const own = discoveryContext(JE2).own;
+    return { JE: JE2, P: own.recommendationsPage ?? (own.recommendationsPage = {}) };
+  }
+
+  // client/src/features/seerr/recommendations/standalone.ts
+  function recommendationsStandalone(JE2) {
+    return {
+      group: "recommendations",
+      watcher: "recommendations",
+      logPrefix: LOG_PREFIX,
+      pluginPage: "RecommendationsPage",
+      link: { className: "je-nav-recommendations-item", icon: "auto_awesome", title: () => translate(JE2, "recommendations_title") },
+      enabled: () => !!JE2.pluginConfig?.RecommendationsPageEnabled,
+      tabbed: () => !!(JE2.pluginConfig?.RecommendationsUseCustomTabs || JE2.pluginConfig?.RecommendationsUseNativeTab),
+      // (The server does not tell pages: that plugin's own list says so.)
+      forPluginPages: () => JE2.pluginConfig?.RecommendationsUsePluginPages !== false,
+      opensBesideTab: true,
+      ownsAddress: (hash) => isPageHash(hash)
+    };
+  }
+
+  // client/src/features/seerr/recommendations/recommendations-entry.ts
+  var { JE } = recommendationsHost();
+  var start = liveFeature(JE, {
+    name: "recommendations-address",
+    config: ["RecommendationsPageEnabled", "RecommendationsUseCustomTabs", "RecommendationsUseNativeTab", "RecommendationsUsePluginPages"],
+    ...createPageEntry(JE, recommendationsStandalone(JE), () => JE.recommendationsPage?.showPage)
+  });
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true });
+  else start();
 })();
+})();
+//# sourceMappingURL=recommendations-entry.js.map

@@ -166,7 +166,7 @@
 }
 .je-sticky-header {
     position: sticky;
-    /* Below Jellyfin's own fixed app bar; measured by _jeFollowBars in page/00-shell.js. */
+    /* Below Jellyfin's own fixed app bar; measured in page/pinned-bars.ts. */
     top: var(--jea-bar, 48px);
     z-index: 1010;
     padding: 8px 8px 0 8px;
@@ -176,7 +176,7 @@
        Jellyfin top bar / user avatar underneath stays visible. */
 }
 /* The background reaches from Jellyfin's menu to the window's edge, and up behind its app bar, which some themes make
-   see-through: no strip of the page shows around it. The distances are measured by _jeFollowBars in page/00-shell.js. */
+   see-through: no strip of the page shows around it. The distances are measured in page/pinned-bars.ts. */
 .je-sticky-header::before {
     content: "";
     position: absolute;
@@ -780,6 +780,12 @@
     gap: 20px;
     align-items: start;
 }
+/* Settings show once they have their values: until then a switch would say off, and a change would be lost (page/boot.ts). */
+#JellyfinEnhancedPage.je-filling .jellyfin-tab-content:not(#overview, #media-tags, #about, #docs) {
+    visibility: hidden;
+}
+/* The page may have been drawn without this stylesheet for a moment: its look then changes at once, not in a white flash. */
+#JellyfinEnhancedPage.je-filling .je-sticky-header * { transition: none !important; }
 
 /* ---------------------------------------------------------------------------
    Fieldsets (Cards)
@@ -833,10 +839,7 @@
 /* Let specific fieldsets span full width */
 .jellyfin-tab-content.active > fieldset.je-fieldset-wide,
 .jellyfin-tab-content.active > fieldset.je-overview-section,
-.jellyfin-tab-content.active > fieldset:has(.je-branding-grid),
-.jellyfin-tab-content.active > fieldset:has(.arr-instances-list),
-.jellyfin-tab-content.active > fieldset:has(.je-textarea-large),
-.jellyfin-tab-content.active > fieldset:has(.je-seerr-label) {
+.jellyfin-tab-content.active > fieldset:has(.je-branding-grid) {
     grid-column: 1 / -1;
 }
 .jellyfin-tab-content.active > .je-info-banner,
@@ -975,90 +978,12 @@
     padding-left: 14px;
     border-left: 2px solid var(--je-border);
 }
-#JellyfinEnhancedPage .configSection > .je-setting-description,
-#JellyfinEnhancedPage .je-details-body > .je-setting-description {
+#JellyfinEnhancedPage .configSection > .je-setting-description {
     margin-top: 0;
     margin-bottom: 0;
 }
 #JellyfinEnhancedPage .je-setting-description > .fieldDescription {
     margin-top: 0;
-}
-/* Tighten the gap inside accordion bodies — 15px reads as too loose for
-   a stack of toggle+description pairs since the description block already
-   has its border + padding making it visually distinct. */
-.je-details-body { gap: 10px; }
-
-/* ---------------------------------------------------------------------------
-   Accordions (Details / Summary)
-   --------------------------------------------------------------------------- */
-.je-details-section, .je-seerr-details {
-    background: var(--je-overlay);
-    border: 1px solid var(--je-border-subtle);
-    border-radius: 10px;
-    margin: 5px 0 10px 0;
-    overflow: hidden;
-    transition: background-color 0.25s ease, border-color 0.25s ease;
-}
-.je-details-section:hover, .je-seerr-details:hover {
-    border-color: var(--je-border);
-}
-.je-details-section[open], .je-seerr-details[open] {
-    background: var(--je-surface-1);
-    border-color: var(--je-border);
-}
-.je-details-section > summary, .je-seerr-details > summary {
-    background: transparent;
-    padding: 14px 18px;
-    font-weight: 600;
-    cursor: pointer;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 10px;
-    list-style: none;
-    user-select: none;
-    color: var(--je-text-strong);
-    transition: color 0.2s ease;
-}
-.je-details-section[open] > summary,
-.je-seerr-details[open] > summary {
-    color: var(--je-text-strong);
-}
-.je-details-section > summary:hover,
-.je-seerr-details > summary:hover {
-    color: var(--je-text-strong);
-}
-.je-details-section > summary::-webkit-details-marker,
-.je-seerr-details > summary::-webkit-details-marker {
-    display: none;
-}
-.je-details-section > summary::after,
-.je-seerr-details > summary::after {
-    content: "chevron_right";
-    font-family: "Material Icons";
-    font-size: 24px;
-    display: inline-block;
-    transition: transform 0.25s ease, color 0.2s ease;
-    color: var(--je-text-subtle);
-    line-height: 1;
-    flex-shrink: 0;
-}
-.je-details-section[open] > summary::after,
-.je-seerr-details[open] > summary::after {
-    transform: rotate(90deg);
-    color: var(--je-link-color);
-}
-.je-details-body {
-    padding: 0 20px 20px 20px;
-    border-top: 1px solid var(--je-border);
-    margin-top: 5px;
-    padding-top: 15px;
-    display: flex;
-    flex-direction: column;
-    gap: 15px;
-}
-.je-details-body > .je-setting-description {
-    margin-top: -2em;
 }
 
 /* ---------------------------------------------------------------------------
@@ -1183,6 +1108,8 @@
 .arr-instance-disabled > .arr-instance-card-body {
     pointer-events: none;
 }
+/* An instance that is switched off can still be removed. */
+.arr-instance-disabled .arr-instance-remove { pointer-events: auto; }
 .arr-instance-remove {
     background: transparent;
     border: 1px solid rgba(220,53,69,0.5);
@@ -1201,8 +1128,7 @@
 /* ---------------------------------------------------------------------------
    Banners & Alerts
    --------------------------------------------------------------------------- */
-.je-info-banner, .je-info-banner-inline, .je-info-banner-inline-center, .je-info-banner-compact,
-.je-note-banner, .je-danger-banner, .je-purple-banner, .je-mobile-banner, .je-splash-info-banner, .je-dep-banner {
+.je-info-banner, .je-note-banner, .je-dep-banner {
     border-radius: 8px;
     display: flex;
     gap: 15px;
@@ -1213,27 +1139,23 @@
     border-left-style: solid;
     box-shadow: 0 2px 8px rgba(0,0,0,0.1);
 }
-.je-info-banner-row { display: flex; align-items: flex-start; gap: 15px; }
 
-.je-info-banner, .je-info-banner-inline, .je-info-banner-inline-center, .je-info-banner-compact, .je-splash-info-banner {
+.je-info-banner {
     background-color: color-mix(in srgb, var(--primary-accent-color, #00a4dc) 10%, transparent);
     border-left-color: var(--primary-accent-color, #00a4dc);
 }
-.je-note-banner, .je-mobile-banner, .je-dep-banner {
+.je-note-banner, .je-dep-banner {
     background-color: rgba(255,193,7,0.1); border-left-color: #ffc107;
 }
 /* The browser-default link blue is unreadable on the dark amber tint; the URL wraps at phone width. */
 #je-host-unsupported-link { color: var(--je-link-color); overflow-wrap: anywhere; }
-.je-danger-banner {
-    background-color: rgba(220,53,69,0.15); border-left-color: #ff6b6b;
-}
 
 /* Longer banners stack the icon above the text on phones so the text can use the full width. */
 @media (max-width: 540px) {
 
 }
 
-.je-info-icon, .je-bottom-info-icon, .je-info-icon-sm { color: var(--je-link-color); font-size: 24px; flex-shrink: 0; margin-top: 2px; }
+.je-info-icon { color: var(--je-link-color); font-size: 24px; flex-shrink: 0; margin-top: 2px; }
 
 /* What's New banner (Overview tab) and inline NEW badges, built in JS off the NEW_FEATURES registry. */
 .je-whats-new-banner { align-items: flex-start; position: relative; }
@@ -1332,10 +1254,6 @@
 }
 
 /* Expander summaries spread their items apart; keep the badge beside the title. */
-.je-details-section > summary > .je-new-badge {
-    margin-left: 0;
-    margin-right: auto;
-}
 .jea-group > summary > .je-new-badge {
     margin-left: 8px;
     margin-right: auto;
@@ -1347,8 +1265,7 @@
     align-self: flex-start;
     margin-left: 0;
 }
-.je-note-icon, .je-mobile-icon, .je-dep-banner-icon { color: var(--je-warn-text); font-size: 24px; flex-shrink: 0; margin-top: 2px; }
-.je-danger-icon { color: var(--je-bad-text); font-size: 24px; flex-shrink: 0; margin-top: 2px; }
+.je-note-icon, .je-dep-banner-icon { color: var(--je-warn-text); font-size: 24px; flex-shrink: 0; margin-top: 2px; }
 
 .je-hidden { display: none !important; }
 
@@ -1425,7 +1342,6 @@
 .je-branding-label-bold { font-weight: bold; color: var(--je-text-strong); font-size: 1.05em; }
 .je-branding-size-hint { font-size: 0.75em; color: var(--je-text-muted); margin-bottom: 6px; }
 .je-branding-label { color: var(--je-text-muted); font-size: 0.85em; }
-.je-branding-meta { font-size: 0.8em; color: var(--je-text-muted); margin-bottom: 10px; }
 .je-branding-dropzone {
     background: var(--je-surface-1);
     border: 2px dashed color-mix(in srgb, var(--primary-accent-color, #00a4dc) 50%, transparent);
@@ -1456,8 +1372,6 @@
 .je-branding-placeholder-icon { font-size: 2.5em; }
 .je-branding-status { font-size: 0.85em; margin-top: 5px; min-height: 1em; }
 .je-branding-dimensions { font-size: 0.75em; opacity: 0.5; margin-top: 3px; }
-.je-branding-hint { font-size: 0.85em; opacity: 0.7; margin-top: 5px; }
-.je-branding-maxsize { font-size: 0.7em; opacity: 0.4; margin-top: 2px; }
 .je-branding-delete {
     position: absolute;
     top: 10px; right: 10px;
@@ -1736,8 +1650,6 @@ body.je-hide-descriptions fieldset.jea-locked .je-card-info { display: none; }
    by checkInstalledPlugins() in configPage.html.
    --------------------------------------------------------------------------- */
 body.je-has-customtabs   .je-needs-customtabs   { display: none !important; }
-body.je-has-pluginpages  .je-needs-pluginpages  { display: none !important; }
-body.je-has-introskipper .je-needs-introskipper { display: none !important; }
 
 /* Quality-tag category rows inside the admin <details>. Visual treatment
    matches the rest of the form: a single horizontal row holding a checkbox
@@ -1797,7 +1709,7 @@ body.je-has-kefintweaks  .je-installed-badge[data-plugin="kefintweaks"]  { displ
 .je-installed-badge {
     align-items: center;
     gap: 4px;
-    color: #4caf50;
+    color: var(--je-good-text);
     font-size: 0.85em;
     font-weight: 500;
     margin-left: 8px;
@@ -1839,9 +1751,9 @@ body.je-has-kefintweaks  .je-installed-badge[data-plugin="kefintweaks"]  { displ
     white-space: nowrap;
 }
 .je-audit-chip .material-icons { font-size: 14px !important; }
-.je-audit-chip-warn     { background: rgba(229,160,13,0.18); color: #e5a00d; }
-.je-audit-chip-unlinked { background: rgba(158,158,158,0.18); color: #bdbdbd; }
-.je-audit-chip-ok       { background: rgba(82,181,75,0.18); color: #52b54b; }
+.je-audit-chip-warn     { background: rgba(229,160,13,0.18); color: var(--je-warn-text); }
+.je-audit-chip-unlinked { background: rgba(158,158,158,0.18); color: var(--je-text-muted); }
+.je-audit-chip-ok       { background: rgba(82,181,75,0.18); color: var(--je-good-text); }
 
 .je-audit-cards {
     display: flex;
@@ -1902,10 +1814,10 @@ body.je-has-kefintweaks  .je-installed-badge[data-plugin="kefintweaks"]  { displ
     position: absolute;
     left: 6px;
     top: 0;
-    color: #e5a00d;
+    color: var(--je-warn-text);
     font-weight: 700;
 }
-.je-audit-card-unlinked .je-audit-card-issues li::before { color: #9e9e9e; }
+.je-audit-card-unlinked .je-audit-card-issues li::before { color: var(--je-text-muted); }
 
 .je-audit-ok-section { margin-top: 6px; }
 .je-audit-ok-section > summary {
@@ -1940,7 +1852,7 @@ body.je-has-kefintweaks  .je-installed-badge[data-plugin="kefintweaks"]  { displ
 .je-audit-ok-names li {
     padding: 3px 10px;
     background: rgba(82,181,75,0.12);
-    color: #52b54b;
+    color: var(--je-good-text);
     border-radius: 999px;
     font-size: 0.82em;
     word-break: break-word;
@@ -1951,7 +1863,7 @@ body.je-has-kefintweaks  .je-installed-badge[data-plugin="kefintweaks"]  { displ
     color: var(--je-text-muted);
 }
 .je-audit-error {
-    color: #f44336;
+    color: var(--je-bad-text);
     padding: 10px 14px;
     background: rgba(244,67,54,0.08);
     border-left: 3px solid #f44336;
@@ -2003,16 +1915,8 @@ body.je-has-kefintweaks  .je-installed-badge[data-plugin="kefintweaks"]  { displ
        viewport. Force `min-width: 0` so flex children honor their parent's
        width, and force long words/URLs to break instead of overflowing. */
     .je-info-banner > *,
-    .je-info-banner-inline > *,
-    .je-info-banner-inline-center > *,
-    .je-info-banner-compact > *,
     .je-note-banner > *,
-    .je-mobile-banner > *,
-    .je-danger-banner > *,
-    .je-purple-banner > *,
-    .je-dep-banner > *,
-    .je-splash-info-banner > *,
-    .je-info-banner-row > * {
+    .je-dep-banner > * {
         min-width: 0;
     }
     .fieldDescription, .je-setting-description {
@@ -2067,28 +1971,6 @@ body.je-has-kefintweaks  .je-installed-badge[data-plugin="kefintweaks"]  { displ
    Lets admins preview how long the shortcuts panel or a toast stays visible
    with the current (unsaved) values from the form inputs.
    ========================================================================= */
-
-/* Row wrapper lives OUTSIDE .je-setting-description so the preview buttons
-   stay visible even when "Descriptions" is toggled off (which hides every
-   .je-setting-description via body.je-hide-descriptions). Padding-left
-   mirrors the description indent so it lines up visually when descriptions
-   are on; margin-top collapses a bit when the preceding description is
-   hidden so it doesn't look stranded. */
-.je-timing-test-row {
-    padding-left: 14px;
-    margin: 2px 0 12px 0;
-}
-body.je-hide-descriptions .je-timing-test-row {
-    margin-top: 8px;
-}
-.je-timing-test-btn {
-    display: inline-flex !important;
-    align-items: center;
-    gap: 6px;
-}
-.je-timing-test-btn .material-icons {
-    font-size: 1.1em;
-}
 
 /* Full-screen preview of the shortcuts panel autoclose timing — card styled
    to match the real panel in js/enhanced/settingspanel/: solid rgb(24,24,24) bg,
@@ -2179,7 +2061,6 @@ body.je-hide-descriptions .je-timing-test-row {
 @media (prefers-reduced-motion: reduce) {
     .je-preview-panel-overlay { animation: none; }
     .je-preview-toast { transition: none; }
-    .je-unsaved-badge .material-icons { animation: none; }
 }
 
 div#seerrMappingsValidationResult,
@@ -2436,10 +2317,10 @@ div#shokoMappingsValidationResult {
 /* ---- Overview ---- */
 #overview .je-overview-section > .configSection { padding: 14px 18px 18px; }
 #overview .je-service-dashboard, #overview .je-optional-plugins-dashboard, #overview .je-features-dashboard { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
-#overview .je-checklist-row, #overview .je-optional-plugin-card, #overview .je-feature-row {
+#overview .je-optional-plugin-card, #overview .je-feature-row {
     background: var(--je-surface-2); border: 1px solid var(--je-border); border-radius: 12px; padding: 12px 14px; transition: border-color .15s, transform .15s, background .15s;
 }
-#overview .je-optional-plugin-card:hover, #overview .je-feature-row:hover, #overview .je-checklist-row:hover { border-color: color-mix(in srgb, var(--jea-accent) 55%, var(--je-border)); transform: translateY(-1px); background: var(--je-surface-3); }
+#overview .je-optional-plugin-card:hover, #overview .je-feature-row:hover { border-color: color-mix(in srgb, var(--jea-accent) 55%, var(--je-border)); transform: translateY(-1px); background: var(--je-surface-3); }
 #overview .je-quick-actions-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 #overview .je-quick-action {
     display: flex; align-items: flex-start; gap: 12px; text-align: left; padding: 14px 16px; border-radius: 12px; cursor: pointer; color: inherit; font: inherit;
@@ -2492,21 +2373,21 @@ div#shokoMappingsValidationResult {
 #JellyfinEnhancedForm .jea-group-body > .jea-row:first-child { border-top: 0; }
 
 /* ===== Expanded groups: tinted body, accent edge and a stronger header so the open section is obvious ===== */
-#JellyfinEnhancedForm .jea-group, #JellyfinEnhancedForm details.je-details-section { overflow: hidden; transition: background .15s, border-color .15s; }
-#JellyfinEnhancedForm .jea-group > summary, #JellyfinEnhancedForm details.je-details-section > summary { opacity: .8; padding: 12px 16px; }
-#JellyfinEnhancedForm .jea-group > summary:hover, #JellyfinEnhancedForm details.je-details-section > summary:hover { opacity: 1; background: var(--je-surface-3); }
-#JellyfinEnhancedForm .jea-group[open], #JellyfinEnhancedForm details.je-details-section[open] {
+#JellyfinEnhancedForm .jea-group { overflow: hidden; transition: background .15s, border-color .15s; }
+#JellyfinEnhancedForm .jea-group > summary { opacity: .8; padding: 12px 16px; }
+#JellyfinEnhancedForm .jea-group > summary:hover { opacity: 1; background: var(--je-surface-3); }
+#JellyfinEnhancedForm .jea-group[open] {
     background: color-mix(in srgb, var(--jea-accent) 6%, transparent);
     border-color: color-mix(in srgb, var(--jea-accent) 40%, var(--je-border));
     box-shadow: inset 3px 0 0 var(--jea-accent);
 }
-#JellyfinEnhancedForm .jea-group[open] > summary, #JellyfinEnhancedForm details.je-details-section[open] > summary {
+#JellyfinEnhancedForm .jea-group[open] > summary {
     opacity: 1; font-weight: 650; background: color-mix(in srgb, var(--jea-accent) 16%, transparent);
     border-bottom: 1px solid color-mix(in srgb, var(--jea-accent) 28%, transparent);
 }
-#JellyfinEnhancedForm .jea-group[open] > .jea-group-body, #JellyfinEnhancedForm details.je-details-section[open] > .je-details-body { padding: 8px 16px 14px 18px; }
+#JellyfinEnhancedForm .jea-group[open] > .jea-group-body { padding: 8px 16px 14px 18px; }
 /* A group nested in an open group steps back to a neutral tint so levels stay readable */
-#JellyfinEnhancedForm .jea-group[open] .jea-group[open], #JellyfinEnhancedForm details.je-details-section[open] details.je-details-section[open] {
+#JellyfinEnhancedForm .jea-group[open] .jea-group[open] {
     background: color-mix(in srgb, currentColor 5%, transparent); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--jea-accent) 55%, transparent);
 }
 
@@ -2521,29 +2402,30 @@ div#shokoMappingsValidationResult {
 #JellyfinEnhancedForm .jea-section .jea-sub { gap: 0; }
 
 /* Nested groups: no second tint, just a quiet outline, so only the outer group carries the background */
-#JellyfinEnhancedForm .jea-group[open] .jea-group[open], #JellyfinEnhancedForm details.je-details-section[open] details.je-details-section[open],
-#JellyfinEnhancedForm .jea-group[open] details.je-details-section[open], #JellyfinEnhancedForm details.je-details-section[open] .jea-group[open] {
+#JellyfinEnhancedForm .jea-group[open] .jea-group[open] {
     background: transparent; box-shadow: none; border-color: color-mix(in srgb, var(--jea-accent) 30%, var(--je-border));
 }
-#JellyfinEnhancedForm .jea-group[open] .jea-group[open] > summary, #JellyfinEnhancedForm details.je-details-section[open] details.je-details-section[open] > summary,
-#JellyfinEnhancedForm .jea-group[open] details.je-details-section[open] > summary, #JellyfinEnhancedForm details.je-details-section[open] .jea-group[open] > summary {
+#JellyfinEnhancedForm .jea-group[open] .jea-group[open] > summary {
     background: transparent; border-bottom: 1px solid var(--je-border);
 }
-#JellyfinEnhancedForm .jea-group .jea-group > summary, #JellyfinEnhancedForm details.je-details-section details.je-details-section > summary,
-#JellyfinEnhancedForm .jea-group details.je-details-section > summary { font-size: .95em; }
+#JellyfinEnhancedForm .jea-group .jea-group > summary { font-size: .95em; }
 
 /* Plain checkboxes inside script-built widgets: accent colour and a comfortable size */
 #JellyfinEnhancedForm input[type="checkbox"]:not(.jea-switch) { accent-color: var(--jea-accent); width: 18px; height: 18px; cursor: pointer; }
-
-/* Legacy details blocks carry their own dark fill; inside our groups they stay transparent so only one background shows */
-#JellyfinEnhancedForm .jea-group details.je-details-section, #JellyfinEnhancedForm .jea-group-body details.je-details-section { background: transparent !important; }
-#JellyfinEnhancedForm details.je-details-section[open] > summary { background: transparent; }
 
 
 /* ===== Polish 5: inline rows keep a readable label, buttons never wrap, notes get breathing room ===== */
 #JellyfinEnhancedForm .jea-row.jea-inline > .inputLabel { flex: 1 1 45%; min-width: 0; }
 #JellyfinEnhancedForm .jea-row.jea-inline > select { flex: 0 1 52%; width: auto; min-width: 200px; max-width: 52%; }
 #JellyfinEnhancedForm .jea-row.jea-inline > input[type="number"] { flex: 0 0 110px; }
+/* A field keeps its width, and a "New in" badge is a third in the row: on a phone the name was left with a letter a line.
+   What has no room beside the name goes below it, the badge above it. */
+@media (max-width: 600px) {
+    #JellyfinEnhancedForm .jea-row.jea-inline { flex-wrap: wrap; gap: 6px 16px; }
+    #JellyfinEnhancedForm .jea-row.jea-inline > .inputLabel { flex-basis: 7em; }
+    #JellyfinEnhancedForm .jea-row.jea-inline > select { flex: 1 1 200px; max-width: 100%; }
+    #JellyfinEnhancedForm .jea-row.jea-inline > .je-new-badge { order: -1; }
+}
 #JellyfinEnhancedPage .jea-btn { white-space: nowrap; flex: none; }
 #JellyfinEnhancedForm .jea-note { margin: 4px 0 12px; }
 #JellyfinEnhancedForm .jea-note + .je-main-feature, #JellyfinEnhancedForm .jea-note + .jea-row { margin-top: 4px; }
@@ -2700,7 +2582,6 @@ div#shokoMappingsValidationResult {
     /* The bar that opens the drawer */
     .jea-nav .jea-nav-toggle { padding: 12px 14px; border-radius: 12px; background: var(--je-surface-2); font-size: 1em; }
     .jea-nav .jea-nav-toggle .jea-nav-current { flex: 1; text-align: left; font-weight: 600; }
-    .jea-nav .jea-nav-chev { opacity: .55; font-size: 20px; }
     /* The drawer itself: full height, own scroll, never scrolls the page behind */
     .jea-nav.jea-open { z-index: 100000; }
     #JellyfinEnhancedPage .jea-nav.jea-open .je-tab-bar {
@@ -2717,7 +2598,7 @@ div#shokoMappingsValidationResult {
 }
 
 
-/* ===== Theme tokens: dialogs, drawer, switches and primary buttons follow the active Jellyfin theme (page/00-shell.js replaces the panel and accent defaults with the theme's own colours) ===== */
+/* ===== Theme tokens: dialogs, drawer, switches and primary buttons follow the active Jellyfin theme (page/theme.ts replaces the panel and accent defaults with the theme's own colours) ===== */
 #JellyfinEnhancedPage {
     --jea-panel: #1c1c1f;
     --jea-panel-text: #ececec;
@@ -2756,7 +2637,7 @@ div#shokoMappingsValidationResult {
 .je-locked-list li .material-icons { font-size: 19px; color: var(--je-link-color); }
 
 /* Collapsible group headers: some themes give every <summary> a pill radius; keep ours square inside the rounded group */
-#JellyfinEnhancedForm .jea-group > summary, #JellyfinEnhancedForm details.je-details-section > summary { border-radius: 0 !important; }
+#JellyfinEnhancedForm .jea-group > summary { border-radius: 0 !important; }
 
 /* API keys: masked while idle, shown on hover or while editing (plain text fields, so browsers do not offer to save them as passwords) */
 #JellyfinEnhancedForm input[id$="ApiKey"], #JellyfinEnhancedForm input[id$="API_KEY"],
@@ -2792,6 +2673,15 @@ div#shokoMappingsValidationResult {
 #JellyfinEnhancedPage .jea-main .jellyfin-tab-content.active.jea-masonry {
     display: grid; grid-template-columns: repeat(var(--jea-cols, 1), minmax(0, 1fr)); grid-auto-rows: 1px; column-gap: 20px; row-gap: 0; align-items: start;
 }
+/* A search shows every section at once, and on one column no card's place depends on another card's height: the browser
+   styles and lays out only the cards on or near the screen. (Packed columns need every height.) Only where the browser
+   keeps what is on screen in its place while a card above takes its real height: elsewhere a jump to a match would miss. */
+@supports (overflow-anchor: auto) {
+    #JellyfinEnhancedPage #JellyfinEnhancedForm.je-search-mode > .jellyfin-tab-content > fieldset,
+    #JellyfinEnhancedPage #JellyfinEnhancedForm > .jellyfin-tab-content.active:not(.jea-masonry) > fieldset {
+        content-visibility: auto; contain-intrinsic-size: auto 400px;
+    }
+}
 
 /* ===== Media Tags tab (#media-tags, after the form: js/enhanced/admintags/ draws it and saves one field at a time) ===== */
 /* Its own layout (admin-tags.css), not the card grid of the form's tabs. Fade only: a transform left on the tab
@@ -2824,10 +2714,10 @@ div#shokoMappingsValidationResult {
 
 #JellyfinEnhancedForm .jea-section a.jea-analytics { color: inherit; text-decoration: none; cursor: pointer; }
 
-/* Number outside its min/max (set by checkNumber in jeAdmin.js) */
+/* Number outside its min/max (set by checkNumber in the admin engine) */
 #JellyfinEnhancedPage input[type="number"].jea-invalid,
 #JellyfinEnhancedPage .jea-section input[type="number"].jea-invalid:is(:hover, :focus) { border-color: #f44336; box-shadow: 0 0 0 3px rgba(244, 67, 54, .25); }
-#JellyfinEnhancedPage .jea-num-hint { color: #f44336; font-size: .82em; margin: 4px 0 6px; text-align: right; }
+#JellyfinEnhancedPage .jea-num-hint { color: var(--je-bad-text); font-size: .82em; margin: 4px 0 6px; text-align: right; }
 
 .je-audit-note {
     margin: 8px 0 12px;

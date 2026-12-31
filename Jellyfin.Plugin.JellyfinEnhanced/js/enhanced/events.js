@@ -1,543 +1,628 @@
-/**
- * @file Manages all event listeners and observers for the plugin.
- */
-(function(JE) {
-    'use strict';
-
-    /**
-     * An always-active key listener specifically for opening the panel.
-     * @param {KeyboardEvent} e The keyboard event.
-     */
-    function panelKeyListener(e) {
-        // Don't open if the panel is already open or if typing in an input field.
-        if (document.getElementById('jellyfin-enhanced-panel') || ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
-            return;
-        }
-
-        if (e.key === '?') {
-            e.preventDefault();
-            e.stopPropagation();
-            JE.showEnhancedPanel();
-        }
+(() => {
+"use strict";
+(() => {
+  // client/src/host/context.ts
+  function featureContext(feature, core, slots) {
+    const shared = core.core?.featureContext;
+    if (typeof shared !== "function") {
+      throw new Error(`${feature}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);
     }
+    return shared(feature, core, slots);
+  }
 
-    const MODIFIER_ORDER = ['Meta', 'Ctrl', 'Alt', 'Shift'];
-
-    /**
-     * Rewrites a stored shortcut ("Shift+Ctrl+S", "Ctrl+Shift+S") as its modifier set in the
-     * shortcut editor's order followed by the key, so a binding typed with the modifiers in any
-     * order matches the runtime combo.
-     * @param {*} combo A stored shortcut; anything but a non-empty string is returned unchanged.
-     * @returns {*} The canonical combo.
-     */
-    function canonicalCombo(combo) {
-        if (typeof combo !== 'string' || !combo) return combo;
-        const modifiers = new Set();
-        let rest = combo;
-        let match;
-        // A trailing "+" is the key itself ("Ctrl++"), never a separator.
-        while ((match = /^(Meta|Ctrl|Alt|Shift)\+(?=.)/.exec(rest))) {
-            modifiers.add(match[1]);
-            rest = rest.slice(match[0].length);
-        }
-        const key = /^[a-zA-Z]$/.test(rest) ? rest.toUpperCase() : rest;
-        return MODIFIER_ORDER.filter(name => modifiers.has(name)).map(name => name + '+').join('') + key;
+  // client/src/features/chrome/host.ts
+  function eventsContext(JE) {
+    return featureContext("chrome", JE, {
+      facades: ["keyListener", "initializeEnhancedScript"],
+      internalSlots: ["canonicalCombo"],
+      internalsObject: () => JE.internals || (JE.internals = {})
+    });
+  }
+  function chromeBridge() {
+    const host = window;
+    if (!host.JellyfinEnhanced) throw new Error("Jellyfin Enhanced must initialize before chrome modules");
+    return host.JellyfinEnhanced;
+  }
+  function hostClient() {
+    const host = window;
+    return host.ApiClient;
+  }
+  function idString(value) {
+    return typeof value === "string" && value.length > 0 ? value : null;
+  }
+  function readClientIdentity(client) {
+    let userId = null;
+    let serverId = null;
+    try {
+      userId = idString(client?.getCurrentUserId?.());
+    } catch {
     }
-
-    // The shortcut editor's conflict check compares bindings the same way.
-    JE.internals = JE.internals || {};
-    JE.internals.canonicalCombo = canonicalCombo;
-
-    /**
-     * The active shortcuts with every combo canonicalised (see canonicalCombo).
-     * @returns {Object<string, *>} Action name to canonical combo.
-     */
-    function canonicalShortcuts() {
-        const canonical = {};
-        for (const [name, combo] of Object.entries(JE.state.activeShortcuts || {})) {
-            canonical[name] = canonicalCombo(combo);
-        }
-        return canonical;
+    try {
+      const raw = client?.serverId;
+      serverId = idString(typeof raw === "function" ? raw.call(client) : raw) || idString(client?._serverInfo?.Id);
+    } catch {
     }
-
-    /**
-     * The main key listener for all other shortcuts.
-     * @param {KeyboardEvent} e The keyboard event.
-     */
-    JE.keyListener = (e) => {
-        if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
-        // A JE dialog that handles its own keys (subtitle sync) is focused.
-        if (e.target && typeof e.target.closest === 'function' && e.target.closest('[data-je-own-keys]')) return;
-        // A key recorder (admin shortcut grid) is capturing the next press; don't also run it.
-        if (document.activeElement.hasAttribute('data-je-key-recorder')) return;
-
-        const key = e.key;
-        const combo = JE.keyCombo(e);
-
-        const activeShortcuts = canonicalShortcuts();
-
-        // --- Global Shortcuts ---
-        if (combo === activeShortcuts.OpenSearch) {
-            e.preventDefault();
-            document.querySelector('button.headerSearchButton')?.click();
-            setTimeout(() => document.querySelector('input[type="search"]')?.focus(), 100);
-            JE.toast(JE.t('toast_search'));
-        } else if (combo === activeShortcuts.GoToHome) {
-            e.preventDefault();
-            window.location.hash = '#/home.html';
-            JE.toast(JE.t('toast_home'));
-        } else if (combo === activeShortcuts.GoToDashboard) {
-            e.preventDefault();
-            window.location.hash = '#/dashboard';
-            JE.toast(JE.t('toast_dashboard'));
-        } else if (combo === activeShortcuts.QuickConnect) {
-            e.preventDefault();
-            window.location.hash = '#/quickconnect';
-            JE.toast(`${JE.icon(JE.IconName.LINK)} Quick Connect`);
-        } else if (combo === activeShortcuts.PlayRandomItem && !JE.isVideoPage()) {
-            e.preventDefault();
-            document.getElementById('randomItemButton')?.click();
-        }
-
-        // --- Player-Only Shortcuts ---
-        // Not gated on a <video> element: Jellyfin Desktop and Jellyfin Media Player play through mpv and
-        // have none. Each action uses the element when there is one and jellyfin-web's own OSD controls
-        // otherwise, or says it isn't available with this player.
-        if (!JE.isVideoPage()) return;
-
-        switch (combo) {
-            case activeShortcuts.BookmarkCurrentTime:
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                // Open bookmark modal to add/view bookmarks
-                if (JE.bookmarks?.showModal) {
-                    JE.bookmarks.showModal('add');
-                } else if (JE.pluginConfig?.BookmarksEnabled && JE.loader) {
-                    // The bookmarks module loads with the player (see plugin.js) and may still
-                    // be arriving just after playback starts: open the dialog once it has.
-                    JE.loader.ensure(['bookmarks']).then(() => {
-                        if (JE.isVideoPage() && JE.bookmarks?.showModal) JE.bookmarks.showModal('add');
-                    });
-                } else {
-                    console.warn('🪼 Jellyfin Enhanced: New bookmark system not loaded, using fallback');
-                }
-                break;
-            case activeShortcuts.CycleAspectRatio:
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                JE.cycleAspect();
-                break;
-            case activeShortcuts.ShowPlaybackInfo:
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                // Toggles jellyfin-web's native stats overlay (clicked through
-                // an invisible settings sheet); falls back to a plugin overlay.
-                JE.togglePlaybackInfo();
-                break;
-            case activeShortcuts.SubtitleMenu:
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                const subtitleMenuTitle = Array.from(document.querySelectorAll('.actionSheetContent .actionSheetTitle')).find(el => el.textContent === 'Subtitles');
-                if (subtitleMenuTitle) {
-                    // Subtitle menu is already open, close it
-                    const dialogBackdrop = document.querySelector('.dialogBackdrop.dialogBackdropOpened');
-                    const dialogContainer = document.querySelector('.dialogContainer');
-                    if (dialogBackdrop) dialogBackdrop.remove();
-                    if (dialogContainer) dialogContainer.remove();
-                } else {
-                    JE.openTrackMenu('button.btnSubtitles', 'toast_no_subtitles_found');
-                }
-                break;
-            case activeShortcuts.AudioMenu:
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                // An open menu (Escape closes it) is not stacked on.
-                if (!document.querySelector('.actionSheet')) {
-                    JE.openTrackMenu('button.btnAudio', 'toast_no_audio_tracks_found');
-                }
-                break;
-            case activeShortcuts.CycleSubtitleTracks:
-            case activeShortcuts.TurnSubtitlesOff:
-            case activeShortcuts.CycleAudioTracks:
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                // Held keys can restart playback repeatedly when a track change needs transcoding.
-                if (e.repeat) break;
-                if (combo === activeShortcuts.CycleSubtitleTracks) JE.cycleSubtitleTrack();
-                else if (combo === activeShortcuts.TurnSubtitlesOff) JE.turnSubtitlesOff();
-                else JE.cycleAudioTrack();
-                break;
-            case activeShortcuts.ResetPlaybackSpeed:
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                JE.resetPlaybackSpeed();
-                break;
-            case activeShortcuts.IncreasePlaybackSpeed:
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                JE.adjustPlaybackSpeed('increase');
-                break;
-            case activeShortcuts.DecreasePlaybackSpeed:
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                JE.adjustPlaybackSpeed('decrease');
-                break;
-            case activeShortcuts.OpenEpisodePreview:
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                const popupFocusContainer = document.getElementById('popupFocusContainer');
-                if (popupFocusContainer && popupFocusContainer.classList.contains('opened')) {
-                    // Popup is already open, close it the way the plugin does: since its
-                    // Nov 2025 refactor everything (backdrop included) sits in #previewPopup.
-                    // Older plugin versions add a separate backdrop and dialog container.
-                    const previewPopup = document.getElementById('previewPopup');
-                    if (previewPopup) {
-                        previewPopup.remove();
-                    } else {
-                        document.getElementById('dialogBackdropContainer')?.remove();
-                        document.getElementById('dialogContainer')?.remove();
-                    }
-                } else {
-                    // Popup is not open, try to open it
-                    const popupPreviewButton = document.querySelector('button#popupPreviewButton.autoSize.paper-icon-button-light[is="paper-icon-button-light"]');
-                    if (popupPreviewButton) {
-                        popupPreviewButton.click();
-                    }
-                }
-                break;
-            case activeShortcuts.SkipIntroOutro:
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                JE.skipIntroOutro();
-                break;
-            case activeShortcuts.FrameStepBack:
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                JE.frameStep('back');
-                break;
-            case activeShortcuts.FrameStepForward:
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                JE.frameStep('forward');
-                break;
-            case activeShortcuts.DecreaseSubtitleOffset:
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                JE.adjustSubtitleOffset(-0.1);
-                break;
-            case activeShortcuts.IncreaseSubtitleOffset:
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                JE.adjustSubtitleOffset(0.1);
-                break;
-            case activeShortcuts.JumpToLastPosition:
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                JE.jumpToLastPosition();
-                break;
-            case activeShortcuts.SubtitleSync:
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                if (e.repeat) break;
-                JE.toggleSubtitleSync?.();
-                break;
-        }
-
-        // jellyfin-web seeks on the number keys itself; Jellyfin 12 goes by the physical key (e.code),
-        // so a shifted or non-Latin digit row seeks too. Disabling the shortcut keeps the key from it.
-        const isDigit = /^[0-9]$/.test(key);
-        if ((isDigit || /^Digit[0-9]$/.test(e.code)) && !e.altKey && !e.ctrlKey && !e.metaKey) {
-            if (activeShortcuts.JumpToPercentage === '') {
-                e.preventDefault();
-                e.stopImmediatePropagation();
-            } else if (isDigit) {
-                JE.jumpToPercentage(parseInt(key) * 10);
-            }
-        }
+    return { userId, serverId };
+  }
+  function captureIdentity(session, client) {
+    const live = readClientIdentity(client);
+    let epoch = null;
+    try {
+      epoch = typeof session?.getEpoch === "function" ? session.getEpoch() : null;
+    } catch {
+      epoch = null;
+    }
+    const read = (get) => {
+      try {
+        return idString(get());
+      } catch {
+        return null;
+      }
     };
+    const token = read(() => client?.accessToken?.());
+    const root = read(() => client?.getUrl?.("/"));
+    return {
+      userId: live.userId,
+      serverId: live.serverId,
+      epoch,
+      client,
+      credentialsCurrent: () => read(() => client?.accessToken?.()) === token && read(() => client?.getUrl?.("/")) === root
+    };
+  }
+  function isSameIdentity(owner, current) {
+    return owner.client === current.client && owner.credentialsCurrent() && current.credentialsCurrent() && owner.userId === current.userId && owner.serverId === current.serverId && owner.epoch === current.epoch;
+  }
 
-    /**
-     * Sets up listeners for DOM changes to inject UI elements dynamically.
-     */
-    function setupDOMObserver() {
-        // The player modules (enhanced/player/) load when the video page opens or a video
-        // starts (the "player" group, see plugin.js), so their functions are optional here:
-        // absent off the video page until then, and for a moment on it while they arrive.
-        // The loader makes a DOM change once they have, which runs this again.
-        const runPageSpecificFunctions = () => {
-            if (JE.isVideoPage()) {
-                JE.addOsdSettingsButton();
-                JE.addSubtitleSyncButton?.();
-                JE.addPlayerButtons?.();
-                JE.initializeAutoSkipObserver?.();
-                JE.applySavedStylesWhenReady();
-                // Attach seek tracker to the video element as soon as it exists; a player
-                // without one (mpv in Jellyfin Desktop) is tracked through the OSD's position text.
-                const video = document.querySelector('video');
-                if (video) JE.attachSeekTracker?.(video);
-                JE.watchOsdPosition?.();
-            } else {
-                JE.stopAutoSkip?.();
-                JE.stopWatchingOsdPosition?.();
-            }
-        };
+  // client/src/features/shared/latin-combo.ts
+  var isQuestionMark = (key) => /^[?\u061f\uff1f]$/.test(key);
+  var SIGNS = { BracketLeft: "[", BracketRight: "]", Comma: ",", Period: ".", Slash: "/" };
+  function latinCombo(combo, { key, code, shiftKey }, taken) {
+    if (taken.includes(combo) || !/^(?!\p{Script=Latin})[\p{L}\p{M}]+$/u.test(key)) return combo;
+    const letter = /^Key(.)$/.exec(code)?.[1], latin = letter ?? (!shiftKey && SIGNS[code]);
+    if (!latin) return combo;
+    const modifiers = combo.slice(0, -key.length);
+    return modifiers + (letter && shiftKey && !modifiers.endsWith("Shift+") ? "Shift+" : "") + latin;
+  }
 
-        // Create managed observer for general DOM changes
-        JE.helpers.createObserver(
-            'dom-observer',
-            JE.helpers.throttle(() => {
-                runPageSpecificFunctions();
-                JE.addRandomButton();
-                JE.addUserPreferencesLink();
-            }, 100),
-            document.body,
-            { childList: true, subtree: true }
-        );
+  // client/src/features/shared/open-settings.ts
+  function openSettings(JE) {
+    const open = JE.showEnhancedPanel;
+    if (!open || open.jeAsked) return;
+    open.jeAsked = !!open.jeLazyGroup;
+    void Promise.resolve(JE.showEnhancedPanel?.()).finally(() => {
+      open.jeAsked = false;
+    });
+  }
+
+  // client/src/features/shared/osd-playback.ts
+  function playerVideo() {
+    const container = document.querySelector(".videoPlayerContainer");
+    if (container) return container.querySelector("video");
+    return Array.from(document.querySelectorAll("video")).find((video) => !video.closest(".page")) ?? null;
+  }
+  function addsControls(records) {
+    const settings = ".btnVideoOsdSettings";
+    return records.some((record) => Array.from(record.addedNodes).some((node) => node instanceof Element && (node.matches(settings) || !!node.querySelector(settings))));
+  }
+
+  // client/src/features/shared/alt-gr.ts
+  var isAltGr = (event) => event.getModifierState?.("AltGraph") === true;
+
+  // client/src/features/chrome/typed-word.ts
+  var PAUSE_MS = 1e4;
+  var WITHIN = /* @__PURE__ */ new Set(["Backspace", "Delete", "Shift", "CapsLock", "Control", "AltGraph", "Dead", "Process"]);
+  function fieldInFocus() {
+    const focused = document.activeElement;
+    if (!(focused instanceof HTMLElement)) return null;
+    return ["INPUT", "TEXTAREA"].includes(focused.tagName) || focused.isContentEditable ? focused : null;
+  }
+  function finishTypedWords(signal) {
+    let word = null;
+    document.addEventListener("pointerdown", () => {
+      word = null;
+    }, { capture: true, passive: true, signal });
+    document.addEventListener("keydown", (event) => {
+      if (WITHIN.has(event.key) || event.key === "Alt" && isAltGr(event)) return;
+      if (event.key.length !== 1 || event.metaKey || !isAltGr(event) && (event.ctrlKey || event.altKey)) {
+        word = null;
+        return;
+      }
+      const now = event.timeStamp, field = fieldInFocus();
+      if (field) {
+        word = { field, at: now };
+        return;
+      }
+      const taker = document.activeElement;
+      if (!word || now - word.at > PAUSE_MS || !taker || taker === document.body || taker.tagName === "SELECT") {
+        word = null;
+        return;
+      }
+      word.field.focus({ preventScroll: true });
+      if (document.activeElement === word.field) word.at = now;
+      else word = null;
+    }, { capture: true, signal });
+  }
+
+  // client/src/features/chrome/search-key.ts
+  var FIELD = "#searchPage:not(.hide) #searchTextInput";
+  var ADDRESS = /^#\/search\b/;
+  var WAIT_MS = 1e4;
+  var MODIFIERS = /* @__PURE__ */ new Set(["Shift", "AltGraph", "Control", "Alt", "Meta", "CapsLock"]);
+  function createSearchKey(JE, isTyping2) {
+    let coming = null;
+    let held = null;
+    function stop() {
+      document.removeEventListener("pointerdown", stop, true);
+      window.removeEventListener("hashchange", wentBack);
+      coming?.wait.abort();
+      coming = null;
     }
-
-    /**
-     * Sets up the action-sheet observer that injects the "Remove" item.
-     *
-     * Injection is coalesced onto a requestAnimationFrame rather than a timer: rAF runs after
-     * the mutation but BEFORE the browser paints the freshly-opened sheet, so the Remove item
-     * is present on the sheet's first frame and never appears late to reflow it (which would
-     * jank the open animation). Coalescing also means at most one pass per frame regardless of
-     * how many mutations fire, and the handlers early-return cheaply when no sheet is open.
-     */
-    function observeActionSheets() {
-        let scheduled = false;
-        const runInjection = () => {
-            scheduled = false;
-            if (!JE.currentSettings.removeContinueWatchingEnabled) return;
-            if (typeof JE.addRemoveButton === 'function') {
-                JE.addRemoveButton();
-            } else {
-                console.warn('🪼 Jellyfin Enhanced: addRemoveButton not available');
-            }
-            // Also offer Remove in the multi-select / long-press menu (touch devices
-            // with no per-item "…" button).
-            if (typeof JE.addMultiSelectRemoveButton === 'function') {
-                JE.addMultiSelectRemoveButton();
-            }
-        };
-
-        // Skip mutations unrelated to action sheets; runInjection reads layout.
-        const SHEET_SELECTOR = '.actionSheet, .actionSheetScroller, .dialogContainer';
-        const touchesActionSheet = (mutations) => {
-            for (const m of mutations) {
-                if (m.target.closest?.(SHEET_SELECTOR)) return true;
-                for (const node of m.addedNodes) {
-                    if (node.nodeType === 1 && (node.matches(SHEET_SELECTOR) || node.querySelector(SHEET_SELECTOR))) return true;
-                }
-            }
-            return false;
-        };
-
-        // Priority keeps this synchronous; deferring to after paint would add the
-        // Remove item after the sheet's first frame.
-        JE.helpers.onBodyMutation(
-            'action-sheets',
-            (mutations) => {
-                // Remove is off by default, and runInjection then does nothing: skip the
-                // scan, which walks every added subtree before paint. Read on each batch, so
-                // turning it on in the panel or switching user applies from the next one.
-                // Only a known off skips: while a user switch has cleared the settings to {}
-                // and the incoming user's are still loading, scan and schedule as before, so
-                // settings that land before the frame still get the row (runInjection decides).
-                if (JE.currentSettings?.removeContinueWatchingEnabled === false) return;
-                if (scheduled || !touchesActionSheet(mutations)) return;
-                scheduled = true;
-                requestAnimationFrame(runInjection);
-            },
-            { priority: 1 }
-        );
+    function wentBack() {
+      if (!ADDRESS.test(location.hash)) stop();
     }
-
-    /**
-     * Listens for menu triggers to capture which home surface ("Continue Watching" or
-     * "Next Up") an item belongs to, so the matching Remove button can be added to the
-     * action sheet that opens next. Context is captured on the trigger (menu mousedown /
-     * right-click) because that is the only moment the source card is known.
-     */
-    function addContextMenuListener() {
-        /**
-         * Records the item + its home surface (or clears it) for the action-sheet observer.
-         * @param {Element|null} itemElement The element carrying the item's `data-id`.
-         */
-        const captureRemoveContext = (itemElement) => {
-            if (!itemElement) { JE.state.removeContext = null; return; }
-
-            const card = itemElement.closest('.card') || itemElement;
-            const itemId = card?.dataset?.id || itemElement?.dataset?.id || null;
-            if (!itemId) { JE.state.removeContext = null; return; }
-
-            const surface = (typeof JE.detectCardSurface === 'function') ? JE.detectCardSurface(card) : null;
-            JE.state.removeContext = { itemId, surface, card, ts: Date.now() };
-            if (surface) {
-                console.log(`🪼 Jellyfin Enhanced: ${surface} item detected for Remove action sheet:`, itemId);
-            }
-        };
-
-        // Clicks/right-clicks inside an already-open action sheet or dialog are menu interactions,
-        // not card triggers — capturing context there would bind to a menu row (e.g. "resume").
-        const isInsideOpenMenu = (target) =>
-            !!(target.closest && target.closest('.actionSheetContent, .actionSheet, .dialogContainer, dialog'));
-
-        // Listen for three-dot menu button clicks
-        document.body.addEventListener('mousedown', (e) => {
-            if (!JE.currentSettings.removeContinueWatchingEnabled) return;
-
-            const menuButton = e.target.closest('button[data-action="menu"]');
-            if (!menuButton) return;
-
-            const itemElement = menuButton.closest('.card[data-id]') || menuButton.closest('[data-id]');
-            captureRemoveContext(itemElement);
-        }, true);
-
-        // Listen for right-click (contextmenu) / long-press on home cards
-        document.body.addEventListener('contextmenu', (e) => {
-            if (!JE.currentSettings.removeContinueWatchingEnabled) return;
-            if (isInsideOpenMenu(e.target)) return;
-
-            // Only real cards carry a removable home surface; ignore other [data-id] targets.
-            captureRemoveContext(e.target.closest('.card[data-id]'));
-        }, true);
+    function arrived(field) {
+      const words = coming?.typed;
+      stop();
+      if (!(field instanceof HTMLInputElement)) return;
+      field.focus();
+      if (!words) return;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, words + field.value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
     }
-
-    /**
-     * Initializes all event listeners for the core Jellyfin Enhanced script.
-     */
-    JE.initializeEnhancedScript = function() {
-        // Check if local storage needs to be cleared by admin request
-        const serverClearTimestamp = JE.pluginConfig.ClearLocalStorageTimestamp || 0;
-        const localClearedTimestamp = parseInt(localStorage.getItem('jellyfinEnhancedLastCleared') || '0', 10);
-        if (serverClearTimestamp > localClearedTimestamp) {
-            localStorage.removeItem('jellyfinEnhancedSettings');
-            localStorage.setItem('jellyfinEnhancedLastCleared', serverClearTimestamp.toString());
+    function keep(event) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return true;
+    }
+    return {
+      open(event) {
+        held = { code: event.code, key: event.key };
+        const button = document.querySelector("button.headerSearchButton");
+        const waitForElement = JE.core?.dom?.waitForElement;
+        button?.click();
+        const field = document.querySelector(FIELD);
+        if (field) {
+          arrived(field);
+          return;
         }
-
-        // Initial UI setup
-        JE.injectGlobalStyles();
-        JE.addPluginMenuButton();
-        JE.addUserMenuLink();
-        JE.addRandomButton();
-        JE.applySavedStylesWhenReady();
-
-        // Setup persistent listeners and observers
-        setupDOMObserver();
-        observeActionSheets();
-        addContextMenuListener();
-
-        // Always listen for the panel-opening key
-        document.addEventListener('keydown', panelKeyListener);
-
-        // Conditionally listen for all other shortcuts
-        if (!JE.pluginConfig.DisableAllShortcuts) {
-            // Capture phase so a matching player shortcut runs before (and suppresses)
-            // Jellyfin's own player key handlers, which would otherwise fire as well.
-            document.addEventListener('keydown', JE.keyListener, true);
-        }
-
-        // Add Long Press listeners if enabled
-        if (JE.currentSettings.longPress2xEnabled) {
-            // `handler` is the name of a player function (enhanced/player/playback.js), looked
-            // up at each event: the player modules load when a video does, after this runs.
-            const videoPageCheck = (handler) => (e) => {
-                if (JE.isVideoPage() || handler === 'handleLongPressUp' || handler === 'handleLongPressCancel') {
-                    // Long-press 2x is a physical gesture. Synthetic events (e.g. closeActionSheet
-                    // replaying dialogHelper's outside tap on a .dialogContainer) must neither arm
-                    // the press timer nor be cancelled by the click guard below — these are
-                    // capture-phase document listeners, so stopImmediatePropagation here would eat
-                    // the event before dialogHelper's own listener ever sees it.
-                    if (e.isTrusted === false) return;
-                    JE[handler]?.(e);
-                }
-            };
-
-            document.addEventListener('pointerdown', videoPageCheck('handleLongPressPointerDown'), true);
-            document.addEventListener('mousedown', videoPageCheck('handleLongPressDown'), true);
-            document.addEventListener('mouseup', videoPageCheck('handleLongPressUp'), true);
-            document.addEventListener('mousemove', videoPageCheck('handleLongPressMove'), true);
-            document.addEventListener('pointermove', videoPageCheck('handleLongPressMove'), true);
-            document.addEventListener('click', videoPageCheck('handleLongPressClick'), true);
-            document.addEventListener('mouseleave', videoPageCheck('handleLongPressCancel'), true);
-            document.addEventListener('touchstart', videoPageCheck('handleLongPressDown'), { capture: true, passive: false });
-            document.addEventListener('touchmove', videoPageCheck('handleLongPressMove'), { capture: true, passive: false });
-            document.addEventListener('touchend', videoPageCheck('handleLongPressUp'), { capture: true, passive: false });
-            document.addEventListener('touchcancel', videoPageCheck('handleLongPressCancel'), { capture: true, passive: false });
-            document.addEventListener('pointercancel', videoPageCheck('handleLongPressCancel'), true);
-            window.addEventListener('blur', () => JE.handleLongPressCancel?.());
-            window.addEventListener('hashchange', () => JE.handleLongPressCancel?.());
-            document.addEventListener('visibilitychange', () => {
-                if (document.hidden) JE.handleLongPressCancel?.();
-            });
-        }
-
-        // Auto PiP only closes a PiP window it opened itself. Chromium browsers (Edge, Chrome) can
-        // open their own automatic PiP on tab switch and close it again when the tab returns;
-        // calling exitPictureInPicture() on that window races the browser's close and leaves the
-        // player dark with audio only (#910).
-        let autoPipVideo = null;
-
-        /**
-         * Whether the video can enter PiP right now (avoids InvalidStateError before metadata loads).
-         * @param {HTMLVideoElement} video The player's video element.
-         * @returns {boolean} True if a PiP request can succeed.
-         */
-        const canAutoPip = (video) => document.pictureInPictureEnabled
-            && !video.disablePictureInPicture
-            && video.readyState >= HTMLMediaElement.HAVE_METADATA;
-
-        /**
-         * Leaves PiP if the current PiP window is the one Auto PiP opened.
-         */
-        const exitAutoPip = () => {
-            const pipVideo = autoPipVideo;
-            autoPipVideo = null;
-            if (pipVideo && document.pictureInPictureElement === pipVideo) {
-                document.exitPictureInPicture().catch(err => console.error("🪼 Jellyfin Enhanced: Auto PiP Error:", err));
-            }
-        };
-
-        // Forget our window once it closes by any route (PiP "back to tab" button, browser, player stop).
-        document.addEventListener('leavepictureinpicture', (e) => {
-            if (e.target === autoPipVideo) autoPipVideo = null;
-        }, true);
-
-        // Listeners for tab visibility (auto-pause/resume/PiP)
-        document.addEventListener('visibilitychange', () => {
-            const video = document.querySelector('video');
-            if (!video) return;
-
-            JE.attachSeekTracker?.(video);
-
-            if (document.hidden) {
-                if (!video.paused && JE.currentSettings.autoPauseEnabled) {
-                    video.pause();
-                    video.dataset.wasPlayingBeforeHidden = 'true';
-                }
-                if (JE.currentSettings.autoPipEnabled && !document.pictureInPictureElement && canAutoPip(video)) {
-                    video.requestPictureInPicture().then(() => {
-                        autoPipVideo = video;
-                        // The tab came back before the window finished opening.
-                        if (!document.hidden) exitAutoPip();
-                    }).catch(err => {
-                        // Expected in Chromium without a user gesture; the browser may open its own PiP instead.
-                        if (err && err.name === 'NotAllowedError') {
-                            console.debug("🪼 Jellyfin Enhanced: Auto PiP not allowed by the browser:", err.message);
-                        } else {
-                            console.error("🪼 Jellyfin Enhanced: Auto PiP Error:", err);
-                        }
-                    });
-                }
-            } else {
-                if (video.paused && video.dataset.wasPlayingBeforeHidden === 'true' && JE.currentSettings.autoResumeEnabled) {
-                    video.play();
-                }
-                delete video.dataset.wasPlayingBeforeHidden;
-                exitAutoPip();
-            }
+        if (!button || !waitForElement || coming) return;
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        const mine = coming = { typed: "", wait: new AbortController() };
+        document.addEventListener("pointerdown", stop, true);
+        window.addEventListener("hashchange", wentBack);
+        void waitForElement(FIELD, { timeout: WAIT_MS, quiet: true, signal: mine.wait.signal }).then((found) => {
+          if (coming === mine) arrived(found);
         });
+      },
+      opening: () => coming !== null,
+      /** Asked for every key before anything else is. @returns Whether it was for the search, which has it then. */
+      takes(event) {
+        if (MODIFIERS.has(event.key)) return false;
+        if (event.repeat && event.code === held?.code) return keep(event);
+        const again = held !== null && event.code === held.code && event.key === held.key;
+        held = null;
+        if (!coming) return false;
+        const field = document.querySelector(FIELD);
+        if (event.key === "Escape" || !field && isTyping2()) {
+          stop();
+          return false;
+        }
+        const written = event.key > "";
+        const sign = written || event.key.length === 1;
+        if (event.metaKey || (event.ctrlKey || event.altKey && !written) && !(sign && isAltGr(event))) return false;
+        if (event.key === "Backspace") coming.typed = coming.typed.slice(0, -1);
+        else if (sign) {
+          const pressedAgain = again && !coming.typed && !/[\p{L}\p{N}]/u.test(event.key);
+          if (!pressedAgain) coming.typed += event.key;
+        } else if (event.key !== "Enter") return false;
+        if (field) arrived(field);
+        return keep(event);
+      }
     };
+  }
 
-})(window.JellyfinEnhanced);
+  // client/src/features/chrome/typing.ts
+  var TAKES_LETTERS = '[role="combobox"], [role="listbox"], [role="menu"], [role="menubar"], [role="tree"], [role="textbox"], [role="searchbox"]';
+  function isTyping(focused = document.activeElement) {
+    return ["INPUT", "TEXTAREA", "SELECT"].includes(focused?.tagName ?? "") || focused instanceof HTMLElement && focused.isContentEditable || !!focused?.closest(TAKES_LETTERS);
+  }
+
+  // client/src/features/chrome/events.ts
+  var MODIFIER_ORDER = ["Meta", "Ctrl", "Alt", "Shift"];
+  function canonicalCombo(combo) {
+    if (typeof combo !== "string" || !combo) return combo;
+    const modifiers = /* @__PURE__ */ new Set();
+    let rest = combo;
+    let match;
+    while (match = /^(Meta|Ctrl|Alt|Shift)\+(?=.)/.exec(rest)) {
+      modifiers.add(match[1] ?? "");
+      rest = rest.slice(match[0].length);
+    }
+    const key = /^[a-zA-Z]$/.test(rest) ? rest.toUpperCase() : rest;
+    return MODIFIER_ORDER.filter((name) => modifiers.has(name)).map((name) => name + "+").join("") + key;
+  }
+  function canonicalShortcuts(active) {
+    const canonical = {};
+    for (const [name, combo] of Object.entries(active || {})) canonical[name] = canonicalCombo(combo);
+    return canonical;
+  }
+  var KEEPS_FOCUS = '.MuiModal-root, [aria-modal="true"]:not(#pause-screen-overlay)';
+  var SHEET_SELECTOR = ".actionSheet, .actionSheetScroller, .dialogContainer";
+  var ASKED_ABOUT_TWICE = '[data-playlistid], [data-type="Playlist"]';
+  function createEvents(ctx2) {
+    const JE = ctx2.core;
+    const search = createSearchKey(JE, isTyping);
+    let installed = false;
+    function panelKeyListener(event) {
+      keepFocusOfBusyButton(event);
+      if (document.getElementById("jellyfin-enhanced-panel") || isTyping() || document.activeElement?.closest(KEEPS_FOCUS) || search.opening()) return;
+      if (isQuestionMark(event.key) && (event.key === "?" || JE.pluginConfig?.DisableAllShortcuts || !Object.values(canonicalShortcuts(JE.state.activeShortcuts)).includes(JE.keyCombo(event)))) {
+        event.preventDefault();
+        event.stopPropagation();
+        openSettings(JE);
+      }
+    }
+    function playerActions(event) {
+      return [
+        ["BookmarkCurrentTime", () => {
+          const bookmarks = ctx2.peer("bookmarks");
+          if (bookmarks?.showModal) bookmarks.showModal("add");
+          else if (JE.pluginConfig?.BookmarksEnabled && JE.loader) {
+            void JE.loader.ensure(["bookmarks"]).then(() => {
+              if (JE.isVideoPage()) ctx2.peer("bookmarks")?.showModal?.("add");
+            });
+          } else console.warn("🪼 Jellyfin Enhanced: New bookmark system not loaded, using fallback");
+        }],
+        ["CycleAspectRatio", () => JE.cycleAspect?.()],
+        // Toggles jellyfin-web's own stats panel through its settings menu, kept invisible;
+        // the plugin-rendered overlay is the fallback (player/playback-info.ts).
+        ["ShowPlaybackInfo", () => JE.togglePlaybackInfo?.()],
+        // A second press closes it.
+        ["SubtitleMenu", () => JE.openTrackMenu?.("button.btnSubtitles", "toast_no_subtitles_found")],
+        // Ships without a key (upstream #1129). An open menu (Escape closes it) is not stacked on.
+        ["AudioMenu", () => {
+          if (!document.querySelector(".actionSheet")) JE.openTrackMenu?.("button.btnAudio", "toast_no_audio_tracks_found");
+        }],
+        // Never on auto-repeat: each cycle is a real stream switch (transcode restarts).
+        ["CycleSubtitleTracks", () => {
+          if (!event.repeat) JE.cycleSubtitleTrack?.();
+        }],
+        // Ships without a key (upstream #1155).
+        ["TurnSubtitlesOff", () => {
+          if (!event.repeat) JE.turnSubtitlesOff?.();
+        }],
+        ["CycleAudioTracks", () => {
+          if (!event.repeat) JE.cycleAudioTrack?.();
+        }],
+        ["ResetPlaybackSpeed", () => JE.resetPlaybackSpeed?.()],
+        ["IncreasePlaybackSpeed", () => JE.adjustPlaybackSpeed?.("increase")],
+        ["DecreasePlaybackSpeed", () => JE.adjustPlaybackSpeed?.("decrease")],
+        ["OpenEpisodePreview", () => JE.toggleEpisodePreview?.()],
+        ["SkipIntroOutro", () => JE.skipIntroOutro?.()],
+        ["FrameStepBack", () => JE.frameStep?.("back")],
+        ["FrameStepForward", () => JE.frameStep?.("forward")],
+        ["DecreaseSubtitleOffset", () => JE.adjustSubtitleOffset?.(-0.1)],
+        ["IncreaseSubtitleOffset", () => JE.adjustSubtitleOffset?.(0.1)],
+        ["JumpToLastPosition", () => JE.jumpToLastPosition?.()],
+        ["SubtitleSync", () => {
+          if (!event.repeat) JE.toggleSubtitleSync?.();
+        }]
+      ];
+    }
+    function keyListener(event) {
+      if (search.takes(event)) return;
+      if (JE.pluginConfig?.DisableAllShortcuts || isTyping()) return;
+      if (event.target instanceof Element && event.target.closest("[data-je-own-keys]")) return;
+      if (document.activeElement?.hasAttribute("data-je-key-recorder")) return;
+      const key = event.key;
+      let combo = JE.keyCombo(event);
+      if (key === "Tab" || combo === "Escape") return;
+      const shortcuts = canonicalShortcuts(JE.state.activeShortcuts);
+      combo = latinCombo(combo, event, Object.values(shortcuts));
+      const onVideoPage = JE.isVideoPage();
+      let done = true;
+      if (combo === shortcuts.OpenSearch) {
+        event.preventDefault();
+        search.open(event);
+        JE.toast(JE.t("toast_search"));
+      } else if (combo === shortcuts.GoToHome) {
+        event.preventDefault();
+        window.location.hash = "#/home.html";
+        JE.toast(JE.t("toast_home"));
+      } else if (combo === shortcuts.GoToDashboard) {
+        event.preventDefault();
+        window.location.hash = "#/dashboard";
+        JE.toast(JE.t("toast_dashboard"));
+      } else if (combo === shortcuts.QuickConnect) {
+        event.preventDefault();
+        window.location.hash = "#/quickconnect";
+        JE.toast(`${JE.icon?.(JE.IconName?.LINK) ?? ""} ${JE.t("shortcut_QuickConnect")}`);
+      } else if (combo === shortcuts.PlayRandomItem && !onVideoPage) {
+        event.preventDefault();
+        if (!event.repeat) document.getElementById("randomItemButton")?.click();
+      } else done = false;
+      if (done) {
+        if (onVideoPage) event.stopImmediatePropagation();
+        return;
+      }
+      if (!onVideoPage) return;
+      const action = playerActions(event).find(([name]) => combo === shortcuts[name]);
+      if (action) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        action[1]();
+        return;
+      }
+      const isDigit = /^[0-9]$/.test(key);
+      if ((isDigit || /^Digit[0-9]$/.test(event.code)) && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        if (shortcuts.JumpToPercentage === "") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        } else if (isDigit) {
+          JE.jumpToPercentage?.(parseInt(key, 10) * 10);
+        }
+      }
+    }
+    function setupDOMObserver() {
+      const runPageSpecificFunctions = () => {
+        if (JE.isVideoPage()) {
+          JE.addOsdSettingsButton?.();
+          JE.addSubtitleSyncButton?.();
+          JE.addPlayerButtons?.();
+          JE.initializeAutoSkipObserver?.();
+          JE.applySavedStylesWhenReady?.();
+          const video = playerVideo();
+          if (video) JE.attachSeekTracker?.(video);
+          JE.watchOsdPosition?.();
+        } else {
+          JE.stopAutoSkip?.();
+          JE.stopWatchingOsdPosition?.();
+        }
+      };
+      JE.helpers.onBodyMutation("player-controls", (records) => {
+        if (!JE.isVideoPage() || !addsControls(records)) return;
+        JE.addOsdSettingsButton?.();
+        JE.addSubtitleSyncButton?.();
+        JE.addPlayerButtons?.();
+      }, { priority: 2, outsideCards: true });
+      JE.helpers.onBodyMutation("dom-observer", JE.helpers.throttle(() => {
+        runPageSpecificFunctions();
+        JE.addRandomButton?.();
+        JE.addUserPreferencesLink?.();
+      }, 100), { outsideCards: true });
+    }
+    function observeActionSheets() {
+      let scheduled = false;
+      const runInjection = () => {
+        scheduled = false;
+        if (!JE.currentSettings.removeContinueWatchingEnabled) return;
+        if (typeof JE.addRemoveButton === "function") JE.addRemoveButton();
+        else console.warn("🪼 Jellyfin Enhanced: addRemoveButton not available");
+        if (typeof JE.addMultiSelectRemoveButton === "function") JE.addMultiSelectRemoveButton();
+      };
+      const touchesActionSheet = (mutations) => {
+        for (const mutation of mutations) {
+          if (mutation.target instanceof Element && mutation.target.closest(SHEET_SELECTOR)) return true;
+          for (const node of mutation.addedNodes) {
+            if (node instanceof Element && (node.matches(SHEET_SELECTOR) || node.querySelector(SHEET_SELECTOR))) return true;
+          }
+        }
+        return false;
+      };
+      JE.helpers.onBodyMutation("action-sheets", (mutations) => {
+        if (JE.currentSettings?.removeContinueWatchingEnabled === false) return;
+        if (scheduled || !touchesActionSheet(mutations)) return;
+        scheduled = true;
+        requestAnimationFrame(runInjection);
+      }, { priority: 1, outsideCards: true });
+    }
+    function addContextMenuListener() {
+      const capture = (itemElement) => {
+        if (!itemElement) {
+          JE.state.removeContext = null;
+          return;
+        }
+        const card = itemElement.closest(".card") || itemElement;
+        const itemId = (card instanceof HTMLElement ? card.dataset.id : void 0) || (itemElement instanceof HTMLElement ? itemElement.dataset.id : void 0) || null;
+        if (!itemId) {
+          JE.state.removeContext = null;
+          return;
+        }
+        const surface = typeof JE.detectCardSurface === "function" ? JE.detectCardSurface(card) : null;
+        JE.state.removeContext = { itemId, surface, card, ts: Date.now() };
+      };
+      let hearNoMore = () => void 0;
+      const follow = (event) => {
+        var _a;
+        const { target } = event;
+        if (!(target instanceof Element) || (event.type === "click" ? !target.closest('button[data-action="menu"]') : event.detail?.command !== "menu")) return;
+        const card = target.closest(".card[data-id]") || target.closest("[data-id]");
+        hearNoMore();
+        const press = { itemId: card?.dataset.id ?? null, ts: Date.now() }, client = hostClient(), ask = client?.getItem;
+        ((_a = JE.state).removePresses || (_a.removePresses = [])).push(press);
+        if (!client || !ask) return;
+        const heard = client.getItem = (userId, itemId) => {
+          const answer = ask.call(client, userId, itemId);
+          if (event.eventPhase) {
+            press.ts = Infinity;
+            answer.then(() => {
+              press.ts = Date.now();
+              press.read = !card?.closest(ASKED_ABOUT_TWICE);
+            }, () => {
+              press.ts = 0;
+            });
+          }
+          return answer;
+        };
+        setTimeout(hearNoMore = () => {
+          if (client.getItem === heard) client.getItem = ask;
+        });
+      };
+      const insideOpenMenu = (target) => !!target.closest(".actionSheetContent, .actionSheet, .dialogContainer, dialog");
+      document.body.addEventListener("mousedown", (event) => {
+        if (!JE.currentSettings.removeContinueWatchingEnabled || !(event.target instanceof Element)) return;
+        const menuButton = event.target.closest('button[data-action="menu"]');
+        if (!menuButton) return;
+        capture(menuButton.closest(".card[data-id]") || menuButton.closest("[data-id]"));
+        document.body.addEventListener("click", follow, { capture: true, once: true });
+      }, true);
+      document.body.addEventListener("contextmenu", (event) => {
+        if (!JE.currentSettings.removeContinueWatchingEnabled || !(event.target instanceof Element)) return;
+        if (insideOpenMenu(event.target)) return;
+        capture(event.pointerType === "touch" ? null : event.target.closest(".card[data-id]"));
+        document.body.addEventListener("command", follow, { capture: true, once: true });
+      }, true);
+    }
+    function clearLocalStorageIfRequested() {
+      try {
+        const serverClear = Number(JE.pluginConfig.ClearLocalStorageTimestamp) || 0;
+        const localCleared = parseInt(localStorage.getItem("jellyfinEnhancedLastCleared") || "0", 10);
+        if (serverClear > localCleared) {
+          localStorage.removeItem("jellyfinEnhancedSettings");
+          localStorage.setItem("jellyfinEnhancedLastCleared", serverClear.toString());
+        }
+      } catch (error) {
+        console.warn("🪼 Jellyfin Enhanced: Could not apply the local-storage reset request:", error);
+      }
+    }
+    function installLongPress() {
+      const onVideoPage = (name) => (event) => {
+        if (!JE.isVideoPage() && name !== "handleLongPressUp" && name !== "handleLongPressCancel") return;
+        if (event.isTrusted === false) return;
+        JE[name]?.(event);
+      };
+      document.addEventListener("mousedown", onVideoPage("handleLongPressDown"), true);
+      document.addEventListener("mouseup", onVideoPage("handleLongPressUp"), true);
+      document.addEventListener("mousemove", onVideoPage("handleLongPressMove"), true);
+      document.addEventListener("click", onVideoPage("handleLongPressClick"), true);
+      document.addEventListener("mouseleave", onVideoPage("handleLongPressCancel"), true);
+      document.addEventListener("touchstart", onVideoPage("handleLongPressDown"), { capture: true, passive: false });
+      document.addEventListener("touchmove", onVideoPage("handleLongPressMove"), { capture: true, passive: false });
+      document.addEventListener("touchend", onVideoPage("handleLongPressUp"), { capture: true, passive: false });
+      document.addEventListener("touchcancel", onVideoPage("handleLongPressCancel"), { capture: true, passive: false });
+    }
+    function installVisibility() {
+      const pausedOwners = /* @__PURE__ */ new Map();
+      const mediaSource = (video) => video.currentSrc || video.getAttribute("src") || video.src;
+      const clearPaused = (video) => {
+        pausedOwners.delete(video);
+        delete video.dataset.wasPlayingBeforeHidden;
+      };
+      for (const name of ["emptied", "loadstart"]) document.addEventListener(name, (event) => {
+        if (event.target instanceof HTMLVideoElement) clearPaused(event.target);
+      }, true);
+      JE.session?.onUserChange("chrome-auto-resume", () => {
+        for (const video of pausedOwners.keys()) delete video.dataset.wasPlayingBeforeHidden;
+        pausedOwners.clear();
+      });
+      let autoPipVideo = null;
+      const canAutoPip = (video) => document.pictureInPictureEnabled && !video.disablePictureInPicture && video.readyState >= HTMLMediaElement.HAVE_METADATA;
+      const exitAutoPip = () => {
+        const pipVideo = autoPipVideo;
+        autoPipVideo = null;
+        if (pipVideo && document.pictureInPictureElement === pipVideo) {
+          document.exitPictureInPicture().catch((error) => console.error("🪼 Jellyfin Enhanced: Auto PiP Error:", error));
+        }
+      };
+      document.addEventListener("leavepictureinpicture", (event) => {
+        if (event.target === autoPipVideo) autoPipVideo = null;
+      }, true);
+      document.addEventListener("visibilitychange", () => {
+        const video = playerVideo();
+        if (!video) return;
+        JE.attachSeekTracker?.(video);
+        if (document.hidden) {
+          if (!video.paused && JE.currentSettings.autoPauseEnabled && !JE.watchingTogether?.()) {
+            pausedOwners.set(video, { identity: captureIdentity(JE.session, hostClient()), source: mediaSource(video) });
+            video.pause();
+            video.dataset.wasPlayingBeforeHidden = "true";
+          }
+          if (JE.currentSettings.autoPipEnabled && !document.pictureInPictureElement && canAutoPip(video)) {
+            video.requestPictureInPicture().then(() => {
+              autoPipVideo = video;
+              if (!document.hidden) exitAutoPip();
+            }).catch((error) => {
+              if (!(error instanceof Error && error.name === "NotAllowedError")) console.error("🪼 Jellyfin Enhanced: Auto PiP Error:", error);
+            });
+          }
+        } else {
+          const owner = pausedOwners.get(video);
+          if (video.paused && JE.currentSettings.autoResumeEnabled && owner && owner.source === mediaSource(video) && isSameIdentity(owner.identity, captureIdentity(JE.session, hostClient()))) {
+            Promise.resolve(video.play()).catch((error) => console.debug("🪼 Jellyfin Enhanced: Auto resume refused:", error));
+          }
+          clearPaused(video);
+          exitAutoPip();
+        }
+      });
+    }
+    function keepFocusOfBusyButton(event) {
+      const button = document.activeElement;
+      if (event.key !== "Enter" && event.key !== " " || !(button instanceof HTMLButtonElement)) return;
+      const giveBack = () => {
+        if (document.activeElement === document.body && button.isConnected) button.focus({ preventScroll: true });
+      };
+      setTimeout(() => {
+        if (!button.disabled) {
+          giveBack();
+          return;
+        }
+        const waiting = new MutationObserver(() => {
+          if (button.disabled) return;
+          waiting.disconnect();
+          giveBack();
+        });
+        waiting.observe(button, { attributes: true, attributeFilter: ["disabled"] });
+      }, 200);
+    }
+    async function askForMissingShortcuts() {
+      const owner = JE.userConfig, client = hostClient(), userId = client?.getCurrentUserId();
+      if (owner?.shortcuts !== null || !client || !userId) return;
+      try {
+        const stored = await client.ajax({ type: "GET", url: client.getUrl(`/JellyfinEnhanced/user-settings/${userId}/shortcuts.json?_=${Date.now()}`), dataType: "json" });
+        const list = Object(stored).Shortcuts;
+        if (JE.userConfig !== owner || owner.shortcuts !== null || !Array.isArray(list)) return;
+        owner.shortcuts = { Shortcuts: list };
+        for (const action of Object.keys(JE.state.activeShortcuts ?? {})) delete JE.state.activeShortcuts?.[action];
+        JE.initializeShortcuts?.();
+      } catch (error) {
+        console.warn("🪼 Jellyfin Enhanced: The keyboard shortcuts could not be loaded:", error);
+      }
+    }
+    function initializeEnhancedScript() {
+      clearLocalStorageIfRequested();
+      JE.injectGlobalStyles?.();
+      JE.addPluginMenuButton?.();
+      JE.addUserMenuLink?.();
+      JE.addRandomButton?.();
+      JE.applySavedStylesWhenReady?.();
+      setupDOMObserver();
+      observeActionSheets();
+      if (installed) return;
+      installed = true;
+      JE.live?.feature({ name: "local-storage-reset", config: ["ClearLocalStorageTimestamp"], apply: clearLocalStorageIfRequested });
+      addContextMenuListener();
+      const words = new AbortController();
+      JE.core?.lifecycle?.register("typed-words").track(words);
+      finishTypedWords(words.signal);
+      document.addEventListener("keydown", panelKeyListener);
+      document.addEventListener("keydown", keyListener, true);
+      document.addEventListener("je:user-data-loaded", () => {
+        void askForMissingShortcuts();
+      }, { signal: words.signal });
+      void askForMissingShortcuts();
+      installLongPress();
+      installVisibility();
+    }
+    return { keyListener, initializeEnhancedScript };
+  }
+
+  // client/src/features/chrome/events-entry.ts
+  var ctx = eventsContext(chromeBridge());
+  ctx.own.canonicalCombo = canonicalCombo;
+  ctx.core.canonicalCombo = canonicalCombo;
+  var events = createEvents(ctx);
+  ctx.own.keyListener = events.keyListener;
+  ctx.own.initializeEnhancedScript = events.initializeEnhancedScript;
+})();
+})();
+//# sourceMappingURL=events.js.map

@@ -1,258 +1,241 @@
-// /js/enhanced/translations.js
-(function(JE) {
-    'use strict';
+(() => {
+"use strict";
+(() => {
+  // client/src/features/shared/locale-domain.ts
+  function isTranslations(value) {
+    for (const key of Object.keys(value)) {
+      if (typeof Reflect.get(value, key) !== "string") throw new Error(`Invalid translation: ${key}`);
+    }
+    return true;
+  }
+  function decodeTranslations(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value) || !isTranslations(value)) throw new Error("Invalid locale dictionary");
+    return value;
+  }
 
-    // Newer-than-bundled locales are fetched via the plugin's local CDN route
-    // (JE.cdn source 'locales'), which server-side proxies + caches the upstream repo's
-    // raw locale JSON. The client never contacts raw.githubusercontent.com directly.
-    const remoteLocaleUrl = (code) => JE.cdn.url('locales', `${code}.json`);
-    const CACHE_DURATION = 24 * 60 * 60 * 1000; // 24 hours in milliseconds
-
+  // client/src/features/shared/translations.ts
+  function createTranslations(JE2, api) {
+    function storageGet(key) {
+      try {
+        return localStorage.getItem(key);
+      } catch {
+        return null;
+      }
+    }
+    const isLanguageTag = (code) => !!code && /^[a-z]{2,3}(?:[-_][a-z0-9]{2,8})*$/i.test(code);
+    const CACHE_DURATION = 24 * 60 * 60 * 1e3;
+    function filesFor(code) {
+      const [language = ""] = code.split("-");
+      if (language === "nb" || language === "nn") return ["no"];
+      if (language === "en" && code !== "en-GB") return ["en"];
+      if (language === "zh") return /-(?:hant|tw|hk|mo)(?:-|$)/i.test(code) ? ["zh-HK", "zh-CN"] : ["zh-CN", "zh-HK"];
+      return [code, language];
+    }
     function normalizeLangCode(code) {
-        if (!code) return code;
-        const parts = code.split('-');
-        if (parts.length === 1) return parts[0].toLowerCase();
-        if (parts.length === 2) return `${parts[0].toLowerCase()}-${parts[1].toUpperCase()}`;
-        return code;
+      const [language = "", ...rest] = code.split(/[-_]/);
+      return [language.toLowerCase(), ...rest.map((part) => rest.length > 1 ? part : part.toUpperCase())].join("-");
     }
-
-    function buildLanguageChain(primaryLang) {
-        const normalizedLang = normalizeLangCode(primaryLang);
-        const langCodes = [];
-
-        if (normalizedLang) {
-            langCodes.push(normalizedLang);
-        }
-
-        if (normalizedLang && normalizedLang.includes('-')) {
-            const baseLang = normalizedLang.split('-')[0];
-            if (!langCodes.includes(baseLang)) {
-                langCodes.push(baseLang);
-            }
-        }
-
-        if (langCodes[langCodes.length - 1] !== 'en') {
-            langCodes.push('en');
-        }
-
-        return Array.from(new Set(langCodes.filter(Boolean)));
-    }
-
+    const buildLanguageChain = (language) => [.../* @__PURE__ */ new Set([...filesFor(normalizeLangCode(language)), "en"])].filter(Boolean);
     async function getPluginVersion() {
-        let pluginVersion = JE?.pluginVersion;
-        if (pluginVersion && pluginVersion !== 'unknown') return pluginVersion;
-
-        try {
-            const versionResponse = await fetch(ApiClient.getUrl('/JellyfinEnhanced/version'));
-            if (versionResponse.ok) {
-                pluginVersion = await versionResponse.text();
-                if (JE) {
-                    JE.pluginVersion = pluginVersion;
-                }
-                return pluginVersion;
-            }
-        } catch (e) {
-            console.warn('🪼 Jellyfin Enhanced: Failed to fetch plugin version', e);
+      let pluginVersion = JE2?.pluginVersion;
+      if (pluginVersion && pluginVersion !== "unknown") return pluginVersion;
+      try {
+        const versionResponse = await fetch(api().getUrl("/JellyfinEnhanced/version"));
+        if (versionResponse.ok) {
+          pluginVersion = await versionResponse.text();
+          return pluginVersion;
         }
-
-        return 'unknown';
+      } catch (e) {
+        console.warn("🪼 Jellyfin Enhanced: Failed to fetch plugin version", e);
+      }
+      return "unknown";
     }
-
     function cleanOldTranslationCache(pluginVersion) {
-        try {
-            for (let i = localStorage.length - 1; i >= 0; i--) {
-                const key = localStorage.key(i);
-                if (key && (key.startsWith('JE_translation_') || key.startsWith('JE_translation_ts_'))) {
-                    if (!key.includes(`_${pluginVersion}`)) {
-                        localStorage.removeItem(key);
-                        console.log(`🪼 Jellyfin Enhanced: Removed old translation cache: ${key}`);
-                    }
-                }
-            }
-        } catch (e) {
-            console.warn('🪼 Jellyfin Enhanced: Failed to clean up old translation caches', e);
+      try {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+          const key = localStorage.key(i);
+          if (key?.startsWith("JE_translation_") && !key.endsWith(`_${pluginVersion}`)) {
+            localStorage.removeItem(key);
+            console.log(`🪼 Jellyfin Enhanced: Removed old translation cache: ${key}`);
+          }
         }
+      } catch (e) {
+        console.warn("🪼 Jellyfin Enhanced: Failed to clean up old translation caches", e);
+      }
     }
-
-    async function tryLoadSingleLanguage(code, pluginVersion) {
-        const cacheKey = `JE_translation_${code}_${pluginVersion}`;
-        const timestampKey = `JE_translation_ts_${code}_${pluginVersion}`;
-        const cachedTranslations = localStorage.getItem(cacheKey);
-        const cachedTimestamp = localStorage.getItem(timestampKey);
-
-        if (cachedTranslations && cachedTimestamp) {
-            const age = Date.now() - parseInt(cachedTimestamp, 10);
-            if (age < CACHE_DURATION) {
-                console.log(`🪼 Jellyfin Enhanced: Using cached translations for ${code} (age: ${Math.round(age / 1000 / 60)} minutes, version: ${pluginVersion})`);
-                try {
-                    return { translations: JSON.parse(cachedTranslations), usedLang: code };
-                } catch (e) {
-                    console.warn('🪼 Jellyfin Enhanced: Failed to parse cached translations, will fetch fresh', e);
-                }
-            }
-        }
-
-        console.log(`🪼 Jellyfin Enhanced: Loading bundled translations for ${code}...`);
-        try {
-            const bundledResponse = await fetch(ApiClient.getUrl(`/JellyfinEnhanced/locales/${code}.json`));
-            if (bundledResponse.ok) {
-                const translations = await bundledResponse.json();
-                try {
-                    localStorage.setItem(cacheKey, JSON.stringify(translations));
-                    localStorage.setItem(timestampKey, Date.now().toString());
-                    console.log(`🪼 Jellyfin Enhanced: Successfully loaded and cached bundled translations for ${code} (version: ${pluginVersion})`);
-                } catch (e) { /* ignore */ }
-                return { translations, usedLang: code };
-            }
-        } catch (bundledError) {
-            console.warn('🪼 Jellyfin Enhanced: Bundled translations failed, falling back to GitHub:', bundledError.message);
-        }
-
-        try {
-            console.log(`🪼 Jellyfin Enhanced: Fetching translations for ${code} from GitHub...`);
-            const githubResponse = await fetch(remoteLocaleUrl(code), {
-                method: 'GET',
-                cache: 'no-cache',
-                headers: { 'Accept': 'application/json' }
-            });
-
-            if (githubResponse.ok) {
-                const translations = await githubResponse.json();
-                try {
-                    localStorage.setItem(cacheKey, JSON.stringify(translations));
-                    localStorage.setItem(timestampKey, Date.now().toString());
-                    console.log(`🪼 Jellyfin Enhanced: Successfully fetched and cached translations for ${code} from GitHub (version: ${pluginVersion})`);
-                } catch (storageError) {
-                    console.warn('🪼 Jellyfin Enhanced: Failed to cache translations (localStorage full?)', storageError);
-                }
-                return { translations, usedLang: code };
-            }
-
-            if (githubResponse.status === 404 && code !== 'en') {
-                console.warn(`🪼 Jellyfin Enhanced: Language ${code} not found on GitHub, falling back to English`);
-                const englishResponse = await fetch(remoteLocaleUrl('en'), {
-                    method: 'GET',
-                    cache: 'no-cache',
-                    headers: { 'Accept': 'application/json' }
-                });
-
-                if (englishResponse.ok) {
-                    const translations = await englishResponse.json();
-                    try {
-                        const enCacheKey = `JE_translation_en_${pluginVersion}`;
-                        const enTimestampKey = `JE_translation_ts_en_${pluginVersion}`;
-                        localStorage.setItem(enCacheKey, JSON.stringify(translations));
-                        localStorage.setItem(enTimestampKey, Date.now().toString());
-                    } catch (e) { /* ignore */ }
-                    return { translations, usedLang: 'en' };
-                }
-            }
-
-            if (githubResponse.status === 403) {
-                console.warn('🪼 Jellyfin Enhanced: GitHub rate limit detected, using bundled fallback');
-            } else if (githubResponse.status >= 500) {
-                console.warn(`🪼 Jellyfin Enhanced: GitHub server error (${githubResponse.status}), using bundled fallback`);
-            }
-
-            throw new Error(`GitHub fetch failed with status ${githubResponse.status}`);
-        } catch (githubError) {
-            console.warn('🪼 Jellyfin Enhanced: GitHub fetch failed, falling back to bundled translations:', githubError.message);
-        }
-
-        console.log(`🪼 Jellyfin Enhanced: Loading bundled translations for ${code}...`);
-        let response = await fetch(ApiClient.getUrl(`/JellyfinEnhanced/locales/${code}.json`));
-
-        if (response.ok) {
-            const translations = await response.json();
-            try {
-                localStorage.setItem(cacheKey, JSON.stringify(translations));
-                localStorage.setItem(timestampKey, Date.now().toString());
-            } catch (e) { /* ignore */ }
-            return { translations, usedLang: code };
-        }
-
-        console.warn(`🪼 Jellyfin Enhanced: Bundled ${code} not found, falling back to bundled English`);
-        response = await fetch(ApiClient.getUrl('/JellyfinEnhanced/locales/en.json'));
-        if (response.ok) {
-            return { translations: await response.json(), usedLang: 'en' };
-        }
-
-        throw new Error('Failed to load English fallback translations');
+    async function fetchLocale(code) {
+      const url = api().getUrl(`/JellyfinEnhanced/locales/${code}.json`);
+      let reason;
+      try {
+        const response = await fetch(url);
+        if (response.status < 500 && !(response.ok && response.headers?.get("content-type")?.includes("html"))) return response;
+        reason = response.status;
+      } catch (error) {
+        reason = error;
+      }
+      console.warn(`🪼 Jellyfin Enhanced: Translations for ${code} failed, trying once more:`, reason);
+      return fetch(url, { cache: "reload" });
     }
-
-    /**
-     * Fill the gaps of a non-English locale with the bundled English strings.
-     * Weblate adds new keys to the other locales (en-GB included) only after a
-     * release, so without this a key added in the same release shows up raw.
-     * The locale's own strings always win; only missing keys come from English.
-     * @param {{translations: Object, usedLang: string}} result - A loaded locale.
-     * @param {string} pluginVersion - Cache key component.
-     * @returns {Promise<Object>} The merged translations.
-     */
-    async function withEnglishFallback(result, pluginVersion) {
-        // JE.t picks plural forms by the language a string is written in (see plugin.js).
-        JE.translationsLang = result?.usedLang || 'en';
-        JE.translationsFromEnglish = null;
-        if (!result || result.usedLang === 'en') return result.translations;
-        try {
-            const english = await tryLoadSingleLanguage('en', pluginVersion);
-            if (english && english.translations) {
-                JE.translationsFromEnglish = new Set(Object.keys(english.translations).filter((key) => !(key in result.translations)));
-                return Object.assign({}, english.translations, result.translations);
-            }
-        } catch (e) {
-            console.warn('🪼 Jellyfin Enhanced: English fallback strings unavailable', e);
-        }
-        return result.translations;
+    function fromCache(name, pluginVersion, decode) {
+      const kept = storageGet(`JE_translation_${name}_${pluginVersion}`);
+      const age = Date.now() - parseInt(storageGet(`JE_translation_ts_${name}_${pluginVersion}`) || "", 10);
+      if (!kept || !(age >= 0 && age < CACHE_DURATION)) return null;
+      console.log(`🪼 Jellyfin Enhanced: Using cached translations for ${name} (age: ${Math.round(age / 1e3 / 60)} minutes)`);
+      try {
+        return decode(JSON.parse(kept));
+      } catch (e) {
+        console.warn("🪼 Jellyfin Enhanced: Failed to parse cached translations", e);
+        return null;
+      }
     }
-
-    JE.loadTranslations = async function() {
-        try {
-            const pluginVersion = await getPluginVersion();
-
-            let user = ApiClient.getCurrentUser ? ApiClient.getCurrentUser() : null;
-            if (user instanceof Promise) {
-                user = await user;
-            }
-
-            const userId = user?.Id;
-            let lang = 'en';
-            if (userId) {
-                const storageKey = `${userId}-language`;
-                const storedLang = localStorage.getItem(storageKey);
-                if (storedLang) {
-                    lang = normalizeLangCode(storedLang);
-                } else {
-                    // Fall back to the HTML lang attribute set by Jellyfin's web client.
-                    // This covers the Android app and other clients where the localStorage
-                    // key may not exist but Jellyfin has already resolved the user's
-                    // preferred language from server-side settings.
-                    const docLang = document.documentElement.lang;
-                    if (docLang) {
-                        lang = normalizeLangCode(docLang);
-                    }
-                }
-            }
-
-            cleanOldTranslationCache(pluginVersion);
-
-            const langCodes = buildLanguageChain(lang);
-            for (const code of langCodes) {
-                try {
-                    const result = await tryLoadSingleLanguage(code, pluginVersion);
-                    if (result && result.translations) {
-                        return await withEnglishFallback(result, pluginVersion);
-                    }
-                } catch (e) {
-                    console.warn(`🪼 Jellyfin Enhanced: Failed to load translations for ${code}`, e);
-                }
-            }
-
-            console.error('🪼 Jellyfin Enhanced: Failed to load translations from any source');
-            return {};
-        } catch (error) {
-            console.error('🪼 Jellyfin Enhanced: Failed to load translations:', error);
-            return {};
+    function toCache(name, pluginVersion, strings) {
+      try {
+        localStorage.setItem(`JE_translation_${name}_${pluginVersion}`, JSON.stringify(strings));
+        localStorage.setItem(`JE_translation_ts_${name}_${pluginVersion}`, Date.now().toString());
+      } catch (storageError) {
+        console.warn("🪼 Jellyfin Enhanced: Failed to cache translations (localStorage full?)", storageError);
+      }
+    }
+    const completeName = (code) => `${code}+en`;
+    function decodeComplete(kept) {
+      const { usedLang, fromEnglish, translations } = Object(kept);
+      if (typeof usedLang !== "string" || fromEnglish !== null && !Array.isArray(fromEnglish)) throw new Error("Invalid locale dictionary");
+      return { usedLang, fromEnglish: fromEnglish && new Set(fromEnglish.map(String)), translations: decodeTranslations(translations) };
+    }
+    async function tryLoadSingleLanguage(code, pluginVersion, keep) {
+      const cached = keep ? fromCache(code, pluginVersion, decodeTranslations) : null;
+      if (cached) return { translations: cached, usedLang: code };
+      console.log(`🪼 Jellyfin Enhanced: Loading translations for ${code}...`);
+      const response = await fetchLocale(code);
+      if (response.status === 404) {
+        console.log(`🪼 Jellyfin Enhanced: There are no translations for ${code}`);
+        return null;
+      }
+      if (!response.ok) throw new Error(`Translations for ${code} failed with status ${response.status}`);
+      const translations = decodeTranslations(await response.json());
+      if (keep) toCache(code, pluginVersion, translations);
+      return { translations, usedLang: code };
+    }
+    async function withEnglishFallback(result, loading) {
+      let fromEnglish = null;
+      if (result.usedLang === "en") return { translations: result.translations, usedLang: result.usedLang, fromEnglish };
+      try {
+        const english = await loading;
+        if (english && english.translations) {
+          fromEnglish = new Set(Object.keys(english.translations).filter((key) => !Object.prototype.hasOwnProperty.call(result.translations, key)));
+          return { translations: { ...english.translations, ...result.translations }, usedLang: result.usedLang, fromEnglish };
         }
+      } catch (e) {
+        console.warn("🪼 Jellyfin Enhanced: English fallback strings unavailable", e);
+      }
+      return { translations: result.translations, usedLang: result.usedLang, fromEnglish };
+    }
+    function languageOf(host) {
+      const userId = host.getCurrentUserId();
+      const storedLang = userId ? storageGet(`${userId}-language`) : null;
+      const docLang = document.documentElement.lang;
+      return isLanguageTag(storedLang) ? normalizeLangCode(storedLang) : isLanguageTag(docLang) ? normalizeLangCode(docLang) : "en";
+    }
+    const load = async function(host) {
+      try {
+        const pluginVersion = await getPluginVersion();
+        const lang = languageOf(host);
+        cleanOldTranslationCache(pluginVersion);
+        const langCodes = buildLanguageChain(lang);
+        const complete = langCodes[0] === "en" ? null : fromCache(completeName(lang), pluginVersion, decodeComplete);
+        if (complete) return complete;
+        const requests = /* @__PURE__ */ new Map();
+        const ask = (code) => {
+          const request = requests.get(code) ?? tryLoadSingleLanguage(code, pluginVersion, langCodes[0] === "en");
+          request.catch(() => {
+          });
+          requests.set(code, request);
+          return request;
+        };
+        if (langCodes[0]) void ask(langCodes[0]);
+        void ask("en");
+        let failed = false;
+        for (const code of langCodes) {
+          try {
+            const result = await ask(code);
+            if (result && result.translations) {
+              const strings = await withEnglishFallback(result, ask("en"));
+              if (langCodes[0] !== "en" && !failed && (strings.fromEnglish || strings.usedLang === "en")) {
+                toCache(completeName(lang), pluginVersion, { ...strings, fromEnglish: strings.fromEnglish && [...strings.fromEnglish] });
+              }
+              return strings;
+            }
+          } catch (e) {
+            failed = true;
+            console.warn(`🪼 Jellyfin Enhanced: Failed to load translations for ${code}`, e);
+          }
+        }
+        console.error("🪼 Jellyfin Enhanced: Failed to load translations from any source");
+        return { translations: {}, usedLang: "en", fromEnglish: null };
+      } catch (error) {
+        console.error("🪼 Jellyfin Enhanced: Failed to load translations:", error);
+        return { translations: {}, usedLang: "en", fromEnglish: null };
+      }
     };
-})(window.JellyfinEnhanced);
+    let sequence = 0;
+    let latest;
+    let ahead = null;
+    function identity(host = api()) {
+      return JSON.stringify([host.getCurrentUserId(), typeof host.serverId === "function" ? host.serverId() : host.serverId, host.accessToken?.(), document.documentElement.lang]);
+    }
+    function prefetch(host) {
+      ahead = { session: identity(host), preferences: languagePreferences(), strings: load(host) };
+    }
+    function loadTranslations() {
+      const serial = ++sequence;
+      const captured = identity();
+      JE2.session?.checkNow?.("shared-translations");
+      const lease = JE2.session?.createLease?.();
+      const preferences = languagePreferences();
+      const started = ahead?.session === captured && ahead.preferences === preferences ? ahead.strings : null;
+      ahead = null;
+      const strings = started?.then((result) => Object.keys(result.translations).length ? result : load(api())) ?? load(api());
+      const pending = strings.then((result) => {
+        if (serial !== sequence && latest) return latest;
+        if (captured !== identity() || preferences !== languagePreferences() || lease && !lease.isCurrent()) return loadTranslations();
+        JE2.translationsLang = result.usedLang;
+        JE2.translationsFor = languageOf(api());
+        JE2.translationsFromEnglish = result.fromEnglish;
+        return result.translations;
+      });
+      latest = pending;
+      return pending;
+    }
+    function languagePreferences() {
+      try {
+        const values = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key?.endsWith("-language")) values.push([key, storageGet(key)]);
+        }
+        return JSON.stringify(values.sort(([a], [b]) => a.localeCompare(b)));
+      } catch {
+        return "";
+      }
+    }
+    return Object.assign(loadTranslations, { prefetch });
+  }
+
+  // client/src/features/shared/host.ts
+  function bridge() {
+    const host = window;
+    if (!host.JellyfinEnhanced) throw new Error("Jellyfin Enhanced must initialize first");
+    return host.JellyfinEnhanced;
+  }
+  function client() {
+    const host = window;
+    if (!host.ApiClient) throw new Error("Jellyfin ApiClient unavailable");
+    return host.ApiClient;
+  }
+
+  // client/src/features/shared/translations-entry.ts
+  var JE = bridge();
+  if (!JE.loadTranslations) JE.loadTranslations = createTranslations(JE, client);
+})();
+})();
+//# sourceMappingURL=translations.js.map

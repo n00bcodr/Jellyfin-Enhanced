@@ -86,7 +86,7 @@ ICONS = {
         # enhanced/player/subtitle-sync.js (the player's Subtitle Sync button)
         'subtitles_gear',
     },
-    # tags/genre-icons.json (genretags.js's table) and tags/customtags.js ICONS: read from
+    # tags/genre-icons.json (genretags.js's table) and the ICONS list in client/src/features/media-tags/types/custom/customtags.ts: read from
     # the sources, nothing to list.
     'outlined': set(),
 }
@@ -140,7 +140,7 @@ def ligature_map(font):
 def sources():
     """The client sources and the config page."""
     # The config page is the HTML shell plus the settings engine, the section files and the one stylesheet.
-    return sorted(JS.rglob('*.js')) + [CONFIG_PAGE, CONFIG_DIR / 'jeAdmin.js', CONFIG_DIR / 'jeAdmin.css'] + sorted((CONFIG_DIR / 'page').glob('*.js')) + sorted((CONFIG_DIR / 'admin').glob('*.js')) + sorted((CONFIG_DIR / 'admin').glob('*.css'))
+    return sorted(JS.rglob('*.js')) + [CONFIG_PAGE, CONFIG_DIR / 'jeAdmin.js', CONFIG_DIR / 'jeAdmin.css'] + sorted((CONFIG_DIR / 'admin').glob('*.js')) + sorted((CONFIG_DIR / 'admin').glob('*.css'))
 
 
 def blank(match):
@@ -168,7 +168,7 @@ def scan_sources():
     genre = json.loads((JS / 'tags' / 'genre-icons.json').read_text(encoding='utf-8'))
     found['outlined'].add(genre['defaultIcon'])
     found['outlined'].update(icon for names in genre['names'].values() for icon in names.values())
-    custom = re.search(r'ICONS = \[([^\]]+)\]', (JS / 'tags' / 'customtags.js').read_text(encoding='utf-8'))
+    custom = re.search(r'ICONS = \[([^\]]+)\]', (ROOT / 'client' / 'src' / 'features' / 'media-tags' / 'types' / 'custom' / 'customtags.ts').read_text(encoding='utf-8'))
     found['outlined'].update(re.findall(r"'([a-z0-9_]+)'", custom.group(1)))
     element = re.compile(r'<span\s+class="([^"]*)"[^>]*>\s*([a-z0-9_]+)\s*</span>')
     for path in sources():

@@ -1,4 +1,4 @@
-// Parity harness for Services/PosterTags (native poster tags): runs the C# resolver over the
+// Parity harness for Features/MediaTags/PosterTags (native poster tags): runs the C# resolver over the
 // same profiles and tag-cache entries as web-expected.mjs and writes data/out/cs-<profile>.json.
 //
 //   dotnet run -- prepare <dataDir>   web view of synthetic settings + server-faithful synthetic entries
@@ -13,11 +13,13 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Xml.Serialization;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
-using Jellyfin.Plugin.JellyfinEnhanced.Model;
-using Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags;
 using Newtonsoft.Json.Linq;
-using Jellyfin.Plugin.JellyfinEnhanced.Services;
-using Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Resolution;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Resolution;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolution;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services;
 
 var mode = args.Length > 0 ? args[0] : "resolve";
 var dataDir = args.Length > 1 ? args[1] : Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "data");
@@ -26,7 +28,7 @@ var onlyProfile = args.Length > 2 ? args[2] : null;
 if (mode == "compact")
 {
     var cases = JsonSerializer.Deserialize<string[][]>(File.ReadAllText(Path.Combine(dataDir, "compact-expected.json")))!;
-    var method = typeof(PosterTagResolver).Assembly.GetType("Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Resolution.QualityTagRules")!
+    var method = typeof(PosterTagResolver).Assembly.GetType("Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolution.QualityTagRules")!
         .GetMethod("CompactLabel", BindingFlags.Static | BindingFlags.NonPublic)!;
     foreach (var pair in cases)
         if ((string)method.Invoke(null, new object[] { pair[0] })! != pair[1]) throw new Exception("Compact quality mismatch: " + pair[0]);
@@ -41,7 +43,9 @@ var serverJson = new JsonSerializerOptions
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
 };
-var lenient = new Newtonsoft.Json.JsonSerializerSettings { NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore };
+// The server's own reader of a user's settings.json: a value that does not fit costs only itself, a file it cannot read is the defaults.
+var parseStored = typeof(UserConfigurationManager).GetMethod("ParseStored", BindingFlags.Static | BindingFlags.NonPublic, [typeof(string)])!
+    .MakeGenericMethod(typeof(JellyfinEnhancedUserSettings)).CreateDelegate<Func<string, JellyfinEnhancedUserSettings?>>();
 
 JsonNode ReadNode(params string[] path) => JsonNode.Parse(File.ReadAllText(Path.Combine(new[] { dataDir }.Concat(path).ToArray())))!;
 T Read<T>(params string[] path) => JsonSerializer.Deserialize<T>(File.ReadAllText(Path.Combine(new[] { dataDir }.Concat(path).ToArray())), serverJson)!;
@@ -108,15 +112,7 @@ void Prepare()
         }
         else if (profile["settingsRaw"] is JsonObject raw)
         {
-            // UserConfigurationManager.GetUserConfiguration<JellyfinEnhancedUserSettings>.
-            try
-            {
-                userConfig = Newtonsoft.Json.JsonConvert.DeserializeObject<JellyfinEnhancedUserSettings>(raw.ToJsonString(), lenient) ?? new JellyfinEnhancedUserSettings();
-            }
-            catch (Exception)
-            {
-                userConfig = new JellyfinEnhancedUserSettings();
-            }
+            userConfig = ReadSettingsText(raw.ToJsonString());
         }
         else
         {
@@ -124,7 +120,7 @@ void Prepare()
             var defaults = ControllerDefaults(config);
             TagLayoutRules.ApplyDefaults(defaults, config);
             var saved = Newtonsoft.Json.JsonConvert.SerializeObject(JToken.FromObject(defaults), Newtonsoft.Json.Formatting.Indented);
-            userConfig = Newtonsoft.Json.JsonConvert.DeserializeObject<JellyfinEnhancedUserSettings>(saved, lenient) ?? new JellyfinEnhancedUserSettings();
+            userConfig = ReadSettingsText(saved);
         }
 
         var node = JsonSerializer.SerializeToNode(userConfig)!.AsObject();
@@ -140,13 +136,13 @@ void Prepare()
     Console.WriteLine($"prepared {profiles.Count} profiles, {entries.Count} synthetic entries");
 }
 
-// UserConfigurationManager.GetUserConfiguration<JellyfinEnhancedUserSettings> on an existing file, copied verbatim.
+// UserConfigurationManager.GetUserConfiguration<JellyfinEnhancedUserSettings> on an existing file.
 JellyfinEnhancedUserSettings ReadSettingsText(string json)
 {
     if (string.IsNullOrWhiteSpace(json)) return new JellyfinEnhancedUserSettings();
     try
     {
-        return Newtonsoft.Json.JsonConvert.DeserializeObject<JellyfinEnhancedUserSettings>(json, lenient) ?? new JellyfinEnhancedUserSettings();
+        return parseStored(json) ?? new JellyfinEnhancedUserSettings();
     }
     catch (Exception)
     {
@@ -154,7 +150,7 @@ JellyfinEnhancedUserSettings ReadSettingsText(string json)
     }
 }
 
-// JellyfinEnhancedController.GetUserSettingsSettings default construction, copied verbatim.
+// JeSettingsController.GetUserSettingsSettings default construction, copied verbatim.
 static JellyfinEnhancedUserSettings ControllerDefaults(PluginConfiguration defaultConfig) => new()
 {
     AutoPauseEnabled = defaultConfig.AutoPauseEnabled,
@@ -440,7 +436,7 @@ static string LayoutId(PosterTagGroup group) => group switch
 
 // Name chip text (Resolution.LogoRules.ShortName, internal).
 static string ShortName(string name) => (string)typeof(PosterTagSettings).Assembly
-    .GetType("Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Resolution.LogoRules", throwOnError: true)!
+    .GetType("Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Resolution.LogoRules", throwOnError: true)!
     .GetMethod("ShortName", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, new object[] { name })!;
 
 static string Describe(PosterTag tag) => tag switch
@@ -466,7 +462,7 @@ int CheckNames()
 {
     var expected = Read<Dictionary<string, string?>>("names-expected.json");
     var of = typeof(PosterTagSettings).Assembly
-        .GetType("Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Resolution.LanguageNames", throwOnError: true)!
+        .GetType("Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolution.LanguageNames", throwOnError: true)!
         .GetMethod("Of", BindingFlags.Public | BindingFlags.Static)!;
     var mismatches = new List<string>();
     foreach (var (code, name) in expected)
@@ -530,7 +526,7 @@ int CheckCasing()
 {
     var expected = Read<List<string?[]>>("casing-expected.json");
     var jsText = typeof(PosterTagSettings).Assembly
-        .GetType("Jellyfin.Plugin.JellyfinEnhanced.Services.PosterTags.Resolution.JsText", throwOnError: true)!;
+        .GetType("Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.Resolution.JsText", throwOnError: true)!;
     var lower = jsText.GetMethod("ToLower", BindingFlags.NonPublic | BindingFlags.Static)!;
     var upper = jsText.GetMethod("ToUpper", BindingFlags.NonPublic | BindingFlags.Static)!;
     var mismatches = new List<string>();

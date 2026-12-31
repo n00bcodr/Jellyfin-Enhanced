@@ -1,0 +1,62 @@
+.je-ls { width: 100%; box-sizing: border-box; padding: 12px 3vw 48px; }
+.je-ls-pills { display: flex; gap: 8px; }
+.je-ls-pill, .je-ls-btn { border: 1px solid rgba(128,128,128,.4); background: rgba(128,128,128,.16); color: inherit; border-radius: 999px; padding: 6px 14px; cursor: pointer; font: inherit; font-size: .9em; }
+.je-ls-btn { border-radius: 6px; padding: 5px 10px; font-size: .85em; }
+.je-ls-pill:hover, .je-ls-btn:not(.danger):hover:not([disabled]):not([aria-disabled="true"]), .je-ls-pill:focus-visible, .je-ls-btn:focus-visible { background: rgba(128,128,128,.34); outline: none; }
+.je-ls-icon-btn { width: 36px; height: 36px; box-sizing: border-box; border: 1px solid rgba(128,128,128,.4); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: inherit; background: rgba(128,128,128,.16); padding: 0; flex: none; transition: background .15s, border-color .15s, color .15s; }
+.je-ls-icon-btn:hover:not([disabled]):not([aria-disabled="true"]), .je-ls-icon-btn:focus-visible { background: rgba(128,128,128,.34); outline: none; }
+.je-ls-icon-btn[disabled], .je-ls-icon-btn[aria-disabled="true"] { opacity: .5; cursor: default; }
+.je-ls-icon-btn .material-icons { font-size: 20px; line-height: 1; }
+.je-ls-icon-btn.approve, .je-ls-icon-btn.keep { color: #3fbf6a; border-color: rgba(63,191,106,.55); }
+.je-ls-icon-btn.deny { color: #ef5350; border-color: rgba(239,83,80,.55); }
+.je-ls-icon-btn.date { color: var(--je-ls-accent, #00a4dc); border-color: rgba(0,164,220,.55); }
+.je-ls-icon-btn.approve:hover:not([disabled]):not([aria-disabled="true"]), .je-ls-icon-btn.approve:focus-visible, .je-ls-icon-btn.keep:hover:not([disabled]):not([aria-disabled="true"]), .je-ls-icon-btn.keep:focus-visible { background: #2e9d4f; border-color: #2e9d4f; color: #fff; }
+.je-ls-icon-btn.deny:hover:not([disabled]):not([aria-disabled="true"]), .je-ls-icon-btn.deny:focus-visible { background: #d03a3a; border-color: #d03a3a; color: #fff; }
+.je-ls-icon-btn.date:hover:not([disabled]):not([aria-disabled="true"]), .je-ls-icon-btn.date:focus-visible { background: var(--je-ls-accent, #00a4dc); border-color: transparent; color: #fff; }
+.je-ls-pill.active { background: rgba(128,128,128,.34); border-color: var(--je-ls-accent, #00a4dc); font-weight: 600; }
+.je-ls-btn[disabled], .je-ls-btn[aria-disabled="true"] { opacity: .5; cursor: default; }
+.je-ls-btn.danger { background: #d03a3a; border-color: transparent; color: #fff; }
+/* Cards: the Requests page's layout (poster left, details right), one column on a phone. */
+.je-ls-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 1.1em; }
+.je-ls-card { display: flex; gap: 1em; padding: 1em; border-radius: .5em; background: rgba(128,128,128,.1); min-width: 0; }
+.je-ls-poster { position: relative; width: 80px; height: 120px; flex: none; border-radius: .5em; overflow: hidden; background: rgba(128,128,128,.18); cursor: pointer; }
+.je-ls-poster:focus-visible, .je-ls-name:focus-visible { outline: 2px solid var(--je-ls-accent, #00a4dc); outline-offset: 2px; }
+.je-ls-poster.plain { cursor: default; }
+.je-ls-poster img { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; object-fit: cover; display: block; }
+.je-ls-poster .je-ls-fallback { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 2.2em; opacity: .35; }
+.je-ls-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .3em; }
+.je-ls-head { display: flex; align-items: baseline; gap: .4em; min-width: 0; }
+.je-ls-name { font-weight: 600; line-height: 1.25; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.je-ls-name.plain { cursor: default; }
+.je-ls-year { opacity: .65; font-size: .85em; flex: none; }
+.je-ls-sub { opacity: .7; font-size: .85em; overflow-wrap: anywhere; }
+.je-ls-note { font-style: italic; }
+.je-ls-badges { display: flex; gap: .4em; flex-wrap: wrap; align-items: center; }
+.je-ls-chip, .je-ls-scope { display: inline-block; padding: .18em .6em; border-radius: 999px; font-size: .68em; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; line-height: 1.4; color: #fff; background: rgba(90,90,90,.85); }
+.je-ls-scope { background: rgba(128,128,128,.28); color: inherit; text-transform: none; font-weight: 600; }
+.je-ls-chip.warn { background: #c77c0a; }
+.je-ls-chip.urgent { background: #c62828; }
+.je-ls-chip.ok { background: #2e7d32; }
+.je-ls-chip.soon { background: rgba(0,164,220,.85); }
+.je-ls-actions, .je-ls-reqactions { margin-top: auto; padding-top: .4em; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.je-ls-reqactions:has(.je-ls-warn) { flex-direction: column; align-items: stretch; gap: 8px; }
+.je-ls-warn { font-size: .82em; line-height: 1.3; color: #ef7a6c; }
+.je-ls-confirm { display: flex; gap: 6px; flex-wrap: wrap; }
+.je-ls-note-input { width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; border: 1px solid rgba(128,128,128,.45); background: rgba(128,128,128,.12); color: inherit; font: inherit; font-size: .85em; }
+.je-ls-who { display: flex; align-items: center; gap: 6px; font-size: .88em; opacity: .9; flex-wrap: wrap; }
+.je-ls-avatar { position: relative; width: 22px; height: 22px; border-radius: 50%; background: var(--je-ls-accent, #00a4dc); color: #fff; font-size: .75em; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; flex: none; }
+.je-ls-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.je-ls-err { font-size: .82em; color: #ef7a6c; overflow-wrap: anywhere; }
+.je-ls-rows { display: flex; flex-direction: column; gap: .5em; }
+.je-ls-row { display: flex; align-items: center; gap: .4em .8em; flex-wrap: wrap; padding: .6em .8em; border-radius: .5em; background: rgba(128,128,128,.1); min-width: 0; }
+.je-ls-row .je-ls-name { flex: 1 1 14em; }
+.je-ls-row .je-ls-sub { flex: 1 1 100%; }
+.je-ls-section { margin-top: 34px; }
+.je-ls-section h3 { margin: 0 0 12px; font-size: 1.15em; font-weight: 500; display: flex; align-items: center; gap: 8px; }
+.je-ls-notice { padding: 10px 12px; border-radius: 8px; background: rgba(199,124,10,.18); font-size: .9em; margin-top: 24px; }
+.je-ls-empty { opacity: .7; padding: 40px 0; text-align: center; }
+@media (max-width: 600px) {
+  .je-ls-grid { grid-template-columns: minmax(0, 1fr); gap: .8em; }
+  .je-ls-card { padding: .8em; gap: .8em; }
+  .je-ls-poster { width: 72px; height: 108px; }
+}

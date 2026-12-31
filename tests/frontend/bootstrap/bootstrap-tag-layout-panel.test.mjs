@@ -45,14 +45,14 @@ test('the layout tiles and density pills save a normalized document and re-prese
   const h = setup(t);
   assert.equal(h.JE.currentSettings.tagLayoutSettingsVersion, 0, 'a document from before layouts');
   await h.choose('jeTagLayout', 'caption');
-  let saved = JSON.parse(h.writes.at(-1).data);
+  let saved = JSON.parse(h.writes.at(-1).data).Settings;
   assert.equal(saved.tagLayout, 'caption');
   assert.equal(saved.tagLayoutSettingsVersion, 1, 'saving a layout setting promotes the document');
   assert.equal(saved.tagLayouts, null, 'profiles keep inheriting until edited');
   assert.deepEqual(h.reinit, ['caption']);
   assert.equal(h.JE.core.tagLayout.normalizeSettings().layout, 'caption');
   await h.choose('jeTagDensity', 'compact');
-  saved = JSON.parse(h.writes.at(-1).data);
+  saved = JSON.parse(h.writes.at(-1).data).Settings;
   assert.equal(saved.tagLabelDensity, 'compact');
   assert.equal(h.reinit.length, 2);
   assert.equal(h.toasts.at(-1), 'toast_tag_layout_updated');
@@ -76,11 +76,40 @@ test('the tag toggles re-evaluate the caption reservation: the last caption grou
   assert.equal(h.JE.core.tagLayout.normalizeSettings().reserveCaption, true);
   await toggle('languageTagsToggle', false, { sync: () => assert.equal(strips(), 0, 'the toggle itself gives the space back, not only a later re-present') });
   assert.equal(strips(), 0);
-  assert.equal(JSON.parse(h.writes.at(-1).data).languageTagsEnabled, false);
+  assert.equal(JSON.parse(h.writes.at(-1).data).Settings.languageTagsEnabled, false);
   await toggle('statusTagsToggle', true);
   assert.equal(strips(), 0, 'status shows on the poster: still nothing for the strip');
   await toggle('ratingTagsToggle', true);
   assert.equal(strips(), 2, 'a caption group back on reserves the strip on every card before its data arrives');
   await toggle('ratingTagsToggle', false);
   assert.equal(strips(), 0);
+});
+
+test('a tag switch is drawn before the cards follow, and several switched in one frame redraw them once, as they stand by then', async t => {
+  const h = setup(t, { ...OFF, languageTagsEnabled: true, tagLayoutSettingsVersion: 1, tagLayout: 'caption' }, card('a'.repeat(32)));
+  await h.JE.reinitializeTagLayout();
+  const afterPaint = [], started = [];
+  h.JE.core.dom = { ...h.JE.core.dom, afterNextPaint: callback => { afterPaint.push(callback); } };
+  for (const name of ['Rating', 'Status', 'Language']) h.JE[`initialize${name}Tags`] = () => started.push(name);
+  const strips = () => h.document.querySelectorAll('.je-tag-caption').length;
+  const flip = (id, checked) => {
+    const el = h.document.getElementById(id);
+    el.checked = checked;
+    el.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+  };
+  h.reinit.length = 0;
+  flip('languageTagsToggle', false);
+  flip('statusTagsToggle', true);
+  flip('ratingTagsToggle', true);
+  flip('ratingTagsToggle', false);
+  assert.deepEqual([strips(), started, h.reinit, afterPaint.length], [1, [], [], 1], 'the press only shows its switch');
+  assert.equal(h.JE.currentSettings.languageTagsEnabled, false, 'and saves it');
+  afterPaint.shift()();
+  await h.settle();
+  assert.deepEqual([strips(), started, h.reinit.length], [0, ['Status'], 1]);
+  flip('ratingTagsToggle', true);
+  assert.equal(afterPaint.length, 1, 'the next one asks again');
+  afterPaint.shift()();
+  await h.settle();
+  assert.deepEqual([strips(), started, h.reinit.length], [1, ['Status', 'Rating'], 2]);
 });

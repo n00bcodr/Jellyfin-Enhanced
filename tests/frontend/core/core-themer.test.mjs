@@ -2,11 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness } from '../helpers/harness.mjs';
 
+// Upstream 40984c1e. Its extra theme table (enhanced/themer-themes.js, a group the themer loads on demand) is folded
+// into the themer here (client/src/features/shared/themer-themes.ts): the shipped outputs are pinned, so every theme is
+// known from the start and nothing is loaded later. Upstream's two tests of that on-demand load are replaced by one
+// that checks no loader is needed.
+
 function setup(t, vars = {}) {
   const h = createHarness({ html: '<div></div>', JE: { cdn: { url: () => '/cdn/' } } });
   t.after(() => h.close());
   for (const [k, v] of Object.entries(vars)) h.document.documentElement.style.setProperty(k, v);
-  h.load('enhanced/themer.js'); h.load('enhanced/themer-themes.js');
+  h.load('enhanced/themer.js');
   return h;
 }
 const set = (h, vars) => { for (const [k, v] of Object.entries(vars)) h.document.documentElement.style.setProperty(k, v); h.JE.themer.lastDetectedAt = 0; };
@@ -71,37 +76,17 @@ test('registerTheme puts a custom theme ahead of the default one', (t) => {
   assert.equal(h.JE.themer.getThemeVariable('primaryAccent'), '#abc');
 });
 
-test('themer asks for the extra themes only when the page carries one of their variables', async (t) => {
+test('themer knows the extra themes without loading anything', (t) => {
   const asked = [];
-  const h = createHarness({ html: '<div></div>', JE: { cdn: { url: () => '/cdn/' }, loader: { ensure: (id) => { asked.push(id); h.load('enhanced/themer-themes.js'); return Promise.resolve(); } } } });
+  const h = createHarness({ html: '<div></div>', JE: { cdn: { url: () => '/cdn/' }, loader: { ensure: (id) => { asked.push(id); return Promise.resolve(); } } } });
   t.after(() => h.close());
   h.load('enhanced/themer.js');
   assert.equal(h.JE.themer.getThemeVariables().primaryAccent, '#00A4DC');
-  assert.deepEqual(asked, [], 'a stock page loads nothing extra');
   h.document.documentElement.style.setProperty('--abyss-accent', '245, 245, 247');
   h.JE.themer.lastDetectedAt = 0;
-  h.JE.themer.getThemeVariables();
-  assert.deepEqual(asked, ['themer-themes']);
-  await Promise.resolve();
   assert.equal(h.JE.themer.getThemeVariables().primaryAccent, 'rgb(245, 245, 247)');
   assert.equal(h.JE.themer.activeTheme.key, 'abyss');
-  h.JE.themer.lastDetectedAt = 0; h.JE.themer.getThemeVariables();
-  assert.equal(asked.length, 1, 'asked once');
-});
-
-test('themer asks again after a failed load of the extra themes, but not every second', async (t) => {
-  let asked = 0;
-  const h = createHarness({ html: '<div></div>', JE: { cdn: { url: () => '/cdn/' }, loader: { ensure: () => { asked++; return Promise.resolve(); } } } });
-  t.after(() => h.close());
-  h.load('enhanced/themer.js');
-  h.document.documentElement.style.setProperty('--abyss-accent', '245, 245, 247');
-  h.JE.themer.getThemeVariables();
-  await Promise.resolve(); await Promise.resolve();
-  assert.equal(asked, 1);
-  h.JE.themer.lastDetectedAt = 0; h.JE.themer.getThemeVariables();
-  assert.equal(asked, 1, 'a failed load is not retried at once');
-  h.JE.themer.extraFailedAt = Date.now() - 31000; h.JE.themer.lastDetectedAt = 0; h.JE.themer.getThemeVariables();
-  assert.equal(asked, 2, 'retried after the pause');
+  assert.deepEqual(asked, []);
 });
 
 test('themer keeps its own light text on its dark panels whatever the Jellyfin palette says', (t) => {

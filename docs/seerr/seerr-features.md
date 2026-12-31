@@ -41,7 +41,7 @@ Seerr adds movies and series you can request alongside Jellyfin's own search res
   <figcaption>The demonstration stops before submission.</figcaption>
 </figure>
 
-Double-click or double-tap the Seerr icon to switch between three views: mixed results (the default), Seerr results only, and library results only, where the icon changes to your server's custom branding icon (Media branding upload), or the Jellyfin logo when none is set. With the icon focused, ++enter++ or ++space++ does the same. A new search returns to mixed results. You need a linked account.
+Double-click or double-tap the Seerr icon to switch between three views: mixed results (the default), Seerr results only, and library results only, where the icon changes to your server's custom branding icon (Media branding upload), or the Jellyfin logo when none is set. With the icon focused, ++enter++ or ++space++ does the same. On a TV the icon stands above the search field: press up, then OK. A new search returns to mixed results. You need a linked account.
 
 To narrow results by year, search for `Title (YYYY)`, including the closing parenthesis.
 
@@ -106,6 +106,8 @@ Normal and 4K statuses are separate. These switches expose actions; Seerr still 
 
     In More Info, unrequested series can show **Request**, follow-up requests can show **Request More**, and **Request in 4K** can be a dropdown choice or a standalone button when normal requests are unavailable.
 
+    Nobody is offered what Seerr would refuse them: somebody without Seerr's right to request films, series or 4K does not see that button, on cards and series pages either. A right given in Seerr brings the button without a reload, a few minutes after JE asks Seerr about the account again (**User ID Cache TTL**, 30 minutes unless you change it).
+
 #### Series without a TVDB match
 
 You can match a series manually when its TMDB metadata has no TVDB ID.
@@ -134,9 +136,11 @@ Admin settings under [**Seerr** → **Search & Requests**](../open-in-jellyfin.m
 
     Linked Jellyfin/Seerr administrators and users with `REQUEST_ADVANCED` or `MANAGE_REQUESTS` can use advanced options. Other users' advanced fields are hidden and stripped if sent.
 
+    **Request As** is there for Jellyfin administrators whose linked Seerr account may request for others (`MANAGE_USERS` and `MANAGE_REQUESTS`, or a Seerr administrator). A request is your own unless you choose somebody else, and under **Approve with options** it stays with whoever asked for it unless you choose another person. The list has everybody in Seerr. With more than 1,000 people the first 1,000 are there at once and the others join them when Seerr has sent them; if it does not send them all within 10 seconds, the window says that the list is not complete, and asks again the next time. When a request for somebody else was not taken and its window is opened again, it is still for them, also while Seerr's servers cannot be loaded (the request then goes to Seerr's default server); if Seerr does not have them any more, the window says that the request is in your own name again.
+
     Servers are sorted alphabetically, and a 4K request lists only 4K servers (a normal request only normal ones), because Seerr ignores a server of the other kind and falls back to its default. JE selects the matching normal/4K default and any supplied profile/folder defaults. Folder labels can include free space. Override rules follow Seerr's own formats (comma-separated genre, keyword and tag ids, pipe-separated languages) and the most specific matching rule wins; only rules of the default normal server count, and when JE cannot judge a title (for example a series whose keywords are unknown) it sends nothing and Seerr decides, as it does for 4K requests. Values you pick in the dialog win.
 
-    **Request as** is offered only to Jellyfin administrators whose linked Seerr account may request on behalf of others (`MANAGE_USERS` and `MANAGE_REQUESTS`, or Seerr admin). Choosing the account the request already belongs to (yourself in the request dialogs) sends no user at all.
+    Users with any library or parental limit read **Radarr 1**, **Radarr 2** and **Root Folder 1**, **Root Folder 2**, in Seerr's order, instead of the names and paths an administrator gave them; one server alone is **Radarr** or **Sonarr**. Quality profiles and tags keep their names.
 
 #### Request quotas
 
@@ -246,7 +250,9 @@ Admin settings under [**Seerr** → **Discovery & UI Extras**](../open-in-jellyf
 
     It does not continuously poll. It shows up to 20 cast entries, 20 keywords, and six trailers. **View on SIMKL** is available when an IMDb ID exists, with no separate switch.
 
-    On TV layouts, YouTube trailers play in More Info with Previous/Next controls and a remembered Auto next preference (on by default); supported external links open QR codes that can be scanned with a phone.
+    On TV layouts, a TV app cannot open another site, so the IMDb, TMDB, TheTVDB, Rotten Tomatoes, Trakt, Letterboxd and SIMKL links and rating badges open a QR code to scan with a phone instead. Links to other pages are shown as text. YouTube trailers play in More Info with Previous/Next controls and a remembered Auto next preference (on by default, per user on that device). The player is YouTube's privacy-enhanced embed (`www.youtube-nocookie.com`) in a sandboxed frame: the browser contacts it only when you open a trailer, and no YouTube script runs in Jellyfin's page. (Trailer thumbnails come from `img.youtube.com` when More Info opens, on every layout.) Any other trailer is listed as unavailable.
+
+    On other layouts a trailer opens its own page in a new window; one that is not a valid web link is listed as unavailable.
 
     On a title protected by Spoiler Guard, More Info and result cards follow your [Spoiler Guard settings](../spoiler-guard/spoiler-guard-features.md#what-spoiler-guard-protects), wherever you open them from. External links in More Info, such as **View on Seerr**, lead to the unprotected pages on those sites.
 
@@ -415,7 +421,7 @@ Admin settings under [**Pages** → **Seerr Recommendations Page**](../open-in-j
 
 JE loads results ahead to reduce gaps as you scroll, while keeping their feed order. This works in search rows, paged discovery sections, and Recommendations categories.
 
-**How to use:** Scroll horizontally in search or down a category to load more. If loading pauses, press the circular-arrow button to continue or **Tap to retry** after a failed load.
+**How to use:** Scroll horizontally in search or down a category to load more. If loading pauses, press the circular-arrow button to continue or **Try again** after a failed load.
 
 <figure class="je-video">
   <video autoplay loop muted playsinline controls preload="metadata" aria-label="More discovery results load as the page scrolls">
@@ -432,7 +438,7 @@ There is no separate setting. Active search/discovery/page settings and their ex
 
     - The client shows cards ahead and prefetches further pages; posters load as cards approach the screen.
     - Empty filtered pages advance automatically. After 40 consecutive empty pages, loading pauses with a circular-arrow button. Press it to continue from the same position. Other stalled-buffer pauses can also occur.
-    - Failed loads retry with backoff, then offer **Tap to retry**.
+    - Failed loads retry with backoff, then offer **Try again**.
     - Upstream pagination limits apply, including TMDB's 500-page cap. Filtering, pauses, and failures can still produce gaps or fewer results.
 
 ### Parental Ratings
@@ -465,19 +471,21 @@ Blocked tags, rating limits, unrated rules, and Jellyfin library access still ap
 
 ??? info "How it works"
 
-    These rules apply the current user's parental rating, movie/series unrated policy, and blocked/allowed tags. They filter search, discovery, recommendations, person credits/known-for entries, collection parts, request lists, watchlist responses, and issues. They also gate protected title details, seasons, requests, and TMDB helper access.
+    These rules apply the current user's parental rating, movie/series unrated policy, and blocked/allowed tags. They filter search, discovery, recommendations, person credits/known-for entries, collection parts, request lists, watchlist responses, and issues. They also gate protected title details, seasons, Sonarr title lookups, requests, additions to the watchlist, and TMDB helper access.
 
     Users without a maximum rating, movie/series block-unrated preference, or blocked/allowed tags need no additional parental metadata lookups.
 
+    - Titles for adults only are never shown under a maximum rating. Seerr does not say this about a series, so JE asks TMDB with the **TMDB API Key**, also when the series was opened from Seerr first. Without a key, or while TMDB does not answer (asked again after five minutes), a series is judged by its rating alone.
     - A title's rating is picked the way Jellyfin's TMDB metadata picks it for library items: the server's metadata country (US when none is configured), else the US rating, and for a series else the first one listed. It is scored with Jellyfin's rating table for the server's country, so a US-only R film is refused for a child limited to 12 on a German server, as it would be in the library. More Info can display another region's rating through your Elsewhere preference without changing enforcement.
     - Successfully fetched titles with no usable rating follow the user's unrated policy for that media type. Failed/unresolved lookups remain hidden until verified. Search/discovery can re-fetch once delayed lookups finish.
     - Resolved ratings/keywords are cached server-wide for 24 hours; failed lookups retry after five minutes. With a TMDB key, certification lookups use TMDB; otherwise JE uses Seerr title details.
     - Blocked tags match TMDB keywords and genre names. Allowed tags form an allow-list against keywords only; blocked tags win. Matches compare the full value, ignoring case: `Sci-Fi` matches `sci-fi`, but not `sci fi`. Community keyword coverage can be incomplete.
+    - The Downloads and History sections of the Requests page follow the same rules; a title that cannot be checked is hidden.
     - Collection cards remain visible without a rating; their movies are filtered when opened.
 
 !!! note "Server automation boundary"
 
-    Automatic movie/season requests go directly to Seerr. They bypass JE's parental-request checks and do not check the **Blocked Users** list. Scheduled watchlist matching is not limited to each user's library access. Review [automation limits](#auto-request-settings) and [watchlist access limits](#retention-and-access-limits) before relying on parental filtering for them.
+    Automatic movie/season requests go directly to Seerr. They follow the watcher's parental limit and the **Blocked Users** list, but no other request check of JE. Scheduled watchlist matching is not limited to each user's library access. Review [automation limits](#auto-request-settings) and [watchlist access limits](#retention-and-access-limits) before relying on parental filtering for them.
 
 ### Issue Reporting
 
@@ -504,6 +512,8 @@ Report video, audio, subtitle, or other media problems to Seerr without leaving 
 1. Open the report modal and find the report under the existing issues.
 2. Type in **Add a comment…** under it and press **Comment**.
 3. Administrators also get **Close Issue**, which reads **Close with Comment** once you have typed something. A resolved issue offers **Reopen Issue** or **Reopen with Comment**.
+
+Seerr lists the issues of all titles together, so the modal looks through the newest 250 for this title's. When there are more, it says that not all of them were checked. The number on the report icon comes from the newest 50 open issues and ends in **+** when there may be more.
 
 The comment box shows only where Seerr accepts a comment: on your own report if you can create issues, or on any report if you can manage issues. Closing and reopening are further limited to Jellyfin administrators.
 
@@ -569,13 +579,13 @@ With **Show Pending Count on the Requests Tab** on, people who can approve reque
 
 ### Request updates badge
 
-With **Show Request Updates on the Requests Tab** on, people see how many of their own requests changed since they last opened the Requests page, in the same places as the pending count. Opening the page clears it. Page visits are only recorded while the setting is on, so after turning it off and on again the first number can include changes from in between.
+With **Show Request Updates on the Requests Tab** on, people see how many of their own requests changed since they last opened the Requests page, in the same places as the pending count. Opening the page clears it across open tabs. Page visits are only recorded while the setting is on, so after turning it off and on again the first number can include changes from in between.
 
 - Approved, declined and available count. A request that was approved and then arrived counts once. For a show, available means every requested season is in.
 - Downloading, partly available, failed and deleted do not count, nor does anything the user did themselves, such as an auto-approved request.
 - People who see the pending count keep that number, also while it is zero.
 - The first time the badge runs for a user it only records where their requests stand, so old requests are not counted.
-- It covers the 100 most recently changed requests of that user, leaves out what a rating limit hides, and keeps its last number while Seerr cannot be reached.
+- It covers the 100 most recently changed requests of that user, leaves out what a rating limit or Hidden Content hides, and keeps its last number while Seerr cannot be reached.
 - Users can turn it off for themselves with **Show Request Updates** under **UI Settings** in the Enhanced panel. **Colour the Requests Tab While There Are Updates** also tints the tab.
 
 ### Usage
@@ -612,7 +622,7 @@ Browse your requests by status and remove requests you no longer want. If you ha
 
     **Remove request** shows on your own requests in any status (pending, approved or completed), and on every request for Jellyfin administrators and Seerr `ADMIN`/`MANAGE_REQUESTS` users. JE checks who made the request and deletes it with the Seerr API key, so a requester can also remove an approved request, which Seerr alone only allows managers to do. Only the request record is deleted; files, Radarr/Sonarr entries and Seerr's availability stay as they are. To remove requests automatically once watched, see [Auto Request Removal](#auto-request-removal).
 
-    **Coming Soon** uses future movie release or TV air dates and displays countdowns. With a Sonarr instance connected, a show's next episode uses Sonarr's air time, shown on your own calendar day. Otherwise, and for shows Sonarr has nothing monitored still to air for, it uses TMDB's air date. **Processing** excludes Coming Soon and orphaned requests; the client additionally excludes **Partially Available** entries. Processing/Coming Soon read at most 500 upstream requests before local pagination.
+    **Coming Soon** uses future movie release or TV air dates and displays countdowns. A movie that is out digitally or on disc, or was shown on TV, in any country is not coming soon, also when your own country gets it later. One with no such date stays there until 180 days after its cinema date (up to two years while such a release is still announced): the one in [your release country](../elsewhere/elsewhere-settings.md#release-dates), else in the US, else the movie's first release anywhere. The limits are there because many films never get a home release date on TMDB, and because the new edition of an old film is not its release. With a Sonarr instance connected, a show's next episode uses Sonarr's air time, shown on your own calendar day. Otherwise, and for shows Sonarr has nothing monitored still to air for, it uses TMDB's air date. **Processing** excludes Coming Soon and orphaned requests; the client additionally excludes **Partially Available** entries. Processing/Coming Soon read at most 500 upstream requests before local pagination.
 
     **Orphaned** means an eligible approved/processing request is older than ten minutes from creation and every relevant configured, enabled *arr instance successfully reports no matching title. Missing instances or failed checks do not establish orphaning. Orphaned cards remain in **All** and are excluded from **Processing**/**Coming Soon**.
 
@@ -644,7 +654,7 @@ JE adds items between your Seerr and Jellyfin watchlists. You can sync in either
 
 1. Enable the desired direction under [**Seerr** → **Watchlist**](../open-in-jellyfin.md?tab=seerr&card=watchlist) and save.
 2. Adjust or run its task under **Dashboard** → **Scheduled Tasks**.
-3. To add requested media when library items arrive or change, also restart Jellyfin or run **Jellyfin Enhanced Startup** once after enabling it.
+3. Requested media is added when library items arrive or change, from the moment the option is on.
 
 Admin settings ([full reference](seerr-settings.md#add-requested-media-to-watchlist)):
 
@@ -660,23 +670,25 @@ Every option and default: [Seerr settings → Watchlist settings](seerr-settings
 
 Bring Seerr watchlist entries into Jellyfin once they match items in the Jellyfin library.
 
-**How to use:** Enable **Sync Seerr Watchlist → Jellyfin**. **Sync Watchlist from Seerr to Jellyfin** runs daily at 03:00 by default.
+**How to use:** Enable **Seerr to Jellyfin: add Seerr watchlist items to Jellyfin**. **Sync Watchlist from Seerr to Jellyfin** runs daily at 03:00 by default.
 
-Requests are included only when **Add requested media to Watchlist** is also on. The event monitor is separate from this scheduled sync.
+Requests are included only when **Requested media goes on the requester's watchlist** is also on. The event monitor is separate from this scheduled sync.
 
 ??? info "How it works"
 
-    Incoming sync tries configured URLs until a user-list fetch succeeds, reads one upstream watchlist page per user, and examines up to 500 requests. The event monitor uses the first configured URL and examines up to 1000 requests. Both exclude blocked users and do not check watched status before setting `Likes`.
+    Incoming sync tries configured URLs until a user-list fetch succeeds, reads each user's whole watchlist, and examines up to 500 requests. The event monitor uses the first configured URL that gives its request list. When a title arrives in the library, it reads the whole list, so the request can be years old; this lasts for a day after it arrived, in case its TMDB ID is found only later. When a title that is already there is edited or refreshed, only the newest 1000 requests count. A request older than those counts only while Seerr itself does not have the title yet, in either quality, and has neither completed nor declined the request: Jellyfin takes a title that was moved, renamed or added again for a new one, and Seerr knows better. An account that may not see a new title yet, because its age rating or a tag is still missing, gets it at the next save of the title after it may, for the same day, as long as Jellyfin is not restarted and the file is not replaced. So when Seerr finds a new title before Jellyfin has its TMDB ID, such an old request does not bring it to the watchlist. An old request does not bring back a movie its requester has already watched either. Apart from that, both exclude blocked users and do not check watched status before setting `Likes`. When the library holds a title more than once, the scheduled sync uses a copy the user can open.
+
+    When a title that was deleted comes back, Jellyfin gives each person back what they had on it (watched, play count, date, rating, favorite, position) once it has read the title in. The title goes on the watchlist after that, usually within seconds and also when Jellyfin is restarted in between, and everything the person had stays. It can take up to 13 minutes from a refresh of the title when another copy of it was deleted, because what the person had on that copy stays aside for as long as 90 days, and about an hour when a metadata source fails each time. A title that is on the watchlist already does not wait. One that a person takes off their watchlist meanwhile is not put back. In Jellyfin the watchlist and the personal rating are one number, so a title somebody rated below 6.5 keeps its rating and is not put on their watchlist. A rating of exactly 1 is also what Jellyfin saves for a title that was taken off the watchlist: it is kept only when the person's own review here gives half a star.
 
 #### Jellyfin → Seerr
 
 Bring Jellyfin movie and series watchlist entries into Seerr.
 
-**How to use:** Enable **Sync Jellyfin Watchlist → Seerr**. **Sync Watchlist from Jellyfin to Seerr** runs daily at 03:30 by default.
+**How to use:** Enable **Jellyfin to Seerr: add Jellyfin watchlist items to Seerr**. **Sync Watchlist from Jellyfin to Seerr** runs daily at 03:30 by default.
 
 ??? info "How it works"
 
-    It uses the first configured URL, linked accounts, and TMDB-identified movie/series watchlist items. It skips entries already on Seerr's watchlist and excludes blocked users. It never removes anything; see Watchlist Removal Sync below.
+    It uses the first configured URL whose user list loads, linked accounts, and TMDB-identified movie/series watchlist items. It skips entries already on Seerr's watchlist and excludes blocked users. It never removes anything; see Watchlist Removal Sync below.
 
 #### Watchlist Removal Sync
 
@@ -688,7 +700,7 @@ Watching an item counts as a removal, because KefinTweaks drops watched items fr
 
 ??? info "How it works"
 
-    After each pass the plugin remembers, per user, the items that were on both watchlists. An item from that list that is now missing from one side was removed there; an item on only one side that was never on both is a pending addition and is never deleted. The first run only records what is on both lists. If Seerr or a user's list cannot be read, that user is skipped. Items missing from the Jellyfin library are not treated as removals. The add syncs skip an item that was removed on the side whose removals are followed, so they do not put it back.
+    After each pass the plugin remembers, per user, the items that were on both watchlists. An item from that list that is now missing from one side was removed there; an item on only one side that was never on both is a pending addition and is never deleted. The first run only records what is on both lists. This task uses only the first configured URL, because what it remembers belongs to that Seerr, and to the person's account there: one that was deleted and made again starts as a first run. Before a title is taken off the Jellyfin watchlist, Seerr's list is read a second time. If Seerr or a user's list cannot be read, that user is skipped. The same goes for a list with fewer titles than Seerr says it has, which stays so as long as a title without a TMDB id is on a Plex watchlist that Seerr shows; the Jellyfin Enhanced log says for whom. Items missing from the Jellyfin library are not treated as removals. The add syncs skip an item that was removed on the side whose removals are followed, so they do not put it back.
 
 #### Retention and access limits
 
@@ -758,7 +770,7 @@ Check account access and Seerr setup when a request fails or its status looks st
 
     [Permission Audit](permission-audit.md) checks selected permission gaps, but does not validate quotas or every request-specific permission.
 
-    Saving JE configuration clears Seerr server caches; other browser caches can persist. Triggering the recently-added scan does not finish a download/import or guarantee an immediate update.
+    Saving a changed Seerr, TMDB, Sonarr or Radarr connection, Shoko setting, Seerr cache setting or Seerr user import setting clears the Seerr server caches; other browser caches can persist. Triggering the recently-added scan does not finish a download/import or guarantee an immediate update.
 
 ### TMDB API Issues
 
@@ -801,17 +813,17 @@ Server automations can request the next season or collection movie based on play
 **How to use:**
 
 1. Enable the desired feature under [**Seerr** → **Auto Season Requests**](../open-in-jellyfin.md?tab=seerr&card=auto-season-requests) or **Auto Movie Requests**.
-2. Save, then restart Jellyfin or run **Jellyfin Enhanced Startup** once to start monitoring playback.
+2. Playback counts from the moment the option is saved.
 
 !!! warning "Review automation access"
 
-    These are server-wide settings without personal opt-out switches. Automatic movie/season requests bypass JE's parental-request checks and do not check the **Blocked Users** list. Review the accounts and permissions used for these automations separately.
+    These are server-wide settings without personal opt-out switches. Automatic movie/season requests follow the watcher's parental limit, and nothing is requested for a user on the **Blocked Users** list. Review the accounts and permissions used for these automations separately.
 
 ??? note "Details"
 
-    Automatic movie/season services send requests directly to Seerr and bypass the controller's parental-request gate and import-blocklist lookup.
+    Automatic movie/season services send requests directly to Seerr, as the watcher's user at the address that gets the request. With several Seerr addresses, the next one gets the request only when it could not be sent to the one before: a request that Seerr refused or never answered is not made a second time.
 
-    Requested-media watchlist monitoring also initializes at startup when enabled, but does exclude blocked users.
+    Requested-media watchlist monitoring follows its switch at once, without a restart. It excludes blocked users too.
 
 #### Auto Season Request
 
@@ -827,9 +839,9 @@ Every option and default: [Seerr settings → Auto Season Requests](seerr-settin
 
 ??? info "How it works"
 
-    Remaining episodes are the upstream season total minus the current episode number, clamped to zero.
+    Remaining episodes are the upstream season total minus the current episode number, clamped to zero. Seasons numbered by year (2025, 2026) count like any other, also when a year is left out. Specials are not followed by a season, so watching them requests nothing.
 
-    Start detection requires playback at most two minutes in and below 5%; stop detection requires completion or at least 90%. The series needs a TMDB ID; counts are read through Seerr without a separate TMDB key. The next season must contain episodes and must not already be available/requested. Recent season requests are deduplicated across users for about an hour.
+    Start detection requires playback at most two minutes in and below 5%; stop detection requires completion or at least 90%. The series needs a TMDB ID; counts are read through Seerr without a separate TMDB key. The next season must contain episodes, and Seerr must not already have it in regular quality: requested, pending, processing, partly or fully available, blocklisted, or deleted and already downloading again. A season whose latest request was declined is not asked for again; one that arrived and was deleted since is. Recent season requests are deduplicated across users for about an hour.
 
 #### Auto Movie Request
 
@@ -839,9 +851,9 @@ Admin trigger settings; every option and default is in the [complete trigger and
 
 ??? info "How it works"
 
-    JE considers the entry immediately after the watched movie in Seerr's returned collection parts. It does not locally sort that array or search farther ahead if that next entry is already available/pending/processing or skipped by release checking.
+    JE considers the entry immediately after the watched movie in Seerr's returned collection parts. It does not locally sort that array or search farther ahead if that next entry is already available/pending/processing or skipped by release checking. A deleted entry is requested again, unless it is downloading already.
 
-    User/movie checks are throttled to about once per hour. **Original** copies Seerr request settings rather than the watched file's quality. Unusable original settings and an empty **Custom** configuration fall back to **Default**. The default **Use default instead of 4K fallback** behavior also falls back when original settings were 4K.
+    User/movie checks are throttled to about once per hour. When TMDB or Seerr gives no answer (also about the age rating, for a user with a parental limit), the check is made again after 30 seconds, 2 minutes and 10 minutes while the movie plays. **Original** copies Seerr request settings rather than the watched file's quality. Unusable original settings and an empty **Custom** configuration fall back to **Default**. The default **Use default instead of 4K fallback** behavior also falls back when original settings were 4K.
 
     Seerr tracks 4K and non-4K copies separately. A movie you have only in 4K is still requested in non-4K unless **Skip movies already in 4K** is on.
 
@@ -861,8 +873,8 @@ Admin settings; every option and default is in the [full reference](seerr-settin
 
     Only the request record is deleted. The media stays available in Seerr and in the Jellyfin library, and nothing is removed from Radarr/Sonarr. Pending, declined and failed requests are never removed.
 
-    Only the requester's own viewing counts. A movie counts once any library version is watched. A series request counts once every requested season is available in Seerr (for the request's quality, 4K or not), is present in the library, and every episode of it is watched.
+    Only the requester's own viewing counts. A movie counts once any library version is watched. A series request counts once every requested season is available in Seerr (for the request's quality, 4K or not), is present in the library, and every episode of it is watched. Specials that were requested count as a season too.
 
     Each request is judged on its own. When several people asked for the same title, every request is removed only after the person who made it has watched it, and removing one never touches the others. A series can have separate requests for different seasons, and each one is checked against its own seasons.
 
-    The task reads the whole Seerr request list before deleting anything and stops without changes if any page fails. Requests from users on the **Blocked Users** list are skipped. Deletes use the Seerr API key, so no Seerr permission is needed from the requester.
+    The task reads the whole Seerr request list before deleting anything, from the first configured URL that gives all of it, and stops without changes if none does. Requests from users on the **Blocked Users** list are skipped. Deletes use the Seerr API key, so no Seerr permission is needed from the requester.

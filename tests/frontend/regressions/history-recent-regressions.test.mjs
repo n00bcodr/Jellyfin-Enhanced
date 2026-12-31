@@ -13,7 +13,7 @@ function requests(t) {
     JE: { pluginConfig: { JellyseerrEnabled: true, ShowDownloadsInRequests: false },
       internals: { requestsPage: P }, cdn: { selfhst: p => '/fixtures/' + p } } });
   t.after(() => h.close());
-  h.load('core/ui-kit.js'); h.load('core/page-chrome.js');
+  h.load('core/ui-kit.js');
   h.JE.escapeHtml = h.JE.core.ui.escapeHtml;
   h.load('arr/requests/requests-page-render-helpers.js');
   h.load('arr/requests/requests-page-render-cards.js');
@@ -52,8 +52,15 @@ test('history PR 658 rerendering requests dispatches one approval or navigation 
   for (let i = 0; i < 3; i++) { h.state.requests = [{ ...pending, title: `${pending.title} custom ${i}` }]; h.P.renderPage(custom); }
   custom.querySelector('.je-request-approve-btn').click();
   assert.deepEqual(h.actions, [['42', 'approve'], ['42', 'decline'], ['42', 'approve']]);
-  // A tab mount has no page-level listener, so the title link goes through the container's.
-  custom.querySelector('.je-request-title-link').click();
+  // A tab mount has no page-level listener, so the title link goes through the container's,
+  // and as a real anchor it works with keyboard/TV focus and opens in a new tab on modified clicks.
+  const titleLink = custom.querySelector('.je-request-title-link');
+  assert.equal(titleLink.tagName, 'A');
+  assert.equal(titleLink.getAttribute('href'), '#/details?id=series-a');
+  titleLink.click();
+  assert.deepEqual(h.navigations, ['series-a', 'series-a']);
+  const ctrlClick = new h.window.MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true });
+  assert.equal(titleLink.dispatchEvent(ctrlClick), true);
   assert.deepEqual(h.navigations, ['series-a', 'series-a']);
 });
 

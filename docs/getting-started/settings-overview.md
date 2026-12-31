@@ -7,8 +7,7 @@ Use the admin configuration page for server features, service connections, and s
 Open **Dashboard → Plugins → Jellyfin Enhanced** as an administrator. The plugin's navigation entry goes straight there. [Open it on your server](../open-in-jellyfin.md?tab=overview)
 
 1. Find a setting with **Search settings...** or the sidebar. Pick a tab to see its cards, a card to show only that, and the tab name again to show everything. **Descriptions** shows or hides the explanatory text; while it is off, the information icon in a card's title shows that card's text. Longer descriptions show their first sentence, and **More** shows the rest.
-2. Change it. It saves on its own; see [Saving and undo](#saving-and-undo).
-3. Refresh affected web clients.
+2. Change it. It saves on its own, and open pages follow by themselves; see [Saving and undo](#saving-and-undo).
 
 The **Media Tags** tab previews what a new user will see, and its changes join the same list. See [Tags & badges](../enhanced/tags.md).
 
@@ -17,10 +16,12 @@ The **Media Tags** tab previews what a new user will see, and its changes join t
 There is no Save button. Switches and lists save as soon as you change them, and text boxes when you leave them. A card in the corner says what was saved, then shrinks to a **History** button:
 
 - **Undo** takes back the latest change. Press it again to take back the one before.
-- **History** opens a panel listing everything saved since the page was opened, newest first, with where each setting is and its old and new value. **Undo** takes back only that change; it is not offered when a later change touched the same setting. **Undo this and everything above** (shown when you point at a change) and **Undo all** first show you what will revert.
+- **History** opens a panel listing everything saved since the page was opened, newest first, with where each setting is and its old and new value. **Undo** takes back only that change; it is not offered when a later change touched the same setting, or one that belongs to it, such as the quality profile chosen after a Radarr server. **Undo this and everything above** (shown when you point at a change) and **Undo all** first show you what will revert.
 - If someone else changed the same setting in the meantime, you are asked before it is overwritten.
 
-Maintenance mode, usage statistics, Seerr user auto-import and its blocked users, server addresses, API keys, instances and URL or path mappings wait until you click **Apply**, so you can enter an address and its key together. **Discard** drops them. Applied changes are not in the undo list. If you follow a link to another page while something is waiting, you are asked first. If you leave another way, such as with the Back button, the changes are still waiting when you return, until you close or reload Jellyfin.
+Maintenance mode, usage statistics, Seerr user auto-import and its blocked users, server addresses, API keys, instances and URL or path mappings wait until you click **Apply**, so you can enter an address and its key together. If one of them cannot be saved as it is, such as a mistyped address, only what belongs to the same service is held back; the rest is applied. What you typed stays in its box together with the key you typed for it, also when you leave the page and come back. **Discard** drops them. Applied changes are not in the undo list. If you follow a link to another page while something is waiting, you are asked first. If you leave another way, such as with the Back button, the changes are still waiting when you return, until you close or reload Jellyfin.
+
+The page always shows what is stored. A setting saved in another tab, by another administrator or by the server itself appears by itself, without a reload. What you are typing and what waits for **Apply** stays as you have it; if somebody saved the same setting meanwhile, you are asked before yours replaces theirs.
 
 The list is forgotten when the page is reloaded. Undo restores the setting only: anything the change already caused, such as a request sent or a file written, stays.
 
@@ -137,7 +138,7 @@ Open **About** to check your JE version or select **Release Notes** or **Contrib
 
     The panel-opening ++"?"++ listener remains available even when ordinary shortcuts are disabled. Saved shortcut overrides don't change it.
 
-    Opening the panel fetches fresh `settings.json`. For a full update of scripts, feature availability, and other user documents on another device, refresh that client.
+    Opening the panel fetches fresh `settings.json`. Pages open on another device take over your settings, your other documents and what the administrator changes by themselves. After a plugin update an open page loads itself again when nobody would notice.
 
 ## Admin defaults and personal overrides
 
@@ -152,7 +153,7 @@ To set starting preferences for accounts that haven't loaded JE yet, change them
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Admin **Default UI Language** | **System Default** | Starting language for a new personal settings document; doesn't force existing users to change language. |
-| Personal **Display Language** | Starting value from **Default UI Language**; **Auto** on a fresh server | Overrides JE's display language for your account; changing it saves and reloads. |
+| Personal **Display Language** | Starting value from **Default UI Language**; **Auto** on a fresh server | Overrides JE's display language for your account; changing it saves, and open pages speak it at once. |
 | Admin **Disable Keyboard Shortcuts** | Off | Disables ordinary shortcut handling and hides the personal shortcut pane. |
 | Personal **Disable Custom Styles** | Starting value from admin **Disable Custom Subtitle Styles by default** (Off on a fresh server) | Uses Jellyfin's default subtitle styles for your account. |
 
@@ -179,19 +180,20 @@ Use the second action when you want existing users to start over with the curren
 
 1. Open **Overview → Quick Actions → Apply all plugin settings to every user**, or use **Apply all plugin settings** in a card's banner.
 2. Confirm the action to save the current form and reset existing users' preferences.
-3. Have users refresh their clients.
+
+Pages that users have open take the new values over by themselves.
 
 ??? note "What the overwrite action changes"
 
     | Data | Effect of the overwrite action |
     | --- | --- |
-    | `settings.json` | Replaced with current admin defaults, except watch progress mode/time format reset to **Percentage** / **h:m** regardless of **Watch Progress Default** / **Watch Progress Time Format**. Personal subtitle colors/position and random source selections reset to built-in defaults; audio language and native poster preferences return to inheriting server settings. Internal panel/Calendar view state also resets. |
+    | `settings.json` | Replaced with current admin defaults. Personal subtitle colors/position and random source selections reset to built-in defaults; audio language and native poster preferences return to inheriting server settings. Internal panel/Calendar view state also resets. |
     | `hidden-content.json` | Personal filter settings reset; hidden items retained. |
     | Existing `spoilerblur.json` | Preference overrides reset to inherit admin policy; protection lists retained. A missing file isn't created just for this reset. |
     | `shortcuts.json` | Personal shortcut overrides retained. |
     | Bookmarks, Elsewhere settings, shared reviews/activity | Not reset by this action. |
 
-    Before resetting preferences, the action synchronizes managed Custom Tabs entries. It resets users with existing canonical JE user directories. A Jellyfin user without a JE directory receives the defaults when JE first creates their settings instead. If an individual reset fails, check the server log. The endpoint reports skipped settings/Hidden Content users; Spoiler Guard preference failures are logged separately. The admin success dialog isn't a per-file audit.
+    Before resetting preferences, the action synchronizes managed Custom Tabs entries. It resets users with existing canonical JE user directories. A Jellyfin user without a JE directory receives the defaults when JE first creates their settings instead. If some users' files could not be updated, the dialog says for how many; the server log names them and the reason.
 
     **Clear all client tag caches** and **Clear Translation Cache** clear caches, not personal preferences.
 
@@ -236,11 +238,12 @@ Use the file reference below to locate the data you want to back up. Follow [Bac
     | `<user-id>/elsewhere.json` | Personal Elsewhere preferences. |
     | `<user-id>/hidden-content.json` | Hidden items and personal filters. |
     | `<user-id>/spoilerblur.json` | Spoiler Guard lists and preference overrides. |
-    | `<user-id>/processed-watchlist-items.json` | Watchlist-monitor processing state. |
+    | `<user-id>/processed-watchlist-items.json` | Watchlist-monitor processing state, and titles that came back and still wait for their place on the watchlist. |
+    | `<user-id>/requests-seen.json` | Last-seen statuses of the user's own Seerr requests (server-only, for the Requests tab updates badge). |
     | `reviews.json` | Shared user reviews. |
     | `activity.json` | Shared watched/favorite activity records. |
     | `catchup-log.jsonl`, `catchup-log.1.jsonl` | Catch Up activity log and one rotated copy, when recording is enabled. Rotation occurs after the current file exceeds 5 MiB. |
-    | `native-poster-tags.key` | Internal 32-byte secret signing personalized poster URLs. Preserve it for URL-signing continuity. |
+    | `native-poster-tags.key` | Internal 32-byte secret signing personalized poster URLs and the mark of the rows JE's pages keep in a browser. Preserve it for URL-signing continuity. |
     | `cdn-cache/` | Downloaded asset cache; regenerable when upstream assets are reachable. |
 
     Custom branding uses `<directory containing the plugin XML>/<plugin XML filename without .xml>/custom_branding/`. With the normal XML filename, that is `<PluginConfigurationsPath>/Jellyfin.Plugin.JellyfinEnhanced/custom_branding/`. This is derived from `ConfigurationFilePath`; don't assume it is always the same physical root as the user documents.

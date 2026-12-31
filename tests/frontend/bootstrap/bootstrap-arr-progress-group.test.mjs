@@ -6,9 +6,12 @@ import assert from 'node:assert/strict';
 import { manifestModules, rawGroups } from '../helpers/eval-reads.mjs';
 import { TAB_MODULES, bootLoader, defines } from '../helpers/loader-harness.mjs';
 
+const OFF = { ArrProgressActive: false, ArrArrivalActive: false, ArrSearchEnabled: false };
+
 /** A cold Home load with the real manifest and groups file. */
-async function boot(t, publicConfig, userSettings) {
-  const b = bootLoader(t, { manifest: manifestModules(), groups: rawGroups(), real: TAB_MODULES, publicConfig, userSettings,
+async function boot(t, publicConfig, { isAdmin = false }) {
+  const b = bootLoader(t, { manifest: manifestModules(), groups: rawGroups(), real: TAB_MODULES, admin: isAdmin,
+    publicConfig: { ...OFF, ...publicConfig },
     modules: { 'arr/progress/progress-styles.js': defines('initializeArrProgress') } });
   await b.booted();
   return { loaded: b.asked.flatMap(list => list.split(',')), inits: b.log.filter(entry => entry === 'init:initializeArrProgress') };

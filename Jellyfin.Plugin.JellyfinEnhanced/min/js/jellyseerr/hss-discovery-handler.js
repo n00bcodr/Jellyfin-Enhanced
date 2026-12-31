@@ -1,0 +1,3 @@
+(() => {
+"use strict";(()=>{function i(){let e=window;if(!e.JellyfinEnhanced)throw new Error("Seerr details loaded before Jellyfin Enhanced");return e.JellyfinEnhanced}function s(e){return e==="movie"||e==="tv"?e:null}var a=i();document.addEventListener("click",e=>{if(!(e.target instanceof Element)||e.target.closest(".discover-requestbutton"))return;let n=e.target.closest(".discover-card");if(!n)return;let o=n.dataset.tmdbId,r=s(n.dataset.mediaType),t=a.jellyseerrMoreInfo?.open;!o||!/^\d+$/.test(o)||!r||!t||(e.preventDefault(),e.stopPropagation(),t.call(a.jellyseerrMoreInfo,o,r))},!0);})();
+})();

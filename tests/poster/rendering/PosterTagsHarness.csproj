@@ -1,12 +1,12 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk" InitialTargets="ValidateJellyfinTarget">
   <!--
     Parity / contact-sheet / benchmark harness for the native poster tag renderer (issue #590).
     Not part of the plugin: JellyfinEnhanced.csproj does not reference it. tests/runner/poster.py runs it
     (embedded asset checks for both Skia lines), and scheduled/manual CI runs that through tests/run.py poster.
     Runs the plugin's real renderer (ProjectReference) against the SkiaSharp + HarfBuzz versions a
-    Jellyfin host ships (byte-identical to these NuGet natives):
+    Jellyfin host ships (both lines are byte-identical to these NuGet natives):
       -p:Skia=3.119.4  Jellyfin 12.1:  SkiaSharp 3.119.4, HarfBuzzSharp 8.3.1.5
-      -p:Skia=3.116.1  compile floor:  SkiaSharp 3.116.1, HarfBuzzSharp 8.3.0.1 managed / 8.3.1.1 native
+      -p:Skia=3.116.1  Baseline dependency: SkiaSharp 3.116.1, HarfBuzzSharp 8.3.0.1 managed / 8.3.1.1 native
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -31,7 +31,7 @@
     <HarfBuzzNative>8.3.1.1</HarfBuzzNative>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../../Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj" />
+    <ProjectReference Include="../../../Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj" AdditionalProperties="JellyfinTarget=jf12" />
     <PackageReference Include="SkiaSharp" Version="$(Skia)" />
     <PackageReference Include="SkiaSharp.HarfBuzz" Version="$(Skia)" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="$(Skia)" />
@@ -41,4 +41,12 @@
   <ItemGroup>
     <AssemblyMetadata Include="Skia" Value="$(Skia)" />
   </ItemGroup>
+
+  <Target Name="ValidateJellyfinTarget">
+    <Error Condition="'$(JellyfinTarget)' != '' and '$(JellyfinTarget)' != 'jf12'"
+           Text="This rewrite supports Jellyfin 12.x only. Use JellyfinTarget=jf12; '$(JellyfinTarget)' is unsupported." />
+    <Error Condition="'$(TargetFramework)' != 'net10.0' or '$(TargetFrameworks)' != ''"
+           Text="This rewrite supports only TargetFramework=net10.0 (Jellyfin 12.x)." />
+  </Target>
+
 </Project>

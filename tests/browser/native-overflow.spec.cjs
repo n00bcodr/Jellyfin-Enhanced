@@ -1,13 +1,11 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect, loadScripts, fontFace } = require('./helpers/tag-page.cjs');
 const path = require('node:path');
 const { readFileSync, mkdirSync, writeFileSync } = require('node:fs');
-const { brotliDecompressSync } = require('node:zlib');
 const root = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced');
 const fixtures = path.resolve(__dirname, '../fixtures/native-overflow');
 const metrics = require('../fixtures/native-overflow/metrics.json');
 // Use the actual pipeline's container-query CSS along with the group/layout modules.
 const scaleCss = readFileSync(path.join(root, 'js/tags/tag-pipeline.js'), 'utf8').match(/const scaleCss = `([\s\S]*?)`;/)[1];
-const font = brotliDecompressSync(readFileSync(path.join(root, 'Assets/PosterTags/fonts/NotoSans-Bold.ttf.br'))).toString('base64');
 
 // Pin the same bold face and DPR as the native CSS-pixel engine. No mocked rectangles.
 test.use({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 1, isMobile: false });
@@ -20,11 +18,11 @@ async function setup(page, request) {
     await page.goto('/je-overflow-regression');
   }
   await page.setContent(`<style>
-    @font-face { font-family: 'Noto Sans'; font-weight: 700; src: url(data:font/ttf;base64,${font}); }
     body { margin: 0; color: white; font-family: 'Noto Sans'; }
     .cardScalable { position: relative; width: 180px; height: 270px; container-type: inline-size; background: rgb(70,90,130); }
     .je-tag-host { position: absolute; inset: 0; }
   </style><div class="card"><div class="cardScalable"><div class="je-tag-host"></div></div></div>`);
+  await fontFace(page, 'Noto Sans', 'font-weight: 700');
   await page.evaluate(() => {
     window.JellyfinEnhanced = {
       currentSettings: { tagLayoutSettingsVersion: 1, tagLayout: 'bands', tagLayouts: null, tagLookRules: [], qualityTagsEnabled: true, tagLabelDensity: 'full' },
@@ -32,9 +30,7 @@ async function setup(page, request) {
       tagPipeline: { registerRenderer(name, renderer) { renderer.injectCss?.(); }, clearProcessed() {}, scheduleScan() {} },
     };
   });
-  for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/qualitytags.js']) {
-    await page.addScriptTag({ path: path.join(root, 'js', file) });
-  }
+  await loadScripts(page, ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/qualitytags.js']);
   await page.evaluate(() => JellyfinEnhanced.initializeQualityTags());
   await page.addStyleTag({ content: scaleCss });
   await page.evaluate(() => document.fonts.load('700 11px "Noto Sans"'));
@@ -74,12 +70,11 @@ for (const layout of ['corners', 'bands']) {
       expect(Math.abs(rect.width - metrics.widths[count])).toBeLessThanOrEqual(metrics.rectTolerance);
       expect(Math.abs(rect.height - metrics.height)).toBeLessThanOrEqual(metrics.rectTolerance);
       expect(rect).toMatchObject({ fontSize: '11px', weight: '700', padding: '2px 5px', radius: '3px', spacing: 'normal' });
-      // Isolate the shared overflow tile from the existing band-gradient implementation.
-      await page.addStyleTag({ content: '.je-tag-slot { background: none !important; }' });
-      const png = await page.locator('.cardScalable').screenshot({ animations: 'disabled' });
-      await info.attach('overflow', { body: png, contentType: 'image/png' });
       // Explicit regeneration only, reviewed before committing. Backend tests compare native chip pixels to these Chromium captures.
       if (process.env.JE_UPDATE_OVERFLOW_FIXTURES === '1' && info.project.name === 'chromium') {
+        // Isolate the shared overflow tile from the existing band-gradient implementation.
+        await page.addStyleTag({ content: '.je-tag-slot { background: none !important; }' });
+        const png = await page.locator('.cardScalable').screenshot({ animations: 'disabled' });
         mkdirSync(fixtures, { recursive: true });
         writeFileSync(path.join(fixtures, `${layout}-${count}.png`), png);
       }

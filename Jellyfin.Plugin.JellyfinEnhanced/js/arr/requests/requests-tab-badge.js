@@ -1,284 +1,485 @@
-// /js/arr/requests/requests-tab-badge.js
-// Badge on the Requests tab of the Home page. It shows one of two numbers, each with its own setting:
-// - to people who can approve: how many requests wait for approval (#1181);
-// - to everyone else: how many of their own requests changed status since they last opened the
-//   page (#1182). Opening the page clears it.
-// The server says which of them a user has, so the rest stops being asked for. Works for the native tab and the Custom Tabs one alike: both
-// mount a `.jellyfinenhanced.requests` placeholder inside their panel, and the tab button is the
-// one that shares the panel's data-index.
-(function () {
-  'use strict';
-
-  const JE = window.JellyfinEnhanced;
-  const cfg = JE?.pluginConfig;
-  if (!cfg?.DownloadsPageEnabled || (!cfg.DownloadsTabBadgeEnabled && !cfg.DownloadsStatusBadgeEnabled)) return;
-  if (!cfg.DownloadsUseNativeTab && !cfg.DownloadsUseCustomTabs) return;
-
-  const BADGE_CLASS = 'je-requests-tab-badge';
-  const ACCENT_CLASS = 'je-requests-tab-accent';
-  const STYLE_ID = 'je-requests-tab-badge-css';
-  const LINK_ID = 'je-native-tab-link-requests';
-  const logPrefix = '🪼 Jellyfin Enhanced: [requests-tab-badge]';
-
-  /** Accent the stylesheet was last written for. */
-  let stylesFor = null;
-  /**
-   * The two counts, the first that applies wins. `allowed` is false once the server said this one is
-   * not for this user (nothing more to fetch), true once it said it is, null before that. `count` is
-   * the last known number. `unknown` counts consecutive answers that said neither.
-   */
-  const pending = {
-    path: '/arr/requests/pending-count', answer: 'canApprove', accent: cfg.DownloadsTabBadgeAccent,
-    label: 'requests_pending_badge_label', fallback: ['{count} pending request', '{count} pending requests'],
-    enabled: () => !!cfg.DownloadsTabBadgeEnabled, allowed: null, count: null, unknown: 0,
-  };
-  const updates = {
-    path: '/arr/requests/status-changes', answer: 'tracked', accent: cfg.DownloadsStatusBadgeAccent,
-    label: 'requests_updates_badge_label', fallback: ['{count} request update', '{count} request updates'],
-    // The user's own switch, read each time: it can change while the page is open.
-    enabled: () => !!cfg.DownloadsStatusBadgeEnabled && JE.currentSettings?.requestsStatusBadgeEnabled !== false,
-    allowed: null, count: null, unknown: 0,
-  };
-  let timer = null;
-  let inFlight = false;
-  /** How often to recount: the page's own poll interval. */
-  const pollMs = Math.min(300, Math.max(15, Number(cfg.DownloadsPollIntervalSeconds) || 30)) * 1000;
-  /** The Requests page showed its list and the server has not confirmed it yet. */
-  let seenQueued = false;
-  /** When an unconfirmed visit is given up: sent much later it would clear changes made since, never shown. */
-  let seenExpires = 0;
-  /** It showed its list again while a recount was running. */
-  let shownMeanwhile = false;
-  /** Bumped on sign-out or user change so a late reply is dropped. */
-  let epoch = 0;
-
-  /** @returns {boolean} Whether the current URL is the Home page. */
-  function isOnHome() {
-    const hash = window.location.hash;
-    return hash === '' || hash === '#/home' || hash === '#/home.html'
-      || hash.indexOf('#/home?') !== -1 || hash.indexOf('#/home.html?') !== -1
-      || hash.indexOf('#/home#') === 0 || hash.indexOf('#/home.html#') === 0;
-  }
-
-  /** @returns {boolean} Whether a Requests entry is on screen: the Home tab strip, or the header link that stays on every page. */
-  function isShown() {
-    return isOnHome() || !!document.getElementById(LINK_ID);
-  }
-
-  /** Adds the badge CSS once; colours follow the theme accent. */
-  function injectStyles() {
-    const accent = JE.themer?.getThemeVariables?.()?.primaryAccent || '#00a4dc';
-    if (accent === stylesFor && document.getElementById(STYLE_ID)) return;
-    stylesFor = accent;
-    JE.core.ui.injectCss(STYLE_ID, `
-      .emby-tab-button.${ACCENT_CLASS} .emby-button-foreground, #${LINK_ID}.${ACCENT_CLASS} { color: ${accent}; }
-      .emby-tab-button.je-requests-tab-badged { position: relative; }
-      .${BADGE_CLASS} {
-        display: inline-flex; align-items: center; justify-content: center;
-        min-width: 1.35em; height: 1.35em; padding: 0 0.4em; margin-inline-start: 0.5em;
-        border-radius: 0.7em; box-sizing: border-box;
-        background: ${accent}; color: #fff; font-size: 0.75em; font-weight: 600; line-height: 1;
-      }
-      .${BADGE_CLASS}.je-requests-tab-badge-link {
-        position: absolute; top: 0; right: 0; margin: 0; font-size: 0.65em; pointer-events: none;
-      }
-      /* The header link is a round button that clips its corners, so sit the badge inside the circle. */
-      #${LINK_ID} > .${BADGE_CLASS}.je-requests-tab-badge-link { top: 6px; right: 6px; }
-      #${LINK_ID} { position: relative; }
-      .je-launcher-icon:has(.je-requests-tab-badge-link) { position: relative; }
-      /* Link folded into the header's More menu: mark the More button too, so the count is not hidden. */
-      .je-header-actions-host:has(#${LINK_ID}.je-header-overflowed .${BADGE_CLASS}) #je-header-launcher { position: relative; }
-      .je-header-actions-host:has(#${LINK_ID}.je-header-overflowed .${BADGE_CLASS}) #je-header-launcher::after {
-        content: ''; position: absolute; top: 8px; right: 8px; width: 0.6em; height: 0.6em;
-        border-radius: 50%; background: ${accent};
-      }
-    `);
-  }
-
-  /** @returns {HTMLElement[]} Every element that should carry the badge right now. */
-  function findTargets() {
-    const targets = [];
-    document.querySelectorAll('.jellyfinenhanced.requests').forEach(function (marker) {
-      const panel = marker.closest('.tabContent');
-      const index = panel?.getAttribute('data-index');
-      if (index == null) return;
-      document.querySelectorAll('.emby-tabs-slider .emby-tab-button[data-index="' + index + '"]').forEach(function (btn) {
-        if (!targets.includes(btn)) targets.push(btn);
-      });
-    });
-    const link = document.getElementById(LINK_ID);
-    if (link) targets.push(link);
-    return targets;
-  }
-
-  /** @returns {boolean} Whether a count is on and the server has not ruled it out for this user. */
-  const applies = (source) => source.enabled() && source.allowed !== false;
-
-  /** @returns {object|null} The count to show: approvers keep the pending one, also at zero. */
-  function shownSource() {
-    if (applies(pending) && pending.allowed) return pending;
-    return applies(updates) && updates.allowed ? updates : null;
-  }
-
-  /** Draws, updates or removes the badge on every target for the current count. */
-  function paint() {
-    const source = shownSource();
-    const count = source?.count;
-    const show = typeof count === 'number' && count > 0;
-    const text = count > 99 ? '99+' : String(count);
-    const targets = findTargets();
-
-    // Only our own two homes: the More menu draws its own copy of the link's badge.
-    document.querySelectorAll('.emby-tabs-slider .' + BADGE_CLASS + ', #' + LINK_ID + ' .' + BADGE_CLASS).forEach(function (el) {
-      if (!show || !targets.some(function (t) { return t.contains(el); })) el.remove();
-    });
-    document.querySelectorAll('.' + ACCENT_CLASS).forEach(function (el) {
-      if (!show || !source.accent || !targets.includes(el)) el.classList.remove(ACCENT_CLASS);
-    });
-    if (!show) return;
-
-    injectStyles();
-    targets.forEach(function (target) {
-      const isLink = target.id === LINK_ID;
-      let badge = target.querySelector('.' + BADGE_CLASS);
-      if (!badge) {
-        badge = document.createElement('span');
-        badge.className = BADGE_CLASS + (isLink ? ' je-requests-tab-badge-link' : '');
-        (isLink ? target : (target.querySelector('.emby-button-foreground') || target)).appendChild(badge);
-      }
-      const label = (count === 1
-        ? (JE.t?.(source.label + '_one') || source.fallback[0])
-        : (JE.t?.(source.label) || source.fallback[1])).replace('{count}', () => String(count));
-      if (badge.textContent !== text) badge.textContent = text;
-      badge.setAttribute('aria-label', label);
-      badge.title = label;
-      if (!isLink) target.classList.add('je-requests-tab-badged');
-      if (source.accent) target.classList.add(ACCENT_CLASS);
-    });
-  }
-
-  /**
-   * Asks the server for one count and keeps the answer. A failed call throws; one without a number
-   * leaves the count as it was.
-   * @param {object} source - `pending` or `updates`.
-   * @param {boolean} [seen] - Tell the server the user has seen their requests instead of only asking.
-   * @returns {Promise<boolean>} Whether the server settled it: with a number, or by ruling this count out.
-   */
-  async function ask(source, seen) {
-    const mine = epoch;
-    const data = await JE.core.api.plugin(source.path + (seen ? '/seen' : ''), seen ? { method: 'POST', skipRetry: true } : { skipRetry: true });
-    if (mine !== epoch) return false;
-    const answer = data?.[source.answer];
-    if (answer === null || answer === undefined) {
-      // Not answered (Seerr user lookup failed or not linked): try a few more times, then stop. Someone
-      // who had an answer before is linked, so that is an outage: keep asking.
-      if (source.allowed !== true && ++source.unknown >= 3) source.allowed = false;
-      return source.allowed === false;
+(() => {
+"use strict";
+(() => {
+  // client/src/host/context.ts
+  function featureContext(feature, core, slots) {
+    const shared = core.core?.featureContext;
+    if (typeof shared !== "function") {
+      throw new Error(`${feature}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);
     }
-    source.unknown = 0;
-    source.allowed = answer === true;
-    if (!source.allowed) source.count = null;
-    else if (typeof data.count === 'number') source.count = data.count;
-    return !source.allowed || typeof data.count === 'number';
+    return shared(feature, core, slots);
   }
 
-  /** Runs ask() and turns a failed call into "not settled". */
-  async function tryAsk(source, seen) {
+  // client/src/features/downloads/host.ts
+  function downloadsHost() {
+    var _a;
+    const host = window;
+    const JE = host.JellyfinEnhanced;
+    if (!JE) throw new Error("Downloads loaded before Jellyfin Enhanced");
+    const ctx = featureContext("downloads", JE, {
+      facades: ["downloadsPage", "initializeDownloadsPage", "requestsTabBadge"],
+      internalSlots: ["requestsPage"],
+      internalsObject: () => JE.internals || (JE.internals = {})
+    });
+    const P = (_a = ctx.own).requestsPage || (_a.requestsPage = {});
+    return { JE, P, host, ctx, getApi: () => {
+      if (!host.ApiClient) throw new Error("API client unavailable");
+      return host.ApiClient;
+    } };
+  }
+
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE, feature) {
+    let started = false;
+    return JE.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
+  }
+
+  // client/src/features/downloads/validation.ts
+  function record(v) {
+    return typeof v === "object" && v !== null && !Array.isArray(v);
+  }
+
+  // client/src/features/downloads/pending-count.ts
+  var LOG = "🪼 Jellyfin Enhanced: [requests-tab-badge]";
+  var MOST_UNKNOWN = 3;
+  var SEEN_CHANNEL = "je-requests-seen";
+  var makeSource = (path, key, enabled) => ({ path, key, enabled, allowed: null, count: null, unknown: 0 });
+  function readAnswer(value, key) {
+    const obj = record(value) ? value : {};
+    const flag = obj[key], count = obj.count;
+    return {
+      flag: typeof flag === "boolean" ? flag : null,
+      count: typeof count === "number" && Number.isInteger(count) && count >= 0 ? count : null
+    };
+  }
+  function openSeenChannel(onSeen) {
+    if (typeof BroadcastChannel !== "function") return null;
     try {
-      return await ask(source, seen);
-    } catch (err) {
-      console.debug(logPrefix + ' count unavailable:', err?.message || err);
-      return false;
+      const channel = new BroadcastChannel(SEEN_CHANNEL);
+      channel.onmessage = ({ data }) => {
+        if (record(data) && typeof data.session === "string" && data.session) onSeen(data.session);
+      };
+      return {
+        broadcast: (session) => {
+          if (session) channel.postMessage({ session });
+        },
+        close: () => channel.close()
+      };
+    } catch {
+      return null;
     }
   }
-
-  /** Recounts what applies to this user and repaints. A failed or empty answer leaves the badge as it was. */
-  async function refresh() {
-    if (inFlight || document.hidden || !(seenQueued || isShown())) return;
-    const mine = epoch;
-    inFlight = true;
-    if (Date.now() > seenExpires) seenQueued = false;
-    const seen = seenQueued;
-    shownMeanwhile = false;
-    if (applies(pending)) await tryAsk(pending);
-    if (mine === epoch) {
-      // A visit is recorded whichever count is shown and even while the user has theirs switched off, so
-      // that turning it on later does not bring back what they have already looked at.
-      const record = seen && !!cfg.DownloadsStatusBadgeEnabled && updates.allowed !== false;
-      let recorded = true;
-      if (record) recorded = await tryAsk(updates, true);
-      else if (!pending.allowed && applies(updates)) await tryAsk(updates);
-      // Not confirmed: stays owed, and the next recount tries again.
-      if (mine === epoch && seen) seenQueued = !recorded || shownMeanwhile;
+  function createBadgeCounts(JE, host, hasPlace, changed) {
+    const pending = makeSource("/arr/requests/pending-count", "canApprove", () => JE.pluginConfig?.DownloadsTabBadgeEnabled === true);
+    const updates = makeSource(
+      "/arr/requests/status-changes",
+      "tracked",
+      () => JE.pluginConfig?.DownloadsStatusBadgeEnabled === true && JE.currentSettings?.requestsStatusBadgeEnabled !== false
+    );
+    let decided = 0;
+    let settled = 0;
+    let mayAsk = true;
+    let timer;
+    let reading;
+    let visiting;
+    let seenQueued = false;
+    let seenExpires = 0;
+    let seenSeq = 0;
+    let answersGen = 0;
+    const pollMs = () => Math.min(300, Math.max(15, Number(JE.pluginConfig?.DownloadsPollIntervalSeconds) || 30)) * 1e3;
+    const applies = (s) => s.enabled() && s.allowed !== false;
+    const isApprover = () => applies(pending) && pending.allowed === true;
+    const statusOffered = () => JE.pluginConfig?.DownloadsStatusBadgeEnabled === true;
+    function currentSession() {
+      const api = host.ApiClient, user = api?.getCurrentUserId?.();
+      if (!api || !user) return "";
+      try {
+        return `${api.getUrl("/")}|${user}`;
+      } catch {
+        return "";
+      }
     }
-    if (mine !== epoch) return;
-    inFlight = false;
-    paint();
-    if (!applies(pending) && !applies(updates)) stop();
-    if (shownMeanwhile) refresh();
-  }
-
-  /**
-   * The Requests page has just loaded its list: recount and, if it is on screen, count the user's own
-   * changes as seen.
-   * @param {CustomEvent} event - Carries `detail.shown`.
-   */
-  function onRequestsChanged(event) {
-    if (event.detail?.shown) {
-      seenQueued = true;
-      seenExpires = Date.now() + pollMs * 1.5;
-      shownMeanwhile = inFlight;
+    const seenChannel = openSeenChannel((session) => {
+      if (session !== currentSession()) return;
+      seenSeq++;
+      updates.count = 0;
+      changed();
+    });
+    const stopTimer = () => {
+      clearInterval(timer);
+      timer = void 0;
+    };
+    const stopIfIdle = () => {
+      if (!applies(pending) && !applies(updates)) stopTimer();
+    };
+    const stop = () => {
+      stopTimer();
+      reading?.abort();
+      reading = void 0;
+    };
+    const resetSource = (s) => {
+      s.allowed = null;
+      s.count = null;
+      s.unknown = 0;
+      if (s === pending) decided = settled = 0;
+    };
+    const visitDue = () => {
+      if (seenQueued && Date.now() > seenExpires) seenQueued = false;
+      return seenQueued && statusOffered() && updates.allowed !== false;
+    };
+    function accept(s, answer, knownSettled) {
+      if (answer.flag === null) {
+        if (s.allowed !== true && ++s.unknown >= MOST_UNKNOWN) s.allowed = false;
+        return s.allowed === false;
+      }
+      s.unknown = 0;
+      s.allowed = answer.flag;
+      if (!s.allowed) {
+        s.count = null;
+        return true;
+      }
+      if (answer.count === null) return false;
+      s.count = answer.count;
+      if (s === pending) settled -= knownSettled;
+      return true;
     }
-    refresh();
+    async function tryGet(s, mine, knownSettled, seenAtStart) {
+      try {
+        const value = await JE.core.api.plugin(s.path, { skipRetry: true, skipCache: true, givesWay: true, signal: mine.signal });
+        if (reading !== mine || s === updates && seenAtStart !== seenSeq) return;
+        accept(s, readAnswer(value, s.key), knownSettled);
+      } catch (error) {
+        if (reading === mine) console.debug(`${LOG} count unavailable:`, error);
+      }
+    }
+    async function read(force = false, skipUpdates = false) {
+      if (!mayAsk || document.hidden || !hasPlace()) return;
+      const askPending = applies(pending);
+      const askUpdates = !skipUpdates && !visiting && !visitDue() && !isApprover() && applies(updates);
+      if (!askPending && !askUpdates) return;
+      if (reading) {
+        if (!force) return;
+        reading.abort();
+      }
+      const mine = reading = new AbortController(), seenAtStart = seenSeq;
+      if (askPending) await tryGet(pending, mine, settled, seenAtStart);
+      if (reading === mine && !skipUpdates && !visiting && !visitDue() && !isApprover() && applies(updates)) {
+        await tryGet(updates, mine, 0, seenAtStart);
+      }
+      if (reading !== mine) return;
+      reading = void 0;
+      if (pending.allowed === true && hasPlace()) startTimer();
+      changed();
+      stopIfIdle();
+    }
+    async function sendVisit() {
+      if (!mayAsk || document.hidden || visiting || !visitDue()) return;
+      seenQueued = false;
+      const mine = visiting = new AbortController(), gen = answersGen;
+      let recorded = false;
+      try {
+        const value = await JE.core.api.plugin(`${updates.path}/seen`, { method: "POST", skipRetry: true, skipCache: true, signal: mine.signal });
+        if (visiting !== mine) return;
+        if (gen === answersGen) recorded = accept(updates, readAnswer(value, updates.key), 0);
+      } catch (error) {
+        if (visiting === mine) console.debug(`${LOG} count unavailable:`, error);
+      }
+      if (visiting !== mine) return;
+      visiting = void 0;
+      if (gen !== answersGen) {
+        if (visitDue()) return sendVisit();
+        return;
+      }
+      if (recorded) {
+        if (updates.allowed === true) {
+          seenSeq++;
+          updates.count = 0;
+          seenChannel?.broadcast(currentSession());
+        }
+      } else if (statusOffered() && updates.allowed !== false && Date.now() <= seenExpires) {
+        seenQueued = true;
+      }
+      if (updates.allowed === true && hasPlace()) startTimer();
+      changed();
+      stopIfIdle();
+      if (recorded && visitDue()) return sendVisit();
+    }
+    function poll() {
+      if (document.hidden) return;
+      if (visitDue()) void sendVisit();
+      if (timer !== void 0 && !reading) void read(false);
+    }
+    function startTimer() {
+      if (!mayAsk || timer !== void 0 || !applies(pending) && !applies(updates)) return false;
+      timer = window.setInterval(poll, pollMs());
+      return true;
+    }
+    function start2() {
+      if (startTimer()) void read(false);
+    }
+    async function recount() {
+      if (visitDue()) {
+        await Promise.all([hasPlace() && applies(pending) ? read(true, true) : void 0, sendVisit()]);
+        return;
+      }
+      await read(true);
+    }
+    function applyChange(c = {}) {
+      if (c.pendingSwitched || c.answersChanged) resetSource(pending);
+      if (c.updatesSwitched || c.answersChanged) {
+        resetSource(updates);
+        if (!statusOffered()) seenQueued = false;
+      }
+      if (c.answersChanged) answersGen++;
+      if (c.pendingSwitched || c.updatesSwitched || c.intervalChanged || c.answersChanged) stop();
+      changed();
+      if (!applies(pending) && !applies(updates)) {
+        stop();
+        return;
+      }
+      if (!hasPlace()) return;
+      if (timer === void 0) start2();
+      else if (c.settingChanged && applies(updates) && !isApprover()) void read(true);
+    }
+    return {
+      current() {
+        if (isApprover()) {
+          const count = pending.count === null ? null : Math.max(0, pending.count - decided - settled);
+          return count !== null && count > 0 ? { kind: "pending", count } : null;
+        }
+        return applies(updates) && updates.allowed === true && updates.count !== null && updates.count > 0 ? { kind: "updates", count: updates.count } : null;
+      },
+      decision(step) {
+        if (step === "decided") decided++;
+        else if (decided > 0) {
+          decided--;
+          if (step === "settled") settled++;
+        }
+        changed();
+      },
+      start: start2,
+      stop,
+      poll,
+      recount,
+      applyChange,
+      requestsChanged(shown) {
+        if (!shown) return recount();
+        if (pending.unknown >= MOST_UNKNOWN) resetSource(pending);
+        if (updates.unknown >= MOST_UNKNOWN) resetSource(updates);
+        seenQueued = true;
+        seenExpires = Date.now() + pollMs() * 1.5;
+        const pendingRead = hasPlace() && applies(pending) ? read(true, true) : void 0;
+        return Promise.all([pendingRead, sendVisit()]).then(() => void 0);
+      },
+      forget() {
+        mayAsk = false;
+        stop();
+        visiting?.abort();
+        visiting = void 0;
+        seenQueued = false;
+        resetSource(pending);
+        resetSource(updates);
+      },
+      begin() {
+        mayAsk = true;
+      },
+      dispose() {
+        seenChannel?.close();
+      }
+    };
   }
 
-  /** The user turned their own count on or off: show or hide it at once. */
-  function settingChanged() {
-    paint();
-    onNavigate();
-    refresh();
+  // client/src/features/downloads/requests-changed.ts
+  var REQUESTS_CHANGED = "je:requests-changed";
+  var WAITING_CHANGED = "je:requests-waiting";
+
+  // client/src/features/shared/tab-container.ts
+  var isHomeAddress = (hash) => /^(?:#!?\/home(?:\.html)?(?:[?#].*)?)?$/.test(hash);
+  var KEEP_MS = 30 * 6e4;
+
+  // client/src/features/downloads/tab-badge.css
+  var tab_badge_default = ".emby-tab-button.je-requests-tab-accent .emby-button-foreground,\n#je-native-tab-link-requests.je-requests-tab-accent {\n  color: var(--je-requests-badge-accent);\n}\n.je-requests-tab-badge {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  min-width: 1.35em;\n  height: 1.35em;\n  padding: 0 0.4em;\n  margin-inline-start: 0.5em;\n  border-radius: 0.7em;\n  box-sizing: border-box;\n  background: var(--je-requests-badge-accent);\n  color: #fff;\n  font-size: 0.75em;\n  font-weight: 600;\n  line-height: 1;\n}\n.je-requests-tab-badge.je-requests-tab-badge-link {\n  position: absolute;\n  top: 0;\n  right: 0;\n  margin: 0;\n  font-size: 0.65em;\n  pointer-events: none;\n}\n/* The header link is a round button that clips its corners, so the badge sits inside the circle. */\n#je-native-tab-link-requests { position: relative; }\n#je-native-tab-link-requests > .je-requests-tab-badge.je-requests-tab-badge-link { top: 6px; right: 6px; }\n/* The More menu shows a copy of the link, badge included. */\n.je-launcher-icon:has(.je-requests-tab-badge-link) { position: relative; }\n/* The link is folded into the More menu: a dot on the More button says that there is a count inside. */\n.je-header-actions-host:has(#je-native-tab-link-requests.je-header-overflowed .je-requests-tab-badge) #je-header-launcher { position: relative; }\n.je-header-actions-host:has(#je-native-tab-link-requests.je-header-overflowed .je-requests-tab-badge) #je-header-launcher::after {\n  content: '';\n  position: absolute;\n  top: 8px;\n  right: 8px;\n  width: 0.6em;\n  height: 0.6em;\n  border-radius: 50%;\n  background: var(--je-requests-badge-accent);\n}\n";
+
+  // client/src/features/downloads/tab-badge-view.ts
+  var BADGE_CLASS = "je-requests-tab-badge";
+  var LINK_BADGE_CLASS = "je-requests-tab-badge-link";
+  var ACCENT_CLASS = "je-requests-tab-accent";
+  var STYLE_ID = "je-requests-tab-badge-css";
+  var ACCENT_PROPERTY = "--je-requests-badge-accent";
+  var LINK_ID = "je-native-tab-link-requests";
+  var TAB_BUTTONS = ".emby-tabs-slider .emby-tab-button";
+  function tabButtons() {
+    if (!window.document || !isHomeAddress(window.location.hash)) return [];
+    const indexes = new Set([...document.querySelectorAll(".jellyfinenhanced.requests")].map((placeholder) => placeholder.closest(".tabContent")?.getAttribute("data-index")));
+    return [...document.querySelectorAll(TAB_BUTTONS)].filter((button) => {
+      const index = button.getAttribute("data-index");
+      return index !== null && indexes.has(index);
+    });
+  }
+  function badgeTargets() {
+    if (!window.document) return [];
+    const link = document.getElementById(LINK_ID);
+    return link ? [...tabButtons(), link] : tabButtons();
+  }
+  var badgeHasPlace = () => badgeTargets().length > 0;
+  function createBadgeView(JE) {
+    function applyStyles() {
+      const accent = JE.themer?.getThemeVariables?.().primaryAccent || "#00a4dc";
+      const root = document.documentElement.style;
+      if (root.getPropertyValue(ACCENT_PROPERTY) !== accent) root.setProperty(ACCENT_PROPERTY, accent);
+      if (!document.getElementById(STYLE_ID)) JE.core.ui.injectCss(STYLE_ID, tab_badge_default);
+    }
+    function labelFor(kind, count) {
+      const text = kind === "updates" ? count === 1 ? JE.t("requests_updates_badge_label_one") || "{count} request update" : JE.t("requests_updates_badge_label") || "{count} request updates" : count === 1 ? JE.t("requests_pending_badge_label_one") || "{count} pending request" : JE.t("requests_pending_badge_label") || "{count} pending requests";
+      return text.replace("{count}", () => String(count));
+    }
+    function accentEnabled(kind) {
+      return kind === "updates" ? JE.pluginConfig?.DownloadsStatusBadgeAccent === true : JE.pluginConfig?.DownloadsTabBadgeAccent === true;
+    }
+    function drawOn(target, shown) {
+      let badge = target.querySelector(`.${BADGE_CLASS}`);
+      if (!badge) {
+        badge = document.createElement("span");
+        const isLink = target.id === LINK_ID;
+        badge.className = isLink ? `${BADGE_CLASS} ${LINK_BADGE_CLASS}` : BADGE_CLASS;
+        (isLink ? target : target.querySelector(".emby-button-foreground") ?? target).appendChild(badge);
+      }
+      const label = labelFor(shown.kind, shown.count);
+      const text = shown.count > 99 ? "99+" : String(shown.count);
+      if (badge.title === label && badge.textContent === text) return;
+      badge.textContent = text;
+      badge.title = label;
+      badge.setAttribute("aria-label", label);
+    }
+    const drawnOn = /* @__PURE__ */ new Set();
+    let isSwept = false;
+    function takeOff(target) {
+      target.querySelector(`.${BADGE_CLASS}`)?.remove();
+      target.classList.remove(ACCENT_CLASS);
+      drawnOn.delete(target);
+    }
+    return {
+      /** @param badge - Null: not known, zero, or not for this user. Nothing is shown then. */
+      draw(badge) {
+        if (!window.document) return;
+        const shown = badge !== null && badge.count > 0 ? badge : null;
+        const targets = shown === null ? [] : badgeTargets();
+        drawnOn.forEach((target) => {
+          if (!targets.includes(target)) takeOff(target);
+        });
+        if (!targets.length && isSwept) return;
+        isSwept = true;
+        const accented = shown !== null && accentEnabled(shown.kind) ? targets : [];
+        document.querySelectorAll(`.emby-tabs-slider .${BADGE_CLASS}, #${LINK_ID} .${BADGE_CLASS}`).forEach((el) => {
+          if (!targets.some((target) => target.contains(el))) el.remove();
+        });
+        document.querySelectorAll(`.${ACCENT_CLASS}`).forEach((element) => {
+          if (!accented.includes(element)) element.classList.remove(ACCENT_CLASS);
+        });
+        if (shown === null || !targets.length) return;
+        applyStyles();
+        targets.forEach((target) => {
+          drawOn(target, shown);
+          drawnOn.add(target);
+        });
+        accented.forEach((target) => {
+          if (!target.classList.contains(ACCENT_CLASS)) target.classList.add(ACCENT_CLASS);
+        });
+      }
+    };
   }
 
-  /** Stops the periodic recount. */
-  function stop() {
-    if (timer) { clearInterval(timer); timer = null; }
+  // client/src/features/downloads/tab-badge.ts
+  function install({ JE, ctx, host }) {
+    if (ctx.own.requestsTabBadge) return;
+    liveFeature(JE, {
+      name: "requests-tab-badge",
+      answers: true,
+      words: true,
+      config: [
+        "DownloadsPageEnabled",
+        "DownloadsTabBadgeEnabled",
+        "DownloadsTabBadgeAccent",
+        "DownloadsStatusBadgeEnabled",
+        "DownloadsStatusBadgeAccent",
+        "DownloadsUseNativeTab",
+        "DownloadsUseCustomTabs",
+        "DownloadsPollIntervalSeconds"
+      ],
+      settings: ["requestsStatusBadgeEnabled"],
+      enabled: () => {
+        const config = JE.pluginConfig;
+        return !!(config?.DownloadsPageEnabled && (config.DownloadsTabBadgeEnabled || config.DownloadsStatusBadgeEnabled) && (config.DownloadsUseNativeTab || config.DownloadsUseCustomTabs));
+      },
+      start: (undo) => start(JE, ctx, host, undo)
+    })();
+  }
+  function start(JE, ctx, host, undo) {
+    const view = createBadgeView(JE);
+    const draw = () => view.draw(counts.current());
+    const counts = createBadgeCounts(JE, host, badgeHasPlace, draw);
+    function update() {
+      if (badgeHasPlace()) counts.start();
+      else counts.stop();
+      draw();
+    }
+    function forgetUser() {
+      counts.forget();
+      draw();
+    }
+    const lifetime = new AbortController();
+    const { signal } = lifetime;
+    const lifecycle = JE.core.lifecycle?.register("requests-tab-badge-count");
+    lifecycle?.track(lifetime);
+    undo(() => {
+      lifecycle?.untrack(lifetime);
+      lifetime.abort();
+    });
+    const unsubscribe = [JE.session?.onUserChange("requests-tab-badge", forgetUser), JE.core.navigation.onNavigate(update)];
+    signal.addEventListener("abort", () => {
+      unsubscribe.forEach((end) => {
+        if (typeof end === "function") end();
+      });
+      Object.assign(ctx.own, { requestsTabBadge: void 0 });
+      counts.dispose();
+      forgetUser();
+    }, { once: true });
+    document.addEventListener("je:user-data-loaded", () => {
+      forgetUser();
+      counts.begin();
+      update();
+    }, { signal });
+    document.addEventListener("visibilitychange", () => counts.poll(), { signal });
+    document.addEventListener(REQUESTS_CHANGED, (event) => {
+      void counts.requestsChanged(event.detail?.shown);
+    }, { signal });
+    document.addEventListener(WAITING_CHANGED, (event) => counts.decision(event.detail), { signal });
+    undo(JE.helpers.observeTabContainers("requests-tab-badge", ".jellyfinenhanced.requests", () => {
+      if (!signal.aborted) update();
+    }));
+    ctx.own.requestsTabBadge = {
+      refresh: () => counts.recount(),
+      settingChanged: () => counts.applyChange({ settingChanged: true })
+    };
+    update();
+    return (change) => {
+      if (change.user) return;
+      counts.applyChange({
+        pendingSwitched: change.config.has("DownloadsTabBadgeEnabled"),
+        updatesSwitched: change.config.has("DownloadsStatusBadgeEnabled"),
+        intervalChanged: change.config.has("DownloadsPollIntervalSeconds"),
+        answersChanged: change.answers,
+        settingChanged: change.settings.has("requestsStatusBadgeEnabled")
+      });
+    };
   }
 
-  /** Starts the periodic recount at the page's own poll interval, and counts once now. */
-  function start() {
-    // Already running: the tab watcher calls this on every Home mutation, and must not recount each time.
-    if (timer || (!applies(pending) && !applies(updates))) return;
-    refresh();
-    timer = setInterval(refresh, pollMs);
-  }
-
-  /** Starts or stops the recount as the user enters or leaves the Home page. */
-  function onNavigate() {
-    if (isShown()) start(); else stop();
-  }
-
-  // jellyfin-web navigates with pushState, which fires no hashchange: the shared navigation owner sees both.
-  JE.core.navigation.onNavigate(onNavigate);
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
-  document.addEventListener('je:requests-changed', onRequestsChanged);
-  document.addEventListener('je:user-data-loaded', function () {
-    // A different person may be signed in now: their permission is their own.
-    epoch++;
-    inFlight = false;
-    seenQueued = false;
-    shownMeanwhile = false;
-    [pending, updates].forEach(function (source) { source.allowed = null; source.count = null; source.unknown = 0; });
-    paint();
-    onNavigate();
-  });
-
-  // Tab buttons are rebuilt on SPA navigation and by Custom Tabs; draw again whenever they appear.
-  JE.helpers.observeTabContainers('requests-tab-badge', '.jellyfinenhanced.requests', function () {
-    if (isShown()) paint();
-    onNavigate();
-  });
-
-  onNavigate();
-
-  JE.requestsTabBadge = { refresh: refresh, settingChanged: settingChanged };
+  // client/src/features/downloads/tab-badge-entry.ts
+  install(downloadsHost());
 })();
+})();
+//# sourceMappingURL=requests-tab-badge.js.map

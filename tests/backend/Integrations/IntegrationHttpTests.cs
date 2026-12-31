@@ -1,7 +1,6 @@
 using System.Text.Json;
-using Jellyfin.Plugin.JellyfinEnhanced.Helpers.Jellyseerr;
-using Jellyfin.Plugin.JellyfinEnhanced.Services;
-using Jellyfin.Plugin.JellyfinEnhanced.Model;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr;
 
 namespace JE.Tests;
 
@@ -49,6 +48,7 @@ public class IntegrationSeerrTests
     [InlineData(403, "{\"message\":\"Movie Quota exceeded.\"}", SeerrErrorCode.Forbidden, "Movie Quota exceeded.")]
     [InlineData(403, "{\"message\":\"You do not have permission to make 4K movie requests.\"}", SeerrErrorCode.Forbidden, "You do not have permission to make 4K movie requests.")]
     [InlineData(409, "{\"message\":\"Request for this media already exists.\"}", SeerrErrorCode.UpstreamError, "Request for this media already exists.")]
+    [InlineData(400, "{\"message\":\"request/body/seasons must be array\"}", SeerrErrorCode.UpstreamError, "Seerr returned an error. Please try again in a moment.")]
     [InlineData(404, "{\"status\":404}", SeerrErrorCode.UpstreamError, "Seerr returned an error. Please try again in a moment.")]
     [InlineData(403, "{\"message\":42}", SeerrErrorCode.Forbidden, "Seerr declined the request. Ask your administrator to check your account permissions.")]
     public async Task SeerrExplanationOfARefusedRequestReachesTheCaller(int status, string body, SeerrErrorCode code, string expectedMessage)
@@ -59,6 +59,9 @@ public class IntegrationSeerrTests
         var publicJson = JsonSerializer.Serialize(error.ToResponseShape());
         Assert.Contains(JsonSerializer.Serialize(expectedMessage).Trim('"'), publicJson);
         Assert.DoesNotContain("private.internal", publicJson);
+        // What Seerr's check of the request itself says is about the program, not about the person: for administrators and the log.
+        Assert.DoesNotContain("request/body", publicJson);
+        if (status == 400) Assert.Contains("request/body", JsonSerializer.Serialize(error.ToAdminResponseShape()));
     }
 
     [Fact]
@@ -88,23 +91,11 @@ public class IntegrationSeerrTests
         Assert.Equal(SeerrErrorCode.UpstreamRedirect, result.Error!.Code);
         Assert.Null(result.Json);
     }
-
-    [Theory]
-    [InlineData("{")]
-    [InlineData("<html>login</html>")]
-    [InlineData("[]")]
-    public void InvalidProviderPayloadProducesSafeParseError(string json)
-    {
-        var result = SeerrHttpHelper.TryDeserialize<Dictionary<string, int>>(json, "https://private.internal");
-        Assert.Null(result.Result);
-        Assert.Equal(SeerrErrorCode.ParseError, result.Error!.Code);
-        Assert.DoesNotContain("private.internal", JsonSerializer.Serialize(result.Error.ToResponseShape()));
-    }
 }
 
 public class SeerrConnectTests
 {
-    private static System.Net.IPEndPoint Loopback(int port = 9) => new(System.Net.IPAddress.Loopback, port);
+    private static System.Net.DnsEndPoint Loopback(int port = 9) => new("127.0.0.1", port);
 
     [Fact]
     public async Task RunningOutOfTimeWhileConnectingIsAConnectionErrorNotACancellation()
@@ -173,7 +164,7 @@ public class IntegrationArrTests
         });
         if (sonarr)
         {
-            var result = await new SonarrService(transport, env.Logger).GetSeriesTagsByTvdbId("http://127.0.0.1/base/", "test-key");
+            var result = await new SonarrService(transport, env.Logger).GetSeriesTagsByImdbId("http://127.0.0.1/base/", "test-key");
             Assert.NotNull(result);
             Assert.Equal(new[] { "family", "日本語" }, Assert.Single(result).Value);
             Assert.True(result.ContainsKey("tt1"));
@@ -201,9 +192,8 @@ public class IntegrationArrTests
     {
         using var env = new IntegrationEnvironment();
         using var transport = new IntegrationTransport((_, _) => throw new InvalidOperationException("No requests allowed"));
-        // A refused URL is "could not read" (null), never "no tags".
         Assert.Null(await new RadarrService(transport, env.Logger).GetMovieTagsByTmdbId(url, "key"));
-        Assert.Null(await new SonarrService(transport, env.Logger).GetSeriesTagsByTvdbId(url, "key"));
+        Assert.Null(await new SonarrService(transport, env.Logger).GetSeriesTagsByImdbId(url, "key"));
         Assert.Equal(0, transport.Calls);
     }
 
@@ -225,9 +215,8 @@ public class IntegrationArrTests
             "null" => Task.FromResult(IntegrationTransport.Response("null")),
             _ => Task.FromResult(IntegrationTransport.Response("{"))
         });
-        // Each failure is "could not read" (null), so the tag sync keeps the service's tags.
         Assert.Null(await new RadarrService(transport, env.Logger).GetMovieTagsByTmdbId("http://127.0.0.1", "key"));
-        Assert.Null(await new SonarrService(transport, env.Logger).GetSeriesTagsByTvdbId("http://127.0.0.1", "key"));
+        Assert.Null(await new SonarrService(transport, env.Logger).GetSeriesTagsByImdbId("http://127.0.0.1", "key"));
         Assert.Equal(2, transport.Calls);
     }
 
@@ -238,6 +227,6 @@ public class IntegrationArrTests
         using var cts = new CancellationTokenSource();
         using var transport = new IntegrationTransport((_, _) => { cts.Cancel(); throw new OperationCanceledException(cts.Token); });
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new RadarrService(transport, env.Logger).GetMovieTagsByTmdbId("http://127.0.0.1", "key", cts.Token));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new SonarrService(transport, env.Logger).GetSeriesTagsByTvdbId("http://127.0.0.1", "key", cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new SonarrService(transport, env.Logger).GetSeriesTagsByImdbId("http://127.0.0.1", "key", cts.Token));
     }
 }

@@ -16,7 +16,7 @@ Use Jellyfin Enhanced's shortcuts, browsing tools, and player controls to make J
 
 ??? note "Personal defaults and saving changes"
 
-    Where an admin setting supplies a personal default, existing users keep their saved choices. Personal settings and shortcut overrides save automatically on the server for each account. Reload another open client to load changes.
+    Where an admin setting supplies a personal default, existing users keep their saved choices. Personal settings and shortcut overrides save automatically on the server for each account. Other open clients of your account follow by themselves.
 
     See [Enhanced Settings](enhanced-settings.md) and [Settings Overview](../getting-started/settings-overview.md) for the default/override workflow, including **Overview → Quick Actions → Apply all plugin settings to every user**.
 
@@ -77,9 +77,9 @@ Matching initial defaults are under admin [**Display → Random Button**](../ope
 
 ??? info "How random selection works"
 
-    JE samples up to 100 randomly ordered candidates, then applies the unwatched filter. Playlists and collections supply only their direct children; the whole-library query includes nested items.
+    JE picks from up to 100 randomly ordered candidates. With the unwatched filter on, Jellyfin chooses them from the unwatched titles only. Playlists and collections supply only their direct children; the whole-library query includes nested items.
 
-    If a pinned source is unavailable or a playlist/collection sample has no eligible titles, JE falls back directly to the library and shows a toast. It bypasses any other pinned source. An empty eligible library sample shows an error. An empty sample does not mean every item in the source is ineligible.
+    If a pinned source is unavailable or a playlist/collection has no eligible titles, JE falls back directly to the library and shows a toast. It bypasses any other pinned source. If the library has none either, it shows an error.
 
 ## Content Management
 
@@ -123,6 +123,8 @@ An already-hidden item shows a crossed-out eye; use it to **Unhide**. After a hi
 - **Unhide** restores an entry; **Add back to Continue Watching** restores a Continue Watching-only entry. **Unhide All for This Show** clears a series group.
 - **Unhide All** clears every entry on the page, even if search or **Scoped only** currently shows a subset. Entries hidden elsewhere since the page last loaded or saved your list stay.
 
+If your list is damaged, for example after a full disk, JE says so when a page opens and on the Hidden Content page. What can still be read of it stays hidden, and nothing can be changed until the file is repaired. **Start anew** keeps what can still be read, puts a copy of the damaged file beside it on the server and lets you hide and unhide again. Removing a title from **Continue Watching** or **Next Up** uses the same list and offers **Start anew** on the spot, also while Hidden Content is off.
+
 Personal settings in the Enhanced panel's **Hidden Content** section start from admin [**Pages → Hidden Content**](../open-in-jellyfin.md?tab=pages&card=hidden-content) defaults. Button visibility and filtering are separate settings. Every option, default and matching admin label is in [Enhanced settings → Hidden Content](enhanced-settings.md#hidden-content).
 
 Admin settings in [**Pages → Hidden Content**](../open-in-jellyfin.md?tab=pages&card=hidden-content); every option and default is in [Enhanced settings → Hidden Content administration](enhanced-settings.md#hidden-content-administration).
@@ -137,13 +139,13 @@ Admin settings in [**Pages → Hidden Content**](../open-in-jellyfin.md?tab=page
 
     Standard confirmation offers **Don't ask again for 15 minutes**. This preference is local to your browser and specific to your account. **Show Confirmation Dialog** controls the persistent preference. Episode/show and home-row choice dialogs still appear when you need to choose an action.
 
-    The other filter labels are identical in the personal and admin interfaces. Hidden Content preferences are saved with your per-account list on the server in `hidden-content.json`, separately from ordinary personal settings. If your list could not be loaded when the page opened, nothing shows as hidden and hides, unhides and preference changes are refused with a message until you reload, so the stored list is never replaced. Each change is saved onto your list as it is stored at that moment, so hides, unhides and preference changes made meanwhile on another device or by an administrator, and Continue Watching hides removed when you resumed playback, are kept; the page then shows the saved list. The standalone `#/hidden-content` route opens only with native Home tab and Custom Tabs placement off and no detected Plugin Pages integration for Hidden Content. See the [standalone-route table](../getting-started/pages-and-tabs.md#reach-the-pages-on-desktop-and-phone) for navigation conditions.
+    The other filter labels are identical in the personal and admin interfaces. Hidden Content preferences are saved with your per-account list on the server in `hidden-content.json`, separately from ordinary personal settings. If your list could not be loaded when the page opened, nothing shows as hidden and the first hide, unhide or preference change is refused with a message, so the stored list is never replaced; JE then loads the list, and trying again works. Each change is saved onto your list as it is stored at that moment, so hides, unhides and preference changes made meanwhile on another device or by an administrator, and Continue Watching hides removed when you resumed playback, are kept; the page then shows the saved list. The standalone `#/hidden-content` route opens only with native Home tab and Custom Tabs placement off and no detected Plugin Pages integration for Hidden Content. See the [standalone-route table](../getting-started/pages-and-tabs.md#reach-the-pages-on-desktop-and-phone) for navigation conditions.
 
     Cast hiding saves the person as a hidden item; it does not hide every movie or show featuring that person. A series hide can suppress its episodes and seasons through their series ID.
 
-    Server filtering also affects clients consuming covered Jellyfin list endpoints, even if they cannot show JE's eye buttons. Native filtering matches Jellyfin item/series IDs; Seerr filtering matches TMDB IDs. A Seerr-only hide does not guarantee hiding a later-added library item.
+    Server filtering also affects clients consuming covered Jellyfin list endpoints, **More Like This** and the **Suggestions** of a movie library among them, even if they cannot show JE's eye buttons. Native filtering matches Jellyfin item/series IDs; Seerr, Requests and Calendar filtering matches the TMDB ID together with the media type, so hiding a movie never hides the show that has the same number. A Seerr-only hide does not guarantee hiding a later-added library item.
 
-    Calendar filtering also matches normalized names, which can collide. Deleting a library item removes entries for its Jellyfin ID. Home Screen Sections' synthetic discovery/upcoming results are not equivalent to JE's integration results.
+    Calendar filtering also matches normalized names, which can collide. Deleting a library item removes entries for its Jellyfin ID. When a movie or episode only gets another file, as when Radarr or Sonarr upgrades it, its entries move to the new one: JE recognizes a movie by its own folder or its TMDB ID, a series by its TMDB ID, and an episode by its series and number. If several copies of the movie are added within a day, as in an HD and a 4K library, all of them are hidden. A copy that was there before you hid the movie stays visible, and so does what you show again. A deleted title that is back within a day, without a restart of the server in between, gets its entries back too. Home Screen Sections' synthetic discovery/upcoming results are not equivalent to JE's integration results.
 
 ### Remove from Continue Watching / Next Up
 
@@ -164,8 +166,8 @@ For multiple removable items, confirm the list of titles and rows. A single remo
 
 | Setting | Default | What it does |
 |---|---|---|
-| **Enable "Remove from Continue Watching"** — admin [**Display**](../open-in-jellyfin.md?tab=display&card=ui-preferences) | Off | Enables server row filtering and supplies the initial personal removal-button default. |
-| **Add Remove from Continue Watching & Next Up Buttons** — personal **UI Settings** | Off | Adds the menu actions. Turning it off retains earlier hides. |
+| **Enable "Remove from Continue Watching"** — admin [**Display**](../open-in-jellyfin.md?tab=display&card=ui-preferences) | Off | Enables server row filtering for everybody and supplies the initial personal removal-button default. |
+| **Add Remove from Continue Watching & Next Up Buttons** — personal **UI Settings** | Off | Adds the menu actions and keeps what you remove off these rows. Turning it off retains earlier hides, but they only count again once it, the administrator's switch above or Hidden Content is on. |
 
 To restore entries manually, enable the full Hidden Content feature and use its management page: **Add back to Continue Watching** for Continue Watching-only entries, **Unhide** for Next Up or combined entries. Confirm with **Unhide** in the dialog.
 
@@ -178,11 +180,11 @@ To restore entries manually, enable the full Hidden Content feature and use its 
 
 !!! note "Keep removed items out of the row"
 
-    Lasting filtering needs the server's removal setting or **Enable Hidden Content**, plus personal **Enable Content Hiding** and the relevant **Filter Continue Watching** / **Filter Next Up** setting.
+    Lasting filtering needs the server's removal setting, the personal one or **Enable Hidden Content**, plus personal **Enable Content Hiding** and the relevant **Filter Continue Watching** / **Filter Next Up** setting.
 
 ??? info "Row removal and restoration"
 
-    With both server features off, a personal button can save the hide and remove the current card, but later server responses are not filtered. First-time removal enables personal filtering; existing Hidden Content preferences are retained.
+    With both server features off, removal still works, and lasts, for a user who turned it on personally. First-time removal enables personal filtering of both rows; existing Hidden Content preferences are retained.
 
     Items outside removable rows are ignored, although a card carrying a playback position can be recognized as Continue Watching. Requests run separately, so a batch can partly succeed. Canceling or total failure preserves the selection. Successful removals also hide empty home sections. Home Screen Sections rows, including its combined Continue Watching/Next Up row, are supported.
 
@@ -254,13 +256,13 @@ The full list of stock keys, with what each does, is in [Enhanced settings → S
 
 ??? info "Shortcut behavior and admin bindings"
 
-    Modifier-only presses are ignored. Conflicts and reserved native player bindings are rejected with a red shake; a dot marks personal overrides. Changes save in your server-side `shortcuts.json`. If your overrides could not be loaded when the page opened, the keys are shown read-only until you reload.
+    Modifier-only presses are ignored. Conflicts and reserved native player bindings are rejected with a red shake; a dot marks personal overrides. Changes save in your server-side `shortcuts.json`. If your overrides could not be loaded when the page opened, the keys are shown read-only until they are; each time you open the panel JE asks for them again.
 
     Administrators can set server bindings in [**Keyboard → Keyboard Shortcuts**](../open-in-jellyfin.md?tab=keyboard&card=keyboard-shortcuts) using its recorder. While recording there, ++delete++ disables an action and ++backspace++ restores its stock binding. Existing personal overrides still take precedence.
 
     Held ++c++ or ++v++ does not repeatedly cycle tracks. Frame stepping uses media frame-rate metadata. When it is missing, JE falls back to 24 fps and shows a notice.
 
-    **Cycle Aspect Ratio** stores Jellyfin's aspect ratio in this browser and adjusts graphical-subtitle canvases. **Show Playback Info** refreshes the statistics overlay every second while open. **Skip Intro/Outro** seeks past the segment containing the current position, including other segment types, and falls back to an available native skip button. It is independent of auto-skip settings.
+    **Cycle Aspect Ratio** stores Jellyfin's aspect ratio in this browser and adjusts graphical-subtitle canvases. **Show Playback Info** opens the panel from the player's settings menu without showing that menu. JE's overlay, used when the menu has no Playback Info entry, refreshes every second while open. **Skip Intro/Outro** seeks past the segment containing the current position, including other segment types, and falls back to an available native skip button. It is independent of auto-skip settings.
 
 ### Smart Bookmarks
 
@@ -298,21 +300,23 @@ Admin [**Pages → Bookmarks**](../open-in-jellyfin.md?tab=pages&card=bookmarks)
 
     Markers for the exact item are cyan. If that item has no exact bookmarks, matching TMDB/TVDB IDs can provide orange fallback markers with **File may have changed since bookmark was created**.
 
-    Episode matching checks saved season/episode identity when present. Legacy records without it can match by provider ID alone. Timestamps are reused without adjusting for different edits of the video.
+    Episode matching checks saved season/episode identity when present, and a movie's bookmarks never match a series that has the same provider number. Legacy records without the season/episode or the kind can match by provider ID alone. Timestamps are reused without adjusting for different edits of the video.
 
 ??? tip "Merge duplicates, adjust timing, or recover a replaced file"
 
-    **Find Duplicates → Merge to Primary** copies matching bookmarks to the first item key in the stored duplicate group. “Primary” is not a detected preferred Jellyfin version. Originals remain; repeated merges can create copies. Episode duplicate/replacement matching preserves available season/episode identity.
+    **Find Duplicates → Merge to Primary** copies the other versions' bookmarks to the primary version: the first of the listed items that is still in your library. An item that is gone is marked **OLD VERSION**, another file that is still there **OTHER VERSION**. No merge is offered while none of the items is known to be there. Originals remain, and bookmarks the primary version already has at the same time with the same label are not copied again. Movies and series are never matched with each other. Episode duplicate/replacement matching preserves available season/episode identity.
 
     On the resulting item, use **Adjust Offset**, enter positive or negative **Time Offset (seconds)**, then **Apply Offset**. Only copied records still marked as synchronized are shifted, with times clamped at zero. Successful updates clear their synchronization markers; a zero offset clears markers without shifting times.
 
-    For an **Orphaned** item, use **Find Replacement**, select a library item, then **Migrate Bookmarks**. Migration moves records and removes the old ones after a successful save. Items matching the saved TMDB or TVDB ID are listed first. If the right one is not there, search your library by title and pick it yourself; choosing a series lists its episodes. Check the choice before migrating.
+    When a movie or episode only gets another file, as when Radarr or Sonarr upgrades it, its bookmarks move to the new one by themselves: JE recognizes a movie by its own folder or its TMDB ID, and an episode by its series and number. A bookmark the new file already has at the same time with the same label is not added again. Times stay as they were. If the new file is another cut, correct them with the time offset on the bookmark's card, as after a migration. With several new copies, the bookmarks go to one of them, and the player shows them on the others as fallback markers.
+
+    An item that could not be loaded says so and has a **Try again** button; its bookmarks are kept. For an **Orphaned** item, one the server says is gone, use **Find Replacement**, select a library item, then **Migrate Bookmarks**. Migration moves records and removes the old ones after a successful save. Items matching the saved TMDB or TVDB ID are listed first. If the right one is not there, search your library by title and pick it yourself; choosing a series lists its episodes. Check the choice before migrating.
 
     Failed saves show feedback and roll back changes; a failed migration preserves the original records. Bookmark writes are serialized within the client.
 
 !!! warning
 
-    Individual deletion is immediate. **Delete All** asks for confirmation and has no undo. Recover replacements before **Cleanup Orphaned**: cleanup treats failed item lookups as missing, so network or access failures can cause unintended deletion. There is no bookmark export/import control.
+    Individual deletion is immediate. **Delete All** asks for confirmation and has no undo. Recover replacements before **Cleanup Orphaned**: it deletes the bookmarks of every item the server says is gone, including items your account can no longer see. There is no bookmark export/import control.
 
 ### Custom Pause Screen
 
@@ -323,7 +327,7 @@ After you pause and stop interacting, JE can display artwork and media informati
 **How to use:**
 
 1. Enable **Custom Pause Screen** in **Playback Settings**.
-2. Pause and wait for the idle delay. Interaction postpones its appearance; moving the pointer after it appears leaves the overlay visible.
+2. Pause and wait for the idle delay. Interaction and an open window or menu postpone its appearance; moving the pointer after it appears leaves the overlay visible.
 3. Press ++space++ / ++enter++ or click/tap the background to resume. × dismisses without resuming and prevents another overlay during that pause.
 
 <figure class="je-video">
@@ -336,7 +340,7 @@ After you pause and stop interacting, JE can display artwork and media informati
 | Setting | Default | What it does |
 |---|---|---|
 | **Enable Custom Pause Screen** — admin [**Playback → Player Behaviour**](../open-in-jellyfin.md?tab=playback&card=player-behaviour) | On | Supplies the initial personal default. |
-| **Custom Pause Screen** — personal **Playback Settings** | On | Enables the overlay; reload after changing enablement. |
+| **Custom Pause Screen** — personal **Playback Settings** | On | Enables the overlay. |
 | **Delay before showing (seconds):** — personal **Playback Settings** | 5 | Idle delay while paused; accepts integers from 1–60 and updates the running delay. |
 
 The overlay shows the year, official age rating, runtime, description, elapsed/total time, watched percentage, and estimated **Ends at** time. See [CSS Customization](../advanced/css-customization.md) for styling. Other plugins can [add a section](../advanced/pause-screen-extensions.md) in the disc's place.
@@ -375,7 +379,7 @@ For auto-skip, you need Jellyfin's stored media segments from a provider such as
 | **Auto-pause** — personal; **Auto-pause on tab switch** — admin | On | Pauses playing video when the browser tab is hidden. |
 | **Auto-resume** — personal; **Auto-resume on tab switch** — admin | Off | Resumes only when JE recorded that it paused on leaving; does not resume a video already paused manually. |
 | **Auto Picture-in-Picture** — personal; **Auto Picture-in-Picture on tab switch** — admin | Off | Requests PiP when leaving and closes the PiP window JE opened when returning. |
-| **Long Press for 2x Speed (β)** — personal; **Long press/hold for 2x speed β** — admin | Off | Temporarily boosts speed while holding. Reload after first enabling. |
+| **Long Press for 2x Speed (β)** — personal; **Long press/hold for 2x speed β** — admin | Off | Temporarily boosts speed while holding. |
 | **Automatically Skip Intro** — personal; **Auto-skip Intro** — admin | Off | Seeks to the end of stored Intro segments. |
 | **Automatically Skip Outro** — personal; **Auto-skip Outro** — admin | Off | Seeks to the end of stored Outro segments. |
 | **Automatically Skip Recap** — personal; **Auto-skip Recap** — admin | Off | Seeks to the end of stored Recap segments. |
@@ -394,9 +398,13 @@ For auto-skip, you need Jellyfin's stored media segments from a provider such as
 
     Failed segment retrieval or ambiguous playing-item identity can leave skipping inactive. Jellyfin stores segments per item, so multiple versions with different timings can use boundaries from the primary version.
 
-!!! note "Auto-skip uses a local seek"
+!!! note "Auto-skip on a progressive transcode"
 
-    Direct play/direct stream and HLS are suitable. Progressive transcoding can stall beyond produced data, and SyncPlay peers do not follow this local seek.
+    Direct play/direct stream and HLS are suitable. Progressive transcoding can stall beyond produced data.
+
+!!! note "Watching together (SyncPlay)"
+
+    In a SyncPlay group, auto-skip, the skip and jump-back controls and bookmarks move everybody, as Jellyfin's own controls do; one member with auto-skip on skips for the whole group. Auto-pause does not pause while you are in a group, so you do not fall behind. Playback speed, the 2× hold and frame steps are not available in a group.
 
 ### Customizable Subtitles
 
@@ -425,7 +433,7 @@ For white text on a semi-transparent black box like the example below, set **Tex
 
 ![Custom-styled subtitle on a semi-transparent box during playback](../images/enhanced/subtitle-live.webp)
 
-To stop styling, turn on personal **Disable Custom Styles** and reload. To change the starting preference for everyone, save admin **Disable Custom Subtitle Styles by default**. Use **Apply all plugin settings to every user** only if you intend to replace existing personal preferences.
+To stop styling, turn on personal **Disable Custom Styles**. To change the starting preference for everyone, save admin **Disable Custom Subtitle Styles by default**. Use **Apply all plugin settings to every user** only if you intend to replace existing personal preferences.
 
 !!! note "Choose a supported text track"
 
@@ -471,7 +479,7 @@ Sync the subtitles to what you hear: open the list of the playing subtitles' lin
 | A line | Syncs the subtitles so this line shows at **Heard at**, then closes the list. |
 | Arrow button | Jumps to where this line shows, then closes the list. |
 
-Search ignores case, accents and punctuation; a line must contain every word you type. ++down++ moves from the search box into the list, ++up++ and ++down++ move between lines, ++enter++ chooses one, and ++esc++ (or a TV remote's Back) or ++shift+s++ closes the list. Remote D-pads and gamepads move and choose the same way. Playback resumes on close only if the list paused it, and JE's [pause screen](#custom-pause-screen) stays away while the list is open.
+Search ignores case, accents and punctuation; a line must contain every word you type. ++down++ moves from the search box into the list, ++up++ and ++down++ move between lines, ++enter++ chooses one, and ++esc++ (or a TV remote's Back) or ++shift+s++ closes the list. ++left++ and ++right++ go between a line and its arrow button, and ++up++ from the search box goes to **Reset offset** and the close button. Remote D-pads and gamepads move and choose the same way. Playback resumes on close only if the list paused it, and JE's [pause screen](#custom-pause-screen) stays away while the list is open.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -487,9 +495,9 @@ Search ignores case, accents and punctuation; a line must contain every word you
 
 ??? info "Details"
 
-    The lines come from the server's copy of the track. Jellyfin's player tells the server which track it shows when it pauses and every ten seconds, so right after you change track the list can take a few seconds to load. If the track changes while the list is open, it says the lines no longer match and offers **Reload**.
+    The lines come from the server's copy of the track. If the track changes while the list is open, it says the lines no longer match and offers **Reload**.
 
-    Jellyfin's offset belongs to the current track: it goes back to 0 when you change track or video. Jumps are local seeks, like Auto-Skip's, so SyncPlay peers do not follow them. On a progressive (non-HLS) transcode the list can only jump within the part of the video the server has prepared so far, and says so for a line outside it.
+    Jellyfin's offset belongs to the current track: it goes back to 0 when you change track or video. In a SyncPlay group a jump moves everybody, and playback goes on while the dialog is open. On a progressive (non-HLS) transcode the list can only jump within the part of the video the server has prepared so far, and says so for a line outside it.
 
 ### Player Ratings
 
@@ -593,11 +601,11 @@ The live section also requires admin [**Extras → Active Streams → Active Str
 
     Only the live section polls every 15 seconds while visible, skipping hidden browser tabs. Stored history/review/favorite entries respect viewer library access and the review-author filters, with admin/self author exceptions. Live sessions use the separate Active Streams permission policy and can include titles outside the viewer's library access.
 
-    On Jellyfin 12, a play or favorite of an alternate version that Jellyfin lists under its title shows as that title, to viewers who can open both. One person's plays of a title's versions make one row, like rewatches: the newest time, the highest progress, and completed if any was. Favorited people, genres, studios and music artists or genres also appear, under Jellyfin's own access rule for them: viewers with library or parental restrictions only see those behind an item they can reach, and viewers limited to allowed tags only see people, as Jellyfin's own pages allow.
+    A play or favorite of an alternate version that Jellyfin lists under its title shows as that title, to viewers who can open both. One person's plays of a title's versions make one row, like rewatches: the newest time, the highest progress, and completed if any was. Favorited people, genres, studios and music artists or genres also appear, under Jellyfin's own access rule for them: viewers with library or parental restrictions only see those behind an item they can reach, and viewers limited to allowed tags only see people, as Jellyfin's own pages allow.
 
-    A standard feed request returns up to 50 merged entries without UI pagination. Watched/favorite storage in `activity.json` is capped at 500 entries, one per user/item/type. Rewatches update time while preserving highest progress and completion. Unfavoriting removes its entry.
+    A standard feed request returns up to 50 merged entries without UI pagination. Watched/favorite storage in `activity.json` is capped at 500 entries, one per user/item/type. Rewatches update time while preserving highest progress and completion. Unfavoriting removes its entry, also while the feed is off. When a title only gets another file, its entries are about the new one from then on. When the file cannot be read, the page says so and offers **Try again** instead of an empty feed.
 
-    Turning the feed off hides it and stops watched/favorite collection without deleting history. User Reviews continues independently, so reviews written while the feed is off can appear after re-enabling it.
+    Turning the feed off hides it and stops watched/favorite collection without deleting history (only an unfavorited title leaves it). User Reviews continues independently, so reviews written while the feed is off can appear after re-enabling it.
 
 ### Leaving Soon
 
@@ -664,15 +672,15 @@ Sort unwatched movies and shows with a card deck. Touch, mouse, and keyboard act
   <figcaption>Dismissing a Catch Up card and restoring it with Rewind.</figcaption>
 </figure>
 
-For a show with at least two regular seasons, swiping right opens a season picker. Selecting a later season selects earlier ones; select a selected season again to untick just that season. Choose **Mark {n} season(s) watched** to confirm. Specials are not listed. Fewer regular seasons mark the whole series directly.
+For a show with at least two regular seasons, swiping right opens a season picker. Selecting a later season selects earlier ones; select a selected season again to untick just that season. Choose **Mark {n} season(s) watched** to confirm. Specials are not listed, but selecting every regular season marks the whole show, its specials too; the button then reads **Mark {n} season(s) and the specials watched**, unless you have seen all the specials. Rewind brings the specials back as they were, like the seasons. Fewer regular seasons mark the whole series directly.
 
 ![Catch Up season picker with earlier seasons selected automatically](../images/enhanced/catchup-season-picker.webp)
 
 Admin [**Pages → Catch Up**](../open-in-jellyfin.md?tab=pages&card=catch-up); every option and default is in [Enhanced settings → Catch Up](enhanced-settings.md#catch-up).
 
-!!! note "Rewind does not restore earlier ratings or watched state"
+!!! note "What Rewind restores"
 
-    Rewind reverses the action rather than restoring a saved snapshot. It does not preserve previous watched/liked/disliked state. A failed action can still remove the card and show **Failed: {error}**; rewind can also fail.
+    Rewind puts back the state from just before the swipe: watched state and resume points of the episodes or film that the swipe marked, and an earlier like or dislike. What you did since the swipe, on any device, stays: a title watched to its end stays watched, and one you only began goes back to unwatched but keeps the place where you stopped. If you took the mark away yourself, the resume point from before the swipe comes back, unless there is a new one. For a show that goes for each episode by itself, for a film for each of its versions. When something was watched since, or may have been, it stays marked as watched, and a message says so. A swipe is on screen before the server has saved it. When that fails, the title goes back into the pile and a message names it; when Rewind fails, the card leaves again and Rewind can be pressed once more.
 
 ??? info "Deck selection, browser preferences, and rewind"
 
@@ -682,13 +690,13 @@ Admin [**Pages → Catch Up**](../open-in-jellyfin.md?tab=pages&card=catch-up); 
     <div class="jellyfinenhanced catchup"></div>
     ```
 
-    Decks use random batches of 40 unwatched accessible items, filtering dismissed, already-seen, and imageless cards. **Nothing more to show here.** can mean the sample yielded no new eligible cards.
+    Decks use random batches of 40 unwatched accessible items, filtering dismissed, already-seen, and imageless cards. When a batch has nothing to show, JE goes through the unwatched list (up to 10,000 titles) until it finds a card. **Nothing more to show here.** means it found none.
 
-    Dismissals and the **Movies**/**Shows** choice are browser-local per-user preferences, separate from Hidden Content. Reloading retains dismissals; rewind or clearing the relevant browser storage removes them. Switching/restarting a deck clears its queue, seen set, and undo history.
+    Dismissals and the **Movies**/**Shows** choice are browser-local per-user preferences, separate from Hidden Content. Reloading retains dismissals; rewind or clearing the relevant browser storage removes them. JE remembers the TMDB ID of what you dismissed, so a title stays away when its file is replaced, and other copies of it stay away too. What is left of a pile stays for some hours while the page is open, so coming back from a title, or from the other tab, goes on where you were; JE asks the server which of its titles you have watched meanwhile. Reloading the page, or another user, clears the piles and the rewind history.
 
     The swipe-up Likes flag is the watchlist flag used by Seerr watchlist sync. Swiping down does not add an undo-history entry. Selecting all regular seasons writes the series ID; a subset writes selected season IDs.
 
-    Watched undo removes PlayedItems state, and watchlist undo removes the Likes rating.
+    Watched undo writes back the recorded play state, and watchlist undo writes back the earlier rating or removes it when there was none. On a TV the arrows move the focus and the five buttons do the work; elsewhere the arrows leave a tab or a header button alone that you reached by keyboard. The deck's keys do nothing while a dialog, a menu or the Enhanced panel is open, or together with Ctrl, Alt or Meta.
 
 **For administrators:**
 
@@ -705,7 +713,7 @@ Admin [**Pages → Catch Up**](../open-in-jellyfin.md?tab=pages&card=catch-up); 
 
     The open panel refreshes every ten seconds. It docks beside the deck at widths of at least 1100 pixels and opens as a modal on narrower screens. Non-admins cannot read these endpoints.
 
-    Logs include open, undo, and failed actions. They are client reports, not proof of viewing. Item names are resolved server-side. `catchup-log.jsonl` is bounded to about 5 MB per file with two files retained.
+    Logs include open, undo, and failed actions. They are client reports, not proof of viewing. Item names are resolved server-side. `catchup-log.jsonl` is bounded to about 5 MB per file with two files retained, also when it is a link to another disk.
 
 ### TMDB Reviews
 
@@ -781,7 +789,7 @@ Expand an awards banner on detail pages to see Wikidata wins and nominations wit
 
 **How to use:**
 
-1. Enable **Show Awards Banner** in admin [**Display → Awards**](../open-in-jellyfin.md?tab=display&card=awards), save, and reload.
+1. Enable **Show Awards Banner** in admin [**Display → Awards**](../open-in-jellyfin.md?tab=display&card=awards).
 2. Click the banner to expand it. Reviews do not need to be enabled.
 
 Admin [**Display → Awards**](../open-in-jellyfin.md?tab=display&card=awards):
@@ -794,15 +802,17 @@ Admin [**Display → Awards**](../open-in-jellyfin.md?tab=display&card=awards):
 
     Movies and people use their own TMDB identity. Series use their series identity; seasons/episodes show their parent series' awards.
 
-    Entries sort newest year first, with wins before nominations within a year. Redundant nominations for a winning category/year are merged with recipients/work. Totals therefore count grouped entries rather than raw statements.
+    For an account with a parental limit, a person's awards appear only when TMDB or Seerr confirms that the person is not from adult films. With neither a TMDB key nor Seerr, such an account sees no person's awards.
 
-    Wikidata coverage varies and is not exhaustive. No banner may mean no data or a failed lookup. The server's `awards.json` caches successful results for 180 days, confirmed empty results for 30 days, and failures for one hour.
+    Entries sort newest year first, with wins before nominations within a year. A nomination that belongs to a win of the same category and year is not listed again; whoever was nominated beside the winner keeps an entry of their own. Totals therefore count grouped entries rather than raw statements.
+
+    Wikidata coverage varies and is not exhaustive. No banner may mean no data or a failed lookup. The server's `awards.json` caches successful results for 180 days, confirmed empty results for 30 days, and failures for one hour. When a refresh fails, the awards on record stay. While Wikidata limits requests, pages show what is on record instead of waiting.
 
 ## Personal Scripts
 
 These optional extras are bundled with Jellyfin Enhanced, so you do not need a separate script installation. Despite this section's name, they are server switches.
 
-**How to use:** As an administrator, enable them under [**Extras → UI Tweaks**](../open-in-jellyfin.md?tab=extras&card=ui-tweaks), save, and reload. See [Other Features](../other/other-features.md) and [Other Settings](../other/other-settings.md) for the broader extras guide.
+**How to use:** As an administrator, enable them under [**Extras → UI Tweaks**](../open-in-jellyfin.md?tab=extras&card=ui-tweaks). See [Other Features](../other/other-features.md) and [Other Settings](../other/other-settings.md) for the broader extras guide.
 
 ### Active Streams Widget
 
@@ -814,7 +824,7 @@ Add predefined colors and icons to the Activity list on Jellyfin's dashboard hom
 
 ![Color-coded icons in Jellyfin dashboard activity](../images/other/activity-icons.webp)
 
-**How to use:** Enable **Colored Dashboard Icons**, save/reload, and open the dashboard.
+**How to use:** Enable **Colored Dashboard Icons** and open the dashboard.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -830,7 +840,7 @@ Color official parental/age classifications on detail pages, including supported
 
 ![Color-coded parental classifications on real detail pages](../images/other/classification-colors.webp)
 
-**How to use:** Enable **Colored Ratings Backgrounds**, save/reload, and open a classified title.
+**How to use:** Enable **Colored Ratings Backgrounds** and open a classified title.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -865,7 +875,7 @@ Add Material icons and image logos to supported dashboard plugin links, plus opt
 
 **How to use:**
 
-1. Enable **Custom Plugin Menu Icons** and reload.
+1. Enable **Custom Plugin Menu Icons**.
 2. For additional links, fill in **Sidebar Custom Links** using the format below.
 3. Use **Test Links** to preview temporary sidebar entries until refresh. The links themselves save when you leave the box.
 
@@ -901,7 +911,7 @@ Choose a Jellyfish color variant from the **Theme** row in Jellyfin user prefere
 **How to use:**
 
 1. After an administrator enables the selector, open Jellyfin user preferences.
-2. Select a variant. Selection fades and reloads the page. **Default** removes the variant override. Your own **Custom CSS code** is kept: the selector only adds, replaces or removes its `@import` line.
+2. Select a variant. The page fades and comes back in it. **Default** removes the variant override. Your own **Custom CSS code** is kept: the selector only adds, replaces or removes its `@import` line.
 3. To enable **Daily**, click the shuffle button titled **Random daily theme**.
 
 | Setting | Default | What it does |
@@ -929,4 +939,4 @@ Replace Jellyfin's logos, banners, favicon, and touch icon with your own uploads
 
 ### Internationalization
 
-Open **Language Settings** → **Display Language** and choose a language or **Auto**; your choice saves and reloads the page. Use **Clear Translation Cache** in the same section to clear this browser's translations and reload. See [Internationalization](../other/other-features.md#internationalization) for language precedence, loading, and server invalidation, and [language settings](../other/other-settings.md#default-ui-language) for defaults.
+Open **Language Settings** → **Display Language** and choose a language or **Auto**; your choice saves, and the page speaks it at once. Use **Clear Translation Cache** in the same section to have this browser fetch its translations again. See [Internationalization](../other/other-features.md#internationalization) for language precedence, loading, and server invalidation, and [language settings](../other/other-settings.md#default-ui-language) for defaults.

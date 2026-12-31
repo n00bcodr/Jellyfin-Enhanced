@@ -1,0 +1,41 @@
+{
+  "about": "jellyfin-web's font sheet in small, a rule on each line, and what JE's server makes of it (Features/Platform/Services/WebFontSheet.cs). WebFontSheetTests.cs says that it does; tests/browser/asian-letters.spec.cjs asks the browsers for the same letters with both.",
+  "name": "73560.49e7c92878ed0bb4fad6.css",
+  "jellyfin": [
+    "@font-face{font-display:swap;font-family:Noto Sans;font-style:normal;font-weight:700;src:url(cyrillic-bold.woff2) format(\"woff2\");unicode-range:u+0301,u+0700-045f,u+2116}",
+    "@font-face{font-display:swap;font-family:Noto Sans;font-style:normal;font-weight:400;src:url(latin.woff2) format(\"woff2\");unicode-range:u+00??,u+0131,u+2000-206f,u+2122,u+2191,u+2193}",
+    "@font-face{font-display:swap;font-family:Noto Sans;font-style:normal;font-weight:700;src:url(latin-bold.woff2) format(\"woff2\");unicode-range:u+00??,u+0131,u+2000-206f,u+2122,u+2191,u+2193}",
+    "@font-face{font-display:swap;font-family:Noto Sans HK;font-style:normal;font-weight:400;src:url(hk.woff2) format(\"woff2\");unicode-range:u+3001-3002,u+30??,u+203b,u+2191,u+2713}",
+    "@font-face{font-display:swap;font-family:Noto Sans HK;font-style:normal;font-weight:700;src:url(hk-bold.woff2) format(\"woff2\");unicode-range:u+3001-3002,u+30??,u+203b,u+2191,u+2713}",
+    "@font-face{font-display:swap;font-family:Noto Sans HK;font-style:normal;font-weight:400;src:url(hk-latin.woff2) format(\"woff2\");unicode-range:u+20-7e,u+a0-107,u+391-3c9,u+2018-201f,u+2026}",
+    "@font-face{font-display:swap;font-family:Noto Sans JP;font-style:normal;font-weight:400;src:url(jp-latin.woff2) format(\"woff2\");unicode-range:u+20-7e,u+a0-ff}",
+    "@font-face{font-display:swap;font-family:Noto Sans JP;font-style:normal;font-weight:400;src:url(jp.woff2) format(\"woff2\");unicode-range:u+2605,u+2713,u+5343,u+5c0b,u+795e}",
+    "@font-face{font-display:swap;font-family:Noto Sans KR;font-style:normal;font-weight:400;src:url(kr.woff2) format(\"woff2\");unicode-range:u+1100,u+ac00-ac1f}",
+    "@font-face{font-display:swap;font-family:Noto Sans SC;font-style:normal;font-weight:400;src:url(sc.woff2) format(\"woff2\");unicode-range:u+0628,u+1f95?,u+2122,u+22ee,u+8bdd,u+fe0f}",
+    "@font-face{font-display:swap;font-family:Noto Sans TC;font-style:normal;font-weight:400;src:url(tc.woff2) format(\"woff2\");unicode-range:u+2192,u+8a71}",
+    "@font-face{font-display:swap;font-family:Noto Sans;font-style:normal;font-weight:400;src:url(greek.woff2) format(\"woff2\");unicode-range:u+0370-03ff}",
+    "html{font-family:Noto Sans,Noto Sans HK,Noto Sans JP,Noto Sans KR,Noto Sans SC,Noto Sans TC,sans-serif}",
+    "html[lang|=ja]{font-family:Noto Sans,Noto Sans JP,Noto Sans HK,Noto Sans KR,Noto Sans SC,Noto Sans TC,sans-serif}"
+  ],
+  "slim": [
+    "@font-face{font-display:swap;font-family:Noto Sans;font-style:normal;font-weight:700;src:url(cyrillic-bold.woff2) format(\"woff2\");unicode-range:u+0301,u+0700-045f,u+2116}",
+    "@font-face{font-display:swap;font-family:Noto Sans;font-style:normal;font-weight:400;src:url(latin.woff2) format(\"woff2\");unicode-range:u+00??,u+0131,u+2000-206f,u+2122,u+2191,u+2193}",
+    "@font-face{font-display:swap;font-family:Noto Sans;font-style:normal;font-weight:700;src:url(latin-bold.woff2) format(\"woff2\");unicode-range:u+00??,u+0131,u+2000-206f,u+2122,u+2191,u+2193}",
+    "@font-face{font-display:swap;font-family:Noto Sans;font-style:normal;font-weight:400;src:url(greek.woff2) format(\"woff2\");unicode-range:u+0370-03ff}",
+    "html{font-family:Noto Sans,JE Signs,Noto Sans Asian,sans-serif}",
+    "html[lang|=ja]{font-family:Noto Sans,JE Signs,Noto Sans Asian,sans-serif}",
+    "@font-face{font-family:Noto Sans Asian;src:local(\"JE has none\"),url(data:font/woff2;base64,d09GMgABAAAAAADAAAoAAAAAAfgAAAB3AAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAABmAALAoUMgE2AiQDBAsEAAQgBQYHIBthAfgfBe7WzXK2zRfhJMfT9/fs7N1X2oc/UxhZANRMgVBA8WsEHk9rnST1ZQw24DiHSDWk5QwAgQsqVfJxscRL+PYEg+JUwWl5YAzszd4CCBgExQIskOaOAEF4/7ebf+qAn/H6RVADggMERAAAEQRRAQMAAK4KAAAA);unicode-range:U+1100-1100,U+3000-30FF,U+5343-5343,U+5C0B-5C0B,U+795E-795E,U+8A71-8A71,U+8BDD-8BDD,U+AC00-AC1F}",
+    "@font-face{font-family:Noto Sans HK;src:local(\"JE has none\"),url(data:font/woff2;base64,d09GMgABAAAAAADAAAoAAAAAAfgAAAB3AAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAABmAALAoUMgE2AiQDBAsEAAQgBQYHIBthAfgfBe7WzXK2zRfhJMfT9/fs7N1X2oc/UxhZANRMgVBA8WsEHk9rnST1ZQw24DiHSDWk5QwAgQsqVfJxscRL+PYEg+JUwWl5YAzszd4CCBgExQIskOaOAEF4/7ebf+qAn/H6RVADggMERAAAEQRRAQMAAK4KAAAA)}",
+    "@font-face{font-family:Noto Sans JP;src:local(\"JE has none\"),url(data:font/woff2;base64,d09GMgABAAAAAADAAAoAAAAAAfgAAAB3AAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAABmAALAoUMgE2AiQDBAsEAAQgBQYHIBthAfgfBe7WzXK2zRfhJMfT9/fs7N1X2oc/UxhZANRMgVBA8WsEHk9rnST1ZQw24DiHSDWk5QwAgQsqVfJxscRL+PYEg+JUwWl5YAzszd4CCBgExQIskOaOAEF4/7ebf+qAn/H6RVADggMERAAAEQRRAQMAAK4KAAAA)}",
+    "@font-face{font-family:Noto Sans KR;src:local(\"JE has none\"),url(data:font/woff2;base64,d09GMgABAAAAAADAAAoAAAAAAfgAAAB3AAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAABmAALAoUMgE2AiQDBAsEAAQgBQYHIBthAfgfBe7WzXK2zRfhJMfT9/fs7N1X2oc/UxhZANRMgVBA8WsEHk9rnST1ZQw24DiHSDWk5QwAgQsqVfJxscRL+PYEg+JUwWl5YAzszd4CCBgExQIskOaOAEF4/7ebf+qAn/H6RVADggMERAAAEQRRAQMAAK4KAAAA)}",
+    "@font-face{font-family:Noto Sans SC;src:local(\"JE has none\"),url(data:font/woff2;base64,d09GMgABAAAAAADAAAoAAAAAAfgAAAB3AAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAABmAALAoUMgE2AiQDBAsEAAQgBQYHIBthAfgfBe7WzXK2zRfhJMfT9/fs7N1X2oc/UxhZANRMgVBA8WsEHk9rnST1ZQw24DiHSDWk5QwAgQsqVfJxscRL+PYEg+JUwWl5YAzszd4CCBgExQIskOaOAEF4/7ebf+qAn/H6RVADggMERAAAEQRRAQMAAK4KAAAA)}",
+    "@font-face{font-family:Noto Sans TC;src:local(\"JE has none\"),url(data:font/woff2;base64,d09GMgABAAAAAADAAAoAAAAAAfgAAAB3AAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAABmAALAoUMgE2AiQDBAsEAAQgBQYHIBthAfgfBe7WzXK2zRfhJMfT9/fs7N1X2oc/UxhZANRMgVBA8WsEHk9rnST1ZQw24DiHSDWk5QwAgQsqVfJxscRL+PYEg+JUwWl5YAzszd4CCBgExQIskOaOAEF4/7ebf+qAn/H6RVADggMERAAAEQRRAQMAAK4KAAAA)}",
+    "@font-face{font-family:JE Signs;src:local(\"JE has none\"),url(data:font/woff2;for=signs;base64,d09GMgABAAAAAADAAAoAAAAAAfgAAAB3AAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAABmAALAoUMgE2AiQDBAsEAAQgBQYHIBthAfgfBe7WzXK2zRfhJMfT9/fs7N1X2oc/UxhZANRMgVBA8WsEHk9rnST1ZQw24DiHSDWk5QwAgQsqVfJxscRL+PYEg+JUwWl5YAzszd4CCBgExQIskOaOAEF4/7ebf+qAn/H6RVADggMERAAAEQRRAQMAAK4KAAAA);unicode-range:U+251,U+261,U+2C7,U+2C9-2CB,U+2D9,U+2EA-2EB,U+300-301,U+304,U+307,U+30C,U+2003,U+2010-2012,U+2015-2016,U+2021,U+2025,U+2027,U+2030,U+2035,U+203B-203C,U+2042,U+2047-2049,U+2051,U+2074,U+20DD-20DE,U+2100-210F,U+2121,U+2126-212E,U+2135,U+213B,U+2160-2199,U+21B8-21B9,U+21C4-21C6,U+21CB-21CC,U+21D0,U+21D2,U+21D4,U+21E6-220B,U+220F-2211,U+2213-2215,U+221A-2220,U+2223-2237,U+223D-224C,U+2260-226F,U+2272-2277,U+2282-22A0,U+22A5,U+22BF,U+22DA-22DB,U+22EF,U+2305-2307,U+2312,U+2318,U+2329-232A,U+23B0-23DB,U+2423,U+2460-25AB,U+25B1-25B3,U+25B6-25B7,U+25BC-25BD,U+25C0-25C1,U+25C6-25C7,U+25C9-25CB,U+25CF-25D3,U+25E2-25E6,U+25EF,U+2600-2603,U+2605-2606,U+2609,U+260E-260F,U+2616-2617,U+261C-261F,U+262F,U+2640-2642,U+2660-267D,U+26A0,U+26BD-26BE,U+2702,U+2713,U+271A,U+273D,U+273F-2740,U+2756,U+2776-2793,U+27A1,U+2934-2935,U+29BF-29FB,U+2B05-2B1A,U+2B95,U+2E3A-2E3B,U+1F100-1F1AC}"
+  ],
+  "signs": [
+    "@font-face{font-family:JE Signs;font-display:swap;font-weight:400;src:url(hk.woff2) format(\"woff2\");unicode-range:U+203B,U+2191,U+2713}",
+    "@font-face{font-family:JE Signs;font-display:swap;font-weight:700;src:url(hk-bold.woff2) format(\"woff2\");unicode-range:U+203B,U+2191,U+2713}",
+    "@font-face{font-family:JE Signs;font-display:swap;font-weight:400;src:url(jp.woff2) format(\"woff2\");unicode-range:U+2605}",
+    "@font-face{font-family:JE Signs;font-display:swap;font-weight:400;src:url(tc.woff2) format(\"woff2\");unicode-range:U+2192}"
+  ]
+}

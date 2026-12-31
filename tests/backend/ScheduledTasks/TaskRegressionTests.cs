@@ -1,12 +1,15 @@
 using System.Text.Json;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks;
-using Jellyfin.Plugin.JellyfinEnhanced.Services;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Tasks;
 using Moq;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Host;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services;
 
 namespace JE.Tests;
 
@@ -35,9 +38,9 @@ public class TaskRegressionTests
             new MdblistRatingsFetchTask(null!, null!, f.Core.Logger),
             new MdblistRatingsSyncTask(null!, null!, f.Core.Logger),
             new JellyseerrUserImportTask(null!, null!, f.Core.Logger),
-            new JellyfinToSeerrWatchlistSyncTask(null!, null!, null!, null!, null!, f.Core.Logger),
-            new JellyseerrWatchlistSyncTask(null!, null!, null!, null!, null!, f.Core.Logger),
-            new BuildTagCacheTask(null!, null!, f.Core.Logger)
+            new JellyfinToSeerrWatchlistSyncTask(null!, null!, null!, null!, null!, null!, f.Core.Logger),
+            new JellyseerrWatchlistSyncTask(null!, null!, null!, null!, null!, null!, f.Core.Logger),
+            new BuildTagCacheTask(null!, null!, f.Core.Logger, null!)
         ];
         Assert.Equal(tasks.Length, tasks.Select(t => t.Key).Distinct().Count());
         foreach (var task in tasks)
@@ -92,7 +95,7 @@ public class TaskRegressionTests
                 ProviderIds = new() { ["Tmdb"] = id }
             }).ToArray();
         var library = new Mock<ILibraryManager>();
-        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery q) => q.IncludeItemTypes.Contains(Jellyfin.Data.Enums.BaseItemKind.Movie) ? movies : Array.Empty<BaseItem>());
+        library.Holds(movies);
         var users = new Mock<IUserManager>();
         var parameter = System.Linq.Expressions.Expression.Parameter(typeof(IUserManager), "u");
         var method = typeof(IUserManager).GetMethod("GetUsers", Type.EmptyTypes);
@@ -102,6 +105,7 @@ public class TaskRegressionTests
         users.Setup(System.Linq.Expressions.Expression.Lambda<Func<IUserManager, IEnumerable<User>>>(body, parameter)).Returns(new[] { user, blocked });
         var data = new Mock<IUserDataManager>(MockBehavior.Strict);
         data.Setup(d => d.GetUserData(user, It.IsAny<BaseItem>())).Returns(new UserItemData { Key = "test", Likes = true });
+        data.AnswersBatches();
         var posts = 0;
         using var transport = new IntegrationTransport(async (request, ct) =>
         {
@@ -116,26 +120,96 @@ public class TaskRegressionTests
             using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
             Assert.Equal(123, payload.RootElement.GetProperty("tmdbId").GetInt32());
             Assert.Equal("movie", payload.RootElement.GetProperty("mediaType").GetString());
-            return IntegrationTransport.Response();
+            return IntegrationTransport.Response("{\"id\":1,\"tmdbId\":123,\"mediaType\":\"movie\"}", 201);
         });
         var progress = new ProgressLog();
-        await new JellyfinToSeerrWatchlistSyncTask(library.Object, users.Object, data.Object, transport, f.Core.Manager, f.Core.Logger).ExecuteAsync(progress, default);
+        await new JellyfinToSeerrWatchlistSyncTask(library.Object, users.Object, data.Object, new UserTable(user, blocked).Likes([user, blocked], movies.Select(movie => movie.Id)), transport, f.Core.Manager, f.Core.Logger).ExecuteAsync(progress, default);
         Assert.Equal(alreadyPresent ? 0 : 1, posts);
         Assert.Equal(alreadyPresent ? 2 : 3, transport.Calls);
         Assert.Equal(100, progress.Values.Last());
         data.Verify(d => d.GetUserData(blocked, It.IsAny<BaseItem>()), Times.Never);
     }
 
+    // Started with the option off, the monitor still listens (once), so switching the option on in the
+    // admin page works without a restart; disposal unsubscribes.
     [Fact]
-    public void DisabledWatchlistMonitorDoesNotSubscribeAndDisposalUnsubscribes()
+    public async Task WatchlistMonitorStartedWhileDisabledActsOnceTheOptionIsSwitchedOn()
     {
         using var f = new ApiPluginFixture();
-        f.Plugin.Configuration.AddRequestedMediaToWatchlist = false;
+        var config = f.Plugin.Configuration;
+        config.AddRequestedMediaToWatchlist = false;
+        config.JellyseerrEnabled = true;
+        config.JellyseerrUrls = "http://127.0.0.1/seerr";
+        config.JellyseerrApiKey = "test-key";
         var library = new Mock<ILibraryManager>();
-        using (var monitor = new WatchlistMonitor(library.Object, null!, null!, null!, f.Core.Manager, f.Core.Logger)) monitor.Initialize();
-        library.VerifyAdd(l => l.ItemAdded += It.IsAny<EventHandler<ItemChangeEventArgs>>(), Times.Never);
+        var asked = new TaskCompletionSource();
+        using var transport = new IntegrationTransport((_, _) => { asked.TrySetResult(); return Task.FromResult(IntegrationTransport.Response("{\"results\":[]}")); });
+        using (var monitor = new WatchlistMonitor(library.Object, Mock.Of<IUserManager>(), Mock.Of<IUserDataManager>(), null!, transport, f.Core.Manager, f.Core.Logger))
+        {
+            monitor.Initialize();
+            monitor.Initialize();
+            config.AddRequestedMediaToWatchlist = true;
+            library.Raise(l => l.ItemAdded += null, library.Object, new ItemChangeEventArgs { Item = new Movie { Id = Guid.NewGuid(), Name = "Added", ProviderIds = new() { ["Tmdb"] = "123" } } });
+            await asked.Task.WaitAsync(Until.Hang);
+        }
+        library.VerifyAdd(l => l.ItemAdded += It.IsAny<EventHandler<ItemChangeEventArgs>>(), Times.Once);
+        library.VerifyAdd(l => l.ItemUpdated += It.IsAny<EventHandler<ItemChangeEventArgs>>(), Times.Once);
         library.VerifyRemove(l => l.ItemAdded -= It.IsAny<EventHandler<ItemChangeEventArgs>>(), Times.Once);
         library.VerifyRemove(l => l.ItemUpdated -= It.IsAny<EventHandler<ItemChangeEventArgs>>(), Times.Once);
+    }
+
+    // Auto season and auto movie requests started with their option off: switching it on reaches the
+    // request service on the next playback event, switching it off again stops that, and a second
+    // Initialize (a second start-up task run) does not subscribe twice.
+    [Theory]
+    [InlineData(false)][InlineData(true)]
+    public void AutoRequestMonitorsStartedWhileDisabledFollowTheOption(bool movie)
+    {
+        using var f = new ApiPluginFixture();
+        var config = f.Plugin.Configuration;
+        config.JellyseerrEnabled = true;
+        config.TMDB_API_KEY = "test-key";
+        config.AutoSeasonRequestEnabled = false;
+        config.AutoMovieRequestEnabled = false;
+        config.AutoMovieRequestTriggerType = "OnStart";
+        var sessions = new Mock<ISessionManager>();
+        var users = new Mock<IUserManager>();
+        IDisposable monitor;
+        if (movie)
+        {
+            var m = new AutoMovieRequestMonitor(sessions.Object, new AutoMovieRequestService(null!, f.Core.Logger, users.Object, null!), f.Core.Logger);
+            m.Initialize(); m.Initialize(); monitor = m;
+        }
+        else
+        {
+            var m = new AutoSeasonRequestMonitor(sessions.Object, new AutoSeasonRequestService(null!, f.Core.Logger, users.Object, null!, null!, null!), f.Core.Logger);
+            m.Initialize(); m.Initialize(); monitor = m;
+        }
+        void Play(Guid userId)
+        {
+            BaseItem item = movie ? new Movie { Id = Guid.NewGuid(), RunTimeTicks = TimeSpan.FromMinutes(100).Ticks }
+                : new MediaBrowser.Controller.Entities.TV.Episode { Id = Guid.NewGuid(), RunTimeTicks = TimeSpan.FromMinutes(40).Ticks };
+            sessions.Raise(s => s.PlaybackProgress += null, new PlaybackProgressEventArgs
+            {
+                Item = item,
+                PlaybackPositionTicks = TimeSpan.FromMinutes(1).Ticks,
+                Session = new SessionInfo(sessions.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance) { UserId = userId }
+            });
+        }
+        void Switch(bool on) { if (movie) config.AutoMovieRequestEnabled = on; else config.AutoSeasonRequestEnabled = on; }
+        using (monitor)
+        {
+            var whileOn = Guid.NewGuid();
+            var whileOff = Guid.NewGuid();
+            Switch(true);
+            Play(whileOn);
+            Switch(false);
+            Play(whileOff);
+            users.Verify(u => u.GetUserById(whileOn), Times.Once);
+            users.Verify(u => u.GetUserById(whileOff), Times.Never);
+        }
+        sessions.VerifyAdd(s => s.PlaybackProgress += It.IsAny<EventHandler<PlaybackProgressEventArgs>>(), Times.Once);
+        if (!movie) sessions.VerifyAdd(s => s.PlaybackStopped += It.IsAny<EventHandler<PlaybackStopEventArgs>>(), Times.Once);
     }
     [Fact]
     public void ReinitializingWatchlistMonitorDoesNotLeakEventSubscriptions()
@@ -144,11 +218,14 @@ public class TaskRegressionTests
         f.Plugin.Configuration.AddRequestedMediaToWatchlist = true;
         f.Plugin.Configuration.JellyseerrEnabled = true;
         var library = new Mock<ILibraryManager>();
-        using (var monitor = new WatchlistMonitor(library.Object, null!, null!, null!, f.Core.Manager, f.Core.Logger))
+        var states = new Mock<IUserDataManager>();
+        using (var monitor = new WatchlistMonitor(library.Object, null!, states.Object, null!, null!, f.Core.Manager, f.Core.Logger))
         {
             monitor.Initialize();
             monitor.Initialize();
         }
+        states.VerifyAdd(d => d.UserDataSaved += It.IsAny<EventHandler<UserDataSaveEventArgs>>(), Times.Once);
+        states.VerifyRemove(d => d.UserDataSaved -= It.IsAny<EventHandler<UserDataSaveEventArgs>>(), Times.Once);
         library.VerifyAdd(l => l.ItemAdded += It.IsAny<EventHandler<ItemChangeEventArgs>>(), Times.Once);
         library.VerifyAdd(l => l.ItemUpdated += It.IsAny<EventHandler<ItemChangeEventArgs>>(), Times.Once);
         library.VerifyRemove(l => l.ItemAdded -= It.IsAny<EventHandler<ItemChangeEventArgs>>(), Times.Once);
@@ -207,8 +284,8 @@ public class TaskRegressionTests
         config.JellyseerrUrls = url;
         config.JellyseerrApiKey = apiKey;
         IScheduledTask[] tasks = [new JellyseerrUserImportTask(null!, null!, f.Core.Logger),
-            new JellyfinToSeerrWatchlistSyncTask(null!, null!, null!, null!, null!, f.Core.Logger),
-            new JellyseerrWatchlistSyncTask(null!, null!, null!, null!, null!, f.Core.Logger)];
+            new JellyfinToSeerrWatchlistSyncTask(null!, null!, null!, null!, null!, null!, f.Core.Logger),
+            new JellyseerrWatchlistSyncTask(null!, null!, null!, null!, null!, null!, f.Core.Logger)];
         foreach (var task in tasks)
         {
             var progress = new ProgressLog();
@@ -233,17 +310,17 @@ public class TaskRegressionTests
         foreach (var name in new[] { "import", "export", "watchlist" })
         {
             var library = new Mock<ILibraryManager>(); var users = new Mock<IUserManager>();
-            var data = new Mock<IUserDataManager>(); var http = new Mock<IHttpClientFactory>();
+            var data = new Mock<IUserDataManager>(); var http = new Mock<IHttpClientFactory>(); var databases = new UserTable();
             IScheduledTask task = name switch
             {
                 "import" => new JellyseerrUserImportTask(users.Object, http.Object, f.Core.Logger),
-                "export" => new JellyfinToSeerrWatchlistSyncTask(library.Object, users.Object, data.Object, http.Object, f.Core.Manager, f.Core.Logger),
-                _ => new JellyseerrWatchlistSyncTask(library.Object, users.Object, data.Object, http.Object, f.Core.Manager, f.Core.Logger),
+                "export" => new JellyfinToSeerrWatchlistSyncTask(library.Object, users.Object, data.Object, databases, http.Object, f.Core.Manager, f.Core.Logger),
+                _ => new JellyseerrWatchlistSyncTask(library.Object, users.Object, data.Object, new UserTable(), http.Object, f.Core.Manager, f.Core.Logger),
             };
             var progress = new ProgressLog();
             try { await task.ExecuteAsync(progress, default); }
             catch (Exception) when (seerrEnabled) { /* the unconfigured fakes may fail a running task */ }
-            var touched = library.Invocations.Count + users.Invocations.Count + data.Invocations.Count + http.Invocations.Count;
+            var touched = library.Invocations.Count + users.Invocations.Count + data.Invocations.Count + databases.Reads + http.Invocations.Count;
             if (seerrEnabled)
             {
                 // Control: with the switch on, the same setup reaches the task's dependencies.

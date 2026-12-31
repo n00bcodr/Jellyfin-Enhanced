@@ -1,17 +1,15 @@
 // The Recommendations page's filters (All | Movies | Series and the "More from" sections' Filters button), shared
 // with its category pages, and its address on Home: the filters and the open category are in it, so a link, a
-// reload, Back and Forward show what was set. Real shipped scripts on the real core runtime (navigation, session,
+// reload, Back and Forward show what was set (upstream d617312f). Real shipped scripts on the real core runtime (navigation, session,
 // lifecycle, helpers, request manager); only Seerr's answers, its card renderer and the genre lists are fixtures.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, englishT, jsonResponse, plain } from '../helpers/harness.mjs';
 
-const RUNTIME = ['core/navigation.js', 'core/session.js', 'core/lifecycle.js', 'core/dom-observer.js', 'core/ui-kit.js', 'core/page-chrome.js',
+const RUNTIME = ['core/navigation.js', 'core/session.js', 'core/lifecycle.js', 'core/dom-observer.js', 'core/ui-kit.js',
   'core/api-client.js', 'enhanced/helpers.js', 'jellyseerr/seerr-status.js', 'jellyseerr/request-manager.js',
-  'jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-entry.js', 'jellyseerr/discovery/discovery-styles.js', 'jellyseerr/discovery/discovery-busy.js',
-  'jellyseerr/discovery/discovery-menu.js', 'jellyseerr/discovery/discovery-roles.js', 'jellyseerr/discovery/discovery-section.js',
-  'jellyseerr/discovery/discovery-filters.js', 'jellyseerr/discovery/discovery-filter-panel.js',
-  'jellyseerr/discovery/discovery-filter-utils.js', 'jellyseerr/discovery/discovery-address.js'];
+  // (Here discovery-filter-utils.js bundles the sections' parts, upstream's separate scripts: see its header.)
+  'jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-entry.js', 'jellyseerr/discovery/discovery-filter-utils.js'];
 const RECOMMENDATIONS = ['styles', 'catalog', 'data', 'render', 'page', 'category', 'init']
   .map(name => `jellyseerr/recommendations/recommendations-${name}.js`);
 const ORIGIN = 'http://jellyfin.test';
@@ -214,7 +212,7 @@ test("a studio page asks both feeds for its order and merges them into one, read
     [`${series}?page=1&sortBy=first_air_date.desc`, dated([[11, '2025-01-01'], [12, '2023-01-01'], [13, '2021-01-01']], 'tv', 1)]
   ] });
   const P = h.load();
-  h.JE.discoveryFilter.setSortMode(P.SORT_MODULE, 'release_date.desc');
+  h.JE.discoveryFilter.setSortMode('recommendationsCategory', 'release_date.desc'); // (the category page's sort module)
   await P.showCategoryPage('studio-420');
   assert.deepEqual(h.categoryCards(), [1, 11, 2], 'what comes after the last movie read waits for the next movie page');
   const container = h.document.getElementById('je-recommendations-category-container');
@@ -394,7 +392,10 @@ test("a genre's category keeps its genre and takes the other genres ticked as an
   const link = at('jeCategory=genre-tv-16&jeType=series&jeGenres=16/16:Animation,10751/10751:Family,/10762:Kids&jeAny=genres');
   const h = setup(t, { hash: link, routes: [[`${DISCOVER}/tv/genre/16?page=1`, { totalPages: 1, results: [
     { id: 1, mediaType: 'tv', genreIds: [16, 10751] }, { id: 2, mediaType: 'tv', genreIds: [16] }, { id: 3, mediaType: 'tv', genreIds: [16, 10762] }
-  ] }]] });
+  ] }],
+  // (TMDB's genre lists, which the Genres group lists: the rewrite reads an answer that is not a list as a failure.)
+  ['/JellyfinEnhanced/tmdb/genres/tv', [{ id: 16, name: 'Animation' }, { id: 10751, name: 'Family' }, { id: 10762, name: 'Kids' }]],
+  ['/JellyfinEnhanced/tmdb/genres/movie', [{ id: 16, name: 'Animation' }, { id: 10751, name: 'Family' }]]] });
   h.JE.jellyseerrAPI.fetchGenreSlider = async kind => kind === 'tv' ? [{ id: 16, name: 'Animation', backdrops: [] }] : [];
   const P = h.load();
   await until(() => P.state.categoryPageVisible && h.categoryCards().length === 2, 'opened from its address');

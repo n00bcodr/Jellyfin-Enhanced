@@ -17,7 +17,7 @@ Every enabled report includes these fields, even if you uncheck all three catego
 
 ??? info "How it works"
 
-    The build target is `jf12` (releases that also supported Jellyfin 10.11 could report `jf10`). During registration, the service returns the installation ID and secret. JE stores them in its plugin configuration.
+    JE reports build target `jf12` only. Historical analytics may still contain `jf10` records. During registration, the service returns the installation ID and secret. JE stores them in its plugin configuration.
 
 ## Feature toggle states
 
@@ -71,7 +71,7 @@ These totals count entries. The same title can contribute entries for several us
 
     Actions count only while reporting **and** the usage-count category are enabled. JE does not reconstruct earlier activity. Each off-to-on reporting transition clears counters at the point you enable reporting.
 
-    Every successful report advances the counting period and subtracts the captured counter snapshot. This also happens when **Feature usage counts** is unchecked and those earlier counts were omitted from the report. Increments during transmission carry forward. Failed attempts do not subtract the captured counts. If no report gets through for 90 days, the counts are kept and the period start moves to the current day, because older periods are not accepted.
+    Every successful report advances the counting period and subtracts the captured counter snapshot. This also happens when **Feature usage counts** is unchecked and those earlier counts were omitted from the report. Increments during transmission carry forward. Failed attempts do not subtract the captured counts. If no report gets through for 90 days, the counts are kept and the period start moves to the day before the next attempt, because older periods are not accepted. A period start that lies in the future or cannot be read moves to the current day.
 
 ## Data file sizes
 

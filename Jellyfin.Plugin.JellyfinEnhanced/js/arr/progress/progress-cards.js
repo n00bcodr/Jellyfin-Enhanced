@@ -1,402 +1,364 @@
-// /js/arr/progress/progress-cards.js
-//
-// Download progress on library cards (Movie, Series, Season and Episode cards),
-// administrators only. A card is read once it comes near the viewport
-// (IntersectionObserver), batched into one low-priority request per burst (up
-// to 200 ids, R1). The cards in view are followed through the server's `rev`
-// (R2, asked every `next` seconds): when it changes, every card in view is
-// read again, so an idle grid notices a download someone started elsewhere
-// without being scrolled. A successful Search, grab, add or monitor change
-// from the item menu drops that item's answer and reads it again. Leaving a
-// page drops what only it showed; a user switch drops everything, and the
-// cards start again once the incoming user's settings have loaded.
-(function (JE) {
-    'use strict';
+(() => {
+"use strict";
+(() => {
+  // client/src/features/arr-progress/ids.ts
+  var LIBRARY_ID = /^[0-9a-f]{32}$/;
+  function norm(id) {
+    return typeof id === "string" ? id.replace(/-/g, "").toLowerCase() : "";
+  }
+  function libraryId(id) {
+    const normalised = norm(id);
+    return LIBRARY_ID.test(normalised) ? normalised : null;
+  }
 
-    const CARD_TYPES = new Set(['Movie', 'Series', 'Season', 'Episode']);
-    const HIDDEN = '.page.hide, .view.hide, [hidden]';
-    /** The details page's poster (progress-details.js rings it). */
-    const POSTER = '.detailImageContainer';
+  // client/src/features/arr-progress/card-dom.ts
+  var CARD = ".card[data-id]";
+  var HIDDEN = ".page.hide, .view.hide, [hidden]";
+  var POSTER = ".detailImageContainer";
+  var CARD_TYPES = /* @__PURE__ */ new Set(["Movie", "Series", "Season", "Episode"]);
+  var isHidden = (element) => element.closest(HIDDEN) !== null;
+  var cardId = (card) => libraryId(card.getAttribute("data-id"));
+  var canDownload = (card) => CARD_TYPES.has(card.getAttribute("data-type") ?? "");
+  var ringHost = (card) => card.querySelector(".cardImageContainer") ?? card.querySelector(".cardScalable");
+  var ringOf = (card) => ringHost(card)?.querySelector(":scope > .je-arr-art") ?? null;
+  function visibleCards() {
+    const pages = [...document.querySelectorAll(".page:not(.hide)")];
+    const roots = pages.length ? pages : [document];
+    return roots.flatMap((root) => [...root.querySelectorAll(CARD)]).filter((card) => !isHidden(card) && !card.closest(POSTER));
+  }
+  function addedCard(records) {
+    return records.some(({ target, addedNodes }) => !(target instanceof Element && isHidden(target)) && [...addedNodes].some((node) => node instanceof Element && (node.matches(CARD) || node.querySelector(CARD) !== null)));
+  }
 
-    /** Pauses and limits (tests shorten them). */
-    const timing = {
-        /** The first look at the page's cards waits for it to settle. */
-        start: 400,
-        /** Cards seen close together make one request. */
-        flush: 300,
-        /** Ids per request (the route takes at most 200). */
-        batch: 200,
-        /** An answer is reused this long for a card scrolled back to (and only while `rev` has not moved since). */
-        ttl: 60000,
-        /** Pauses before asking again for the cards of a failed batch (the last one repeats). */
-        retry: [5000, 15000, 60000]
-    };
-
-    /** @type {Map<string, {progress: Object|null, at: number, rev: string|null}>} item id -> last answer, and the `rev` it was read at */
-    const cache = new Map();
-    const queued = new Set();
-    const inFlight = new Set();
-    /** @type {Map<string, number>} item id -> invalidations (an answer asked for before one is dropped) */
-    const revisions = new Map();
-    /** Cards in or near the viewport now. */
-    const shown = new Set();
-    const retryIds = new Set();
-    let seen = new WeakSet();
-    let io = null;
-    let flushTimer = null;
-    let retryTimer = null;
+  // client/src/features/arr-progress/card-reader.ts
+  function createCardReader({ core: core2, timing, idsShown, idsOnPage, idsToRead, paint }) {
+    const cache = /* @__PURE__ */ new Map();
+    const queued = /* @__PURE__ */ new Set();
+    const inFlight = /* @__PURE__ */ new Map();
+    const revisions = /* @__PURE__ */ new Map();
+    const retryIds = /* @__PURE__ */ new Set();
+    let flushTimer;
+    let retryTimer;
     let failures = 0;
-    let started = false;
-    let scanSoon = null;
-    let lifecycle = null;
-
-    /**
-     * Normalised item id of a card, or null.
-     * @param {Element} card Card.
-     * @returns {string|null} Id.
-     */
-    function cardId(card) {
-        return JE.arrProgress.libraryId(card.getAttribute('data-id'));
+    let scrolledTo = null;
+    let restAround = null;
+    let restFailed = false;
+    let visit = 0;
+    let generation = 0;
+    const revision = (id) => revisions.get(id) ?? 0;
+    const answerDue = (id) => inFlight.get(id)?.revision === revision(id);
+    function arm() {
+      if (queued.size) flushTimer ?? (flushTimer = setTimeout(() => {
+        void flush();
+      }, timing.flush));
     }
-
-    /**
-     * The element the ring is drawn over: the card's image box.
-     * @param {Element} card Card.
-     * @returns {Element|null} Host.
-     */
-    function hostOf(card) {
-        return card.querySelector('.cardImageContainer') || card.querySelector('.cardScalable');
-    }
-
-    /**
-     * Cards in shown views only (Jellyfin keeps hidden pages in the document for Back), never the
-     * details page's poster.
-     * @param {string} [selector] Card selector.
-     * @returns {Element[]} Cards.
-     */
-    function visibleCards(selector = '.card[data-id]') {
-        const pages = [...document.querySelectorAll('.page:not(.hide)')];
-        const roots = pages.length ? pages : [document];
-        return roots.flatMap(root => [...root.querySelectorAll(selector)]).filter(card => !card.closest(HIDDEN) && !card.closest(POSTER));
-    }
-
-    /**
-     * Ids of the cards in or near the viewport now (the ones followed).
-     * @returns {Set<string>} Ids.
-     */
-    function idsShown() {
-        const ids = new Set();
-        for (const card of shown) {
-            if (!card.isConnected || card.closest(HIDDEN)) {
-                shown.delete(card);
-                continue;
-            }
-            const id = cardId(card);
-            if (id) ids.add(id);
-        }
-        return ids;
-    }
-
-    /**
-     * Ids of every card in the shown views.
-     * @returns {Set<string>} Ids.
-     */
-    function idsOnPage() {
-        const ids = new Set();
-        for (const card of visibleCards()) {
-            const id = cardId(card);
-            if (id) ids.add(id);
-        }
-        return ids;
-    }
-
-    /**
-     * Draws (or removes) a card's ring; its animation pauses while the card is off screen.
-     * @param {Element} card Card.
-     * @param {Object|null} progress Progress (null: nothing in flight).
-     * @returns {void}
-     */
-    function paint(card, progress) {
-        const host = hostOf(card);
-        if (!host) return;
-        JE.arrProgress.paintArtwork(host, progress);
-        const art = host.querySelector(':scope > .je-arr-art');
-        if (art) art.toggleAttribute('data-je-arr-paused', !shown.has(card));
-    }
-
-    /**
-     * Paints every shown card of these items from the cache (one DOM walk).
-     * @param {Set<string>} ids Item ids.
-     * @returns {void}
-     */
-    function paintAll(ids) {
-        for (const card of visibleCards()) {
-            const id = cardId(card);
-            if (id && ids.has(id)) paint(card, cache.get(id)?.progress || null);
-        }
-    }
-
-    /**
-     * Sends the queued ids in batches of at most 200, caches and paints the answers.
-     * @returns {Promise<void>}
-     */
-    async function flush() {
-        flushTimer = null;
-        if (!started || !JE.arrProgress.ringOn()) return;
-        const ids = [...queued].filter(id => !inFlight.has(id));
-        ids.forEach(id => { queued.delete(id); inFlight.add(id); });
-        const current = JE.arrProgress.responseGuard();
-        for (let i = 0; i < ids.length; i += timing.batch) {
-            const batch = ids.slice(i, i + timing.batch);
-            if (!current()) return;
-            const versions = new Map(batch.map(id => [id, revisions.get(id) || 0]));
-            let answer;
-            try {
-                answer = await JE.arrProgress.fetchProgress(batch);
-            } finally {
-                if (current()) batch.forEach(id => inFlight.delete(id));
-                if (current() && queued.size && !flushTimer) flushTimer = setTimeout(flush, timing.flush);
-            }
-            if (!current() || !started) return;
-            if (answer.outcome === 'disabled') return; // the off listener stopped everything
-            const valid = batch.filter(id => (revisions.get(id) || 0) === versions.get(id));
-            if (answer.outcome !== 'ok') {
-                retryLater(valid);
-                continue;
-            }
-            failures = 0;
-            const answered = new Map();
-            for (const item of Array.isArray(answer.data.items) ? answer.data.items : []) {
-                const id = JE.arrProgress.libraryId(item?.id);
-                if (id) answered.set(id, { mode: item.mode, pct: item.pct ?? null, upgrade: item.upgrade === true });
-            }
-            const now = Date.now();
-            const rev = typeof answer.data.rev === 'string' ? answer.data.rev : null;
-            for (const id of valid) cache.set(id, { progress: answered.get(id) || null, at: now, rev });
-            paintAll(new Set(valid));
-            JE.arrProgress.kickRev(JE.arrProgress.nextMs(answer.data.next));
-        }
-        prune();
-    }
-
-    /**
-     * Asks again, after a pause that grows with failures in a row, for the cards of a failed batch still shown.
-     * @param {string[]} ids Item ids.
-     * @returns {void}
-     */
-    function retryLater(ids) {
-        failures++;
-        ids.forEach(id => retryIds.add(id));
-        if (retryTimer) return;
-        retryTimer = setTimeout(() => {
-            retryTimer = null;
-            const onScreen = idsShown();
-            for (const id of retryIds) if (onScreen.has(id)) { forget(id); queued.add(id); }
-            retryIds.clear();
-            if (queued.size && !flushTimer) flushTimer = setTimeout(flush, timing.flush);
-        }, timing.retry[Math.min(failures, timing.retry.length) - 1]);
-    }
-
-    /**
-     * Drops an item's answer so the next look reads it again (the ring stays until the new answer).
-     * @param {string} id Item id.
-     * @returns {void}
-     */
     function forget(id) {
-        revisions.set(id, (revisions.get(id) || 0) + 1);
-        cache.delete(id);
+      revisions.set(id, revision(id) + 1);
+      cache.delete(id);
     }
-
-    /**
-     * Whether a cached answer still stands: younger than the TTL and read at the `rev` the
-     * poller holds now. A card that was out of view when `rev` moved was not read again then,
-     * so its answer may show a download that has since finished.
-     * @param {{at: number, rev: string|null}|undefined} entry Cached answer.
-     * @returns {boolean} Reusable.
-     */
-    function fresh(entry) {
-        return !!entry && Date.now() - entry.at < timing.ttl && entry.rev !== null && entry.rev === JE.arrProgress.lastRev();
+    function fresh(id) {
+      const entry = cache.get(id);
+      return entry && entry.changes === core2.changes() && Date.now() - entry.at < timing.ttl ? entry : null;
     }
-
-    /**
-     * Queues a card's item for the next batch, or paints it from a fresh answer. A stale one
-     * is dropped and read again; its ring stays until the new answer. A card painted from the
-     * cache is followed through `rev` again: the poller stops when a poll finds no card in view
-     * (between a navigation or re-render and the observer's answer), and no read restarts it.
-     * @param {Element} card Card.
-     * @param {string} id Item id.
-     * @returns {void}
-     */
-    function want(card, id) {
-        const entry = cache.get(id);
-        if (fresh(entry)) {
-            paint(card, entry.progress);
-            JE.arrProgress.kickRev();
-            return;
+    function take(ids, most = timing.batch) {
+      const batch = ids.filter((id) => !inFlight.has(id)).slice(0, most);
+      for (const id of batch) {
+        queued.delete(id);
+        inFlight.set(id, { revision: revision(id), changes: core2.changes() });
+      }
+      return batch;
+    }
+    function restOf(around) {
+      const page = [...idsToRead()];
+      const from = page.indexOf(around);
+      const away = new Map(page.map((id, at) => [id, Math.abs(at - from)]));
+      return page.filter((id) => !fresh(id) && !retryIds.has(id)).sort((x, y) => (away.get(x) ?? 0) - (away.get(y) ?? 0));
+    }
+    function takeBatch() {
+      const around = restFailed || restAround === null ? null : scrolledTo ?? restAround;
+      restAround = around === null ? scrolledTo : null;
+      scrolledTo = null;
+      const waiting = take([...queued]);
+      const rest = around === null ? [] : take(restOf(around), timing.batch - waiting.length);
+      return { ids: [...waiting, ...rest], rest: rest.length > 0 };
+    }
+    async function flush() {
+      clearTimeout(flushTimer);
+      flushTimer = void 0;
+      const asked = generation;
+      const current = core2.responseGuard();
+      while (core2.ringOn() && !document.hidden) {
+        const { ids: batch, rest } = takeBatch();
+        if (!batch.length) {
+          prune();
+          return;
         }
-        if (entry) forget(id);
-        queued.add(id);
-        if (!flushTimer) flushTimer = setTimeout(flush, timing.flush);
-    }
-
-    /**
-     * `rev` changed: every card in view is read again (one batch per 200).
-     * @returns {void}
-     */
-    function refreshShown() {
-        for (const id of idsShown()) {
-            forget(id);
-            queued.add(id);
+        const changes = core2.changes(), page = visit;
+        const answer = await core2.fetchProgress(batch);
+        if (!current() || asked !== generation) return;
+        const valid = batch.filter(answerDue);
+        for (const id of batch) inFlight.delete(id);
+        arm();
+        if (answer.outcome === "disabled") return;
+        if (answer.outcome !== "ok") {
+          restFailed || (restFailed = rest && page === visit);
+          restAround = null;
+          retryLater(valid);
+          continue;
         }
-        if (queued.size && !flushTimer) flushTimer = setTimeout(flush, timing.flush);
-    }
-
-    /**
-     * An item-menu write (Search, grab, add, monitor) for an item succeeded: its answer is
-     * dropped and read again, and `rev` is asked every few seconds for a minute.
-     * @param {string} itemId Item id.
-     * @returns {void}
-     */
-    function touched(itemId) {
-        const id = JE.arrProgress.libraryId(itemId);
-        if (!started || !id) return;
-        forget(id);
-        if (idsShown().has(id)) {
-            queued.add(id);
-            if (!flushTimer) flushTimer = setTimeout(flush, timing.flush);
-        }
-        JE.arrProgress.hurry();
-    }
-
-    /**
-     * Drops answers for cards no longer on the page, and expired ones.
-     * @returns {void}
-     */
-    function prune() {
-        const present = idsOnPage();
-        const now = Date.now();
-        for (const [id, entry] of cache) if (!present.has(id) || now - entry.at >= timing.ttl) cache.delete(id);
-        for (const id of revisions.keys()) if (!present.has(id) && !inFlight.has(id) && !queued.has(id)) revisions.delete(id);
-    }
-
-    /**
-     * Starts watching cards that appeared since the last scan. The details page's poster is a
-     * cardBuilder card too, but its ring is progress-details.js's (read with R3, which can see
-     * the title ready before `rev` moves): a cached card answer would repaint a stale one, so
-     * visibleCards() leaves it out.
-     * @returns {void}
-     */
-    function scan() {
-        if (!io || !started) return;
-        for (const card of visibleCards('.card[data-id][data-type]')) {
-            if (seen.has(card)) continue;
-            seen.add(card);
-            if (CARD_TYPES.has(card.getAttribute('data-type'))) io.observe(card);
-        }
-    }
-
-    /**
-     * Cards entering or leaving the viewport (with a margin): entering ones are read, leaving
-     * ones stop being followed and their ring's animation pauses.
-     * @param {IntersectionObserverEntry[]} entries Entries.
-     * @returns {void}
-     */
-    function onIntersect(entries) {
-        for (const entry of entries) {
-            const card = entry.target;
-            if (entry.isIntersecting && !card.closest(HIDDEN)) {
-                shown.add(card);
-                const id = cardId(card);
-                if (id) want(card, id);
-                hostOf(card)?.querySelector(':scope > .je-arr-art')?.removeAttribute('data-je-arr-paused');
-            } else {
-                shown.delete(card);
-                hostOf(card)?.querySelector(':scope > .je-arr-art')?.setAttribute('data-je-arr-paused', '');
-            }
-        }
-    }
-
-    /**
-     * Forgets every answer and ring, and stops reading (a user switch, or the ring switched off).
-     * @returns {void}
-     */
-    function clearAll() {
-        for (const timer of [flushTimer, retryTimer]) if (timer) clearTimeout(timer);
-        flushTimer = retryTimer = null;
-        cache.clear();
-        queued.clear();
-        inFlight.clear();
-        revisions.clear();
-        retryIds.clear();
-        shown.clear();
         failures = 0;
-        seen = new WeakSet();
-        document.querySelectorAll('.card .je-arr-art').forEach(n => n.remove());
-        io?.disconnect();
+        const at = Date.now();
+        for (const id of valid) cache.set(id, { progress: answer.data.items.get(id) ?? null, at, changes });
+        const shown = rest ? idsShown() : null;
+        paint(new Set(shown ? valid.filter((id) => shown.has(id)) : valid));
+        core2.kickRev(core2.nextMs(answer.data.next));
+      }
     }
+    function retryLater(ids) {
+      failures++;
+      for (const id of ids) retryIds.add(id);
+      retryTimer ?? (retryTimer = setTimeout(() => {
+        retryTimer = void 0;
+        const shown = idsShown();
+        for (const id of retryIds) if (shown.has(id)) read(id);
+        retryIds.clear();
+      }, timing.retry[Math.min(failures, timing.retry.length) - 1] ?? timing.ttl));
+    }
+    function read(id) {
+      forget(id);
+      queued.add(id);
+      arm();
+    }
+    function prune() {
+      const present = idsOnPage();
+      const now = Date.now();
+      for (const [id, entry] of cache) if (!present.has(id) || now - entry.at >= timing.ttl) cache.delete(id);
+      for (const id of revisions.keys()) if (!present.has(id) && !inFlight.has(id) && !queued.has(id)) revisions.delete(id);
+    }
+    return {
+      cache,
+      flush,
+      forget,
+      read,
+      fresh,
+      prune,
+      /**
+       * Reads the item of a card that came near and has no answer that counts; one on its way that will count is enough.
+       * @param scrolled - The card was on the page and out of view before: one that has just been added is no scroll.
+       */
+      want(id, scrolled) {
+        if (answerDue(id) && inFlight.get(id)?.changes === core2.changes()) return;
+        if (scrolled) scrolledTo = id;
+        read(id);
+      },
+      /** Another page is opened. */
+      leave() {
+        visit++;
+        scrolledTo = restAround = null;
+        restFailed = false;
+        prune();
+      },
+      /** The tab is shown again: what waited is asked. */
+      resume: arm,
+      /** Drops every answer, question and timer. */
+      clear() {
+        generation++;
+        clearTimeout(flushTimer);
+        clearTimeout(retryTimer);
+        flushTimer = retryTimer = void 0;
+        for (const kept of [cache, queued, inFlight, revisions, retryIds]) kept.clear();
+        failures = 0;
+        scrolledTo = restAround = null;
+        restFailed = false;
+      }
+    };
+  }
 
-    /**
-     * Stops the surface for good in this sign-in (the server said the ring is off).
-     * @returns {void}
-     */
+  // client/src/features/arr-progress/lifetime.ts
+  function startLifetime(JE2, name) {
+    const controller = new AbortController();
+    const handle = JE2.core?.lifecycle?.register(name);
+    handle?.track(controller);
+    return {
+      signal: controller.signal,
+      own(dispose) {
+        if (dispose) controller.signal.addEventListener("abort", dispose, { once: true });
+      },
+      end() {
+        handle?.teardown();
+        controller.abort();
+      }
+    };
+  }
+
+  // client/src/features/arr-progress/touched.ts
+  var TOUCHED_EVENT = "je-arr-touched";
+  function touchedItem(event) {
+    const detail = event instanceof CustomEvent ? event.detail : null;
+    return typeof detail === "object" && detail !== null && "itemId" in detail ? detail.itemId : null;
+  }
+
+  // client/src/features/arr-progress/cards.ts
+  var MARGIN = "600px 0px";
+  var LOOK_EVERY = 100;
+  var SCAN_WAIT = 150;
+  var PAUSED = "data-je-arr-paused";
+  function createCards(JE2, core2) {
+    const timing = { start: 400, flush: 300, batch: 200, ttl: 6e4, retry: [5e3, 15e3, 6e4] };
+    const shown = /* @__PURE__ */ new Set();
+    let seen = /* @__PURE__ */ new WeakSet();
+    let away = /* @__PURE__ */ new WeakSet();
+    let observer = null;
+    let lifetime = null;
+    const reader = createCardReader({ core: core2, timing, idsShown, idsOnPage, idsToRead, paint: paintAll });
+    function idsShown() {
+      const ids = /* @__PURE__ */ new Set();
+      for (const card of shown) {
+        const id = card.isConnected && !isHidden(card) ? cardId(card) : null;
+        if (id) ids.add(id);
+        else shown.delete(card);
+      }
+      return ids;
+    }
+    function idsOnPage() {
+      return new Set(visibleCards().map(cardId).filter((id) => id !== null));
+    }
+    function idsToRead() {
+      return new Set(visibleCards().filter(canDownload).map(cardId).filter((id) => id !== null));
+    }
+    function paint(card, progress) {
+      const host = ringHost(card);
+      if (!host) return;
+      core2.paintArtwork(host, progress);
+      ringOf(card)?.toggleAttribute(PAUSED, !shown.has(card));
+    }
+    function paintAll(ids) {
+      for (const card of visibleCards()) {
+        const id = cardId(card);
+        if (id && ids.has(id)) paint(card, reader.cache.get(id)?.progress ?? null);
+      }
+    }
+    function appeared(card) {
+      shown.add(card);
+      ringOf(card)?.removeAttribute(PAUSED);
+      const id = cardId(card);
+      if (!id) return;
+      const entry = reader.fresh(id);
+      if (!entry) {
+        reader.want(id, away.has(card));
+        return;
+      }
+      paint(card, entry.progress);
+      core2.kickRev();
+    }
+    function onIntersect(entries) {
+      for (const { target, isIntersecting } of entries) {
+        if (isIntersecting && !isHidden(target)) {
+          appeared(target);
+          continue;
+        }
+        shown.delete(target);
+        if (!isIntersecting) away.add(target);
+        ringOf(target)?.setAttribute(PAUSED, "");
+      }
+    }
+    function scan() {
+      if (!observer) return;
+      for (const card of visibleCards()) {
+        if (seen.has(card)) continue;
+        seen.add(card);
+        if (canDownload(card)) observer.observe(card);
+      }
+    }
+    function refreshShown() {
+      for (const id of idsShown()) reader.read(id);
+    }
+    function touched(itemId) {
+      const id = libraryId(itemId);
+      if (!lifetime || !id) return;
+      if (idsShown().has(id)) reader.read(id);
+      else reader.forget(id);
+      core2.hurry();
+    }
+    function unwatch() {
+      shown.clear();
+      observer?.disconnect();
+      seen = /* @__PURE__ */ new WeakSet();
+      away = /* @__PURE__ */ new WeakSet();
+    }
     function stop() {
-        clearAll();
-        started = false;
-        io = null;
-        try { lifecycle?.teardown?.(); } catch { /* nothing left to release */ }
-        lifecycle = null;
+      unwatch();
+      reader.clear();
+      observer = null;
+      document.querySelectorAll(".card .je-arr-art:not([data-je-arr-surface])").forEach((ring) => ring.remove());
+      const ending = lifetime;
+      lifetime = null;
+      ending?.end();
     }
-
-    /**
-     * A user switch: everything kept goes. The settings still live now are the outgoing user's (or
-     * none, after a sign-out), so the surface starts again only once the incoming user's have loaded
-     * (je:user-data-loaded, through JE.initializeArrProgress), for an administrator with the ring on.
-     * @returns {void}
-     */
-    function onUserChange() {
-        if (started) stop();
-        else clearAll();
+    function initialize2() {
+      if (lifetime || !core2.ringOn() || typeof IntersectionObserver !== "function") return;
+      const running = lifetime = startLifetime(JE2, "arr-progress-cards");
+      observer = new IntersectionObserver(onIntersect, { rootMargin: MARGIN, delay: LOOK_EVERY });
+      running.own(() => observer?.disconnect());
+      const scanSoon = JE2.helpers?.debounce?.(scan, SCAN_WAIT) ?? (() => {
+        setTimeout(scan, SCAN_WAIT);
+      });
+      const subscription = JE2.core?.dom?.onBodyMutation("arr-progress-cards", (records) => {
+        if (addedCard(records)) scanSoon();
+      });
+      running.own(() => subscription?.unsubscribe());
+      running.own(JE2.core?.navigation?.onNavigate(() => {
+        unwatch();
+        reader.leave();
+        scanSoon();
+      }));
+      document.addEventListener(TOUCHED_EVENT, (event) => touched(touchedItem(event)), { signal: running.signal });
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) reader.resume();
+      }, { signal: running.signal });
+      running.own(core2.watchRev("cards", { wanted: () => core2.ringOn() && idsShown().size > 0, changed: refreshShown }));
+      setTimeout(scan, timing.start);
     }
+    return { timing, scan, flush: reader.flush, paint, touched, refreshShown, prune: reader.prune, cache: reader.cache, shown, stop, initialize: initialize2 };
+  }
 
-    /**
-     * Starts the cards surface (administrators, ring on).
-     * @returns {void}
-     */
-    function initialize() {
-        if (started || !JE.arrProgress?.ringOn() || typeof IntersectionObserver !== 'function') return;
-        started = true;
-        io = new IntersectionObserver(onIntersect, { rootMargin: '600px 0px' });
-        lifecycle = JE.core?.lifecycle?.register?.('arr-progress-cards') || null;
-        scanSoon = JE.helpers?.debounce ? JE.helpers.debounce(scan, 150) : () => setTimeout(scan, 150);
-        const onBody = JE.core?.dom?.onBodyMutation || JE.helpers?.onBodyMutation;
-        const handle = onBody?.('arr-progress-cards', (mutations) => {
-            for (const m of mutations) {
-                if (m.target?.closest?.(HIDDEN)) continue;
-                if ([...(m.addedNodes || [])].some(node => node.nodeType === 1 && (node.matches('.card[data-id]') || node.querySelector('.card[data-id]')))) {
-                    scanSoon();
-                    return;
-                }
-            }
-        });
-        if (lifecycle && handle) lifecycle.track(handle);
-        const onNav = JE.core?.navigation?.onNavigate?.(() => {
-            if (!started) return;
-            shown.clear();
-            io.disconnect();
-            seen = new WeakSet();
-            prune();
-            scanSoon();
-        });
-        if (lifecycle && onNav) lifecycle.track(onNav);
-        JE.arrProgress.watchRev('cards', { wanted: () => started && JE.arrProgress.ringOn() && idsShown().size > 0, changed: refreshShown });
-        setTimeout(scan, timing.start);
+  // client/src/host/context.ts
+  function featureContext(feature, core2, slots) {
+    const shared = core2.core?.featureContext;
+    if (typeof shared !== "function") {
+      throw new Error(`${feature}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);
     }
+    return shared(feature, core2, slots);
+  }
 
-    JE.arrProgress.onOff('cards', (state) => { if (state.ring && started) stop(); });
-    JE.session?.onUserChange?.('arr-progress-cards', onUserChange);
-    document.addEventListener('je-arr-touched', (e) => touched(e?.detail?.itemId));
+  // client/src/features/arr-progress/host.ts
+  function arrProgressHost() {
+    const host = window;
+    const JE2 = host.JellyfinEnhanced;
+    if (!JE2) throw new Error("arr-progress loaded before Jellyfin Enhanced");
+    const ctx2 = featureContext("arr-progress", JE2, {
+      facades: ["arrProgress", "initializeArrProgress", "initializeArrProgressCards", "initializeArrProgressDetails"],
+      internalSlots: ["arrProgressStyles", "arrProgressCards", "arrProgressDetails", "arrProgressArrival"],
+      internalsObject: () => JE2.internals || (JE2.internals = {})
+    });
+    return { JE: JE2, ctx: ctx2, client: () => host.ApiClient };
+  }
+  function arrProgressCore(ctx2) {
+    const core2 = ctx2.own.arrProgress;
+    if (!core2) throw new Error("arr-progress: progress-core.js must load before the surfaces");
+    return core2;
+  }
 
-    JE.internals = JE.internals || {};
-    JE.internals.arrProgressCards = { timing, scan, flush, paint, touched, refreshShown, prune, cache, shown, stop };
-    JE.initializeArrProgressCards = initialize;
-})(window.JellyfinEnhanced);
+  // client/src/features/arr-progress/cards-entry.ts
+  var { JE, ctx } = arrProgressHost();
+  var core = arrProgressCore(ctx);
+  var { initialize, ...cards } = createCards(JE, core);
+  core.onOff("cards", (off) => {
+    if (off.ring) cards.stop();
+  });
+  JE.session?.onUserChange("arr-progress-cards", cards.stop);
+  ctx.own.arrProgressCards = cards;
+  ctx.own.initializeArrProgressCards = initialize;
+})();
+})();
+//# sourceMappingURL=progress-cards.js.map

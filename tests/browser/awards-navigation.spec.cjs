@@ -1,8 +1,6 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect, openPage, runScripts } = require('./helpers/shared-page.cjs');
 const path = require('node:path');
 const { mkdirSync } = require('node:fs');
-const root = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced/js');
-const english = require('../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json');
 const lab = process.env.JE_AWARDS_LAB_URL;
 const facts = { ImdbRank: 12, OscarWinner: true, OscarYear: 2024 };
 if (process.env.JE_AWARDS_WIDTH) test.use({ viewport: { width: Number(process.env.JE_AWARDS_WIDTH), height: 900 } });
@@ -35,27 +33,26 @@ async function prepare(page, layout) {
     await page.waitForSelector('.card[data-type="Movie"] a.cardImageContainer[href]');
     await page.waitForFunction(() => [...window.JellyfinEnhanced.tagPipeline.serverEntries()].some(e => e.Awards?.ImdbRank === 12));
   } else {
-    await page.goto('/');
     // Wide enough for both award chips on one caption-strip row: the strip keeps
     // only whole rows, and these chips are taller than half of it.
-    await page.setContent(`<style>
+    await openPage(page, `<style>
       .card { width:230px; margin:20px; } .cardScalable { position:relative; height:345px; background:#234; }
       .cardOverlayContainer { position:absolute; inset:0; z-index:1; } .cardImageContainer { position:absolute; inset:0; }
       .je-tag-host { position:absolute; inset:0; pointer-events:none; }
       </style><div class="card" data-id="awards-proof" data-type="Movie"><div class="cardBox"><div class="cardScalable">
       <div class="je-tag-host"></div><div class="cardOverlayContainer"><a class="cardImageContainer" href="#awards-details">Item</a></div>
-      </div><div class="cardText">Title</div></div></div>`);
-    await page.evaluate(en => {
+      </div><div class="cardText">Title</div></div></div>`, { painted: !!process.env.JE_AWARDS_SHOTS });
+    await runScripts(page, ['english']);
+    await page.evaluate(() => {
+      const en = JSON.parse(window.jeSources.english);
       window.JellyfinEnhanced = {
         currentSettings: {}, pluginConfig: {},
         t: (key, params = {}) => Object.entries(params).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, v), en[key] || key),
         session: { getUserId: () => 'browser', getServerId: () => 'test', onUserChange() {} },
         tagPipeline: { registerRenderer(name, renderer) { this[name] = renderer; }, getRenderer(name) { return this[name]; }, clearProcessed() {}, scheduleScan() {} },
       };
-    }, english);
-    for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/awardstags.js']) {
-      await page.addScriptTag({ path: path.join(root, file) });
-    }
+    });
+    await runScripts(page, ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/awardstags.js']);
   }
   await page.evaluate(async layout => {
     const JE = window.JellyfinEnhanced;
@@ -87,7 +84,6 @@ async function prepare(page, layout) {
 
 for (const layout of ['corners', 'caption', 'summary']) {
   test(`${layout}: award rank/year hover reaches an anchor without adding tab stops`, async ({ page }, info) => {
-    test.setTimeout(lab ? 90000 : 30000);
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     await prepare(page, layout);
@@ -117,8 +113,8 @@ for (const layout of ['corners', 'caption', 'summary']) {
     }
   });
 
-  test(`${layout}: left, modifier and middle award clicks follow the poster`, async ({ page, context }) => {
-    test.setTimeout(lab ? 90000 : 30000);
+  // Mouse buttons and modifier keys. Every layout uses the same link and click code, so Firefox runs one; all three layouts are hovered in every browser above.
+  test(`${layout}: left, modifier and middle award clicks follow the poster`, { tag: layout === 'corners' ? '@desktop-only' : '@chromium-only' }, async ({ page, context }) => {
     const destination = await prepare(page, layout);
     if (layout === 'summary') await page.locator('#awards-navigation-proof').hover();
     const chip = page.locator('#awards-navigation-proof a.awards-link').first();
@@ -138,7 +134,8 @@ for (const layout of ['corners', 'caption', 'summary']) {
 
 
 for (const reveal of ['hover', 'focus', 'forced']) {
-  test(`mixed Summary: ${reveal} disables the hidden pill and exposes both award links`, async ({ page }, info) => {
+  // One reveal rule has all three triggers: Firefox runs the one that depends on its pointer. On a phone the layouts above show the same links.
+  test(`mixed Summary: ${reveal} disables the hidden pill and exposes both award links`, { tag: reveal === 'hover' ? '@desktop-only' : '@chromium-only' }, async ({ page }, info) => {
     const destination = await prepare(page, 'summary');
     await page.evaluate(async () => {
       const JE = window.JellyfinEnhanced;
@@ -198,7 +195,8 @@ for (const reveal of ['hover', 'focus', 'forced']) {
 }
 
 
-test('Awards size and gap multiply chip icons, text and inter-chip spacing', async ({ page }) => {
+// Text is measured, and mobile Chromium measures what desktop Chromium does.
+test('Awards size and gap multiply chip icons, text and inter-chip spacing', { tag: '@desktop-only' }, async ({ page }) => {
   await prepare(page, 'corners');
   const metrics = async () => page.locator('#awards-navigation-proof .awards-tag').first().evaluate(el => {
     const css = getComputedStyle(el), logo = el.querySelector('.awards-tag-logo');

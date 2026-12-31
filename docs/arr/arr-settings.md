@@ -10,7 +10,7 @@ Connect only the services your chosen features need; the table shows which.
 
 1. Configure your services under **Jellyfin Enhanced** → [**\*arr**](../open-in-jellyfin.md?tab=arr).
 2. Choose the features you want to enable.
-3. Addresses and keys wait for **Apply**; everything else saves on its own. Reload the web client.
+3. Addresses and keys wait for **Apply**; everything else saves on its own. Pages that are open follow each saved change.
 
 !!! note "Back up your connections"
     Keep a configuration backup before replacing connections.
@@ -45,7 +45,7 @@ Add one card per Sonarr or Radarr server so you can manage each connection separ
 5. Click **Apply**.
 
 !!! note "Complete both connection fields"
-    Only cards with both **URL** and **API Key** are saved. Incomplete cards are omitted; a card with a URL but no key produces a warning.
+    An instance needs both **URL** and **API Key**. While one is missing, **Apply** refuses the changes and names the instance: fill it in or remove it. A new card with nothing in it is ignored.
 
 ### Instance Fields
 
@@ -137,7 +137,7 @@ For example:
 Add service links so you can open a title in Sonarr, Radarr, or Bazarr from Jellyfin. These links are for administrators.
 
 1. Turn on **Enable \*arr Links on Detail Pages** and choose icons or text.
-2. Reload the web client.
+2. Open a movie or series.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -146,7 +146,7 @@ Add service links so you can open a title in Sonarr, Radarr, or Bazarr from Jell
 | **Show status badge for single-instance** | Off | Adds status styling for a single Sonarr/Radarr match. Visible badges also require **Show links as text**. |
 
 ??? info "Title-matching requirements"
-    The detail page must show a TMDB external link. Sonarr additionally needs TVDB; Radarr uses the movie's TMDB ID. Unmatched titles have no Sonarr/Radarr link.
+    The detail page must show at least one of Jellyfin's external links, such as TMDB, TheTVDB or IMDb. Sonarr needs the series' TVDB ID; Radarr uses the movie's TMDB ID. Unmatched titles have no Sonarr/Radarr link.
 
 ### Single Instance
 
@@ -176,7 +176,6 @@ Add Sonarr and Radarr actions to the item menu of movies, series, seasons, and e
 
 1. Configure an enabled, named Sonarr or Radarr instance under [**Sonarr**](../open-in-jellyfin.md?tab=arr&card=sonarr) or [**Radarr**](../open-in-jellyfin.md?tab=arr&card=radarr).
 2. Turn on **Enable Search in the item menu**, and **Enable Manage (monitor and add)** if you want it.
-3. Reload the web client.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -185,6 +184,8 @@ Add Sonarr and Radarr actions to the item menu of movies, series, seasons, and e
 | **Show download progress on artwork** | On | Draws a ring with the download's progress over the artwork of titles in a Sonarr or Radarr queue, on cards and details pages. Administrators only. Available once **Enable Search in the item menu** is on. |
 | **Pick up Sonarr/Radarr imports right away and refresh open pages** | On | When Sonarr or Radarr imports a file for a movie or series already in Jellyfin, Jellyfin adds it at once instead of waiting for a library scan, and an open details page refreshes in place. Brand-new movies and series still wait for the library scan, and so do imports into a folder Jellyfin doesn't track on its own, such as a movie in a mixed-content library. Add [Path Mappings](#path-mappings-per-instance) when Jellyfin and the instance see your media under different folders. The pickup runs on the server for everyone who can see the library, with or without an administrator signed in; only the download ring and the open-page refresh are administrator-only. Available once **Enable Search in the item menu** is on. |
 | **Poll Interval (seconds)** | 30 | Sets how often the ring and import pickup check Sonarr and Radarr; see "How often JE asks Sonarr and Radarr" under [Download progress and import pickup](arr-features.md#download-progress-and-import-pickup). The same setting as **Poll Interval (seconds)** under [Requests Page Settings](#requests-page-settings), shown here while either switch above is on, so you can change it with the Requests page or its auto-refresh off. Form range 30–300 seconds. |
+| **Wait for a finished file (seconds)** | 3 | Under **Pickup timing**, shown while import pickup is on. An imported file is picked up once it has stopped changing for this long. Range 0–60 seconds. |
+| **Wait for metadata (minutes)** | 10 | Under **Pickup timing**. How long pickup waits for Jellyfin to read an imported file and its metadata. After that, a file Jellyfin has read is shown as it is, and any other import is left to the library scan. Range 1–120 minutes. |
 
 Leave Manage off to keep Search without changing the Sonarr and Radarr libraries from Jellyfin. See [Search and Manage](arr-features.md#search-and-manage) for how the dialogs work. See [Download progress and import pickup](arr-features.md#download-progress-and-import-pickup) for the ring and the page refresh.
 
@@ -215,7 +216,7 @@ Bazarr adds links to its movie and series overviews so you can manage subtitles.
 | **Bazarr URL Mappings** | Empty | Uses the same Jellyfin-address-to-service-address format as instance mappings. |
 
 ??? info "Bazarr link requirements and limits"
-    Bazarr has no API-key input, tag sync, Calendar source, queue, or History integration. Its detail links require administrator service links and a visible TMDB link. They open `/movies/` or `/series/`, not a specific item.
+    Bazarr has no API-key input, tag sync, Calendar source, queue, or History integration. Its detail links require administrator service links and at least one of Jellyfin's external links on the page. They open `/movies/` or `/series/`, not a specific item.
 
 ## Shoko
 
@@ -281,6 +282,8 @@ Copy Sonarr/Radarr tags into Jellyfin metadata and show them as clickable links.
 | **Show as Links Filter** | Empty | Newline-separated unprefixed names to show; empty shows all tags with the prefix. |
 | **Hide Specific Links Filter** | Empty | Newline-separated names to hide; hiding wins over the show filter. |
 
+Without a Sonarr or Radarr instance this card stays available: tags of earlier syncs are still shown as links, and a sync with **Clear old tags before sync** on removes them.
+
 !!! warning "Review cleanup and filter format"
     **Clear old tags before sync** also removes tags on unmatched items and on items whose source answered with no tags. A Radarr or Sonarr instance that cannot be read leaves that service's movies or series as they are for the run, and the run shows as failed in Scheduled Tasks; disable an instance you no longer use. Use commas or semicolons for **Sync to Jellyfin Filter**, even though the form says one per line.
 
@@ -297,7 +300,6 @@ Choose how Calendar looks and which releases it shows. These are admin (server) 
 
 1. Turn on **Enable Calendar Page**.
 2. Choose page placement and display options.
-3. Reload the web client.
 
 ![Calendar weekday, time and visibility defaults](../images/admin/calendar-options.webp)
 
@@ -312,14 +314,14 @@ Choose how Calendar looks and which releases it shows. These are admin (server) 
 | **Time Format** | **5pm/5:30pm** | Chooses 12-hour or **17:00/17:30** 24-hour format; times use the browser timezone. |
 | **Highlight Favorites/Watchlist** | Off | Adds watchlist indicators and a **Watchlist** filter. |
 | **Highlight Watched Series** | Off | Marks the event's matched played/started episode (movie events also use played/started state) and adds a **Watched** filter. |
-| **Filter by Library Access** | On | Filters releases by your library access, with best-effort checks for future titles. |
-| **Show Requested Only (Default)** | Off | Initially selects **Requests**; viewers can change filters. |
+| **Filter by Library Access** | On | Filters releases by your library access. A future title whose root folder cannot be tied to an accessible library is hidden from accounts limited to some libraries. |
+| **Show Requested Only (Default)** | Off | Initially selects **Requests**; viewers can change filters, and their own choice is kept. |
 | **Force Only Requested Items** | Off | Always limits the displayed Calendar to your requested titles and hides the **Requests** chip. |
 
 ??? info "Highlighting and access limits"
     Watchlist highlighting uses Jellyfin's like (Likes) flag, not the favorite (heart) flag. Library filtering checks matched-item access and infers unmatched-title access from Calendar root folders. Unknown roots remain visible.
 
-    Under [**Seerr**](../open-in-jellyfin.md?tab=seerr&card=watchlist), **Add requested media to Watchlist** and **Sync Seerr Watchlist → Jellyfin** set the like flag for matching library items; see [Seerr settings](../seerr/seerr-settings.md).
+    Under [**Seerr**](../open-in-jellyfin.md?tab=seerr&card=watchlist), **Requested media goes on the requester's watchlist** and **Seerr to Jellyfin: add Seerr watchlist items to Jellyfin** set the like flag for matching library items; see [Seerr settings](../seerr/seerr-settings.md).
 
     Requested-only display requires Seerr data for the linked viewer and matches TMDB ID plus media type. It excludes Shoko events and can be empty when request data is unavailable. These options only change what you see in Calendar; they do not restrict access to Calendar data from the server. Library filtering is best-effort for future titles; unmatched Shoko events have no root folder to check. Broader Calendar visibility does not grant playback access.
 
@@ -333,7 +335,6 @@ Use one shared Requests page to follow downloads, requests, and import results. 
 
 1. Turn on **Enable Requests Page**.
 2. Choose sections, access rules, placement, and refresh options.
-3. Reload the web client.
 
 These are admin (server) settings:
 
@@ -347,22 +348,22 @@ These are admin (server) settings:
 | **Show Seerr Issues Section** | Off | Adds Issues when Seerr is enabled. |
 | **Show Download History Section** | On | Shows recent import/failure results. |
 | **Restrict Download History to Admins** | Off | Hides History from non-admins other than Trusted users, enforced on the server. |
-| **Show Pending Count on the Requests Tab** | Off | Shows how many requests wait for approval as a number on the Requests tab. Jellyfin administrators see it, and so do Seerr users with Admin or Manage Requests when **Filter Downloads by User Requests** is off, they have no rating limit, and the Requests page lists every request for them (the number must match that list). It needs the native or Custom Tabs tab. Recounted every Poll Interval (even with Auto-Refresh off) while Home or the header link is shown, and at once after you approve, decline or remove a request. |
+| **Show Pending Count on the Requests Tab** | Off | Shows how many requests wait for approval as a number on the Requests tab. Jellyfin administrators see it, and so do Seerr users with Admin or Manage Requests when the Requests page lists every request for them (the number must match that list) and they have no rating limit. It needs the native or Custom Tabs tab. Recounted every Poll Interval, but at most every 15 seconds (even with Auto-Refresh off), while Home or the header link is shown, and at once after you approve, decline or remove a request. |
 | **Colour the Requests Tab While Requests Are Waiting** | Off | Shown when the count is on. Also colours the tab label with the theme accent while the number is above zero. |
-| **Show Request Updates on the Requests Tab** | Off | Shows each user how many of their own requests were approved, declined or became available since they last opened the Requests page. Opening the page clears it. People who see the pending count keep that number instead. Each user can turn it off under **UI Settings** in their Enhanced panel (**Show Request Updates**). It needs the native or Custom Tabs tab and is recounted every Poll Interval. |
+| **Show Request Updates on the Requests Tab** | Off | Shows each user how many of their own requests were approved, declined or became available since they last opened the Requests page. Opening the page clears it. People who see the pending count keep that number instead. Each user can turn it off under **UI Settings** in their Enhanced panel (**Show Request Updates**). It needs the native or Custom Tabs tab and is recounted every Poll Interval (at most every 15 seconds). |
 | **Colour the Requests Tab While There Are Updates** | Off | Shown when the updates count is on. Also colours the tab label with the theme accent until the user opens the page. |
 | **Add Requests as a native Home tab** | Off | Adds a Home tab without a companion plugin. |
 | **Use Plugin Pages for Requests** | Off | Uses the installed Plugin Pages integration. |
 | **Use Custom Tabs for Requests** | Off | Embeds Requests in a Custom Tabs tab. |
 | **Add the Custom Tabs entry for me** | Off | Creates a matching entry on save when the page and Custom Tabs mode are also enabled. |
 | **Enable Auto-Refresh** | On | Refreshes enabled sections; hidden browser tabs are skipped. |
-| **Poll Interval (seconds)** | 30 | How often enabled sections refresh. Shown when **Enable Auto-Refresh** is on; form range 30–300 seconds. Save enforces a minimum of 30. It also sets how often the download ring and import pickup check Sonarr and Radarr, with or without auto-refresh; while either is on, the same field is also shown under [Search & Manage](#search-manage). |
+| **Poll Interval (seconds)** | 30 | How often enabled sections refresh while **Enable Auto-Refresh** is on, how often the number on the Requests tab is read, and how long the server keeps Sonarr's and Radarr's answers; form range 30–300 seconds. Saving enforces a minimum of 30. It also sets how often the download ring and import pickup check Sonarr and Radarr, with or without auto-refresh; while either is on, the same field is also shown under [Search & Manage](#search-manage). |
 
 !!! note "Download sources and viewer access"
     Queue/history require complete enabled Sonarr/Radarr credentials, not **Enable \*arr Links on Detail Pages**. Default viewer filtering also requires enabled/configured Seerr, a linked account, and matching requests. Without them, viewers can receive empty results.
 
 !!! warning "Turning off ownership filtering shares download titles"
-    Turning off **Filter Downloads by User Requests** exposes all queue/history titles to authenticated viewers, subject to the History administrator restriction.
+    Turning off **Filter Downloads by User Requests** exposes all queue/history titles to authenticated viewers, subject to the History administrator restriction. Viewers with Jellyfin parental controls still see only titles within their limit.
 
 Opening the page loads data independently of polling. Use the refresh button at the right of the Requests title to reload enabled sections.
 

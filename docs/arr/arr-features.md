@@ -19,12 +19,12 @@ Open a movie or series in Sonarr, Radarr, or Bazarr from its Jellyfin detail pag
 2. Use **+ Add Sonarr instance** or **+ Add Radarr instance** and enter **URL** and **API Key**. The URL must be reachable from the Jellyfin server.
 3. Optionally enter **Bazarr URL**.
 4. Turn on **Enable \*arr Links on Detail Pages** and choose the link presentation below.
-5. Click **Apply**, then reload the Jellyfin web client.
+5. Click **Apply**. Open pages show the links at once.
 
 ### Usage
 
 1. Sign in as an administrator and open a movie or series detail page.
-2. Look beside the TMDB external link.
+2. Look beside Jellyfin's external links, such as TMDB or TheTVDB.
 3. Click a service icon, text link, or dropdown entry to open a new browser tab.
 
 With **Show links as text** and **Show status badge for single-instance** on, a Sonarr link shows downloaded/total episode counts and a colored status border.
@@ -32,7 +32,7 @@ With **Show links as text** and **Show status badge for single-instance** on, a 
 ![Single-instance Sonarr text link with an amber border, an 8/16 episode badge, and a status tooltip](../images/arr/status-link.webp)
 
 !!! note "Detail-page requirements"
-    The detail page must show a TMDB link. These service links do not appear on individual season or episode pages. Bazarr opens the series or movies overview rather than the specific title.
+    The detail page must show at least one of Jellyfin's external links, such as TMDB, TheTVDB or IMDb. These service links do not appear on individual season or episode pages. Bazarr opens the series or movies overview rather than the specific title.
 
 ### Link settings
 
@@ -42,7 +42,7 @@ These are admin (server) settings; every option and default is in [*arr settings
     **Enable Metadata Icons (Druidblack)** under [**Extras**](../open-in-jellyfin.md?tab=extras&card=metadata-icons-sidebar-links) forces service links into icon mode. It overrides **Show links as text**.
 
 ??? info "Title matching and request-card links"
-    Sonarr also requires a TVDB provider ID; Radarr uses the movie's TMDB ID. Bazarr opens `/series/` or `/movies/`.
+    Sonarr requires a TVDB provider ID; Radarr uses the movie's TMDB ID. Bazarr opens `/series/` or `/movies/`.
 
     Administrators can also get **Open in Sonarr** and **Open in Radarr** icons on Seerr request cards when **Enable \*arr Links on Detail Pages** is on. Movie cards require TMDB; TV cards require both TMDB and TVDB. These use the first matching instance, with no dropdown or Bazarr link. See [Seerr features](../seerr/seerr-features.md) for request-card actions and **View on Seerr**.
 
@@ -69,7 +69,7 @@ With one matching instance, you get a direct link. With multiple matches, click 
 Instances without the title are omitted. For one match, turn on both **Show status badge for single-instance** and **Show links as text** to see the episode count or **Downloaded**/**Missing** badge.
 
 ??? info "Instance names, disabled connections, and status details"
-    Names appear in links, Calendar badges, and tooltips on source icons for ordinary download cards. Grouped **Season** cards show only **Sonarr**.
+    Names appear in links, Calendar badges, and tooltips on source icons for ordinary download cards. With several Sonarr or several Radarr instances, the Calendar, download cards and History name the instance only to administrators and to users without any library or parental limit; others read **Sonarr** or **Radarr**. On the Calendar this follows **Filter by Library Access**. Grouped **Season** cards show only **Sonarr**.
 
     Disabled instances keep their credentials. JE skips them for lookups, Calendar, queue/history retrieval, and tag sync.
 
@@ -114,7 +114,6 @@ Start a Sonarr or Radarr search, pick a release yourself, or change what an inst
 1. Configure at least one enabled, named Sonarr (TV) or Radarr (movies) instance under [**\*arr**](../open-in-jellyfin.md?tab=arr).
 2. In [**Search & Manage**](../open-in-jellyfin.md?tab=arr&card=search-manage), turn on **Enable Search in the item menu**.
 3. Optionally turn on **Enable Manage (monitor and add)**.
-4. Reload the Jellyfin web client.
 
 ### Usage
 
@@ -212,11 +211,11 @@ When several downloads cover an item and none is running, the ring shows the fir
 The artwork is dimmed behind the ring, except when the item already has a playable file, such as an upgrade or a re-download: then only the ring shows. A series also counts an upgrade as playable when Sonarr numbers the episode differently from Jellyfin, for example with absolute anime numbering, as long as both have the same TVDB episode. The ring goes away when the download leaves the queue. A season or series rolls up its episodes' downloads. With two copies of a title, for example an HD and a 4K library, the ring shows on the copy whose folder matches the download, using the instance's [Path Mappings](arr-settings.md#path-mappings-per-instance); without a match it shows on every copy.
 
 ??? info "How often the ring updates"
-    Cards are checked only while they are on screen, at most 200 at a time. JE checks for changes every 3 seconds while a download is moving or Jellyfin is taking in a file. Otherwise it uses **Poll Interval (seconds)** under [Requests Page Settings](arr-settings.md#requests-page-settings). Visible cards are re-read when something changes. A details page checks every 2 seconds during pickup and up to every 5 seconds during a moving download. Checks pause while the browser tab is hidden. After a search, grab, add, or monitoring change from Search and Manage, JE re-reads the affected item right away and checks every 3 seconds for a minute. Animations stop off screen and follow the system's reduced-motion setting.
+    Cards are checked while they are on or near the screen, at most 200 at a time. When you scroll, JE also reads the rest of the page once, so the next rows have their rings right away. JE checks for changes every 3 seconds while a download is moving or Jellyfin is taking in a file. Otherwise it uses **Poll Interval (seconds)** under [Requests Page Settings](arr-settings.md#requests-page-settings). Visible cards are re-read when something changes. A details page checks every 2 seconds during pickup and up to every 5 seconds during a moving download. Checks pause while the browser tab is hidden. After a search, grab, add, or monitoring change from Search and Manage, JE re-reads the affected item right away and checks every 3 seconds for a minute. Animations stop off screen and follow the system's reduced-motion setting.
 
 ### Import pickup and page refresh
 
-When Sonarr or Radarr imports a file for a movie or series that is already in Jellyfin, Jellyfin adds it at once instead of waiting for a library scan. Other new video files that are already in the same folder are read in with full metadata at the same time. If that title's details page is open, JE refreshes it in place: the play button, versions, and episode list appear without a reload.
+When Sonarr or Radarr imports a file for a movie or series that is already in Jellyfin, Jellyfin adds it at once instead of waiting for a library scan. Other new video files that are already in the same folder are read in with full metadata at the same time. If something is still missing then, such as a picture, JE asks Jellyfin to read the item once more. If Jellyfin could not finish its first read, because a provider did not answer or the folder took too long, that first read is done again. When the provider stays away longer, Jellyfin reads the item again after 1, 5 and 30 minutes, whenever it has nothing else to read, until a read succeeds or somebody gives the item a title; after that the next library scan does it. If the wait for metadata ends first, the item is shown under the name of its file. What an NFO file with a title beside the video says is kept, except in a library where Jellyfin both saves NFO files itself and prefers embedded titles: there the metadata providers win. If that title's details page is open, JE refreshes it in place: the play button, versions, and episode list appear without a reload.
 
 - A movie or episode page redraws when the item becomes playable, gains a version, or its file is replaced. A season or series page redraws once per visit when its count of playable episodes changes, or when Jellyfin removes one of its episodes, such as the old file of an upgrade Sonarr renamed; open the page again, or come back to it, to pick up later episodes. A page you return to with Back catches up once on what arrived or was removed while you were away.
 - When the import replaces the item with a new one, so the open item no longer exists, JE moves to its successor: the episode with the same number in the same series, or the movie in the same folder (on Jellyfin 12, the movie that now groups it as a version). With no single successor the page stays as it is.
@@ -250,7 +249,7 @@ Copy Sonarr and Radarr tags into Jellyfin metadata, then display them as clickab
 2. In [**Tags Sync**](../open-in-jellyfin.md?tab=arr&card=tags-sync), turn on **Enable Tags Sync**, choose a nonempty **Tag Prefix**, and review cleanup and filters.
 3. The change saves on its own.
 4. Open Jellyfin's **Scheduled Tasks** and run **Sync Tags from \*arr to Jellyfin**, in the **Jellyfin Enhanced** category.
-5. Add a task trigger if you want recurring synchronization, then reload item pages to see the updated tags.
+5. Add a task trigger if you want recurring synchronization, then open the item pages again to see the updated tags.
 
 !!! note "Run or schedule the task yourself"
     Saving does not run the task, and it has no default triggers. Tag sync does not require **Enable \*arr Links on Detail Pages**.
@@ -356,7 +355,7 @@ See upcoming episodes and cinema, digital, and physical movie releases in one Ca
 
 1. Configure an enabled Sonarr or Radarr instance, or enter **Shoko URL** and **Shoko API Key**, under **\*arr**.
 2. Open [**Pages** → **Calendar Page**](../open-in-jellyfin.md?tab=pages&card=calendar-page) and turn on **Enable Calendar Page**.
-3. Choose a navigation mode, then reload the web client.
+3. Choose a navigation mode.
 
 !!! note "Calendar data needs no companion plugin"
     Calendar data does not require **Enable \*arr Links on Detail Pages** or a companion plugin. Placement through Plugin Pages or Custom Tabs requires the corresponding plugin.
@@ -426,7 +425,7 @@ To show watchlisted episodes on a phone, expand the filter panel, select **Episo
 ![Phone calendar with Episode and Watchlist filters combined using AND and a watchlist-marked release](../images/arr/calendar-filters-phone.webp)
 
 ??? info "Highlighting, library access, and requested-only limits"
-    Watchlist highlighting uses Jellyfin's like (Likes) flag, not the favorite (heart) flag. Under [**Seerr**](../open-in-jellyfin.md?tab=seerr&card=watchlist), **Add requested media to Watchlist** and **Sync Seerr Watchlist → Jellyfin** set this flag for matching library items; see [Seerr settings](../seerr/seerr-settings.md). Watching another episode of a series does not mark an upcoming episode watched.
+    Watchlist highlighting uses Jellyfin's like (Likes) flag, not the favorite (heart) flag. Under [**Seerr**](../open-in-jellyfin.md?tab=seerr&card=watchlist), **Requested media goes on the requester's watchlist** and **Seerr to Jellyfin: add Seerr watchlist items to Jellyfin** set this flag for matching library items; see [Seerr settings](../seerr/seerr-settings.md). Watching another episode of a series does not mark an upcoming episode watched. An event belongs to the library item of its own kind (movie, series or episode) with its provider IDs, and to a copy the viewer can open when there are several.
 
     Library filtering infers unmatched-title access from matched Calendar events sharing an upstream root folder. Unknown roots remain visible; unmatched Shoko events have no root folder for this inference. Turning the option off broadens Calendar results without granting playback access.
 
@@ -447,7 +446,7 @@ Every option and default is in [*arr settings → Shoko](arr-settings.md#shoko).
 
     Jellyfin matches use the `Shoko Series` and `Shoko Episode` provider IDs, normally supplied by Shokofin. Matched events can use Jellyfin poster artwork. Unmatched events may lack artwork and cannot open a matched Jellyfin detail page, but administrators can use **Open in Shoko** on the source icon when a Shoko series ID and URL are available. This opens `/webui/collection/series/<id>` using **Shoko URL** and **Shoko URL Mappings**. These connection details and links are available only to administrators.
 
-    A Shoko event is **Available** when Shoko reports an episode file. Shoko air dates are converted to your browser's local time, so depending on your timezone an event can show a time or appear on the previous day.
+    A Shoko event is **Available** when Shoko reports an episode file. A Shoko air time is shown in your browser's local time. When Shoko knows only the day, the event stays on that day in every timezone and shows no time.
 
 ## Downloads Page
 
@@ -458,7 +457,7 @@ Downloads are part of the shared **Requests** page, alongside Seerr **Requests**
 1. Configure complete, enabled Sonarr/Radarr instances under **\*arr**.
 2. Open [**Pages** → **Requests Page**](../open-in-jellyfin.md?tab=pages&card=requests-page) and turn on **Enable Requests Page**.
 3. Keep **Show Downloads in Requests Page** on and review ownership and History controls below.
-4. Choose standalone, native Home tab, Plugin Pages, or Custom Tabs placement, then reload.
+4. Choose standalone, native Home tab, Plugin Pages, or Custom Tabs placement.
 
 ??? info "Placement and connection requirements"
     With placement modes off, open **Requests** from JE navigation or `/web/index.html#/downloads`, including any Jellyfin base path. **Add Requests as a native Home tab** needs no companion plugin. **Use Plugin Pages for Requests** and **Use Custom Tabs for Requests** require their respective plugins. Native and Custom Tabs modes are mutually exclusive for Requests; Plugin Pages live registration/restart rules are the same as Calendar. See [JE pages and tabs](../getting-started/pages-and-tabs.md).
@@ -475,7 +474,7 @@ Download cards show title, progress, downloaded/total size, ETA where available,
 
 1. Open **Requests** from your configured entry point.
 2. Check the cards under **Downloads**.
-3. When multiple statuses are present, use the status tabs or **All**. Click the search icon to search title, subtitle, and instance name; matching ignores letter case. The tabs and search toggle appear when several statuses are present, when a status is picked, or while search is open.
+3. Use the status tabs or **All** to filter. Click the search icon to search title, subtitle, and instance name (**Sonarr** or **Radarr** where the name is not told); matching ignores letter case. The tabs and search toggle appear while the queue has downloads, while a status is picked, or while search is open.
 
 Statuses include **Downloading**, **Queued**, **Paused**, **Delayed**, **Importing**, **Completed**, **Warning**, **Failed**, **Download client unavailable**, **Fallback**, and **Unknown**. A selected tab stays selected after a refresh, even when the queue is empty; if its rows have moved on it shows a count of 0 next to **All** until you pick another tab. On an empty queue the search toggle shows only if search is already open.
 
@@ -502,7 +501,7 @@ History shows recent import results so you can check what reached your library. 
 Mixed Sonarr groups include imported/total counts.
 
 ??? info "History limits"
-    JE reads the latest 200 history records per enabled instance, keeps import/failure records, groups Sonarr records by download ID, and retains at most 200 merged cards before viewer filtering. Pagination covers this bounded pool, not the complete upstream archive. Other history events, such as grabs, renames, and deletions, are omitted. History errors appear in server logs rather than the named instance errors shown for the queue.
+    JE reads the latest 200 history records per enabled instance, keeps import/failure records, groups Sonarr records by download ID and season, and retains at most 200 merged cards before viewer filtering. Pagination covers this bounded pool, not the complete upstream archive. Other history events, such as grabs, renames, and deletions, are omitted. When an instance's history cannot be read and there are no other rows to show, the section says **Unable to load history**. With rows from other instances it shows those without a notice. The server logs give the cause.
 
 ### Who sees downloads
 
@@ -512,7 +511,7 @@ Administrators see downloads without request-ownership filtering. With **Filter 
     Titles match by TMDB ID and media type. This is title-level filtering, not downloader ownership. Missing Seerr configuration, an unlinked account, no requests, or queue/history entries lacking usable TMDB IDs can yield no results.
 
 !!! warning "Turning off ownership filtering shares download titles"
-    Turning off **Filter Downloads by User Requests** exposes other users' queue/history titles to signed-in viewers, subject to the independent administrator-only History option.
+    Turning off **Filter Downloads by User Requests** exposes other users' queue/history titles to signed-in viewers, subject to the independent administrator-only History option. A viewer with Jellyfin parental controls still sees only titles within their limit; titles that cannot be checked are hidden.
 
 Seerr request-list and issue permissions remain separate. For differences caused by hidden items, see [Hidden Content filtering](troubleshooting-support.md#hidden-content-filtering).
 

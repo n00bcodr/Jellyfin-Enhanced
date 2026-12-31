@@ -29,7 +29,7 @@ Both are dispatched on `document`.
 | Event | When |
 | --- | --- |
 | `je:pause-screen-shown` | The pause screen opened, after the idle delay. JE has just emptied the slot; plugins that heard the event before yours may have added to it. |
-| `je:pause-screen-hidden` | The pause screen closed: playback resumed, the viewer dismissed it, the title changed, or the player closed. |
+| `je:pause-screen-hidden` | The pause screen closed: playback resumed, the viewer dismissed it, the title changed, the player closed, or the viewer opened Subtitle Sync or turned the pause screen off. |
 
 | `event.detail` | Type | What it is |
 | --- | --- | --- |
@@ -46,7 +46,7 @@ Every shown event is followed by one hidden event before the next shown event.
 - To give the space back to the disc, remove your element. Hiding it is not enough.
 - Content taller than 70% of the window scrolls, without changing the volume. Text inherits the pause screen's colour and size, a little smaller in short landscape windows.
 - It is not shown where the disc is not shown either: windows up to 768 px wide, unless they are short and landscape. The events still fire.
-- Clicks inside the slot do not resume playback. ++space++ and ++enter++ go to a focused button (also `role="button"`), link or form field in the slot, and resume playback anywhere else. Text typed in an `<input>` or `<textarea>` never triggers player shortcuts, unless the field is inside a shadow root, where JE's own shortcuts still apply.
+- Clicks inside the slot do not resume playback. ++space++ and ++enter++ go to a focused button (also `role="button"`), link or form field in the slot. On the pause screen's own close button they close it and the video stays paused; anywhere else they resume playback. Text typed in an `<input>` or `<textarea>` never triggers player shortcuts, unless the field is inside a shadow root, where JE's own shortcuts still apply.
 - On TV layouts the remote's arrows move between the overlay and its close button only, so controls in the slot cannot be reached with a remote.
 
 The [CSS variables](css-customization.md#css-variables) `--pause-screen-disc-w`, `--pause-screen-disc-right` and `--pause-screen-text-size` size and place the slot.

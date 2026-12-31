@@ -1,170 +1,183 @@
-/**
- * Activity Feed Custom Tab
- * Creates <div class="jellyfinenhanced activity"></div>, either inside a tab
- * panel managed by the external Custom Tabs plugin (ActivityFeedUseCustomTabs),
- * or inside a panel JE creates itself via the shared native-tabs registry
- * (ActivityFeedUseNativeTab, see enhanced/native-tabs.js) -- no external
- * plugin needed for the latter. The rest of this file doesn't care which one
- * created the wrapping panel, since both end up as a `.tabContent` with
- * `.is-active` toggled by Jellyfin's own tab-switching logic.
- *
- * Uses a persistent observer to remount whenever the home page DOM is rebuilt
- * (e.g. after SPA navigation). Only runs when on the home page; suspends
- * when navigated away.
- */
-
-(function () {
-  'use strict';
-
-  if (!window.JellyfinEnhanced?.pluginConfig?.ActivityFeedEnabled) {
-    return;
+(() => {
+"use strict";
+(() => {
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE, feature) {
+    let started = false;
+    return JE.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
   }
 
-  var useCustomTabs = !!window.JellyfinEnhanced?.pluginConfig?.ActivityFeedUseCustomTabs;
-  var useNativeTab = !!window.JellyfinEnhanced?.pluginConfig?.ActivityFeedUseNativeTab;
-
-  if (!useCustomTabs && !useNativeTab) {
-    return;
-  }
-
-  if (useNativeTab) {
-    window.JellyfinEnhanced.nativeTabs.register('activity', window.JellyfinEnhanced.t('activity_title') || 'Activity', function (panel) {
-      var marker = document.createElement('div');
-      marker.className = 'jellyfinenhanced activity';
-      panel.appendChild(marker);
-    }, 'history');
-  }
-
-  var style = document.createElement('style');
-  style.textContent = [
-    '.backgroundContainer.withBackdrop:has(~ * #indexPage .tabContent.is-active .jellyfinenhanced.activity) {',
-    '  background: rgba(0, 0, 0, 0.7) !important;',
-    '  opacity: 1 !important;',
-    '}'
-  ].join('\n');
-  document.head.appendChild(style);
-
-  /** The last DOM node we mounted into. */
-  var lastMountedContainer = null;
-
-  /** @returns {boolean} Whether the current URL hash is the home page. */
-  function isOnHomePage() {
-    var hash = window.location.hash;
-    return hash === '' || hash === '#/home' || hash === '#/home.html'
-      || hash.indexOf('#/home?') !== -1 || hash.indexOf('#/home.html?') !== -1
-      // (Or only the Recommendations filters' fragment after it: see discovery-address.js.)
-      || hash.indexOf('#/home#') === 0 || hash.indexOf('#/home.html#') === 0;
-  }
-
-  /** Wait for JE.activityPage to be ready before initializing (30s timeout). */
-  function waitForActivity(callback) {
-    var attempts = 0;
-    var check = setInterval(function () {
-      if (++attempts > 300) { clearInterval(check); return; }
-      var JE = window.JE || window.JellyfinEnhanced;
-      if (JE?.activityPage) {
-        clearInterval(check);
-        callback(JE);
-      }
-    }, 100);
-  }
-
-  /**
-   * Find the activity container inside the active (non-hidden) home page.
-   * Returns null if no visible container exists -- never falls back to a
-   * stale DOM-cached copy.
-   *
-   * Requires both the page and its enclosing tab to be active.
-   *
-   * @param {NodeList} [matches] - The tab watcher's own query of this
-   *   selector, made just before; anything else queries the document.
-   * @returns {HTMLElement|null}
-   */
-  function findActiveContainer(matches) {
-    var all = matches instanceof NodeList ? matches : document.querySelectorAll('.jellyfinenhanced.activity');
-    for (var i = all.length - 1; i >= 0; i--) {
-      var el = all[i];
-      if (window.JellyfinEnhanced.helpers.isActiveTabContainer(el)) return el;
+  // client/src/features/shared/tab-container.ts
+  function findActiveTabContainer(helpers, selector, matches) {
+    const all = matches ?? document.querySelectorAll(selector);
+    for (let i = all.length - 1; i >= 0; i--) {
+      const element = all[i];
+      if (element instanceof HTMLElement && helpers?.isActiveTabContainer?.(element)) return element;
     }
     return null;
   }
-
-  /**
-   * Render the activity feed into the given container.
-   * @param {HTMLElement} container - The active .jellyfinenhanced.activity element.
-   * @param {Object} JE - The JellyfinEnhanced global object.
-   */
-  function renderActivity(container, JE) {
-    container.classList.remove('hide');
-    container.style.display = '';
-
-    var child = document.createElement('div');
-    child.id = 'je-activity-container-tab';
-    container.textContent = '';
-    container.appendChild(child);
-
-    JE.activityPage.injectStyles();
-    JE.activityPage.renderForCustomTab(child);
-
-    lastMountedContainer = container;
-  }
-
-  /**
-   * Persistent watcher -- observes document.body (via shared observer) for
-   * DOM rebuilds and remounts activity when a new active container appears.
-   * Suspends checks when not on the home page.
-   * @param {Object} JE - The JellyfinEnhanced global object.
-   */
-  function watchForContainer(JE) {
-    var wasOnHomePage = false;
-
-    /**
-     * @param {NodeList|Event} [matches] - The tab watcher's query of the
-     *   placeholders; a hashchange passes its event instead.
-     */
-    function tryMount(matches) {
-      var onHome = isOnHomePage();
-
-      if (!onHome) {
-        if (wasOnHomePage) {
-          JE.activityPage.stopPolling?.();
-          lastMountedContainer = null;
-        }
-        wasOnHomePage = false;
-        return;
-      }
-
-      var justReturned = !wasOnHomePage;
-      wasOnHomePage = true;
-
-      var container = findActiveContainer(matches);
+  var isHomeAddress = (hash) => /^(?:#!?\/home(?:\.html)?(?:[?#].*)?)?$/.test(hash);
+  var KEEP_MS = 30 * 6e4;
+  function watchTabPage(JE, page) {
+    let child = null;
+    let shown = false;
+    let leftAt = 0;
+    let ended = false;
+    let outdated = false;
+    const drop = () => {
+      child?.replaceChildren();
+      child?.remove();
+      child = null;
+    };
+    const leave = () => {
+      if (!shown) return;
+      shown = false;
+      leftAt = Date.now();
+      page.hide?.();
+      if (outdated) drop();
+    };
+    const forget = () => {
+      drop();
+      leave();
+    };
+    const outdate = () => {
+      outdated = true;
+      if (!shown) drop();
+    };
+    const reconcile = (matches) => {
+      const container = isHomeAddress(window.location.hash) ? findActiveTabContainer(JE.helpers, page.selector, matches) : null;
       if (!container) {
-        if (lastMountedContainer) {
-          JE.activityPage.stopPolling?.();
-        }
-        lastMountedContainer = null;
+        leave();
         return;
       }
-
-      var shouldMount = justReturned
-        || container !== lastMountedContainer
-        || !container.hasChildNodes()
-        || (lastMountedContainer && !document.contains(lastMountedContainer));
-
-      if (shouldMount) {
-        renderActivity(container, JE);
+      if (ended || shown && child?.parentElement === container) return;
+      const reading = JE.live?.kept.known?.ready;
+      if (reading) {
+        void reading.then(() => {
+          reconcile();
+        });
+        return;
       }
-    }
-
-    tryMount();
-
-    window.addEventListener('hashchange', tryMount);
-
-    JE.helpers.observeTabContainers('activity-custom-tab', '.jellyfinenhanced.activity', tryMount, { passMatches: true });
+      const again = child !== null && !outdated && (shown || Date.now() - leftAt < KEEP_MS);
+      if (!child || !again) {
+        child = document.createElement("div");
+        child.id = page.childId;
+      }
+      outdated = false;
+      if (child.parentElement !== container) container.replaceChildren(child);
+      container.classList.remove("hide");
+      container.style.display = "";
+      shown = true;
+      page.show(child, again);
+    };
+    const onAddress = () => {
+      reconcile();
+    };
+    window.addEventListener("hashchange", onAddress);
+    window.addEventListener("je:spoiler-state-changed", outdate);
+    const stopListening = JE.session?.onUserChange?.(page.id, forget);
+    const watcher = JE.helpers?.observeTabContainers?.(page.id, page.selector, reconcile, { passMatches: true });
+    reconcile();
+    return { update(anew) {
+      if (anew) {
+        outdate();
+        if (!shown) return;
+        leave();
+        reconcile();
+      } else if (shown && child) page.show(child, true);
+    }, teardown() {
+      ended = true;
+      window.removeEventListener("hashchange", onAddress);
+      window.removeEventListener("je:spoiler-state-changed", outdate);
+      if (typeof stopListening === "function") stopListening();
+      if (typeof watcher === "function") watcher();
+      else if (typeof watcher === "object" && watcher !== null && "teardown" in watcher && typeof watcher.teardown === "function") watcher.teardown();
+      forget();
+    } };
   }
 
-  waitForActivity(function (JE) {
-    watchForContainer(JE);
-  });
+  // client/src/host/context.ts
+  function featureContext(feature, core, slots) {
+    const shared = core.core?.featureContext;
+    if (typeof shared !== "function") {
+      throw new Error(`${feature}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);
+    }
+    return shared(feature, core, slots);
+  }
 
+  // client/src/features/activity/host.ts
+  function activityHost() {
+    const host = window, JE = host.JellyfinEnhanced;
+    const ctx = JE && featureContext("activity", JE, {
+      facades: ["activityPage", "initializeActivityIcons", "stopActivityIconsMonitoring"]
+    });
+    return { host, ctx, getApi: () => host.ApiClient, Emby: host.Emby };
+  }
+
+  // client/src/features/activity/activity-custom-tab.ts
+  (function() {
+    "use strict";
+    const { ctx: context } = activityHost();
+    if (!context) return;
+    const ctx = context, JE = ctx.core;
+    liveFeature(JE, {
+      name: "activity-tab",
+      answers: true,
+      words: true,
+      config: ["ActivityFeedEnabled", "ActivityFeedUseCustomTabs", "ActivityFeedUseNativeTab", "ActivityFeedShowActiveStreams", "ActivityFeedShowWatched", "ActivityFeedShowFavorited", "ActivityFeedShowReviewed", "ShowUserReviews", "ActiveStreamsEnabled"],
+      enabled: () => !!JE.pluginConfig?.ActivityFeedEnabled && !!(JE.pluginConfig.ActivityFeedUseCustomTabs || JE.pluginConfig.ActivityFeedUseNativeTab),
+      start(undo) {
+        if (JE.pluginConfig?.ActivityFeedUseNativeTab) {
+          JE.nativeTabs.register("activity", JE.t("activity_title") || "Activity", function(panel) {
+            const marker = document.createElement("div");
+            marker.className = "jellyfinenhanced activity";
+            panel.appendChild(marker);
+          }, "history");
+        }
+        const style = document.createElement("style");
+        style.textContent = [
+          ".backgroundContainer.withBackdrop:has(~ div #indexPage .tabContent.is-active .jellyfinenhanced.activity) {",
+          "  background: rgba(var(--jf-palette-common-backgroundChannel, 0 0 0) / 0.7) !important;",
+          "  opacity: 1 !important;",
+          "}"
+        ].join("\n");
+        document.head.appendChild(style);
+        undo(() => {
+          style.remove();
+        });
+        let onScreen = false;
+        const page = watchTabPage(JE, {
+          id: "activity-custom-tab",
+          selector: ".jellyfinenhanced.activity",
+          childId: "je-activity-container-tab",
+          show: (child, again) => {
+            onScreen = true;
+            ctx.own.activityPage?.injectStyles();
+            ctx.own.activityPage?.renderForCustomTab(child, again);
+          },
+          hide: () => {
+            onScreen = false;
+            ctx.own.activityPage?.pause();
+          }
+        });
+        undo(page);
+        const marked = () => {
+          page.update(!onScreen);
+        };
+        window.addEventListener("je:spoiler-watched-changed", marked);
+        undo(() => {
+          window.removeEventListener("je:spoiler-watched-changed", marked);
+        });
+        return (change) => {
+          page.update(change.config.size > 0 || change.words);
+        };
+      }
+    })();
+  })();
 })();
+})();
+//# sourceMappingURL=activity-custom-tab.js.map

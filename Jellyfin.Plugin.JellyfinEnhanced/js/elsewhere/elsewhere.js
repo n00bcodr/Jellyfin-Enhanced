@@ -1,366 +1,1193 @@
-// /js/elsewhere/elsewhere.js
-/**
- * @file Manages the "Jellyfin Elsewhere" feature to find streaming providers.
- */
-(function(JE) {
-    'use strict';
+(() => {
+"use strict";
+(() => {
+  // client/src/host/context.ts
+  function sharedModule(id) {
+    const namespace = window.JellyfinEnhanced?.core?.sharedModules?.[id];
+    if (!namespace) throw new Error(`${id} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);
+    return namespace;
+  }
+  function sharedExport(namespace, name) {
+    return namespace[name];
+  }
 
-    /**
-     * Initializes the Jellyfin Elsewhere script.
-     * It will only run if the server reports TMDB is configured.
-     */
-    JE.initializeElsewhereScript = function() {
-        if (!JE.pluginConfig.ElsewhereEnabled) {
-            console.log('🪼 Jellyfin Enhanced: 🎬 Jellyfin Elsewhere: Feature is disabled in plugin settings.');
-            return;
+  // client/generated-shared/stub/client/src/features/details-providers/host.ts
+  var shared = /* @__PURE__ */ sharedModule("features/details-providers/host");
+  var export0 = /* @__PURE__ */ sharedExport(shared, "api");
+  var export1 = /* @__PURE__ */ sharedExport(shared, "bridge");
+
+  // client/src/core/ui/escape-html.ts
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+  }
+
+  // client/src/core/answer-first.ts
+  var FAILURE_MS = 6e3;
+  function createAnswerFirst(say, report, stillSaving = () => void 0) {
+    const lines = /* @__PURE__ */ new Map();
+    let told = 0;
+    function attempt(step) {
+      try {
+        step();
+      } catch (error) {
+        report(error);
+      }
+    }
+    const givesState = ({ press }) => press.state !== void 0;
+    function both({ takeBack: later }, { takeBack: earlier }) {
+      return () => {
+        attempt(later);
+        attempt(earlier);
+      };
+    }
+    function forget() {
+      lines.clear();
+      told = 0;
+    }
+    async function send(key, line) {
+      while (lines.get(key) === line) {
+        const [entry] = line;
+        if (!entry) {
+          lines.delete(key);
+          return;
         }
-        /**
-         * The URL the custom branding icon loads from. An uploaded icon wins over the
-         * URL setting. Root-relative paths to Jellyfin's own routes (/web/…,
-         * /JellyfinEnhanced/…) are resolved through ApiClient so they keep working
-         * when Jellyfin runs under a base path such as /jellyfin. Keep in step with
-         * resolveElsewhereIconUrl in Configuration/configPage.html.
-         * @param {string} configuredUrl - The Custom Branding Icon URL setting.
-         * @param {string} uploadVersion - Upload version from public-config; empty when none.
-         * @returns {string} The icon URL, or '' for no icon.
-         */
-        function resolveBrandingIconUrl(configuredUrl, uploadVersion) {
-            const api = window.ApiClient;
-            const serverUrl = (path, params) => {
-                if (!api || typeof api.getUrl !== 'function') return null;
-                try {
-                    return api.getUrl(path, params);
-                } catch (e) {
-                    return null;
-                }
-            };
-            if (uploadVersion) {
-                const uploaded = serverUrl('/JellyfinEnhanced/ElsewhereBrandingIcon', { v: uploadVersion });
-                if (uploaded) return uploaded;
-            }
-            const url = String(configuredUrl || '').trim();
-            if (/^\/(web|JellyfinEnhanced)\//i.test(url)) {
-                return serverUrl(url) || url;
-            }
-            return url;
+        const { press } = entry, saved = press.own ? stillSaving(forget) : void 0;
+        try {
+          const answer = await press.send();
+          if (lines.get(key) !== line) return;
+          line.shift();
+          attempt(() => {
+            press.done?.(answer);
+          });
+          saved?.();
+        } catch (error) {
+          if (lines.get(key) !== line) return;
+          line.shift();
+          const next = givesState(entry) && line.find(givesState);
+          if (next) {
+            next.takeBack = both(next, entry);
+            saved?.();
+            continue;
+          }
+          told = Date.now() + FAILURE_MS;
+          attempt(entry.takeBack);
+          attempt(() => {
+            const text2 = press.failed(error);
+            if (text2 !== "") saved?.(Object(error));
+            if (text2) say(text2);
+          });
+          saved?.();
         }
-
-        // --- Configuration ---
-        const TmdbEnabled = !!JE.pluginConfig.TmdbEnabled;
-        const DEFAULT_REGION = JE.pluginConfig.DEFAULT_REGION || 'US';
-        const DEFAULT_PROVIDERS = JE.pluginConfig.DEFAULT_PROVIDERS ? JE.pluginConfig.DEFAULT_PROVIDERS.replace(/'/g, '').replace(/\n/g, ',').split(',').map(s => s.trim()).filter(s => s) : [];
-        const IGNORE_PROVIDERS = JE.pluginConfig.IGNORE_PROVIDERS ? JE.pluginConfig.IGNORE_PROVIDERS.replace(/'/g, '').replace(/\n/g, ',').split(',').map(s => s.trim()).filter(s => s) : [];
-        const ELSEWHERE_CUSTOM_BRANDING_TEXT = JE.pluginConfig.ElsewhereCustomBrandingText || '';
-        const ELSEWHERE_CUSTOM_BRANDING_IMAGE_URL = resolveBrandingIconUrl(
-            JE.pluginConfig.ElsewhereCustomBrandingImageUrl,
-            JE.pluginConfig.ElsewhereCustomBrandingIconVersion);
-        // Without a TMDB key, provider data comes from Seerr's movie/tv detail
-        // (its watchProviders field). Seerr has no per-season providers.
-        const UseSeerrProviders = !TmdbEnabled && !!JE.pluginConfig.JellyseerrEnabled;
-        const SEASON_PROVIDERS_ADMIN = TmdbEnabled && JE.pluginConfig.ElsewhereSeasonProviders !== false;
-
-        if (!TmdbEnabled && !UseSeerrProviders) {
-            console.log('🪼 Jellyfin Enhanced: 🎬 Jellyfin Elsewhere: Neither TMDB nor Seerr is configured, skipping initialization');
-            return;
+      }
+    }
+    return {
+      press(press) {
+        const running = lines.get(press.key), line = running ?? [];
+        const before = line.filter(givesState).pop();
+        if (before && before.press.state === press.state) return;
+        const entry = { press, takeBack() {
+        } };
+        line.push(entry);
+        lines.set(press.key, line);
+        try {
+          entry.takeBack = press.show();
+        } catch (error) {
+          line.pop();
+          if (!running) lines.delete(press.key);
+          throw error;
         }
-
-        // Admin option: providers use the user's Seerr "Streaming Region" instead
-        // of the Default Region / the user's Elsewhere country.
-        const FollowSeerrRegion = !!JE.pluginConfig.ElsewhereUseSeerrRegion && !!JE.pluginConfig.JellyseerrEnabled;
-        let seerrRegion = null;
-        let savedRegion = ''; // the user's own pick, kept untouched while Seerr's region is in effect
-        let userRegion = DEFAULT_REGION;
-        let userRegions = []; // Multiple regions for search
-        let userServices = []; // Empty by default - will show all services from settings region
-        let availableRegions = {};
-        let availableProviders = [];
-        let userSeasonProviders = true;
-
-        // Safe fallback for helpers.js Stage-3 load-order races.
-        const extLink = JE.helpers?.createExternalLink || ((u, o) => {
-            const a = document.createElement('a', 'emby-linkbutton');
-            a.href = u;
-            a.target = '_blank';
-            a.rel = 'noopener noreferrer';
-            if (o?.text) a.textContent = o.text;
-            if (o?.title) a.title = o.title;
-            if (o?.className) a.className += ' ' + o.className;
-            return a;
-        });
-
-        console.log('🪼 Jellyfin Enhanced: 🎬 Jellyfin Elsewhere starting...');
-
-        // Load regions and providers from GitHub repo
-        function loadRegionsAndProviders() {
-            fetch(JE.cdn.url('elsewhere-res', 'regions.txt'))
-                .then(response => response.ok ? response.text() : Promise.reject())
-                .then(text => {
-                    const lines = text.trim().split('\n');
-                    lines.forEach(line => {
-                        if (line.startsWith('#')) return;
-                        const [code, name] = line.split('\t');
-                        if (code && name) {
-                            availableRegions[code] = name;
-                        }
-                    });
-                })
-                .catch(() => {
-                    // Fallback to hardcoded regions
-                    availableRegions = {
-                        'US': 'United States', 'GB': 'United Kingdom', 'IN': 'India', 'CA': 'Canada',
-                        'DE': 'Germany', 'FR': 'France', 'JP': 'Japan', 'AU': 'Australia',
-                        'BR': 'Brazil', 'MX': 'Mexico', 'IE': 'Ireland', 'IT': 'Italy',
-                        'ES': 'Spain', 'NL': 'Netherlands', 'SE': 'Sweden', 'NO': 'Norway',
-                        'DK': 'Denmark', 'FI': 'Finland'
-                    };
-                });
-
-                 // Load providers
-            fetch(JE.cdn.url('elsewhere-res', 'providers.txt'))
-                .then(response => response.ok ? response.text() : Promise.reject())
-                .then(text => {
-                    availableProviders = text.trim().split('\n')
-                        .filter(line => !line.startsWith('#') && line.trim() !== '');
-                })
-                .catch(() => {
-                    availableProviders = [
-                        // Fallback to hardcoded providers
-                        'Netflix', 'Amazon Prime Video', 'Disney Plus', 'HBO Max',
-                        'Hulu', 'Apple TV Plus', 'Paramount Plus', 'Peacock',
-                        'JioCinema', 'Disney+ Hotstar', 'ZEE5', 'SonyLIV'
-                    ];
-                });
+        if (givesState(entry) && before && before !== line[0] && before === line[line.length - 2]) {
+          line.splice(-2, 1);
+          entry.takeBack = both(entry, before);
+          const sent = line.slice(0, -1).filter(givesState).pop();
+          if (sent && sent.press.state === press.state) {
+            line.pop();
+            sent.takeBack = both(entry, sent);
+          }
         }
+        if (!running) void send(press.key, line);
+      },
+      unconfirmed: (key) => lines.get(key)?.filter(givesState).pop()?.press.state,
+      busy: () => lines.size > 0 || Date.now() < told,
+      forget
+    };
+  }
+  function answerFirst(JE2) {
+    const core = JE2.core ?? (JE2.core = {});
+    if (core.answerFirst) return core.answerFirst;
+    const { press, forget, ...rest } = createAnswerFirst(
+      (text2) => {
+        JE2.toast?.(escapeHtml(text2), FAILURE_MS, { failed: true });
+      },
+      (error) => {
+        console.error("🪼 Jellyfin Enhanced: after a press:", error);
+      },
+      (callOff) => JE2.stillSaving?.(callOff)
+    );
+    JE2.session?.onUserChange?.("answer-first", forget);
+    return core.answerFirst = {
+      ...rest,
+      press(what) {
+        JE2.session?.checkNow?.("answer-first");
+        press(what);
+      }
+    };
+  }
 
-        function createMaterialIcon(iconName, size = '18px') {
-            const icon = document.createElement('span');
-            icon.className = 'material-icons';
-            icon.textContent = iconName;
-            icon.style.fontSize = size;
-            icon.style.lineHeight = '1';
-            return icon;
-        }
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE2, feature) {
+    let started = false;
+    return JE2.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
+  }
 
-        function createAutocompleteInput(placeholder, options, selectedValues, onSelect) {
-            const container = document.createElement('div');
-            container.style.cssText = 'position: relative; margin-bottom: 6px;';
+  // client/generated-shared/stub/client/src/features/details-providers/page.ts
+  var shared2 = /* @__PURE__ */ sharedModule("features/details-providers/page");
+  var export12 = /* @__PURE__ */ sharedExport(shared2, "hashItemId");
+  var export2 = /* @__PURE__ */ sharedExport(shared2, "lookupDetailsItem");
+  var export5 = /* @__PURE__ */ sharedExport(shared2, "sessionLease");
+  var export6 = /* @__PURE__ */ sharedExport(shared2, "visibleDetailPage");
 
-            let debounceTimer;
-            // Use helpers.debounce if available for consistent behavior
-            const debouncedFilter = JE.helpers?.debounce ? JE.helpers.debounce((filterText) => {
-                const value = filterText.toLowerCase();
-                if (value.length === 0) {
-                    dropdown.style.display = 'none';
-                    return;
-                }
-                const filtered = options.filter(option =>
-                    option.toLowerCase().includes(value) && !selectedValues.includes(option)
-                );
-                showDropdown(filtered);
-            }, 300) : null;
+  // client/generated-shared/stub/client/src/features/shared/details-drawn.ts
+  var shared3 = /* @__PURE__ */ sharedModule("features/shared/details-drawn");
+  var export02 = /* @__PURE__ */ sharedExport(shared3, "asRoom");
+  var export3 = /* @__PURE__ */ sharedExport(shared3, "onDetailsDrawn");
+  var export4 = /* @__PURE__ */ sharedExport(shared3, "onDetailsRedrawn");
 
-            const input = document.createElement('input');
-            input.type = 'text';
-            input.placeholder = placeholder;
-            input.style.cssText = `
-                width: 100%;
-                padding: 10px;
-                border: 1px solid #444;
-                border-radius: 6px;
-                box-sizing: border-box;
-                background: #2a2a2a;
-                color: #fff;
-                font-size: 14px;
-            `;
+  // client/src/features/shared/seerr-failure.ts
+  function property(value, key) {
+    if (typeof value !== "object" || value === null) return void 0;
+    const found = Reflect.get(value, key);
+    return found;
+  }
+  var text = (value) => typeof value === "string" && value ? value : null;
+  function errorBody(error) {
+    const body = property(error, "responseJSON");
+    const outcome = property(body, "requestOutcome");
+    return {
+      message: text(property(body, "message")),
+      code: text(property(body, "code")),
+      requestOutcome: outcome === "unknown" || outcome === "rejected" || outcome === "not_sent" ? outcome : null
+    };
+  }
 
-            const dropdown = document.createElement('div');
-            dropdown.style.cssText = `
-                position: absolute;
-                top: 100%;
-                left: 0;
-                right: 0;
-                background: #1a1a1a;
-                border: 1px solid #444;
-                border-top: none;
-                border-radius: 6px;
-                max-height: 200px;
-                overflow-y: auto;
-                display: none;
-                z-index: 1000;
-            `;
+  // client/src/features/shared/saved-answer.ts
+  var isWhole = (answer) => !!answer && typeof answer === "object" && "headers" in answer && "json" in answer && typeof answer.json === "function";
+  async function readSaved(answer) {
+    return isWhole(answer) ? { body: await answer.json(), stamp: answer.headers.get("X-JE-Live") } : { body: answer, stamp: null };
+  }
+  var CONFLICT_LIMIT = 4;
+  async function saveOnStored(save) {
+    for (let refused = 0; ; refused++) {
+      try {
+        return await save(refused);
+      } catch (error) {
+        if (Object(error).status !== 409 || refused === CONFLICT_LIMIT) throw error;
+      }
+    }
+  }
+  var sameList = (a, b) => a.length === b.length && a.every((entry, index) => entry === b[index]);
+  function withChanges(stored, before, now) {
+    return sameList(before, now) ? [...stored] : [...now.filter((entry) => stored.includes(entry) || !before.includes(entry)), ...stored.filter((entry) => !before.includes(entry) && !now.includes(entry))];
+  }
+  var choice = (earlier, change) => ({ saved: false, on: (stored) => change(earlier && !earlier.saved ? earlier.on(stored) : stored) });
 
-            const selectedContainer = document.createElement('div');
-            selectedContainer.style.cssText = `
-                display: flex;
-                flex-wrap: wrap;
-                gap: 6px;
-                margin-top: 6px;
-            `;
+  // client/generated-shared/stub/client/src/features/details-providers/links.ts
+  var shared4 = /* @__PURE__ */ sharedModule("features/details-providers/links");
+  var export03 = /* @__PURE__ */ sharedExport(shared4, "externalLink");
+  var export22 = /* @__PURE__ */ sharedExport(shared4, "pathSegment");
+  var export52 = /* @__PURE__ */ sharedExport(shared4, "safeHref");
 
-            let selectedIndex = -1;
-            let filteredOptions = [];
-
-            function updateSelected() {
-                selectedContainer.innerHTML = '';
-                selectedValues.forEach(value => {
-                    const tag = document.createElement('span');
-                    tag.className = 'selected-tag';
-                    tag.style.cssText = `
-                        background: #0078d4;
-                        color: white;
-                        padding: 4px 10px;
-                        border-radius: 16px;
-                        font-size: 12px;
-                        display: inline-flex;
-                        align-items: center;
-                        gap: 6px;
+  // client/src/features/details-providers/elsewhere-branding.ts
+  function resolveBrandingIconUrl(configuredUrl, uploadVersion) {
+    const serverUrl = (path, query) => {
+      try {
+        return export0().getUrl(path, query);
+      } catch {
+        return null;
+      }
+    };
+    if (uploadVersion) {
+      const uploaded = serverUrl("/JellyfinEnhanced/ElsewhereBrandingIcon", { v: uploadVersion });
+      if (uploaded) return uploaded;
+    }
+    const url = String(configuredUrl || "").trim();
+    if (/^\/(web|JellyfinEnhanced)\//i.test(url)) return serverUrl(url) || url;
+    return url;
+  }
+  function brandingIcon(url, uploaded) {
+    const icon = document.createElement("img");
+    icon.referrerPolicy = "no-referrer";
+    icon.src = url;
+    icon.alt = "";
+    icon.className = "elsewhere-custom-branding-icon";
+    icon.style.cssText = `
+                        width: 24px;
+                        height: 24px;
+                        object-fit: contain;
+                        margin-left: 4px;
                     `;
-                    tag.textContent = value;
+    icon.onerror = () => {
+      icon.style.display = "none";
+      console.warn(uploaded ? `🪼 Jellyfin Enhanced: the uploaded Elsewhere custom branding icon failed to load from "${url}". Re-upload it in the plugin settings.` : `🪼 Jellyfin Enhanced: Elsewhere custom branding icon failed to load from "${url}". It must be a web address the browser can open, not a server file path.`);
+    };
+    return icon;
+  }
 
-                    const remove = document.createElement('span');
-                    remove.textContent = '×';
-                    remove.style.cssText = 'cursor: pointer; font-weight: bold; font-size: 14px;';
-                    remove.onclick = () => {
-                        const index = selectedValues.indexOf(value);
-                        if (index > -1) {
-                            selectedValues.splice(index, 1);
-                            updateSelected();
-                        }
-                    };
-                    tag.appendChild(remove);
-                    selectedContainer.appendChild(tag);
-                });
-            }
+  // client/src/core/tmdb-image.ts
+  var isSafeTmdbImagePath = (path) => typeof path === "string" && /^\/[\w.-]+\.(?:jpe?g|png|webp|avif|svg)$/i.test(path);
+  function tmdbImage(size, path) {
+    const file = isSafeTmdbImagePath(path) ? path : "";
+    return file && `https://image.tmdb.org/t/p/${size}${file}`;
+  }
 
-            function showDropdown(options) {
-                dropdown.innerHTML = '';
-                dropdown.style.display = 'block';
-                filteredOptions = options;
-                selectedIndex = -1;
+  // client/src/core/ui/held-key.ts
+  var isPressKey = (event) => event.key === "Enter" || event.key === " " || event.code === "Space" || event.keyCode === 13 || event.keyCode === 195;
+  function pressOnce() {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", letGo, true);
+  }
+  function letGo() {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", letGo, true);
+  }
+  function onKey(event) {
+    if (!event.repeat) {
+      letGo();
+      return;
+    }
+    if (!isPressKey(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
 
-                options.forEach((option, index) => {
-                    const item = document.createElement('div');
-                    item.textContent = option;
-                    item.style.cssText = `
-                        padding: 10px;
-                        cursor: pointer;
-                        border-bottom: 1px solid #333;
-                        color: #fff;
-                        font-size: 14px;
-                    `;
-                    item.dataset.index = index;
+  // client/src/features/details-providers/elsewhere-elements.ts
+  var INK = "rgb(var(--jf-palette-text-primaryChannel, 255 255 255))";
+  function createMaterialIcon(iconName, size = "18px") {
+    const icon = document.createElement("span");
+    icon.className = "material-icons";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = iconName;
+    icon.style.fontSize = size;
+    icon.style.lineHeight = "1";
+    return icon;
+  }
+  function element(tag, cssText, textContent) {
+    const node = document.createElement(tag);
+    node.style.cssText = cssText;
+    if (textContent !== void 0) node.textContent = textContent;
+    return node;
+  }
+  function showPanel(container, panel) {
+    const controls = () => [...container.querySelectorAll("button, a")], held = controls().find((control) => control === document.activeElement);
+    container.style.display = "";
+    container.replaceChildren(panel);
+    if (held) controls().find((control) => control.tagName === held.tagName && control.className === held.className)?.focus({ preventScroll: true });
+  }
+  function createServiceBadge(service) {
+    const badge = element("div", `
+            display: inline-flex;
+            align-items: center;
+            padding: 6px 10px;
+            margin: 3px 5px 3px 0;
+            border-radius: 8px;
+            font-size: 13px;
+            font-weight: 500;
+            color: ${INK};
+            white-space: nowrap;
+            transition: all 500ms ease;
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            backdrop-filter: blur(10px);
+        `);
+    const logo = document.createElement("img");
+    logo.referrerPolicy = "no-referrer";
+    logo.src = tmdbImage("w92", service.logo_path);
+    logo.alt = service.provider_name;
+    logo.style.cssText = `
+            width: 20px;
+            height: 20px;
+            margin-right: 8px;
+            object-fit: contain;
+            border-radius: 4px;
+        `;
+    logo.onerror = () => {
+      logo.style.display = "none";
+    };
+    badge.appendChild(logo);
+    const label = document.createElement("span");
+    label.textContent = service.provider_name;
+    badge.appendChild(label);
+    badge.onmouseenter = () => {
+      badge.style.transform = "translateY(-2px)";
+      badge.style.background = "rgba(255, 255, 255, 0.2)";
+      badge.style.boxShadow = "0 4px 12px rgba(0, 0, 0, 0.3)";
+    };
+    badge.onmouseleave = () => {
+      badge.style.transform = "translateY(0)";
+      badge.style.background = "rgba(255, 255, 255, 0.1)";
+      badge.style.boxShadow = "none";
+    };
+    return badge;
+  }
+  function controlButton(className, icon, label, extraCss) {
+    const button = document.createElement("button");
+    button.className = className;
+    button.setAttribute("aria-label", label);
+    button.appendChild(createMaterialIcon(icon, "16px"));
+    button.style.cssText = extraCss;
+    button.onmouseenter = () => {
+      button.style.background = "rgba(255, 255, 255, 0.2)";
+    };
+    button.onmouseleave = () => {
+      button.style.background = "rgba(255, 255, 255, 0.1)";
+    };
+    return button;
+  }
+  function closeButton(target, label) {
+    const button = document.createElement("button");
+    button.setAttribute("aria-label", label);
+    button.appendChild(createMaterialIcon("close", "16px"));
+    button.style.cssText = `
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(255, 255, 255, 0.1);
+            color: ${INK};
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            padding: 6px;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: all 500ms ease;
+            width: 28px;
+            height: 28px;
+        `;
+    button.onmouseenter = () => {
+      button.style.background = "rgba(255, 0, 0, 0.2)";
+      button.style.borderColor = "rgba(255, 0, 0, 0.3)";
+    };
+    button.onmouseleave = () => {
+      button.style.background = "rgba(255, 255, 255, 0.1)";
+      button.style.borderColor = "rgba(255, 255, 255, 0.2)";
+    };
+    button.onclick = () => {
+      const isHeld = target.contains(document.activeElement), next = target.nextElementSibling ?? target.previousElementSibling;
+      const panel = target.closest(".streaming-lookup-container");
+      target.remove();
+      if (!isHeld) return;
+      pressOnce();
+      (next?.querySelector("button") ?? panel?.querySelector(".elsewhere-search-button"))?.focus({ preventScroll: true });
+    };
+    return button;
+  }
 
-                    item.onmouseenter = () => {
-                        clearSelection();
-                        item.style.background = '#333';
-                        selectedIndex = index;
-                    };
+  // client/src/core/ui/tv-back.ts
+  function isTvBackKey(event) {
+    const key = "key" in event ? event.key : void 0;
+    const code = "keyCode" in event ? event.keyCode : void 0;
+    return code !== 229 && (key === "Escape" || key === "BrowserBack" || key === "GoBack" || code === 27 || code === 10009 || code === 461);
+  }
 
-                    item.onmouseleave = () => {
-                        item.style.background = '#1a1a1a';
-                    };
-
-                    item.onclick = () => selectOption(option);
-                    dropdown.appendChild(item);
-                });
-            }
-
-            function clearSelection() {
-                dropdown.querySelectorAll('div').forEach(item => {
-                    item.style.background = '#1a1a1a';
-                });
-            }
-
-            function updateSelection() {
-                clearSelection();
-                if (selectedIndex >= 0 && selectedIndex < filteredOptions.length) {
-                    const item = dropdown.querySelector(`[data-index="${selectedIndex}"]`);
-                    if (item) {
-                        item.style.background = '#333';
-                        item.scrollIntoView({ block: 'nearest' });
-                    }
-                }
-            }
-
-            function selectOption(option) {
-                if (!selectedValues.includes(option)) {
-                    selectedValues.push(option);
-                    updateSelected();
-                    onSelect(selectedValues);
-                }
-                input.value = '';
-                dropdown.style.display = 'none';
-                selectedIndex = -1;
-            }
-
-            input.oninput = () => {
-                if (debouncedFilter) {
-                    debouncedFilter(input.value);
-                } else {
-                    // Fallback to manual debounce if helpers not available
-                    clearTimeout(debounceTimer);
-                    debounceTimer = setTimeout(() => {
-                        const value = input.value.toLowerCase();
-                        if (value.length === 0) {
-                            dropdown.style.display = 'none';
-                            return;
-                        }
-                        const filtered = options.filter(option =>
-                            option.toLowerCase().includes(value) && !selectedValues.includes(option)
-                        );
-                        showDropdown(filtered);
-                    }, 300);
-                }
-            };
-
-            input.onkeydown = (e) => {
-                if (dropdown.style.display === 'none') return;
-
-                switch (e.key) {
-                    case 'ArrowDown':
-                        e.preventDefault();
-                        selectedIndex = Math.min(selectedIndex + 1, filteredOptions.length - 1);
-                        updateSelection();
-                        break;
-                    case 'ArrowUp':
-                        e.preventDefault();
-                        selectedIndex = Math.max(selectedIndex - 1, -1);
-                        updateSelection();
-                        break;
-                    case 'Enter':
-                        e.preventDefault();
-                        if (selectedIndex >= 0 && selectedIndex < filteredOptions.length) {
-                            selectOption(filteredOptions[selectedIndex]);
-                        }
-                        break;
-                    case 'Escape':
-                        dropdown.style.display = 'none';
-                        selectedIndex = -1;
-                        break;
-                }
-            };
-
-            input.onblur = (e) => {
-                // Delay hiding to allow clicks on dropdown items
-                setTimeout(() => {
-                    if (!dropdown.contains(document.activeElement)) {
-                        dropdown.style.display = 'none';
-                    }
-                }, 200);
-            };
-
-            container.appendChild(input);
-            container.appendChild(dropdown);
-            container.appendChild(selectedContainer);
-
+  // client/src/features/details-providers/elsewhere-autocomplete.ts
+  var lists = 0;
+  function createAutocompleteInput(helpers, placeholder, options, selectedValues, removeLabel) {
+    const container = document.createElement("div");
+    container.style.cssText = "position: relative; margin-bottom: 6px;";
+    let debounceTimer;
+    const filterOptions = (filterText) => {
+      const value = filterText.toLowerCase();
+      if (value.length === 0 || document.activeElement !== input) {
+        setOpen(false);
+        return;
+      }
+      showDropdown(options.filter((option) => option.toLowerCase().includes(value) && !selectedValues.includes(option)));
+    };
+    const debounce = helpers.debounce;
+    let pendingText = "";
+    const debouncedFilter = debounce ? debounce.call(helpers, () => filterOptions(pendingText), 300) : null;
+    const input = document.createElement("input");
+    input.type = "text";
+    input.placeholder = placeholder;
+    input.style.cssText = `
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #444;
+            border-radius: 6px;
+            box-sizing: border-box;
+            background: #2a2a2a;
+            color: #fff;
+            font-size: 14px;
+        `;
+    const dropdown = document.createElement("div");
+    dropdown.style.cssText = `
+            position: absolute;
+            top: 100%;
+            left: 0;
+            right: 0;
+            background: #1a1a1a;
+            border: 1px solid #444;
+            border-top: none;
+            border-radius: 6px;
+            max-height: 200px;
+            overflow-y: auto;
+            display: none;
+            z-index: 1000;
+        `;
+    const selectedContainer = document.createElement("div");
+    selectedContainer.style.cssText = `
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-top: 6px;
+        `;
+    let selectedIndex = -1;
+    let filteredOptions = [];
+    dropdown.id = `je-elsewhere-options-${++lists}`;
+    dropdown.setAttribute("role", "listbox");
+    dropdown.setAttribute("aria-label", placeholder);
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-controls", dropdown.id);
+    input.setAttribute("aria-label", placeholder);
+    const setOpen = (open) => {
+      dropdown.style.display = open ? "block" : "none";
+      input.setAttribute("aria-expanded", String(open));
+      input.removeAttribute("aria-activedescendant");
+      selectedIndex = -1;
+    };
+    setOpen(false);
+    function updateSelected() {
+      selectedContainer.replaceChildren();
+      for (const value of selectedValues) {
+        const tag = document.createElement("span");
+        tag.className = "selected-tag";
+        tag.style.cssText = `
+                    background: #0078d4;
+                    color: white;
+                    padding: 4px 10px;
+                    border-radius: 16px;
+                    font-size: 12px;
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 6px;
+                `;
+        tag.textContent = value;
+        tag.dataset.value = value;
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "×";
+        remove.setAttribute("aria-label", `${removeLabel}: ${value}`);
+        remove.style.cssText = "cursor: pointer; font: inherit; font-weight: bold; font-size: 14px; background: none; border: 0; padding: 0; margin: 0; color: inherit;";
+        remove.onclick = () => {
+          const index = selectedValues.indexOf(value);
+          if (index > -1) {
+            selectedValues.splice(index, 1);
             updateSelected();
-            return container;
+            pressOnce();
+            (selectedContainer.querySelectorAll("button")[index] ?? input).focus();
+          }
+        };
+        tag.appendChild(remove);
+        selectedContainer.appendChild(tag);
+      }
+    }
+    function showDropdown(matches) {
+      dropdown.replaceChildren();
+      setOpen(matches.length > 0);
+      filteredOptions = matches;
+      matches.forEach((option, index) => {
+        const item = document.createElement("div");
+        item.textContent = option;
+        item.style.cssText = `
+                    padding: 10px;
+                    cursor: pointer;
+                    border-bottom: 1px solid #333;
+                    color: #fff;
+                    font-size: 14px;
+                `;
+        item.dataset.index = String(index);
+        item.id = `${dropdown.id}-${index}`;
+        item.setAttribute("role", "option");
+        item.onmouseenter = () => {
+          clearSelection();
+          item.style.background = "#333";
+          selectedIndex = index;
+        };
+        item.onmouseleave = () => {
+          item.style.background = "#1a1a1a";
+        };
+        item.onclick = () => selectOption(option);
+        dropdown.appendChild(item);
+      });
+    }
+    function clearSelection() {
+      dropdown.querySelectorAll("div").forEach((item) => {
+        item.style.background = "#1a1a1a";
+      });
+    }
+    function updateSelection() {
+      clearSelection();
+      input.removeAttribute("aria-activedescendant");
+      if (selectedIndex >= 0 && selectedIndex < filteredOptions.length) {
+        const item = dropdown.querySelector(`[data-index="${selectedIndex}"]`);
+        if (item) {
+          item.style.background = "#333";
+          item.scrollIntoView({ block: "nearest" });
+          input.setAttribute("aria-activedescendant", item.id);
         }
-        // Create settings modal
-        function createSettingsModal() {
-            const modal = document.createElement('div');
-            modal.id = 'streaming-settings-modal';
-            modal.style.cssText = `
+      }
+    }
+    function selectOption(option) {
+      if (!selectedValues.includes(option)) {
+        selectedValues.push(option);
+        updateSelected();
+      }
+      input.value = pendingText = "";
+      setOpen(false);
+    }
+    input.oninput = () => {
+      pendingText = input.value;
+      if (debouncedFilter) debouncedFilter();
+      else {
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => filterOptions(pendingText), 300);
+      }
+    };
+    input.onkeydown = (event) => {
+      if (dropdown.style.display === "none") return;
+      if (isTvBackKey(event)) {
+        event.preventDefault();
+        pendingText = "";
+        setOpen(false);
+        return;
+      }
+      switch (event.key) {
+        case "ArrowDown":
+          event.preventDefault();
+          selectedIndex = Math.min(selectedIndex + 1, filteredOptions.length - 1);
+          updateSelection();
+          break;
+        case "ArrowUp":
+          event.preventDefault();
+          selectedIndex = Math.max(selectedIndex - 1, -1);
+          updateSelection();
+          break;
+        case "Enter": {
+          event.preventDefault();
+          const option = filteredOptions[selectedIndex];
+          if (selectedIndex >= 0 && option !== void 0) selectOption(option);
+          break;
+        }
+      }
+    };
+    input.onblur = () => {
+      setTimeout(() => {
+        if (!dropdown.contains(document.activeElement)) setOpen(false);
+      }, 200);
+    };
+    container.append(input, dropdown, selectedContainer);
+    updateSelected();
+    return container;
+  }
+
+  // client/generated-shared/stub/client/src/features/details-providers/wire.ts
+  var shared5 = /* @__PURE__ */ sharedModule("features/details-providers/wire");
+  var export53 = /* @__PURE__ */ sharedExport(shared5, "field");
+  var export62 = /* @__PURE__ */ sharedExport(shared5, "int");
+  var export7 = /* @__PURE__ */ sharedExport(shared5, "isRecord");
+  var export8 = /* @__PURE__ */ sharedExport(shared5, "list");
+  var export11 = /* @__PURE__ */ sharedExport(shared5, "str");
+  var export13 = /* @__PURE__ */ sharedExport(shared5, "text");
+
+  // client/src/features/shared/ignored-providers.ts
+  function ignoredProviders(entries) {
+    const tests = entries.map((entry) => {
+      const wanted = entry.toLowerCase();
+      try {
+        const pattern = new RegExp(entry, "i");
+        return (name) => name.toLowerCase() === wanted || pattern.test(name);
+      } catch {
+        return (name) => name.toLowerCase().includes(wanted);
+      }
+    });
+    return (name) => tests.some((test) => test(name));
+  }
+
+  // client/src/features/details-providers/elsewhere-domain.ts
+  function parseProviderList(raw) {
+    return raw ? raw.replace(/'/g, "").replace(/\n/g, ",").split(",").map((s) => s.trim()).filter((s) => s) : [];
+  }
+  function decodeService(value) {
+    if (!export7(value)) return null;
+    const service = { provider_name: export11(value.provider_name) ?? "", logo_path: export11(value.logo_path) ?? "" };
+    const id = export62(value.provider_id);
+    if (id !== void 0) service.provider_id = id;
+    return service;
+  }
+  function decodeRegion(value) {
+    const region = {};
+    const link = export13(export53(value, "link"));
+    if (link !== void 0) region.link = link;
+    const flatrate = export53(value, "flatrate");
+    if (Array.isArray(flatrate)) region.flatrate = flatrate.map(decodeService).filter((service) => service !== null);
+    return region;
+  }
+  function decodeWatchProviders(value) {
+    const results = {};
+    const raw = export53(value, "results");
+    if (export7(raw)) for (const [code, region] of Object.entries(raw)) results[code] = decodeRegion(region);
+    return { results };
+  }
+  function seerrWatchProviders(detail) {
+    const results = {};
+    for (const regional of export8(export53(detail, "watchProviders"))) {
+      const code = export11(export53(regional, "iso_3166_1"));
+      if (!code || !/^[A-Z]{2}$/.test(code)) continue;
+      results[code] = {
+        link: export53(regional, "link"),
+        flatrate: export8(export53(regional, "flatrate")).filter(export7).map((provider) => ({
+          provider_id: export53(provider, "id"),
+          provider_name: export53(provider, "name"),
+          logo_path: export53(provider, "logoPath")
+        }))
+      };
+    }
+    return decodeWatchProviders({ results });
+  }
+  function regionOf(data, region) {
+    return data && Object.prototype.hasOwnProperty.call(data.results, region) ? data.results[region] : void 0;
+  }
+  function applyProviderFilters(services, filters) {
+    const { defaults } = filters, ignored = ignoredProviders(filters.ignore);
+    return (services || []).filter(({ provider_name: name }) => (!defaults.length || defaults.includes(name)) && !ignored(name));
+  }
+  function isDefaultSeasonOrder(order) {
+    const value = (order || "").toString().trim().toLowerCase();
+    return value === "" || value === "aired" || value === "airdate" || value === "default";
+  }
+  var KEPT_MS = 30 * 6e4;
+  function askOnce(kept, key, ask) {
+    const now = Date.now();
+    for (const [old, { until }] of kept) if (now >= until) kept.delete(old);
+    const known = kept.get(key);
+    if (known) return known.answer;
+    const mine = { until: now + KEPT_MS, answer: ask().catch(() => {
+      if (kept.get(key) === mine) kept.delete(key);
+      return null;
+    }) };
+    kept.set(key, mine);
+    return mine.answer;
+  }
+  async function mapWithLimit(items, limit, mapper) {
+    const results = new Array(items.length);
+    let next = 0;
+    const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const index = next++;
+        const item = items[index];
+        if (item !== void 0) results[index] = await mapper(item);
+      }
+    });
+    await Promise.all(workers);
+    return results;
+  }
+  function seasonLabel(seasonNumbers, t) {
+    const numbers = seasonNumbers.filter((n) => n > 0);
+    const ranges = [];
+    for (let i = 0; i < numbers.length; ) {
+      let j = i;
+      while (j + 1 < numbers.length && numbers[j + 1] === (numbers[j] ?? NaN) + 1) j++;
+      ranges.push(j > i ? `${numbers[i]}–${numbers[j]}` : String(numbers[i]));
+      i = j + 1;
+    }
+    const specials = seasonNumbers.includes(0) ? [t("jellyseerr_season_specials")] : [];
+    if (numbers.length === 1 && !specials.length) return t("elsewhere_season_label", { number: numbers[0] ?? "" });
+    return ranges.length === 0 && specials[0] ? specials[0] : t("elsewhere_seasons_label", { range: [...ranges, ...specials].join(", ") });
+  }
+  function groupSeasonsByProviders(seasons) {
+    const byProviders = /* @__PURE__ */ new Map();
+    for (const season of seasons) {
+      const key = season.services.map((service) => service.provider_id ?? NaN).sort((a, b) => a - b).join(",");
+      let group = byProviders.get(key);
+      if (!group) byProviders.set(key, group = { services: season.services, numbers: [] });
+      group.numbers.push(season.number);
+    }
+    if (byProviders.size <= 1) return null;
+    const groups = [...byProviders.values()].filter((group) => group.services.length > 0);
+    return groups.length > 0 ? groups : null;
+  }
+  function joinRegionNames(names, locale) {
+    try {
+      return new Intl.ListFormat(/^en\b/i.test(locale ?? "en") ? "en-GB" : locale).format(names);
+    } catch {
+      return names.join(", ");
+    }
+  }
+  function parseRegions(textContent) {
+    const regions = {};
+    for (const line of textContent.trim().split("\n")) {
+      if (line.startsWith("#")) continue;
+      const [code, name] = line.split("	");
+      if (code && name) regions[code] = name;
+    }
+    return regions;
+  }
+  function parseProviders(textContent) {
+    return textContent.trim().split("\n").filter((line) => !line.startsWith("#") && line.trim() !== "");
+  }
+  var FALLBACK_REGIONS = {
+    US: "United States",
+    GB: "United Kingdom",
+    IN: "India",
+    CA: "Canada",
+    DE: "Germany",
+    FR: "France",
+    JP: "Japan",
+    AU: "Australia",
+    BR: "Brazil",
+    MX: "Mexico",
+    IE: "Ireland",
+    IT: "Italy",
+    ES: "Spain",
+    NL: "Netherlands",
+    SE: "Sweden",
+    NO: "Norway",
+    DK: "Denmark",
+    FI: "Finland"
+  };
+  var FALLBACK_PROVIDERS = [
+    "Netflix",
+    "Amazon Prime Video",
+    "Disney Plus",
+    "HBO Max",
+    "Hulu",
+    "Apple TV Plus",
+    "Paramount Plus",
+    "Peacock",
+    "JioCinema",
+    "Disney+ Hotstar",
+    "ZEE5",
+    "SonyLIV"
+  ];
+  function streamingErrorText(error, translate, isAdmin) {
+    const status = Number(export53(error, "status")) || Number(/^HTTP (\d{3})/.exec(export11(export53(error, "message")) || "")?.[1]) || null;
+    if (status === 404) return translate("elsewhere_error_not_found");
+    if (status === 429) return translate("elsewhere_error_busy");
+    if (status === 401 && isAdmin) return translate("elsewhere_error_key");
+    return translate("elsewhere_error_no_answer") + (status && isAdmin ? ` (HTTP ${status})` : "");
+  }
+  function readUserElsewhere(value, defaultRegion) {
+    return {
+      region: export13(export53(value, "Region")) || defaultRegion,
+      regions: Array.isArray(export53(value, "Regions")) ? export8(export53(value, "Regions")).filter((code) => typeof code === "string") : [],
+      services: Array.isArray(export53(value, "Services")) ? export8(export53(value, "Services")).filter((name) => typeof name === "string") : [],
+      seasonProviders: export53(value, "SeasonProviders") !== false
+    };
+  }
+
+  // client/src/features/details-providers/elsewhere-form.ts
+  function isElsewhereDocument(value) {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+    const strings = (list) => list == null || Array.isArray(list) && list.every((entry) => typeof entry === "string");
+    const region = export53(value, "Region"), season = export53(value, "SeasonProviders");
+    return (region == null || typeof region === "string") && strings(export53(value, "Regions")) && strings(export53(value, "Services")) && (season == null || typeof season === "boolean");
+  }
+  function withChanged(stored, shown, now) {
+    const { region, regions, services, seasonProviders } = readUserElsewhere(stored, "");
+    return {
+      ...stored,
+      Region: now.region === shown.region ? region : now.region,
+      Regions: withChanges(regions, shown.regions, now.regions),
+      Services: withChanges(services, shown.services, now.services),
+      SeasonProviders: now.seasonProviders === shown.seasonProviders ? seasonProviders : now.seasonProviders
+    };
+  }
+  function createElsewhereForm(JE2, options) {
+    const { adminRegion, seerrRegion, regionName } = options;
+    const content = element("div", `
+                background: #181818;
+                padding: 20px;
+                border-radius: 8px;
+                max-width: 500px;
+                width: 90%;
+                max-height: 80vh;
+                overflow-y: auto;
+                color: #fff;
+                border: 1px solid #333;
+                box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+            `);
+    content.appendChild(element("h3", "margin-top: 0; margin-bottom: 16px; color: #fff; font-size: 18px; font-weight: bolder;", JE2.t("elsewhere_settings_title")));
+    const countryBlock = element("div", "margin-bottom: 16px;");
+    const countryHeader = element("div", "display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;");
+    const countryLabel = element("label", "font-weight: 600; color: #ccc;", JE2.t("elsewhere_settings_country"));
+    countryLabel.htmlFor = "region-select";
+    const resetRegionBtn = element("button", "display: flex; align-items: center; justify-content: center; background: transparent; border: none; color: #999; cursor: pointer; padding: 2px; border-radius: 4px;");
+    resetRegionBtn.type = "button";
+    resetRegionBtn.id = "reset-region-btn";
+    resetRegionBtn.title = said(JE2.t, "elsewhere_settings_reset_region", "Reset to plugin default");
+    resetRegionBtn.appendChild(createMaterialIcon("restart_alt", "16px"));
+    countryHeader.append(countryLabel, resetRegionBtn);
+    const seerrNote = element("div", "display: none; margin-bottom: 6px; font-size: 12px; color: #999;");
+    seerrNote.id = "seerr-region-note";
+    if (seerrRegion) {
+      seerrNote.textContent = JE2.t("elsewhere_settings_seerr_region", { region: regionName(seerrRegion) });
+      seerrNote.style.display = "";
+    }
+    const regionSelect = element("select", "width: 100%; padding: 12px; border: 1px solid #444; border-radius: 6px; background: #2a2a2a; color: #fff; font-size: 14px;");
+    regionSelect.id = "region-select";
+    regionSelect.disabled = !!seerrRegion;
+    const offer = (code, name) => {
+      const option = document.createElement("option");
+      option.value = code;
+      option.textContent = name;
+      regionSelect.appendChild(option);
+    };
+    for (const [code, name] of Object.entries(options.regions)) offer(code, name);
+    const choose = (code) => {
+      if (!Array.from(regionSelect.options).some((option) => option.value === code)) offer(code, regionName(code));
+      regionSelect.value = code;
+    };
+    choose(adminRegion);
+    countryBlock.append(countryHeader, seerrNote, regionSelect);
+    const regionsBlock = element("div", "margin-bottom: 16px;");
+    const regionsContainer = document.createElement("div");
+    regionsContainer.id = "regions-autocomplete";
+    regionsBlock.append(element("label", "display: block; margin-bottom: 5px; font-weight: 600; color: #ccc;", JE2.t("elsewhere_settings_other_countries")), regionsContainer);
+    if (seerrRegion) regionsBlock.style.display = "none";
+    const servicesBlock = element("div", "margin-bottom: 16px;");
+    const servicesContainer = document.createElement("div");
+    servicesContainer.id = "services-autocomplete";
+    servicesBlock.append(element("label", "display: block; margin-bottom: 6px; font-weight: 600; color: #ccc;", JE2.t("elsewhere_settings_providers")), servicesContainer);
+    content.append(countryBlock, regionsBlock, servicesBlock);
+    let seasonCheckbox = null;
+    if (options.seasons) {
+      const seasonLabel2 = element("label", "display: flex; align-items: center; gap: 8px; margin-bottom: 16px; color: #ccc; cursor: pointer;");
+      seasonCheckbox = element("input", "width: 16px; height: 16px; cursor: pointer;");
+      seasonCheckbox.type = "checkbox";
+      seasonCheckbox.id = "season-providers-checkbox";
+      seasonLabel2.append(seasonCheckbox, element("span", "", JE2.t("elsewhere_settings_season_providers")));
+      content.appendChild(seasonLabel2);
+    }
+    const buttons = element("div", "display: flex; gap: 12px; justify-content: flex-end;");
+    const cancel = element("button", "padding: 10px 18px; border: 1px solid #444; background: #2a2a2a; color: #fff; border-radius: 6px; cursor: pointer; font-size: 14px;", JE2.t("elsewhere_settings_cancel"));
+    cancel.id = "cancel-settings";
+    const save = element("button", "padding: 10px 18px; border: none; background: #0078d4; color: white; border-radius: 6px; cursor: pointer; font-size: 14px;", JE2.t("elsewhere_settings_save"));
+    save.id = "save-settings";
+    buttons.append(cancel, save);
+    content.appendChild(buttons);
+    const put = {
+      region: choose,
+      regions(codes) {
+        regionsContainer.replaceChildren(createAutocompleteInput(
+          JE2.helpers,
+          JE2.t("elsewhere_settings_add_countries_placeholder"),
+          Object.entries(options.regions).map(([code, name]) => `${name} (${code})`),
+          codes.map((code) => `${regionName(code)} (${code})`),
+          JE2.t("remove_button_text")
+        ));
+      },
+      services(names) {
+        servicesContainer.replaceChildren(createAutocompleteInput(
+          JE2.helpers,
+          JE2.t("elsewhere_settings_add_providers_placeholder"),
+          options.providers,
+          [...names],
+          JE2.t("remove_button_text")
+        ));
+      },
+      seasonProviders(on) {
+        if (seasonCheckbox) seasonCheckbox.checked = on;
+      }
+    };
+    const tags = (container) => [...container.querySelectorAll(".selected-tag")].map((tag) => (tag.dataset.value ?? "").trim());
+    const chosen = () => ({
+      region: seerrRegion ?? regionSelect.value,
+      regions: tags(regionsContainer).map((tag) => /\(([A-Z]{2})\)$/.exec(tag)?.[1]).filter((code) => !!code),
+      services: tags(servicesContainer),
+      seasonProviders: seasonCheckbox?.checked ?? shown.seasonProviders
+    });
+    let made = options.earlier;
+    const unchanged = (document2) => {
+      const { region, ...rest } = readUserElsewhere(made?.on(document2) ?? document2, adminRegion);
+      return { region: seerrRegion ?? region, ...rest };
+    };
+    const changed = () => {
+      const from = shown, now = chosen();
+      return choice(made, (stored) => withChanged(stored, from, now));
+    };
+    let shown = unchanged(options.document);
+    put.region(shown.region);
+    put.regions(shown.regions);
+    put.services(shown.services);
+    put.seasonProviders(shown.seasonProviders);
+    resetRegionBtn.onmouseenter = () => {
+      resetRegionBtn.style.color = "#fff";
+    };
+    resetRegionBtn.onmouseleave = () => {
+      resetRegionBtn.style.color = "#999";
+    };
+    resetRegionBtn.onclick = () => {
+      regionSelect.value = adminRegion;
+    };
+    cancel.onclick = () => {
+      options.cancel();
+    };
+    save.onclick = () => {
+      options.save(changed());
+    };
+    return {
+      content,
+      stored(document2) {
+        const now = chosen();
+        made = changed();
+        shown = unchanged(document2);
+        put.region(shown.region);
+        if (!sameList(shown.regions, now.regions)) put.regions(shown.regions);
+        if (!sameList(shown.services, now.services)) put.services(shown.services);
+        put.seasonProviders(shown.seasonProviders);
+      }
+    };
+  }
+  function said(t, key, fallback) {
+    const words = t(key);
+    return words && words !== key ? words : fallback;
+  }
+
+  // client/src/features/shared/host.ts
+  function bridge() {
+    const host = window;
+    if (!host.JellyfinEnhanced) throw new Error("Jellyfin Enhanced must initialize first");
+    return host.JellyfinEnhanced;
+  }
+
+  // client/src/features/shared/date-locale.ts
+  var dateLocale = () => bridge().core?.mediaLanguage?.dateLocale?.();
+
+  // client/src/features/details-providers/elsewhere-search.ts
+  function searchResults(host, data, regions, wanted) {
+    const boxes = [], without = [];
+    for (const region of regions) {
+      const offer = regionOf(data, region);
+      const services = (offer?.flatrate ?? []).filter((service) => !wanted.length || wanted.includes(service.provider_name));
+      if (!offer || !services.length) {
+        without.push(region);
+        continue;
+      }
+      const box = regionBox(host, region, offer, services);
+      if (boxes.length || without.length) box.style.marginTop = "6px";
+      boxes.push(box);
+    }
+    if (without.length) boxes.unshift(unavailableBox(host, without));
+    return boxes;
+  }
+  function unavailableBox({ t, regionName }, regions) {
+    const box = element("div", `
+            margin: 0 0 6px 0;
+            padding: 12px;
+            border-radius: 8px;
+            border: 1px solid rgba(139, 19, 19, 0.6);
+            background: rgba(139, 19, 19, 0.3);
+            backdrop-filter: blur(10px);
+            position: relative;
+        `);
+    const header = element("div", "display: flex; justify-content: space-between; align-items: center; margin-bottom: 0;");
+    const title = element(
+      "div",
+      "font-weight: 600; font-size: 14px; color: rgb(255, 20, 20); flex: 1;",
+      t("elsewhere_panel_not_available_in_regions", { regions: joinRegionNames(regions.map(regionName), dateLocale()) })
+    );
+    const close = closeButton(box, t("awards_close"));
+    close.title = t("awards_close");
+    header.append(title, close);
+    box.appendChild(header);
+    return box;
+  }
+  function regionBox({ helpers, t, regionName }, region, { link }, services) {
+    const box = element("div", `
+            margin: 10px 0 0 0;
+            padding: 12px;
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            position: relative;
+        `);
+    const header = element("div", "display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;");
+    const title = export03(helpers, link || "#", { title: "JustWatch" });
+    title.textContent = t("elsewhere_panel_available_in_region", { region: regionName(region) });
+    title.style.cssText = `font-weight: 600; font-size: 14px; text-decoration: none; cursor: pointer; color: ${INK}; flex: 1; text-align: left;`;
+    if (link) {
+      title.classList.add("elsewhere-link-reset");
+      title.href = export52(link);
+      title.style.padding = "0";
+      title.style.margin = "0";
+    }
+    header.append(title, closeButton(box, t("awards_close")));
+    const row = element("div", "display: flex; flex-wrap: wrap; gap: 3px;");
+    for (const service of services) row.appendChild(createServiceBadge(service));
+    box.append(header, row);
+    return box;
+  }
+
+  // client/src/features/shared/modal-focus.ts
+  var CONTROLS = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex="0"]';
+  var OPEN = "[data-je-window]";
+  function controlsOf(root) {
+    const laidOut = document.body.getClientRects().length > 0;
+    return [...root.querySelectorAll(CONTROLS)].filter((control) => control.tabIndex >= 0 && (!laidOut || control.getClientRects().length > 0));
+  }
+  function focusWindow(JE2, dialog) {
+    const active = document.activeElement, first = JE2.core?.ui?.isTvLayout?.() ? controlsOf(dialog)[0] : void 0;
+    if (active !== dialog && dialog.contains(active) || active === dialog && !first) return;
+    pressOnce();
+    (first ?? dialog).focus({ preventScroll: true });
+  }
+  function holdFocus(JE2, dialog, close, opener) {
+    const before = document.activeElement, ui = JE2.core?.ui, address = window.location.href;
+    const heading = dialog.querySelector("h1, h2, h3");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("data-je-window", "");
+    dialog.setAttribute("data-je-own-keys", "");
+    if (heading && !dialog.hasAttribute("aria-label")) {
+      heading.id || (heading.id = `je-window-title-${Math.random().toString(36).slice(2)}`);
+      dialog.setAttribute("aria-labelledby", heading.id);
+    }
+    dialog.classList.add("focuscontainer");
+    dialog.tabIndex = -1;
+    dialog.style.outline = "none";
+    const onKey2 = (event) => {
+      if ([...document.querySelectorAll(OPEN)].pop() !== dialog) return;
+      if (isTvBackKey(event)) {
+        if (document.activeElement?.matches('[role="combobox"][aria-expanded="true"]')) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        close();
+        ui?.swallowTvBack?.();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const controls = controlsOf(dialog), first = controls[0] ?? dialog, last = controls[controls.length - 1] ?? dialog;
+      const active = document.activeElement, outside = !dialog.contains(active);
+      const target = event.shiftKey ? active === first || active === dialog || outside ? last : null : active === last || outside ? first : null;
+      if (!target) return;
+      event.preventDefault();
+      target.focus();
+    };
+    const onLeave = () => {
+      if (window.location.href !== address) close();
+    };
+    document.addEventListener("keydown", onKey2, true);
+    window.addEventListener("popstate", onLeave);
+    const leaveStep = ui?.windowStep?.(dialog, close);
+    focusWindow(JE2, dialog);
+    return (goesOn) => {
+      document.removeEventListener("keydown", onKey2, true);
+      window.removeEventListener("popstate", onLeave);
+      leaveStep?.(goesOn);
+      dialog.removeAttribute("data-je-window");
+      const active = document.activeElement;
+      if (active && active !== document.body && !dialog.contains(active)) return;
+      const back = before instanceof HTMLElement && before !== document.body && before.isConnected ? before : opener?.();
+      if (!back) return;
+      pressOnce();
+      back.focus({ preventScroll: true });
+    };
+  }
+
+  // client/src/features/details-providers/elsewhere.ts
+  var JE = export1("Jellyfin Elsewhere");
+  var LOG = "🪼 Jellyfin Enhanced: 🎬 Jellyfin Elsewhere:";
+  var MODAL_ID = "streaming-settings-modal";
+  function readAdmin() {
+    const config = JE.pluginConfig, tmdb = !!config.TmdbEnabled, seerr = !!config.JellyseerrEnabled;
+    const filters = { defaults: parseProviderList(config.DEFAULT_PROVIDERS), ignore: parseProviderList(config.IGNORE_PROVIDERS) };
+    return {
+      region: config.DEFAULT_REGION || "US",
+      filters,
+      brandingText: config.ElsewhereCustomBrandingText || "",
+      brandingIconUploaded: !!config.ElsewhereCustomBrandingIconVersion,
+      brandingImageUrl: resolveBrandingIconUrl(config.ElsewhereCustomBrandingImageUrl, config.ElsewhereCustomBrandingIconVersion),
+      // Without a TMDB key, provider data comes from Seerr's movie/tv detail
+      // (its watchProviders field). Seerr has no per-season providers.
+      askSeerr: !tmdb && seerr,
+      seasonProviders: tmdb && config.ElsewhereSeasonProviders !== false,
+      // The country is the user's Seerr "Streaming Region" instead of their own Elsewhere country or the Default
+      // Region. Until Seerr names one (or when it cannot be read) the saved/default country stays.
+      followSeerrRegion: !!config.ElsewhereUseSeerrRegion && seerr
+    };
+  }
+  function initializeElsewhereScript(undo) {
+    let admin = readAdmin();
+    let seerrRegion = null;
+    let regionRequest = 0;
+    const followingSeerrRegion = () => admin.followSeerrRegion && seerrRegion !== null;
+    const effectiveRegion = (saved) => admin.followSeerrRegion && seerrRegion || saved;
+    let userRegion = admin.region;
+    let userRegions = [];
+    let userServices = [];
+    let availableRegions = {};
+    let availableProviders = [];
+    let userSeasonProviders = true;
+    let settingsGeneration = 0;
+    let formRequest = 0;
+    let stopped = false;
+    const unsaved = /* @__PURE__ */ new Set();
+    const unsavedLast = () => [...unsaved].pop() ?? null;
+    let refused = null;
+    let saves = 0;
+    const filterServices = (services) => applyProviderFilters(services, admin.filters);
+    const regionName = (code) => {
+      const listed = [availableRegions, FALLBACK_REGIONS].find((names) => Object.prototype.hasOwnProperty.call(names, code))?.[code];
+      if (listed) return listed;
+      try {
+        return new Intl.DisplayNames(["en"], { type: "region" }).of(code) || code;
+      } catch {
+        return code;
+      }
+    };
+    console.log("🪼 Jellyfin Enhanced: 🎬 Jellyfin Elsewhere starting...");
+    const catalog = (file) => fetch(JE.cdn.url("elsewhere-res", file)).then((response) => response.ok ? response.text() : Promise.reject(new Error(`HTTP ${response.status}`)));
+    function loadRegionsAndProviders() {
+      const takeNames = (names) => {
+        const before = regionName(userRegion);
+        availableRegions = names;
+        if (stopped || regionName(userRegion) === before) return;
+        document.querySelectorAll(".streaming-lookup-container").forEach((container) => {
+          const about = panels.get(container);
+          if (about?.drawn) void fillPanel(container, about);
+        });
+      };
+      catalog("providers.txt").then((body) => {
+        availableProviders = parseProviders(body);
+      }).catch(() => {
+        availableProviders = [...FALLBACK_PROVIDERS];
+      });
+      catalog("regions.txt").then((body) => {
+        takeNames(parseRegions(body));
+      }).catch(() => {
+        takeNames({ ...FALLBACK_REGIONS });
+      });
+    }
+    let releaseFocus = null;
+    function closeSettingsForm() {
+      const modal = document.getElementById(MODAL_ID);
+      if (modal instanceof HTMLElement) {
+        modal.style.display = "none";
+        modal.replaceChildren();
+      }
+      releaseFocus?.();
+      releaseFocus = null;
+    }
+    function settingsModal() {
+      const existing = document.getElementById(MODAL_ID);
+      if (existing instanceof HTMLDivElement) return existing;
+      const modal = document.createElement("div");
+      modal.id = MODAL_ID;
+      modal.style.cssText = `
                 position: fixed;
                 top: 0;
                 left: 0;
@@ -372,517 +1199,293 @@
                 align-items: center;
                 justify-content: center;
             `;
-
-            const content = document.createElement('div');
-            content.style.cssText = `
-                background: #181818;
-                padding: 20px;
-                border-radius: 8px;
-                max-width: 500px;
-                width: 90%;
-                max-height: 80vh;
-                overflow-y: auto;
-                color: #fff;
-                border: 1px solid #333;
-                box-shadow: 0 8px 32px rgba(0,0,0,0.5);
-            `;
-
-            content.innerHTML = `
-                <h3 style="margin-top: 0; margin-bottom: 16px; color: #fff; font-size: 18px; font-weight: bolder;">${JE.t('elsewhere_settings_title')}</h3>
-
-                <div style="margin-bottom: 16px;">
-                    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
-                        <label style="font-weight: 600; color: #ccc;">${JE.t('elsewhere_settings_country')}</label>
-                        <button type="button" id="reset-region-btn" title="Reset to plugin default" style="display: flex; align-items: center; justify-content: center; background: transparent; border: none; color: #999; cursor: pointer; padding: 2px; border-radius: 4px;"></button>
-                    </div>
-                    <div id="seerr-region-note" style="display: none; margin-bottom: 6px; font-size: 12px; color: #999;"></div>
-                    <select id="region-select" style="width: 100%; padding: 12px; border: 1px solid #444; border-radius: 6px; background: #2a2a2a; color: #fff; font-size: 14px;">
-                        ${Object.entries(availableRegions).map(([code, name]) =>
-                            `<option value="${code}" ${code === userRegion ? 'selected' : ''}>${name}</option>`
-                        ).join('')}
-                    </select>
-                </div>
-
-                <div style="margin-bottom: 16px;">
-                    <label style="display: block; margin-bottom: 5px; font-weight: 600; color: #ccc;">${JE.t('elsewhere_settings_other_countries')}</label>
-                    <div id="regions-autocomplete"></div>
-                </div>
-
-               <div style="margin-bottom: 16px;">
-                    <label style="display: block; margin-bottom: 6px; font-weight: 600; color: #ccc;">${JE.t('elsewhere_settings_providers')}</label>
-                    <div id="services-autocomplete"></div>
-                </div>
-
-                ${SEASON_PROVIDERS_ADMIN ? `
-                <label style="display: flex; align-items: center; gap: 8px; margin-bottom: 16px; color: #ccc; cursor: pointer;">
-                    <input type="checkbox" id="season-providers-checkbox" ${userSeasonProviders ? 'checked' : ''} style="width: 16px; height: 16px; cursor: pointer;">
-                    <span>${JE.t('elsewhere_settings_season_providers')}</span>
-                </label>` : ''}
-
-                <div style="display: flex; gap: 12px; justify-content: flex-end;">
-                    <button id="cancel-settings" style="padding: 10px 18px; border: 1px solid #444; background: #2a2a2a; color: #fff; border-radius: 6px; cursor: pointer; font-size: 14px;">${JE.t('elsewhere_settings_cancel')}</button>
-                    <button id="save-settings" style="padding: 10px 18px; border: none; background: #0078d4; color: white; border-radius: 6px; cursor: pointer; font-size: 14px;">${JE.t('elsewhere_settings_save')}</button>
-                </div>
-            `;
-
-            modal.appendChild(content);
-            document.body.appendChild(modal);
-
-            // Reset the region dropdown to the admin-configured default when the reset button is clicked
-            const resetRegionBtn = content.querySelector('#reset-region-btn');
-            resetRegionBtn.appendChild(createMaterialIcon('restart_alt', '16px'));
-            resetRegionBtn.onmouseenter = () => { resetRegionBtn.style.color = '#fff'; };
-            resetRegionBtn.onmouseleave = () => { resetRegionBtn.style.color = '#999'; };
-            resetRegionBtn.onclick = () => {
-                document.getElementById('region-select').value = DEFAULT_REGION;
-            };
-
-            // Add autocomplete for regions
-            const regionsContainer = content.querySelector('#regions-autocomplete');
-            const regionOptions = Object.entries(availableRegions).map(([code, name]) => `${name} (${code})`);
-            const regionsAutocomplete = createAutocompleteInput(
-                JE.t('elsewhere_settings_add_countries_placeholder'),
-                regionOptions,
-                userRegions.map(code => `${availableRegions[code] || code} (${code})`),
-                (selected) => {}
-            );
-            regionsContainer.appendChild(regionsAutocomplete);
-
-            // Add autocomplete for services
-            const servicesContainer = content.querySelector('#services-autocomplete');
-            const servicesAutocomplete = createAutocompleteInput(
-                JE.t('elsewhere_settings_add_providers_placeholder'),
-                availableProviders,
-                userServices.slice(),
-                (selected) => {}
-            );
-            servicesContainer.appendChild(servicesAutocomplete);
-
-            document.getElementById('cancel-settings').onclick = () => {
-                modal.style.display = 'none';
-            };
-
-            document.getElementById('save-settings').onclick = () => {
-                if (!(FollowSeerrRegion && seerrRegion)) userRegion = document.getElementById('region-select').value;
-
-                // Get selected regions from autocomplete
-                const selectedRegions = [];
-                regionsContainer.querySelectorAll('.selected-tag').forEach(tag => {
-                    const text = tag.textContent.replace('×', '').trim();
-                    const match = text.match(/\(([A-Z]{2})\)$/);
-                    if (match) {
-                        selectedRegions.push(match[1]);
-                    }
-                });
-                userRegions = selectedRegions;
-
-                // Get selected services from autocomplete
-                const selectedServices = [];
-                servicesContainer.querySelectorAll('.selected-tag').forEach(tag => {
-                    selectedServices.push(tag.textContent.replace('×', '').trim());
-                });
-                userServices = selectedServices;
-
-                const seasonCheckbox = document.getElementById('season-providers-checkbox');
-                if (seasonCheckbox) userSeasonProviders = seasonCheckbox.checked;
-
-                modal.style.display = 'none';
-
-                const elsewhereSettings = {
-                    Region: (FollowSeerrRegion && seerrRegion) ? savedRegion : userRegion,
-                    Regions: userRegions,
-                    Services: userServices,
-                    SeasonProviders: userSeasonProviders
-                };
-                const regionChanged = (JE.userConfig.elsewhere?.Region || '') !== elsewhereSettings.Region;
-                // Release dates and More Info read the saved country from here.
-                JE.userConfig.elsewhere = elsewhereSettings;
-                JE.saveUserSettings('elsewhere.json', elsewhereSettings);
-                if (regionChanged) window.dispatchEvent(new CustomEvent('je:elsewhere-region-changed'));
-            };
-
-            // Close on backdrop click
-            modal.onclick = (e) => {
-                if (e.target === modal) {
-                    modal.style.display = 'none';
-                }
-            };
+      modal.onclick = (event) => {
+        if (event.target === modal) closeSettingsForm();
+      };
+      document.body.appendChild(modal);
+      return modal;
+    }
+    async function readStored() {
+      const client = export0(), user = client.getCurrentUserId();
+      if (!user) throw new Error("Nobody is signed in");
+      const { body, stamp } = await readSaved(await client.ajax({ type: "GET", url: client.getUrl(`/JellyfinEnhanced/user-settings/${user}/elsewhere.json?_=${Date.now()}`) }));
+      if (!isElsewhereDocument(body)) throw new Error("Invalid Elsewhere settings document");
+      return { settings: body, stamp };
+    }
+    const savedRegion = () => export13(export53(JE.userConfig.elsewhere, "Region")) ?? "";
+    function adopt(document2) {
+      const before = savedRegion();
+      JE.userConfig.elsewhere = document2;
+      followChoices();
+      if (savedRegion() !== before) window.dispatchEvent(new CustomEvent("je:elsewhere-region-changed"));
+    }
+    function askIfMissing() {
+      const missing = () => !Object.keys(JE.userConfig.elsewhere ?? {}).length;
+      if (!missing()) return;
+      const sameSession = export5(JE.session);
+      readStored().then(
+        ({ settings }) => {
+          if (!stopped && sameSession() && missing()) adopt(settings);
+        },
+        (error) => {
+          console.warn(`${LOG} The choices could not be loaded:`, error);
         }
-
-        // Load saved settings
-        function loadSettings() {
-            const settings = JE.userConfig.elsewhere || {};
-            savedRegion = settings.Region || '';
-            userRegion = (FollowSeerrRegion && seerrRegion) || savedRegion || DEFAULT_REGION;
-            userRegions = settings.Regions || [];
-            userServices = settings.Services || [];
-            userSeasonProviders = settings.SeasonProviders !== false;
-            const seasonCheckbox = document.getElementById('season-providers-checkbox');
-            if (seasonCheckbox) seasonCheckbox.checked = userSeasonProviders;
+      );
+    }
+    function save(chosen, read, readAfter) {
+      const sameSession = export5(JE.session);
+      answerFirst(JE).press({
+        key: "elsewhere",
+        own: true,
+        show() {
+          refused = null;
+          unsaved.add(chosen);
+          followChoices();
+          return () => {
+            unsaved.delete(chosen);
+            followChoices();
+          };
+        },
+        send: () => saveOnStored(async (refusals) => {
+          const early = readAfter === saves && !refusals ? await read.catch(() => null) : null;
+          const { settings: stored, stamp } = early?.stamp ? early : await readStored();
+          if (!sameSession()) throw new Error("Another user has signed in");
+          const document2 = chosen.on(stored);
+          await JE.saveUserSettings("elsewhere.json", document2, { throwOnError: true, isCurrent: sameSession, madeFrom: stamp });
+          return document2;
+        }),
+        done(document2) {
+          chosen.saved = true;
+          saves++;
+          refused = null;
+          unsaved.delete(chosen);
+          adopt(document2);
+        },
+        failed() {
+          if (unsaved.size) return "";
+          refused = chosen;
+          return said(JE.t, "elsewhere_settings_save_failed", "Could not save your choices. Try again.");
         }
-
-        // This closure survives an SPA logout/login, so re-read the incoming
-        // user's saved regions/services once their config has been reloaded —
-        // otherwise user B keeps browsing with user A's Elsewhere preferences.
-        document.addEventListener('je:user-data-loaded', () => {
-            loadSettings();
-            refreshSeerrRegion();
+      });
+    }
+    function openSettings() {
+      const modal = settingsModal();
+      const request = ++formRequest;
+      const sameSession = export5(JE.session);
+      const current = () => request === formRequest && sameSession() && modal.isConnected && modal.style.display !== "none";
+      modal.style.display = "flex";
+      modal.setAttribute("aria-label", JE.t("elsewhere_settings_title"));
+      releaseFocus ?? (releaseFocus = holdFocus(JE, modal, closeSettingsForm, () => document.querySelector("#itemDetailPage:not(.hide) .elsewhere-settings-button")));
+      const read = readStored(), readAfter = saves;
+      let form = null;
+      const show = (stored) => {
+        form = createElsewhereForm(JE, {
+          document: stored,
+          earlier: unsavedLast() ?? refused,
+          adminRegion: admin.region,
+          seerrRegion: followingSeerrRegion() ? seerrRegion : null,
+          regions: availableRegions,
+          providers: availableProviders,
+          regionName,
+          seasons: admin.seasonProviders,
+          save(chosen) {
+            if (!current()) return;
+            closeSettingsForm();
+            save(chosen, read, readAfter);
+          },
+          cancel() {
+            refused = null;
+            closeSettingsForm();
+          }
         });
-
-        // Following Seerr: the country comes from the user's Seerr "Streaming
-        // Region", so the picker is locked and says so. A failure keeps the
-        // saved/default region.
-        // True once Seerr's streaming region is the one in effect (option on and region known).
-        function followingSeerrRegion() { return FollowSeerrRegion && !!seerrRegion; }
-
-        function updateSeerrRegionNote() {
-            const note = document.getElementById('seerr-region-note');
-            const select = document.getElementById('region-select');
-            const active = FollowSeerrRegion && !!seerrRegion;
-            if (select) select.disabled = active;
-            // "Other Countries" is ignored while Seerr's region is in effect.
-            const others = document.getElementById('regions-autocomplete');
-            if (others?.parentElement) others.parentElement.style.display = active ? 'none' : '';
-            if (!note) return;
-            if (!active) {
-                note.style.display = 'none';
-                return;
-            }
-            note.textContent = JE.t('elsewhere_settings_seerr_region', { region: availableRegions[seerrRegion] || seerrRegion });
-            note.style.display = '';
+        modal.replaceChildren(form.content);
+        focusWindow(JE, modal);
+      };
+      const known = JE.userConfig.elsewhere;
+      if (isElsewhereDocument(known) && Object.keys(known).length) show(known);
+      else modal.replaceChildren(element("p", "color: #fff;", said(JE.t, "elsewhere_settings_loading", "Loading your settings…")));
+      read.then(({ settings: stored }) => {
+        if (!current()) return;
+        const now = readAfter === saves ? stored : JE.userConfig.elsewhere ?? stored;
+        adopt(now);
+        if (form) form.stored(now);
+        else show(now);
+      }).catch(() => {
+        if (!current() || form) return;
+        const message = element("div", "padding: 24px; background: #181818; color: #fff;", said(JE.t, "elsewhere_settings_load_failed", "Your settings could not be loaded. No changes were saved."));
+        const retry = element("button", "", said(JE.t, "elsewhere_settings_retry", "Retry"));
+        retry.type = "button";
+        retry.onclick = openSettings;
+        const cancel = element("button", "", JE.t("elsewhere_settings_cancel"));
+        cancel.type = "button";
+        cancel.onclick = () => {
+          closeSettingsForm();
+          formRequest++;
+        };
+        message.append(retry, cancel);
+        modal.replaceChildren(message);
+        focusWindow(JE, modal);
+      });
+    }
+    function forgetAnswers(known) {
+      settingsGeneration++;
+      seasonFallbackInFlight.clear();
+      if (!known) return;
+      seasonProvidersCache.clear();
+      tmdbSeasonNumbersCache.clear();
+    }
+    function invalidateProviderPanels() {
+      forgetAnswers(true);
+      document.querySelectorAll(".streaming-lookup-container").forEach((panel) => panel.remove());
+    }
+    const panels = /* @__PURE__ */ new WeakMap();
+    function refillPanels(asked = false) {
+      forgetAnswers(asked);
+      const page = export6(), itemId = export12();
+      document.querySelectorAll(".streaming-lookup-container").forEach((container) => {
+        const about = panels.get(container);
+        if (!about || !page?.contains(container) || about.itemId !== itemId || about.ofSeason && !(admin.seasonProviders && userSeasonProviders)) {
+          container.remove();
+          return;
         }
-
-        async function refreshSeerrRegion() {
-            if (!FollowSeerrRegion) return;
-            try {
-                const data = await JE.core.api.fetch(ApiClient.getUrl('/JellyfinEnhanced/jellyseerr/streaming-region'));
-                seerrRegion = /^[A-Z]{2}$/.test(data?.region || '') ? data.region : null;
-            } catch (e) {
-                seerrRegion = null;
-            }
-            loadSettings();
-            const select = document.getElementById('region-select');
-            if (select) select.value = userRegion;
-            updateSeerrRegionNote();
-        }
-
-        function createServiceBadge(service, tmdbId, mediaType) {
-            const badge = document.createElement('div');
-            badge.style.cssText = `
-                display: inline-flex;
-                align-items: center;
-                padding: 6px 10px;
-                margin: 3px 5px 3px 0;
-                border-radius: 8px;
-                font-size: 13px;
-                font-weight: 500;
-                color: #fff;
-                white-space: nowrap;
-                transition: all 500ms ease;
-                background: rgba(255, 255, 255, 0.1);
-                border: 1px solid rgba(255, 255, 255, 0.2);
-                backdrop-filter: blur(10px);
-            `;
-
-            const logo = document.createElement('img');
-            logo.src = `https://image.tmdb.org/t/p/w92${service.logo_path}`;
-            logo.alt = service.provider_name;
-            logo.style.cssText = `
-                width: 20px;
-                height: 20px;
-                margin-right: 8px;
-                object-fit: contain;
-                border-radius: 4px;
-            `;
-
-            logo.onerror = () => logo.style.display = 'none';
-            badge.appendChild(logo);
-
-            const text = document.createElement('span');
-            text.textContent = service.provider_name;
-            badge.appendChild(text);
-
-            // Hover effects
-            badge.onmouseenter = () => {
-                badge.style.transform = 'translateY(-2px)';
-                badge.style.background = 'rgba(255, 255, 255, 0.2)';
-                badge.style.boxShadow = '0 4px 12px rgba(0, 0, 0, 0.3)';
-            };
-
-            badge.onmouseleave = () => {
-                badge.style.transform = 'translateY(0)';
-                badge.style.background = 'rgba(255, 255, 255, 0.1)';
-                badge.style.boxShadow = 'none';
-            };
-
-            return badge;
-        }
-
-        // Fetch streaming data. Kept in the core response cache (30 minutes,
-        // dropped on a user switch; the same key the Seerr TMDB helper would use)
-        // so revisiting a title costs no request — the server keeps it for hours.
-        // Seerr returns watchProviders as [{iso_3166_1, link, flatrate:[{id,name,logoPath}]}];
-        // reshape to TMDB's {results:{REGION:{link,flatrate:[{provider_name,logo_path}]}}}
-        function seerrToTmdbProviders(detail) {
-            const conv = list => (list || []).map(p => ({
-                provider_id: p.id,
-                provider_name: p.name,
-                logo_path: p.logoPath,
-                display_priority: p.displayPriority
-            }));
-            const results = {};
-            (detail?.watchProviders || []).forEach(r => {
-                results[r.iso_3166_1] = {
-                    link: r.link,
-                    flatrate: conv(r.flatrate),
-                    rent: conv(r.rent),
-                    buy: conv(r.buy),
-                    ads: conv(r.ads)
-                };
-            });
-            return { results };
-        }
-
-        function fetchStreamingData(tmdbId, mediaType, callback) {
-            if (UseSeerrProviders) {
-                const seerrUrl = ApiClient.getUrl(`/JellyfinEnhanced/jellyseerr/${mediaType}/${tmdbId}`);
-                JE.core.api.fetch(seerrUrl, { cacheKey: `seerr-providers:${mediaType}:${tmdbId}` })
-                    .then(detail => callback(null, seerrToTmdbProviders(detail)))
-                    .catch(error => callback(error.message || 'Could not load streaming info from Seerr.'));
-                return;
-            }
-            const path = `/${mediaType}/${tmdbId}/watch/providers`;
-            const url = ApiClient.getUrl(`/JellyfinEnhanced/tmdb${path}`);
-            JE.core.api.fetch(url, { cacheKey: `tmdb:${path}` })
-                .then(data => callback(null, data))
-                .catch(error => {
-                    let errorMessage;
-                    const errorMessageText = error.message || '';
-
-                    // Check 1: Network error (browser couldn't connect)
-                    if (error instanceof TypeError && errorMessageText === 'Failed to fetch') {
-                        errorMessage = 'TMDB API is unreachable.';
-
-                    // Check 2: JSON parse error — server returned non-JSON with a 200 status
-                    // (e.g. a reverse proxy error page, or a Jellyfin middleware intercept)
-                    } else if (error instanceof SyntaxError) {
-                        errorMessage = 'Received an unexpected response from the server. Check your reverse proxy or Jellyfin configuration.';
-
-                    // Check 3: Invalid API Key error
-                    } else if (errorMessageText.includes('401')) {
-                        errorMessage = 'Invalid TMDB API Key.';
-
-                    // Check 4: Item not found
-                    } else if (errorMessageText.includes('404')) {
-                        errorMessage = 'The requested item could not be found on TMDB.';
-
-                    // Check 5: Rate limit error
-                    } else if (errorMessageText.includes('429')) {
-                        errorMessage = 'Too many requests. Please wait a moment and try again.';
-
-                    // Check 6: TMDB server-side issues (e.g., 500, 502, 503, 504) —
-                    // JE.core.api throws Error('HTTP <status>') for non-OK responses
-                    } else if (errorMessageText.startsWith('HTTP 5')) {
-                        errorMessage = 'The TMDB service is temporarily unavailable. Please try again later.';
-
-                    // Fallback: All other errors
-                    } else {
-                        errorMessage = errorMessageText || 'An unknown error occurred';
-                    }
-
-                    callback(errorMessage);
-                });
-        }
-
-        // Per-season providers. Only for the default (aired) season order, since TMDB's
-        // season numbers would not line up with an alternate Jellyfin order.
-
-        const SEASON_FETCH_CONCURRENCY = 4;
-        const seasonProvidersCache = new Map();
-        const tmdbSeasonNumbersCache = new Map();
-
-        function isDefaultSeasonOrder(order) {
-            const value = (order || '').toString().trim().toLowerCase();
-            return value === '' || value === 'aired' || value === 'airdate' || value === 'default';
-        }
-
-        function applyProviderFilters(services) {
-            let filtered = services || [];
-
-            if (DEFAULT_PROVIDERS.length > 0) {
-                filtered = filtered.filter(service => DEFAULT_PROVIDERS.includes(service.provider_name));
-            }
-
-            if (IGNORE_PROVIDERS.length > 0) {
-                try {
-                    const ignorePatterns = IGNORE_PROVIDERS.map(pattern => new RegExp(pattern, 'i'));
-                    filtered = filtered.filter(service =>
-                        !ignorePatterns.some(regex => regex.test(service.provider_name))
-                    );
-                } catch (e) {
-                    console.error('🪼 Jellyfin Enhanced: 🎬 Jellyfin Elsewhere: Invalid regex in IGNORE_PROVIDERS.', e);
-                }
-            }
-
-            return filtered;
-        }
-
-        function getPageItemId() {
-            try {
-                return new URLSearchParams(window.location.hash.split('?')[1] || '').get('id');
-            } catch {
-                return null;
-            }
-        }
-
-        function fetchSeasonProviders(tmdbId, seasonNumber) {
-            const key = `${tmdbId}:${seasonNumber}`;
-            if (!seasonProvidersCache.has(key)) {
-                const url = ApiClient.getUrl(`/JellyfinEnhanced/tmdb/tv/${tmdbId}/season/${seasonNumber}/watch/providers`);
-                seasonProvidersCache.set(key, JE.core.api.fetch(url).catch(() => {
-                    seasonProvidersCache.delete(key);
-                    return null;
-                }));
-            }
-            return seasonProvidersCache.get(key);
-        }
-
-        function fetchTmdbSeasonNumbers(tmdbId) {
-            if (!tmdbSeasonNumbersCache.has(tmdbId)) {
-                const url = ApiClient.getUrl(`/JellyfinEnhanced/tmdb/tv/${tmdbId}`);
-                tmdbSeasonNumbersCache.set(tmdbId, JE.core.api.fetch(url)
-                    .then(data => (Array.isArray(data?.seasons)
-                        ? new Set(data.seasons.map(season => season.season_number))
-                        : null))
-                    .catch(() => {
-                        tmdbSeasonNumbersCache.delete(tmdbId);
-                        return null;
-                    }));
-            }
-            return tmdbSeasonNumbersCache.get(tmdbId);
-        }
-
-        async function fetchJellyfinSeasonNumbers(seriesId) {
-            const userId = ApiClient.getCurrentUserId();
-            const url = ApiClient.getUrl(`Shows/${seriesId}/Seasons`, { userId });
-            const result = await JE.core.api.fetch(url);
-            return (result?.Items || [])
-                .map(season => season.IndexNumber)
-                .filter(number => Number.isInteger(number))
-                .sort((a, b) => a - b);
-        }
-
-        async function resolveSeasonContext(expectedTmdbId) {
-            if (!SEASON_PROVIDERS_ADMIN || !userSeasonProviders) return null;
-
-            const itemId = getPageItemId();
-            if (!itemId) return null;
-
-            const item = await JE.helpers.getItemCached(itemId);
-            if (!item) return null;
-
-            let series;
-            let seasonNumber = null;
-            if (item.Type === 'Series') {
-                series = item;
-            } else if (item.Type === 'Season' && item.SeriesId && Number.isInteger(item.IndexNumber)) {
-                series = await JE.helpers.getItemCached(item.SeriesId);
-                seasonNumber = item.IndexNumber;
-            } else {
-                return null;
-            }
-
-            if (!series || !isDefaultSeasonOrder(series.DisplayOrder)) return null;
-
-            const tmdbId = series.ProviderIds?.Tmdb;
-            if (!tmdbId || (expectedTmdbId && String(tmdbId) !== String(expectedTmdbId))) return null;
-
-            return { kind: seasonNumber === null ? 'series' : 'season', seriesId: series.Id, tmdbId: String(tmdbId), seasonNumber };
-        }
-
-        async function mapWithLimit(items, limit, mapper) {
-            const results = new Array(items.length);
-            let next = 0;
-            const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-                while (next < items.length) {
-                    const index = next++;
-                    results[index] = await mapper(items[index]);
-                }
-            });
-            await Promise.all(workers);
-            return results;
-        }
-
-        function formatSeasonLabel(seasonNumbers) {
-            const numbers = seasonNumbers.filter(n => n > 0);
-            const parts = [];
-            for (let i = 0; i < numbers.length;) {
-                let j = i;
-                while (j + 1 < numbers.length && numbers[j + 1] === numbers[j] + 1) j++;
-                parts.push(j > i ? `${numbers[i]}–${numbers[j]}` : String(numbers[i]));
-                i = j + 1;
-            }
-            const hasSpecials = seasonNumbers.includes(0);
-
-            if (parts.length === 1 && !hasSpecials && numbers.length === 1) {
-                return JE.t('elsewhere_season_label', { number: numbers[0] });
-            }
-            if (parts.length === 0 && hasSpecials) {
-                return JE.t('jellyseerr_season_specials');
-            }
-            if (hasSpecials) parts.push(JE.t('jellyseerr_season_specials'));
-            return JE.t('elsewhere_seasons_label', { range: parts.join(', ') });
-        }
-
-        async function buildSeasonView(ctx, seriesData) {
-            const regionOf = data => data?.results?.[userRegion];
-            const seriesServices = applyProviderFilters(regionOf(seriesData)?.flatrate);
-            const tmdbSeasons = await fetchTmdbSeasonNumbers(ctx.tmdbId);
-
-            const seasonNumbers = ctx.kind === 'season'
-                ? [ctx.seasonNumber]
-                : await fetchJellyfinSeasonNumbers(ctx.seriesId);
-            if (seasonNumbers.length === 0) return null;
-
-            const entries = await mapWithLimit(seasonNumbers, SEASON_FETCH_CONCURRENCY, async number => {
-                const knownToTmdb = !tmdbSeasons || tmdbSeasons.has(number);
-                const data = knownToTmdb ? await fetchSeasonProviders(ctx.tmdbId, number) : null;
-                const own = applyProviderFilters(regionOf(data)?.flatrate);
-                if (own.length > 0) {
-                    return { number, services: own, link: regionOf(data)?.link };
-                }
-                if (number === 0) return null;
-                return { number, services: seriesServices, link: undefined };
-            });
-            const seasons = entries.filter(Boolean);
-            if (seasons.length === 0) return null;
-
-            if (ctx.kind === 'season') {
-                return { servicesOverride: seasons[0].services, link: seasons[0].link };
-            }
-
-            const byProviders = new Map();
-            seasons.forEach(season => {
-                const key = season.services.map(service => service.provider_id).sort((a, b) => a - b).join(',');
-                if (!byProviders.has(key)) byProviders.set(key, { services: season.services, numbers: [] });
-                byProviders.get(key).numbers.push(season.number);
-            });
-            if (byProviders.size <= 1) return null; // every season is on the same providers: no labels
-
-            const groups = [...byProviders.values()]
-                .filter(group => group.services.length > 0)
-                .map(group => ({ label: formatSeasonLabel(group.numbers), services: group.services }));
-            return groups.length > 0 ? { groups } : null;
-        }
-
-        // Process streaming data for default region (auto-load)
-        function processDefaultRegionData(data, tmdbId, mediaType, seasonView = {}) {
-            // userRegion is the effective region: the per-user "Default Search Country"
-            // override if the user set one, otherwise the admin's DEFAULT_REGION (see loadSettings).
-            const regionData = data.results[userRegion];
-
-            const container = document.createElement('div');
-            container.style.cssText = `
+        if (asked) about.data = about.seasonNumbers = void 0;
+        void fillPanel(container, about);
+      });
+      addStreamingLookup();
+    }
+    const choices = () => readUserElsewhere(unsavedLast()?.on(JE.userConfig.elsewhere ?? {}) ?? JE.userConfig.elsewhere, admin.region);
+    const inEffect = () => JSON.stringify([userRegion, userRegions, userServices, userSeasonProviders]);
+    function readSettings() {
+      const settings = choices();
+      userRegion = effectiveRegion(settings.region);
+      userRegions = settings.regions;
+      userServices = settings.services;
+      userSeasonProviders = settings.seasonProviders;
+    }
+    function followChoices() {
+      const before = inEffect();
+      readSettings();
+      if (inEffect() !== before) refillPanels();
+    }
+    function loadSettings() {
+      readSettings();
+      formRequest++;
+      closeSettingsForm();
+      refillPanels();
+    }
+    function refreshSeerrRegion() {
+      if (!admin.followSeerrRegion) return;
+      const request = ++regionRequest;
+      const sameSession = export5(JE.session);
+      JE.core.api.fetch(export0().getUrl("/JellyfinEnhanced/jellyseerr/streaming-region"), { givesWay: true }).then((data) => export11(export53(data, "region")) ?? null, () => null).then((region) => {
+        if (request !== regionRequest || !sameSession()) return;
+        seerrRegion = region !== null && /^[A-Z]{2}$/.test(region) ? region : null;
+        if (effectiveRegion(choices().region) !== userRegion) loadSettings();
+      });
+    }
+    const userLoaded = () => {
+      loadSettings();
+      askIfMissing();
+      refreshSeerrRegion();
+    };
+    document.addEventListener("je:user-data-loaded", userLoaded);
+    undo(() => {
+      document.removeEventListener("je:user-data-loaded", userLoaded);
+    });
+    undo(JE.session?.onUserChange("elsewhere", () => {
+      seerrRegion = null;
+      regionRequest++;
+      unsaved.clear();
+      refused = null;
+      userRegion = admin.region;
+      userRegions = [];
+      userServices = [];
+      userSeasonProviders = true;
+      formRequest++;
+      closeSettingsForm();
+      invalidateProviderPanels();
+    }));
+    function askStreamingData(tmdbId, mediaType) {
+      if (admin.askSeerr) {
+        const seerrUrl = export0().getUrl(`/JellyfinEnhanced/jellyseerr/${mediaType}/${export22(tmdbId)}`);
+        return JE.core.api.fetch(seerrUrl, { cacheKey: `jellyseerr:/${mediaType}/${tmdbId}` }).then((detail) => [null, seerrWatchProviders(detail)], (error) => {
+          const { code, message } = errorBody(error);
+          const noAccount = code === "unlinked" || code === "blocked";
+          return [noAccount ? null : message ?? JE.t("elsewhere_error_seerr"), null];
+        });
+      }
+      const path = `/${mediaType}/${export22(tmdbId)}/watch/providers`;
+      return JE.core.api.fetch(export0().getUrl(`/JellyfinEnhanced/tmdb${path}`), { cacheKey: `tmdb:${path}` }).then((data) => [null, decodeWatchProviders(data)], (error) => [streamingErrorText(error, (key) => JE.t(key), JE.helpers?.isAdmin?.() === true), null]);
+    }
+    const SEASON_FETCH_CONCURRENCY = 4;
+    const seasonProvidersCache = /* @__PURE__ */ new Map();
+    const tmdbSeasonNumbersCache = /* @__PURE__ */ new Map();
+    function fetchSeasonProviders(tmdbId, seasonNumber) {
+      return askOnce(seasonProvidersCache, `${tmdbId}:${seasonNumber}`, () => JE.core.api.fetch(export0().getUrl(`/JellyfinEnhanced/tmdb/tv/${export22(tmdbId)}/season/${seasonNumber}/watch/providers`)).then(decodeWatchProviders));
+    }
+    function fetchTmdbSeasonNumbers(tmdbId) {
+      return askOnce(tmdbSeasonNumbersCache, tmdbId, async () => {
+        const seasons = export53(await JE.core.api.fetch(export0().getUrl(`/JellyfinEnhanced/tmdb/tv/${export22(tmdbId)}`)), "seasons");
+        return Array.isArray(seasons) ? new Set(seasons.map((season) => export62(export53(season, "season_number"))).filter((n) => n !== void 0)) : null;
+      });
+    }
+    async function fetchJellyfinSeasonNumbers(seriesId) {
+      const client = export0();
+      const url = client.getUrl(`Shows/${seriesId}/Seasons`, { userId: client.getCurrentUserId() ?? "" });
+      const result = await JE.core.api.fetch(url);
+      return export8(export53(result, "Items")).map((season) => export53(season, "IndexNumber")).filter((number) => Number.isInteger(number)).sort((a, b) => a - b);
+    }
+    let noSeason = null;
+    async function resolveSeasonContext(itemId, expectedTmdbId) {
+      if (!admin.seasonProviders || !userSeasonProviders || !itemId) return null;
+      const sameSession = export5(JE.session);
+      const item = await export2(JE.helpers, itemId, false);
+      if (!item || !sameSession()) return null;
+      if (item.Type !== "Season") noSeason = itemId;
+      let series;
+      let seasonNumber = null;
+      if (item.Type === "Series") {
+        series = item;
+      } else if (item.Type === "Season" && item.SeriesId && Number.isInteger(item.IndexNumber)) {
+        series = await export2(JE.helpers, item.SeriesId, false);
+        seasonNumber = item.IndexNumber ?? null;
+      } else {
+        return null;
+      }
+      if (!series || !series.Id || !isDefaultSeasonOrder(series.DisplayOrder)) return null;
+      const tmdbId = series.ProviderIds.Tmdb;
+      if (!tmdbId || expectedTmdbId && tmdbId !== expectedTmdbId) return null;
+      return { kind: seasonNumber === null ? "series" : "season", seriesId: series.Id, tmdbId, seasonNumber };
+    }
+    function listSeasons(ctx, about) {
+      const here = ctx.kind === "season" && ctx.seasonNumber !== null ? [ctx.seasonNumber] : about.seasonNumbers ?? (about.seasonNumbers = fetchJellyfinSeasonNumbers(ctx.seriesId).catch((error) => {
+        about.seasonNumbers = void 0;
+        throw error;
+      }));
+      return Promise.all([fetchTmdbSeasonNumbers(ctx.tmdbId), here]);
+    }
+    async function buildSeasonView(ctx, lists2, seriesData, current) {
+      const seriesServices = filterServices(regionOf(seriesData, userRegion)?.flatrate);
+      const [tmdbSeasons, seasonNumbers] = await lists2;
+      if (!current()) return null;
+      if (seasonNumbers.length === 0) return null;
+      const entries = await mapWithLimit(seasonNumbers, SEASON_FETCH_CONCURRENCY, async (number) => {
+        if (!current()) return null;
+        const data = !tmdbSeasons || tmdbSeasons.has(number) ? await fetchSeasonProviders(ctx.tmdbId, number) : null;
+        const own = regionOf(data, userRegion);
+        if (own?.flatrate?.length) return { number, services: filterServices(own.flatrate), link: own.link };
+        return number === 0 ? null : { number, services: seriesServices, link: void 0 };
+      });
+      const seasons = entries.filter((entry) => !!entry && (entry.number !== 0 || entry.services.length > 0 || ctx.kind === "season"));
+      const [first] = seasons;
+      if (!first) return null;
+      if (ctx.kind === "season") return { servicesOverride: first.services, link: first.link };
+      const groups = groupSeasonsByProviders(seasons);
+      return groups ? { groups: groups.map((group) => ({ label: seasonLabel(group.numbers, JE.t), services: group.services })) } : { servicesOverride: first.services };
+    }
+    function processDefaultRegionData(data, tmdbId, mediaType, seasonView = {}) {
+      const regionData = regionOf(data, userRegion);
+      const container = element("div", `
                 margin: 10px 0;
                 padding: 12px;
                 background: rgba(0, 0, 0, 0.2);
@@ -890,657 +1493,284 @@
                 border: 1px solid rgba(255, 255, 255, 0.1);
                 backdrop-filter: blur(10px);
                 position: relative;
-            `;
-
-            // Create header with title and controls
-            const header = document.createElement('div');
-            header.style.cssText = `
+            `);
+      const header = element("div", `
                 display: flex;
                 justify-content: space-between;
                 align-items: center;
                 margin-bottom: 10px;
-            `;
-
-
-            // Check if services are available in default region
-            const hasServices = regionData && regionData.flatrate && regionData.flatrate.length > 0;
-
-            // Pre-filter services to check if any will actually be displayed
-            let filteredServices = [];
-            if (hasServices) {
-                filteredServices = applyProviderFilters(regionData.flatrate);
-            }
-
-            if (seasonView.servicesOverride) {
-                filteredServices = seasonView.servicesOverride;
-            }
-            const seasonGroups = seasonView.groups || null;
-            const linkUrl = seasonView.link || (regionData && regionData.link) || '';
-
-            const hasFilteredServices = !!seasonGroups || filteredServices.length > 0;
-
-            // Create clickable title that links to JustWatch
-            const title = extLink(
-                (hasFilteredServices && linkUrl) ? linkUrl : '#',
-                { title: 'JustWatch' }
-            );
-
-            if (hasFilteredServices) {
-                title.textContent = JE.t('elsewhere_panel_available_in', { region: availableRegions[userRegion] || userRegion });
-            } else if (ELSEWHERE_CUSTOM_BRANDING_TEXT) {
-                // Show custom branding when no services are available and custom text is configured
-                title.textContent = ELSEWHERE_CUSTOM_BRANDING_TEXT;
-                title.classList.add('elsewhere-custom-branding');
-                title.style.cursor = 'default';
-
-                // Add custom icon if URL is provided
-                if (ELSEWHERE_CUSTOM_BRANDING_IMAGE_URL) {
-                    const icon = document.createElement('img');
-                    icon.src = ELSEWHERE_CUSTOM_BRANDING_IMAGE_URL;
-                    icon.alt = 'Custom Branding';
-                    icon.className = 'elsewhere-custom-branding-icon';
-                    icon.style.cssText = `
-                        width: 24px;
-                        height: 24px;
-                        object-fit: contain;
-                        margin-left: 4px;
-                    `;
-                    icon.onerror = () => {
-                        icon.style.display = 'none';
-                        console.warn(JE.pluginConfig.ElsewhereCustomBrandingIconVersion
-                            ? `🪼 Jellyfin Enhanced: the uploaded Elsewhere custom branding icon failed to load from "${ELSEWHERE_CUSTOM_BRANDING_IMAGE_URL}". Re-upload it in the plugin settings.`
-                            : `🪼 Jellyfin Enhanced: Elsewhere custom branding icon failed to load from "${ELSEWHERE_CUSTOM_BRANDING_IMAGE_URL}". It must be a web address the browser can open, not a server file path.`);
-                    };
-                    title.appendChild(icon);
-                }
-            } else {
-                // Fallback to default message if no custom text is set
-                title.textContent = JE.t('elsewhere_panel_not_available_in', { region: availableRegions[userRegion] || userRegion });
-            }
-
-            title.style.cssText = `
+            `);
+      const hasServices = !!regionData?.flatrate && regionData.flatrate.length > 0;
+      let filteredServices = hasServices ? filterServices(regionData?.flatrate) : [];
+      if (seasonView.servicesOverride) filteredServices = seasonView.servicesOverride;
+      const seasonGroups = seasonView.groups || null;
+      const linkUrl = seasonView.link || regionData?.link || "";
+      const hasFilteredServices = !!seasonGroups || filteredServices.length > 0;
+      const brandedEmpty = !hasFilteredServices && !!admin.brandingText;
+      const title = export03(JE.helpers, hasFilteredServices && linkUrl ? linkUrl : "#", { title: "JustWatch" });
+      if (hasFilteredServices) {
+        title.textContent = JE.t("elsewhere_panel_available_in", { region: regionName(userRegion) });
+      } else if (admin.brandingText) {
+        title.textContent = admin.brandingText;
+        title.classList.add("elsewhere-custom-branding");
+        title.style.cursor = "default";
+        if (admin.brandingImageUrl) title.appendChild(brandingIcon(admin.brandingImageUrl, admin.brandingIconUploaded));
+      } else {
+        title.textContent = JE.t("elsewhere_panel_not_available_in", { region: regionName(userRegion) });
+      }
+      title.style.cssText = `
                 font-weight: 600;
                 font-size: 14px;
                 text-decoration: none;
                 cursor: pointer;
-                color: #fff;
+                color: ${INK};
                 flex: 1;
                 text-align: left;
                 display: flex;
                 align-items: flex-end;
             `;
-
-            // The cssText above replaces every inline style, so centre the
-            // custom branding icon against the message after it.
-            if (title.querySelector('.elsewhere-custom-branding-icon')) {
-                title.style.alignItems = 'center';
-                title.style.gap = '8px';
-            }
-
-            // Add JustWatch link if available and has filtered services
-            if (hasFilteredServices && linkUrl) {
-                title.classList.add('elsewhere-link-reset');
-                title.href = linkUrl;
-                title.style.padding = '0';
-                title.style.margin = '0';
-            } else if (!hasFilteredServices && ELSEWHERE_CUSTOM_BRANDING_TEXT) {
-                // Override cursor style for custom branded content
-                title.style.cursor = 'default';
-            }
-
-             // Create controls container
-            const controls = document.createElement('div');
-            controls.style.cssText = `
+      if (title.querySelector(".elsewhere-custom-branding-icon")) {
+        title.style.alignItems = "center";
+        title.style.gap = "8px";
+      }
+      if (hasFilteredServices && linkUrl) {
+        title.classList.add("elsewhere-link-reset");
+        title.href = export52(linkUrl);
+        title.style.padding = "0";
+        title.style.margin = "0";
+      } else if (brandedEmpty) {
+        title.style.cursor = "default";
+      }
+      const controls = element("div", `
                 display: flex;
                 gap: 8px;
                 align-items: center;
-            `;
-
-            // Search button with Material Icon
-            const searchButton = document.createElement('button');
-            searchButton.className = 'elsewhere-search-button';
-            const searchIcon = createMaterialIcon('search', '16px');
-            searchButton.appendChild(searchIcon);
-            searchButton.appendChild(document.createTextNode(''));
-
-            searchButton.style.cssText = `
-                display: flex;
-                align-items: center;
-                gap: 6px;
-                background: rgba(255, 255, 255, 0.1);
-                color: #fff;
-                border: 1px solid rgba(255, 255, 255, 0.2);
-                padding: 6px 12px;
-                border-radius: 4px;
-                font-size: 12px;
-                font-weight: 500;
-                cursor: pointer;
-                transition: all 500ms ease;
-                opacity: ${!hasFilteredServices && ELSEWHERE_CUSTOM_BRANDING_TEXT ? '0' : '1'};
-            `;
-
-            searchButton.onmouseenter = () => {
-                searchButton.style.background = 'rgba(255, 255, 255, 0.2)';
-            };
-
-            searchButton.onmouseleave = () => {
-                searchButton.style.background = 'rgba(255, 255, 255, 0.1)';
-            };
-
-            // Settings button with Material Icon
-            const settingsButton = document.createElement('button');
-            settingsButton.className = 'elsewhere-settings-button';
-            const settingsIcon = createMaterialIcon('settings', '16px');
-            settingsButton.appendChild(settingsIcon);
-
-            settingsButton.style.cssText = `
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                background: rgba(255, 255, 255, 0.1);
-                color: #fff;
-                border: 1px solid rgba(255, 255, 255, 0.2);
-                padding: 6px;
-                border-radius: 4px;
-                cursor: pointer;
-                transition: all 500ms ease;
-                width: 28px;
-                height: 28px;
-                opacity: ${!hasFilteredServices && ELSEWHERE_CUSTOM_BRANDING_TEXT ? '0' : '1'};
-            `;
-
-            settingsButton.onmouseenter = () => {
-                settingsButton.style.background = 'rgba(255, 255, 255, 0.2)';
-            };
-
-            settingsButton.onmouseleave = () => {
-                settingsButton.style.background = 'rgba(255, 255, 255, 0.1)';
-            };
-
-            settingsButton.onclick = () => {
-                const modal = document.getElementById('streaming-settings-modal');
-                if (modal) {
-                    modal.style.display = 'flex';
-                }
-            };
-
-            controls.appendChild(searchButton);
-            controls.appendChild(settingsButton);
-            header.appendChild(title);
-            header.appendChild(controls);
-            container.appendChild(header);
-
-            // Add hover effect to show/hide buttons when custom branding is enabled
-            if (!hasFilteredServices && ELSEWHERE_CUSTOM_BRANDING_TEXT) {
-                container.onmouseenter = () => {
-                    searchButton.style.opacity = '1';
-                    settingsButton.style.opacity = '1';
-                };
-                container.onmouseleave = () => {
-                    searchButton.style.opacity = '0';
-                    settingsButton.style.opacity = '0';
-                };
-            }
-
-            // Show services if they exist after filtering, otherwise show appropriate message
-            if (hasServices || hasFilteredServices) {
-                if (seasonGroups) {
-                    seasonGroups.forEach(group => {
-                        const groupLabel = document.createElement('div');
-                        groupLabel.textContent = group.label;
-                        groupLabel.style.cssText = 'font-size: 12px; font-weight: 600; color: #aaa; margin: 4px 0 2px;';
-                        container.appendChild(groupLabel);
-
-                        const groupServices = document.createElement('div');
-                        groupServices.style.cssText = 'display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px;';
-                        group.services.forEach(service => {
-                            groupServices.appendChild(createServiceBadge(service, tmdbId, mediaType));
-                        });
-                        container.appendChild(groupServices);
-                    });
-                } else if (hasFilteredServices) {
-                    // Use the pre-filtered services
-                    const servicesContainer = document.createElement('div');
-                    servicesContainer.style.cssText = 'display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px;';
-
-                    filteredServices.forEach(service => {
-                        servicesContainer.appendChild(createServiceBadge(service, tmdbId, mediaType));
-                    });
-
-                    container.appendChild(servicesContainer);
-                } else if (DEFAULT_PROVIDERS.length > 0) {
-                    // Services exist but all were filtered out by user's provider preferences
-                    const noServices = document.createElement('div');
-                    noServices.textContent = JE.t('elsewhere_panel_no_configured_services');
-                    noServices.style.cssText = 'color: #999; font-size: 13px; margin-bottom: 12px;';
-                    container.appendChild(noServices);
-                }
-            }
-
-            // Create manual result container for search results
-            const resultContainer = document.createElement('div');
-            resultContainer.id = 'streaming-result-container';
-            container.appendChild(resultContainer);
-
-            // Add click handler for manual lookup (multiple regions)
-            searchButton.onclick = () => {
-                searchButton.disabled = true;
-                searchButton.innerHTML = '';
-                const loadingIcon = createMaterialIcon('refresh', '16px');
-                loadingIcon.style.animation = 'spin 1s linear infinite';
-                searchButton.appendChild(loadingIcon);
-                searchButton.appendChild(document.createTextNode(' ' + JE.t('elsewhere_panel_search_button')));
-                searchButton.style.opacity = '0.7';
-                resultContainer.innerHTML = '';
-
-                // Add spinning animation
-                const style = document.createElement('style');
-                style.textContent = `
-                    @keyframes spin {
-                        0% { transform: rotate(0deg); }
-                        100% { transform: rotate(360deg); }
-                    }
-                `;
-                if (!document.querySelector('style[data-jellyfin-elsewhere]')) {
-                    style.setAttribute('data-jellyfin-elsewhere', 'true');
-                    document.head.appendChild(style);
-                }
-
-                fetchStreamingData(tmdbId, mediaType, (error, data) => {
-                    searchButton.disabled = false;
-                    searchButton.innerHTML = '';
-                    const searchIcon = createMaterialIcon('search', '16px');
-                    searchButton.appendChild(searchIcon);
-                    searchButton.appendChild(document.createTextNode(''));
-                    searchButton.style.opacity = '1';
-
-                    if (error) {
-                        resultContainer.innerHTML = `<div style="color: #ff6b6b; font-size: 13px; margin-top: 8px;">${JE.t('elsewhere_panel_error', { error })}</div>`;
-                        return;
-                    }
-
-                    // Show results for multiple regions
-                    const regionsToSearch = (!followingSeerrRegion() && userRegions.length > 0) ? userRegions : [userRegion];
-
-                    let hasAnyResults = false;
-                    const unavailableRegions = [];
-
-                    regionsToSearch.forEach((region, index) => {
-                        const regionData = data.results[region];
-                        const hasServices = regionData && regionData.flatrate && regionData.flatrate.length > 0;
-
-                        if (hasServices) {
-                            // Filter services based on user preferences
-                            let services = regionData.flatrate;
-                            if (userServices.length > 0) {
-                                services = services.filter(service =>
-                                    userServices.includes(service.provider_name)
-                                );
-                            }
-
-                            if (services.length > 0) {
-                                hasAnyResults = true;
-                                const regionResult = processRegionData(data, tmdbId, mediaType, region, true);
-                                if (regionResult) {
-                                    if (index > 0 || unavailableRegions.length > 0) {
-                                        regionResult.style.marginTop = '6px';
-                                    }
-                                    resultContainer.appendChild(regionResult);
-                                }
-                            } else {
-                                unavailableRegions.push(region);
-                            }
-                        } else {
-                            unavailableRegions.push(region);
-                        }
-                    });
-
-                    // Show unavailable regions first if there are any
-                    if (unavailableRegions.length > 0) {
-                        const unavailableContainer = createUnavailableRegionsDisplay(unavailableRegions);
-                        resultContainer.insertBefore(unavailableContainer, resultContainer.firstChild);
-                    }
-
-                    // If no results found anywhere, show a general message
-                    if (!hasAnyResults && unavailableRegions.length === 0) {
-                        const noServices = document.createElement('div');
-                        noServices.style.cssText = 'color: #6c757d; font-size: 13px; margin-top: 8px;';
-                        noServices.textContent = JE.t('elsewhere_panel_no_services_in_regions');
-                        resultContainer.appendChild(noServices);
-                    }
-                });
-            };
-
-            return container;
-        }
-
-        // Create display for unavailable regions
-        function createUnavailableRegionsDisplay(unavailableRegions) {
-            const container = document.createElement('div');
-            container.style.cssText = `
-                margin: 0 0 6px 0;
-                padding: 12px;
-                border-radius: 8px;
-                border: 1px solid rgba(139, 19, 19, 0.6);
-                background: rgba(139, 19, 19, 0.3);
-                backdrop-filter: blur(10px);
-                position: relative;
-            `;
-
-            // Create header with title and close button
-            const header = document.createElement('div');
-            header.style.cssText = `
-                display: flex;
-                justify-content: space-between;
-                align-items: center;
-                margin-bottom: 0;
-            `;
-
-            const title = document.createElement('div');
-            const regionNames = unavailableRegions.map(region => availableRegions[region] || region);
-            const regionText = regionNames.length === 1 ? regionNames[0] :
-                              regionNames.length === 2 ? regionNames.join(' and ') :
-                              regionNames.slice(0, -1).join(', ') + ' and ' + regionNames[regionNames.length - 1];
-
-            title.textContent = JE.t('elsewhere_panel_not_available_in_regions', { regions: regionText });
-            title.style.cssText = `
-                font-weight: 600;
-                font-size: 14px;
-                color: rgb(255, 20, 20);
-                flex: 1;
-            `;
-
-            // Create close button
-            const closeButton = document.createElement('button');
-            const closeIcon = createMaterialIcon('close', '16px');
-            closeButton.appendChild(closeIcon);
-            closeButton.title = 'Close';
-            closeButton.style.cssText = `
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                background: rgba(255, 255, 255, 0.1);
-                color: #fff;
-                border: 1px solid rgba(255, 255, 255, 0.2);
-                padding: 6px;
-                border-radius: 4px;
-                cursor: pointer;
-                transition: all 500ms ease;
-                width: 28px;
-                height: 28px;
-            `;
-
-            closeButton.onmouseenter = () => {
-                closeButton.style.background = 'rgba(255, 0, 0, 0.2)';
-                closeButton.style.borderColor = 'rgba(255, 0, 0, 0.3)';
-            };
-
-            closeButton.onmouseleave = () => {
-                closeButton.style.background = 'rgba(255, 255, 255, 0.1)';
-                closeButton.style.borderColor = 'rgba(255, 255, 255, 0.2)';
-            };
-
-            closeButton.onclick = () => {
-                container.remove();
-            };
-
-            header.appendChild(title);
-            header.appendChild(closeButton);
-            container.appendChild(header);
-
-            return container;
-        }
-
-        // Process streaming data for a specific region
-        function processRegionData(data, tmdbId, mediaType, region, showAvailable = false) {
-            const regionData = data.results[region];
-            if (!regionData || !regionData.flatrate) {
-                return null;
-            }
-
-            // Filter services based on user preferences
-            const services = regionData.flatrate.filter(service =>
-                userServices.length === 0 || userServices.includes(service.provider_name)
-            );
-
-            // Don't show container if no services match filters
-            if (services.length === 0) {
-                return null;
-            }
-
-            const container = document.createElement('div');
-            container.style.cssText = `
-                margin: 10px 0 0 0;
-                padding: 12px;
-                background: rgba(0, 0, 0, 0.3);
-                border-radius: 8px;
-                border: 1px solid rgba(255, 255, 255, 0.1);
-                backdrop-filter: blur(10px);
-                position: relative;
-            `;
-
-            // Create header with title and close button
-            const header = document.createElement('div');
-            header.style.cssText = `
-                display: flex;
-                justify-content: space-between;
-                align-items: center;
-                margin-bottom: 10px;
-            `;
-
-            // Create clickable title that links to JustWatch
-            const title = extLink(
-                regionData.link || '#',
-                { title: 'JustWatch' }
-            );
-            title.textContent = JE.t('elsewhere_panel_available_in_region', { region: availableRegions[region] || region });
-            title.style.cssText = `
-                font-weight: 600;
-                font-size: 14px;
-                text-decoration: none;
-                cursor: pointer;
-                color: #fff;
-                flex: 1;
-                text-align: left;
-            `;
-
-            // Add JustWatch link if available and enabled
-            if (regionData.link) {
-                title.classList.add('elsewhere-link-reset');
-                title.href = regionData.link;
-                title.style.padding = '0';
-                title.style.margin = '0';
-            }
-
-            // Create close button
-            const closeButton = document.createElement('button');
-            const closeIcon = createMaterialIcon('close', '16px');
-            closeButton.appendChild(closeIcon);
-            closeButton.style.cssText = `
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                background: rgba(255, 255, 255, 0.1);
-                color: #fff;
-                border: 1px solid rgba(255, 255, 255, 0.2);
-                padding: 6px;
-                border-radius: 4px;
-                cursor: pointer;
-                transition: all 500ms ease;
-                width: 28px;
-                height: 28px;
-            `;
-
-            closeButton.onmouseenter = () => {
-                closeButton.style.background = 'rgba(255, 0, 0, 0.2)';
-                closeButton.style.borderColor = 'rgba(255, 0, 0, 0.3)';
-            };
-
-            closeButton.onmouseleave = () => {
-                closeButton.style.background = 'rgba(255, 255, 255, 0.1)';
-                closeButton.style.borderColor = 'rgba(255, 255, 255, 0.2)';
-            };
-
-            closeButton.onclick = () => {
-                container.remove();
-            };
-
-            header.appendChild(title);
-            header.appendChild(closeButton);
-            container.appendChild(header);
-
-            const servicesContainer = document.createElement('div');
-            servicesContainer.style.cssText = 'display: flex; flex-wrap: wrap; gap: 3px;';
-
-            services.forEach(service => {
-                servicesContainer.appendChild(createServiceBadge(service, tmdbId, mediaType));
-            });
-
-            container.appendChild(servicesContainer);
-
-            return container;
-        }
-
-        // Auto-load streaming data on page load (default region only)
-        function autoLoadStreamingData(tmdbId, mediaType, container) {
-            fetchStreamingData(tmdbId, mediaType, async (error, data) => {
-                if (error) {
-                    const errorDiv = document.createElement('div');
-                    errorDiv.style.cssText = 'font-size: 13px; margin-top: 8px; color: #ff6b6b;';
-                    errorDiv.textContent = JE.t('elsewhere_panel_error', { error });
-                    container.appendChild(errorDiv);
-                    return;
-                }
-
-                let seasonView = {};
-                if (mediaType === 'tv' && SEASON_PROVIDERS_ADMIN && userSeasonProviders) {
-                    try {
-                        const ctx = await resolveSeasonContext(tmdbId);
-                        if (ctx) {
-                            seasonView = (await buildSeasonView(ctx, data)) || {};
-                        }
-                    } catch (e) {
-                        console.warn('🪼 Jellyfin Enhanced: 🎬 Jellyfin Elsewhere: Per-season providers unavailable, using series providers.', e);
-                    }
-                }
-
-                // Show default region results automatically
-                const defaultResult = processDefaultRegionData(data, tmdbId, mediaType, seasonView);
-                if (defaultResult) {
-                    container.appendChild(defaultResult);
-                }
-            });
-        }
-
-        function mountStreamingLookup(section, tmdbId, mediaType) {
-            const container = document.createElement('div');
-            container.className = 'streaming-lookup-container';
-            container.style.cssText = 'margin: 16px 0;';
-
-            // Auto-load streaming data for default region
-            autoLoadStreamingData(tmdbId, mediaType, container);
-
-            // Insert after external links or at the end
-            const externalLinks = section.querySelector('.itemExternalLinks');
-            if (externalLinks) {
-                externalLinks.parentNode.insertBefore(container, externalLinks.nextSibling);
-            } else {
-                section.appendChild(container);
-            }
-        }
-
-        // Season pages may lack a TMDB link; derive the series' TMDB id from the item instead.
-        const seasonFallbackInFlight = new Set();
-        function mountSeasonPageFallback(section) {
-            if (!SEASON_PROVIDERS_ADMIN || !userSeasonProviders) return;
-            if (document.querySelector('.streaming-lookup-container')) return;
-            if (section !== document.querySelector('.detailSectionContent')) return;
-
-            const itemId = getPageItemId();
-            if (!itemId || seasonFallbackInFlight.has(itemId)) return;
-            seasonFallbackInFlight.add(itemId);
-
-            resolveSeasonContext()
-                .then(ctx => {
-                    if (!ctx || ctx.kind !== 'season') return;
-                    if (!section.isConnected || document.querySelector('.streaming-lookup-container')) return;
-                    mountStreamingLookup(section, ctx.tmdbId, 'tv');
-                })
-                .catch(() => { /* not a season page / item unavailable */ })
-                .finally(() => seasonFallbackInFlight.delete(itemId));
-        }
-
-        // Add buttons to detail pages
-        function addStreamingLookup() {
-            const detailSections = document.querySelectorAll('.detailSectionContent');
-
-            detailSections.forEach(section => {
-                // Skip if already processed
-                if (section.querySelector('.streaming-lookup-container')) return;
-
-                // Look for TMDB link to get ID and media type
-                const tmdbLinks = section.querySelectorAll('a[href*="themoviedb.org"]');
-                if (tmdbLinks.length === 0) {
-                    mountSeasonPageFallback(section);
-                    return;
-                }
-
-                const tmdbLink = tmdbLinks[0];
-                const match = tmdbLink.href.match(/themoviedb\.org\/(movie|tv)\/(\d+)/);
-                if (!match) return;
-
-                mountStreamingLookup(section, match[2], match[1]);
-            });
-        }
-        // --- Initialization ---
-        loadRegionsAndProviders();
-        loadSettings();
-        refreshSeerrRegion();
-
-        // Use deferred initialization with requestIdleCallback
-        if (typeof requestIdleCallback !== 'undefined') {
-            requestIdleCallback(() => createSettingsModal(), { timeout: 2000 });
-        } else {
-            setTimeout(createSettingsModal, 2000);
-        }
-
-        // Replace polling with MutationObserver for better performance
-        let processingElsewhere = false;
-        const scheduleStreamingLookup = () => {
-            if (!processingElsewhere) {
-                processingElsewhere = true;
-                if (typeof requestIdleCallback !== 'undefined') {
-                    requestIdleCallback(() => {
-                        addStreamingLookup();
-                        processingElsewhere = false;
-                    }, { timeout: 500 });
-                } else {
-                    setTimeout(() => {
-                        addStreamingLookup();
-                        processingElsewhere = false;
-                    }, 100);
-                }
-            }
+            `);
+      const searchButton = controlButton("elsewhere-search-button", "search", JE.t("discovery_filter_search"), `
+                display: flex; align-items: center; gap: 6px; background: rgba(255, 255, 255, 0.1); color: ${INK};
+                border: 1px solid rgba(255, 255, 255, 0.2); padding: 6px 12px; border-radius: 4px; font-size: 12px; font-weight: 500; cursor: pointer;
+                transition: all 500ms ease; opacity: ${brandedEmpty ? "0" : "1"};
+            `);
+      searchButton.appendChild(document.createTextNode(""));
+      const settingsButton = controlButton("elsewhere-settings-button", "settings", JE.t("elsewhere_settings_title"), `
+                display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.1); color: ${INK};
+                border: 1px solid rgba(255, 255, 255, 0.2); padding: 6px; border-radius: 4px; cursor: pointer; transition: all 500ms ease;
+                width: 28px; height: 28px; opacity: ${brandedEmpty ? "0" : "1"};
+            `);
+      settingsButton.onclick = () => openSettings();
+      controls.append(searchButton, settingsButton);
+      header.append(title, controls);
+      container.appendChild(header);
+      if (brandedEmpty) {
+        let hasPointer = false, hasFocus = false;
+        const show = () => {
+          searchButton.style.opacity = settingsButton.style.opacity = hasPointer || hasFocus ? "1" : "0";
         };
-        // childList-only routes this through the shared body observer (Jellyfin
-        // re-renders the detail page's children on navigation); the previous
-        // `attributeFilter` made it a dedicated document-wide observer that
-        // fired on every hover/focus class change. A cached detail page being
-        // re-shown by a class toggle alone is covered by the view-show hook.
-        JE.helpers.createObserver('elsewhere', scheduleStreamingLookup, document.body, {
-            childList: true,
-            subtree: true
+        container.onmouseenter = () => {
+          hasPointer = true;
+          show();
+        };
+        container.onmouseleave = () => {
+          hasPointer = false;
+          show();
+        };
+        container.addEventListener("focusin", () => {
+          hasFocus = true;
+          show();
         });
-        JE.helpers.onViewPage(scheduleStreamingLookup);
-
-        // Initial check
-        if (typeof requestIdleCallback !== 'undefined') {
-            requestIdleCallback(() => addStreamingLookup(), { timeout: 1000 });
-        } else {
-            setTimeout(addStreamingLookup, 1000);
+        container.addEventListener("focusout", () => {
+          hasFocus = false;
+          show();
+        });
+      }
+      if (hasServices || hasFilteredServices) {
+        if (seasonGroups) {
+          for (const group of seasonGroups) {
+            container.appendChild(element("div", "font-size: 12px; font-weight: 600; color: #aaa; margin: 4px 0 2px;", group.label));
+            const groupServices = element("div", "display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px;");
+            for (const service of group.services) groupServices.appendChild(createServiceBadge(service));
+            container.appendChild(groupServices);
+          }
+        } else if (hasFilteredServices) {
+          const servicesContainer = element("div", "display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px;");
+          for (const service of filteredServices) servicesContainer.appendChild(createServiceBadge(service));
+          container.appendChild(servicesContainer);
+        } else if (admin.filters.defaults.length > 0) {
+          container.appendChild(element("div", "color: #999; font-size: 13px; margin-bottom: 12px;", JE.t("elsewhere_panel_no_configured_services")));
         }
-
-        console.log('🪼 Jellyfin Enhanced: 🎬 Jellyfin Elsewhere loaded!');
+      }
+      const resultContainer = document.createElement("div");
+      resultContainer.id = "streaming-result-container";
+      container.appendChild(resultContainer);
+      searchButton.onclick = () => {
+        const regions = !followingSeerrRegion() && userRegions.length > 0 ? userRegions : [userRegion];
+        resultContainer.replaceChildren(...searchResults({ helpers: JE.helpers, t: JE.t, regionName }, data, regions, userServices));
+      };
+      return container;
+    }
+    async function fillPanel(container, about) {
+      const { tmdbId, mediaType } = about;
+      const sameSession = export5(JE.session);
+      const generation = settingsGeneration;
+      const current = () => sameSession() && generation === settingsGeneration && container.isConnected;
+      const seasons = mediaType === "tv" && admin.seasonProviders && userSeasonProviders ? resolveSeasonContext(about.itemId, tmdbId).then((ctx) => ctx && current() ? { ctx, lists: listSeasons(ctx, about) } : null) : null;
+      seasons?.then((known) => known?.lists).catch(() => {
+      });
+      const [error, data] = about.data ? [null, about.data] : await askStreamingData(tmdbId, mediaType);
+      if (!current()) return;
+      if (!error && !data) {
+        container.replaceChildren();
+        container.style.display = "none";
+        return;
+      }
+      if (error || !data) {
+        showPanel(container, element("div", "font-size: 13px; margin-top: 8px; color: #ff6b6b;", JE.t("elsewhere_panel_error", { error: error ?? "" })));
+        return;
+      }
+      about.data = data;
+      const draw = (view2 = {}) => {
+        about.drawn = current;
+        showPanel(container, processDefaultRegionData(data, tmdbId, mediaType, view2));
+      };
+      const ofShow = filterServices(regionOf(data, userRegion)?.flatrate);
+      let view = null, isShown = false;
+      try {
+        const known = await seasons;
+        if (!current()) return;
+        if (known) {
+          const asked = buildSeasonView(known.ctx, known.lists, data, current);
+          if (known.ctx.kind === "series" && !about.drawn && ofShow.length && await isLaterThanAFrame(asked)) {
+            if (!current()) return;
+            draw();
+            isShown = true;
+          }
+          view = await asked;
+        }
+      } catch (e) {
+        console.warn(`${LOG} Per-season providers unavailable, using series providers.`, e);
+      }
+      if (!current() || isShown && (!view || isTheSame(view, ofShow))) return;
+      const found = about.drawn?.() ? container.querySelector("#streaming-result-container") : null, held = found?.contains(document.activeElement) ? document.activeElement : null;
+      draw(view ?? {});
+      if (found?.childElementCount) container.querySelector("#streaming-result-container")?.replaceWith(found);
+      if (held instanceof HTMLElement) held.focus({ preventScroll: true });
+    }
+    const isTheSame = (view, services) => !view.groups && JSON.stringify(view.servicesOverride?.map((service) => service.provider_id)) === JSON.stringify(services.map((service) => service.provider_id));
+    async function isLaterThanAFrame(answer) {
+      let isThere = false;
+      const settled = answer.then(() => {
+        isThere = true;
+      }, () => {
+        isThere = true;
+      });
+      await Promise.race([settled, new Promise((resolve) => {
+        requestAnimationFrame(resolve);
+      })]);
+      return !isThere;
+    }
+    function mountStreamingLookup(section, tmdbId, mediaType, ofSeason = false) {
+      const container = element("div", "margin: 16px 0;");
+      container.className = "streaming-lookup-container";
+      const about = { tmdbId, mediaType, itemId: export12(), ofSeason };
+      panels.set(container, about);
+      const unnamed = { provider_name: " ".repeat(12), logo_path: "" };
+      const place = export02(processDefaultRegionData({ results: {} }, tmdbId, mediaType, { link: "#", servicesOverride: [unnamed, unnamed, unnamed] }));
+      for (const logo of place.querySelectorAll("img")) logo.onerror = null;
+      container.appendChild(place);
+      const externalLinks = section.querySelector(".itemExternalLinks");
+      if (externalLinks?.parentNode) externalLinks.parentNode.insertBefore(container, externalLinks.nextSibling);
+      else section.appendChild(container);
+      void fillPanel(container, about);
+    }
+    const seasonFallbackInFlight = /* @__PURE__ */ new Set();
+    function mountSeasonPageFallback(section) {
+      if (!admin.seasonProviders || !userSeasonProviders) return;
+      const page = section.closest("#itemDetailPage") ?? document;
+      if (page !== document && page !== export6()) return;
+      if (page.querySelector(".streaming-lookup-container")) return;
+      if (section !== page.querySelector(".detailSectionContent")) return;
+      const itemId = export12();
+      if (!itemId || itemId === noSeason || seasonFallbackInFlight.has(itemId)) return;
+      seasonFallbackInFlight.add(itemId);
+      const sameSession = export5(JE.session);
+      const generation = settingsGeneration;
+      resolveSeasonContext(itemId).then((ctx) => {
+        if (!sameSession() || generation !== settingsGeneration || !ctx || ctx.kind !== "season") return;
+        if (!section.isConnected || export12() !== itemId || page.querySelector(".streaming-lookup-container")) return;
+        mountStreamingLookup(section, ctx.tmdbId, "tv", true);
+      }).catch(() => {
+      }).finally(() => seasonFallbackInFlight.delete(itemId));
+    }
+    function addStreamingLookup() {
+      document.querySelectorAll(".detailSectionContent").forEach((section) => {
+        const page = section.closest("#itemDetailPage");
+        if (page && page !== export6()) return;
+        if (section.querySelector(".streaming-lookup-container")) return;
+        const tmdbLink = section.querySelector('a[href*="themoviedb.org"]');
+        if (!tmdbLink) {
+          mountSeasonPageFallback(section);
+          return;
+        }
+        const match = tmdbLink.href.match(/themoviedb\.org\/(movie|tv)\/(\d+)/);
+        if (!match?.[1] || !match[2]) return;
+        mountStreamingLookup(section, match[2], match[1]);
+      });
+    }
+    readSettings();
+    askIfMissing();
+    loadRegionsAndProviders();
+    refreshSeerrRegion();
+    const idle = (callback, timeout) => typeof requestIdleCallback === "undefined" ? setTimeout(callback, timeout) : requestIdleCallback(callback, { timeout });
+    idle(() => {
+      if (!stopped) settingsModal();
+    }, 2e3);
+    let processingElsewhere = false;
+    undo(export4(JE.helpers, "elsewhere", () => {
+      if (processingElsewhere) return;
+      processingElsewhere = true;
+      idle(() => {
+        processingElsewhere = false;
+        if (!stopped) addStreamingLookup();
+      }, 500);
+    }));
+    undo(export3(JE.helpers, addStreamingLookup));
+    undo(() => {
+      stopped = true;
+      regionRequest++;
+      formRequest++;
+      invalidateProviderPanels();
+      closeSettingsForm();
+      document.getElementById(MODAL_ID)?.remove();
+    });
+    console.log("🪼 Jellyfin Enhanced: 🎬 Jellyfin Elsewhere loaded!");
+    return (change) => {
+      const { config, documents, stored } = change;
+      admin = readAdmin();
+      if (!admin.followSeerrRegion) {
+        seerrRegion = null;
+        regionRequest++;
+      }
+      if (documents.has("elsewhere") && !change.user) adopt(stored.elsewhere);
+      if (!config.size && !change.answers && !change.words) return;
+      readSettings();
+      refillPanels(config.size > 0 || change.answers);
+      if (change.answers || config.has("ElsewhereUseSeerrRegion") || config.has("JellyseerrEnabled")) refreshSeerrRegion();
     };
-
-})(window.JellyfinEnhanced);
+  }
+  JE.initializeElsewhereScript = liveFeature(JE, {
+    name: "elsewhere",
+    config: ["Elsewhere*", "DEFAULT_REGION", "DEFAULT_PROVIDERS", "IGNORE_PROVIDERS", "JellyseerrEnabled"],
+    documents: ["elsewhere"],
+    answers: true,
+    words: true,
+    enabled: () => !!JE.pluginConfig.ElsewhereEnabled && !!(JE.pluginConfig.TmdbEnabled || JE.pluginConfig.JellyseerrEnabled),
+    // The choices being made in the form are not saved yet.
+    busy: () => {
+      const form = document.getElementById(MODAL_ID);
+      return !!form?.childElementCount && form.style.display !== "none";
+    },
+    start: initializeElsewhereScript
+  });
+})();
+})();
+//# sourceMappingURL=elsewhere.js.map

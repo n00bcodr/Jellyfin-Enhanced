@@ -1,211 +1,222 @@
-/**
- * Bookmarks Library View — what stands in for the page while it is delivered
- * standalone (its sidebar link; no Home tab, not Plugin Pages). The library's own
- * modules then load when it is opened (js/plugin.js, isEntryDelivered); its styles
- * (bookmarks-library-styles.js) still load at boot, with this module. On the same
- * readiness timer the library's start-up used (bookmarks-library-init.js), or at once
- * where that keeps the links' order (see init), this adds the same sidebar link, in
- * the same place, and the same interception of the page's address; using either
- * loads the library and shows it. A Bookmarks placeholder in a tab (Custom Tabs made
- * by hand) loads the library through the loader's placeholder watcher.
- * It loads with the library in every delivery, and does nothing once the library has run.
- */
-(function (JE) {
-  'use strict';
-
-  JE.internals = JE.internals || {};
-  const internal = JE.internals.bookmarksLibrary = JE.internals.bookmarksLibrary || {};
-
-  if (!JE?.pluginConfig?.BookmarksEnabled) return;
-
-  /** The library's component group (js/component-groups.json). */
-  const GROUP = 'bookmarks-library';
-
-  const logPrefix = '🪼 Jellyfin Enhanced: Bookmarks Library:';
-
-  /**
-   * The library's own show function, once its modules have run.
-   * @returns {Function|null}
-   */
-  function pageShow() {
-    return typeof internal.showPage === 'function' ? internal.showPage : null;
-  }
-
-  /**
-   * Whether the library's own modules have run, or have been asked for: its
-   * own start-up then adds the link and the interception.
-   * @returns {boolean}
-   */
-  function pageLoaded() {
-    return !!pageShow() || !!(JE.loader && JE.loader.state()[GROUP]);
-  }
-
-  /** Shows the library, loading it first if it has not loaded. */
-  function openPage() {
-    if (JE.loader) JE.loader.openPage(GROUP, pageShow);
-  }
-
-  /** Starts loading the library when the pointer or focus reaches its link. */
-  function prefetchPage() {
-    if (JE.loader && !pageLoaded()) JE.loader.prefetch(GROUP);
-  }
-
-  /** Re-evaluated each call so it stays correct even when the sidebar renders late. */
-  function isPluginPagesActive() {
-    const config = JE?.pluginConfig || {};
-    if (!config.BookmarksUsePluginPages) return false;
-    const sb = document.querySelector('.mainDrawer-scrollContainer');
-    return !!sb?.querySelector('a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.BookmarksPage"]');
-  }
-
-  /**
-   * Intercepts hash/popstate changes to the page's address before Jellyfin's
-   * router (the same test as bookmarks-library-page.js).
-   * @param {HashChangeEvent|PopStateEvent} e The navigation event.
-   */
-  function interceptNavigation(e) {
-    const url = e?.newURL ? new URL(e.newURL) : window.location;
-    const hash = url.hash;
-    const path = url.pathname;
-    if (hash.startsWith('#/bookmarks') || path === '/bookmarks') {
-      if (e?.stopImmediatePropagation) e.stopImmediatePropagation();
-      if (e?.preventDefault) e.preventDefault();
-      openPage();
-    }
-  }
-
-  /** Opens the library when the address is already its own (as its start-up did). */
-  function handleNavigation() {
-    const hash = window.location.hash;
-    const path = window.location.pathname;
-    if (hash.startsWith('#/bookmarks') || path === '/bookmarks') {
-      openPage();
-    }
-  }
-
-  /**
-   * Injects the Bookmarks sidebar link: the markup and place of
-   * bookmarks-library-page.js's own link, opening the library through the loader.
-   */
-  function injectNavigation() {
-    if (!JE?.pluginConfig?.BookmarksEnabled) return;
-    if (isPluginPagesActive()) return;
-    if (JE?.pluginConfig?.BookmarksUseCustomTabs) return;
-    if (JE?.pluginConfig?.BookmarksUseNativeTab) return;
-
-    // Hide plugin page link if it exists
-    const sb = document.querySelector('.mainDrawer-scrollContainer');
-    const pluginPageItem = sb?.querySelector(
-      'a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.BookmarksPage"]'
-    );
-    if (pluginPageItem) {
-      pluginPageItem.style.setProperty('display', 'none', 'important');
-    }
-
-    if (document.querySelector('.je-nav-bookmarks-item')) return;
-
-    const jellyfinEnhancedSection = document.querySelector('.jellyfinEnhancedSection');
-    if (jellyfinEnhancedSection) {
-      const navItem = document.createElement('a', 'emby-linkbutton');
-      navItem.className = 'navMenuOption lnkMediaFolder emby-button je-nav-bookmarks-item';
-      navItem.href = '#';
-
-      const iconSpan = document.createElement('span');
-      iconSpan.className = 'navMenuOptionIcon material-icons';
-      iconSpan.textContent = 'bookmarks';
-      navItem.appendChild(iconSpan);
-
-      const textSpan = document.createElement('span');
-      textSpan.className = 'sectionName navMenuOptionText';
-      textSpan.textContent = JE.t('bookmarks_library_title');
-      navItem.appendChild(textSpan);
-
-      navItem.addEventListener('click', (e) => {
-        e.preventDefault();
-        openPage();
-      });
-      navItem.addEventListener('pointerenter', prefetchPage);
-      navItem.addEventListener('focus', prefetchPage);
-
-      // Insert after hidden-content, or after calendar, or at end
-      const hiddenNav = jellyfinEnhancedSection.querySelector('.je-nav-hidden-content-item');
-      const calendarNav = jellyfinEnhancedSection.querySelector('.je-nav-calendar-item');
-      const insertAfter = hiddenNav || calendarNav;
-      if (insertAfter && insertAfter.nextSibling) {
-        jellyfinEnhancedSection.insertBefore(navItem, insertAfter.nextSibling);
-      } else {
-        jellyfinEnhancedSection.appendChild(navItem);
-      }
-      console.log(`${logPrefix} Navigation item injected`);
-    }
-  }
-
-  /**
-   * Puts the link back when Jellyfin rebuilds the sidebar (the same watcher id
-   * as the library, whose own registration replaces this one when it loads).
-   */
-  function setupNavigationWatcher() {
-    if (!JE?.pluginConfig?.BookmarksEnabled) return;
-    if (isPluginPagesActive()) return;
-    if (JE?.pluginConfig?.BookmarksUseCustomTabs) return;
-    if (JE?.pluginConfig?.BookmarksUseNativeTab) return;
-
-    JE.helpers.onSidebarRebuilt('bookmarks', '.je-nav-bookmarks-item', () => {
-      if (isPluginPagesActive()) return;
-      injectNavigation();
+(() => {
+"use strict";
+(() => {
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE, feature) {
+    let started = false;
+    return JE.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
     });
   }
 
-  /**
-   * The library's readiness check: when the library has not loaded, adds its
-   * sidebar link and the interception of its address, and opens it when the
-   * address is its own.
-   * @returns {boolean} Whether there is nothing left to wait for.
-   */
-  function checkReady() {
-    if (pageLoaded()) return true;
-    if (!JE.userConfig) return false;
+  // client/src/features/shared/dom.ts
+  function createCustomElement(tag, is) {
+    const create = document.createElement;
+    const element = create.call(document, tag, is);
+    if (element.getAttribute("is") !== is) element.setAttribute("is", is);
+    return element;
+  }
 
-    if (!isPluginPagesActive() && !JE.pluginConfig?.BookmarksUseCustomTabs && !JE.pluginConfig?.BookmarksUseNativeTab) {
-      injectNavigation();
-      setupNavigationWatcher();
-      window.addEventListener('hashchange', interceptNavigation, true);
-      window.addEventListener('popstate', interceptNavigation, true);
-      handleNavigation();
+  // client/src/features/shared/standalone-page.ts
+  var pageHeading = () => document.querySelector(".headerLeft .pageTitle");
+  var showsTitle = (name, heading = pageHeading()) => !!name && document.title === name && (!heading || heading.textContent === name);
+  var DRAWER = ".mainDrawer-scrollContainer";
+  var pluginPageLink = (page) => `a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.${page}"]`;
+  var findPluginPageLink = (pluginPage) => document.querySelector(DRAWER)?.querySelector(pluginPageLink(pluginPage)) ?? null;
+  function buildLink(page, open) {
+    const item = createCustomElement("a", "emby-linkbutton");
+    item.classList.add("navMenuOption", "lnkMediaFolder", "emby-button", page.link.className);
+    item.href = "#";
+    const icon = document.createElement("span");
+    icon.className = "navMenuOptionIcon material-icons";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = page.link.icon;
+    const label = document.createElement("span");
+    label.className = "sectionName navMenuOptionText";
+    label.textContent = page.link.title();
+    item.append(icon, label);
+    item.addEventListener("click", (event) => {
+      event.preventDefault();
+      open();
+    });
+    return item;
+  }
+  function retitle(view, title) {
+    const before = view?.getAttribute("data-title");
+    if (!view || !before || before === title) return;
+    view.setAttribute("data-title", title);
+    const heading = pageHeading();
+    if (!showsTitle(before, heading)) return;
+    document.title = title;
+    if (heading) heading.textContent = title;
+  }
+  var listed = (page) => page.forPluginPages() && (!!findPluginPageLink(page.pluginPage) || !!document.querySelector(`a[data-plugin-pages][href$="/JellyfinEnhanced/${page.pluginPage}" i]`));
+  var onPluginPages = (page) => page.forPluginPages() && !!findPluginPageLink(page.pluginPage);
+  var hasAddress = (page) => page.enabled() && (page.opensBesideTab === true || !page.tabbed());
+  var opensAtAddress = (page) => hasAddress(page) && !onPluginPages(page);
+  async function openPage(JE, group, resolveShow, at = () => false) {
+    const shown = await JE.loader?.openPage?.(group, resolveShow);
+    const { hash, pathname } = window.location;
+    if (shown === false && !resolveShow() && !(at({ hash: hash.replace(/\?.*/, ""), pathname }) && document.querySelector(".je-page-wait"))) JE.toast?.(JE.t?.("page_load_failed") ?? "", void 0, { failed: true });
+  }
+  function createPageEntry(JE, page, resolveShow) {
+    const at = (url) => page.ownsAddress(url.hash, url.pathname);
+    const open = () => {
+      void openPage(JE, page.group, resolveShow, at);
+    };
+    function interceptNavigation(event) {
+      const url = event instanceof HashChangeEvent && event.newURL ? new URL(event.newURL) : window.location;
+      if (!page.intercepts?.(url.hash, url.pathname) || !opensAtAddress(page)) return;
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      window.dispatchEvent(event instanceof PopStateEvent ? new PopStateEvent("je:popstate", { state: event.state }) : new Event("je:hashchange"));
+      open();
     }
-    return true;
+    const ownLink = () => document.querySelector(`.${page.link.className}`);
+    const ownView = () => [...document.querySelectorAll(".page[data-url][data-title]")].find((view) => page.ownsAddress(view.getAttribute("data-url") ?? "", "")) ?? null;
+    function placeLink() {
+      if (!page.enabled() || page.tabbed() || listed(page)) {
+        ownLink()?.remove();
+        return;
+      }
+      if (ownLink()) return;
+      const section = document.querySelector(".jellyfinEnhancedSection");
+      if (!section) return;
+      const item = buildLink(page, open);
+      const approach = () => {
+        JE.loader?.prefetch(page.group);
+      };
+      item.addEventListener("pointerenter", approach);
+      item.addEventListener("focus", approach);
+      const previous = (page.link.after ?? []).map((name) => section.querySelector(`.${name}`)).find(Boolean);
+      section.insertBefore(item, previous?.nextSibling ?? null);
+    }
+    const leave = () => {
+      if (at(window.location)) window.location.hash = "#/home";
+    };
+    return {
+      words: true,
+      enabled: () => hasAddress(page),
+      start(undo) {
+        undo(leave);
+        undo(() => {
+          ownLink()?.remove();
+        });
+        if (page.intercepts) for (const type of ["hashchange", "popstate"]) {
+          window.addEventListener(type, interceptNavigation);
+          undo(() => {
+            window.removeEventListener(type, interceptNavigation);
+          });
+        }
+        let arrival;
+        const awaitPluginPages = () => {
+          arrival?.unsubscribe();
+          arrival = page.forPluginPages() && typeof PluginPages !== "undefined" ? JE.helpers?.onBodyMutation?.(`${page.watcher}-plugin-pages`, () => {
+            if (!listed(page)) return;
+            arrival?.unsubscribe();
+            placeLink();
+          }, { outsideCards: true }) : void 0;
+        };
+        undo(() => {
+          arrival?.unsubscribe();
+        });
+        const place = () => {
+          placeLink();
+          awaitPluginPages();
+        };
+        undo(JE.helpers?.onSidebarRebuilt?.(page.watcher, `.${page.link.className}`, place));
+        place();
+        if (at(window.location) && opensAtAddress(page) && !JE.loader?.state()[page.group]) open();
+        return (change) => {
+          if (change.words) {
+            ownLink()?.remove();
+            retitle(ownView(), page.link.title());
+          }
+          place();
+        };
+      }
+    };
   }
 
-  /**
-   * Whether the Recommendations page stands in from this same batch rather than
-   * loading in it. When that page booted, the Seerr group ran after the library
-   * in the boot batch and outlasted the first 100 ms check, so the Bookmarks link
-   * went in ahead of Recommendations' link and the stage-6 pages' links (and its
-   * sidebar watcher first). Without Seerr the batch ends well before that check.
-   * @returns {boolean}
-   */
-  function recommendationsDeferred() {
-    const state = JE.loader ? JE.loader.state() : {};
-    return !!state['recommendations-entry'] && !state.recommendations;
+  // client/src/host/context.ts
+  function featureContext(feature, core, slots) {
+    const shared = core.core?.featureContext;
+    if (typeof shared !== "function") {
+      throw new Error(`${feature}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);
+    }
+    return shared(feature, core, slots);
   }
 
-  /**
-   * On the readiness timer of the library's start-up (first look 100 ms after
-   * load), or at once when the Recommendations page no longer boots after the
-   * library (see recommendationsDeferred), so the links keep their order.
-   */
-  function init() {
-    if (recommendationsDeferred() && checkReady()) return;
-    const timer = setInterval(() => {
-      if (checkReady()) clearInterval(timer);
-    }, 100);
+  // client/src/features/bookmarks/host.ts
+  function bookmarksHost() {
+    const host = window;
+    const JE = host.JellyfinEnhanced;
+    if (!JE) throw new Error("Bookmarks loaded before Jellyfin Enhanced");
+    const ctx2 = featureContext("bookmarks", JE, {
+      facades: ["bookmarks", "initializeBookmarks", "cleanupBookmarks"],
+      internalSlots: ["bookmarksLibrary", "bookmarkLifetimes"],
+      internalsObject: () => JE.internals ?? (JE.internals = {})
+    });
+    const getApi = () => {
+      const api = host.ApiClient || host.ConnectionManager?.currentApiClient();
+      if (!api) throw new Error("API client not available");
+      return api;
+    };
+    return { ctx: ctx2, host, getApi };
   }
 
-  if (pageLoaded()) return;
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
-  } else {
-    init();
+  // client/src/features/bookmarks/library-standalone.ts
+  function libraryStandalone(JE) {
+    const ownsAddress = (hash, path) => hash.startsWith("#/bookmarks") || path === "/bookmarks";
+    return {
+      group: "bookmarks-library",
+      watcher: "bookmarks",
+      logPrefix: "🪼 Jellyfin Enhanced: Bookmarks Library:",
+      pluginPage: "BookmarksPage",
+      link: {
+        className: "je-nav-bookmarks-item",
+        icon: "bookmarks",
+        title: () => JE.t("bookmarks_library_title"),
+        after: ["je-nav-hidden-content-item", "je-nav-calendar-item"]
+      },
+      enabled: () => !!JE.pluginConfig?.BookmarksEnabled,
+      tabbed: () => !!(JE.pluginConfig?.BookmarksUseCustomTabs || JE.pluginConfig?.BookmarksUseNativeTab),
+      forPluginPages: () => !!JE.pluginConfig?.BookmarksUsePluginPages,
+      ownsAddress,
+      intercepts: ownsAddress
+    };
   }
 
-})(window.JellyfinEnhanced);
+  // client/src/features/bookmarks/library-entry.ts
+  var READY_CHECK_MS = 100;
+  function install(JE, own) {
+    const start = liveFeature(JE, {
+      name: "bookmarks-address",
+      config: ["BookmarksEnabled", "BookmarksUseCustomTabs", "BookmarksUseNativeTab", "BookmarksUsePluginPages"],
+      ...createPageEntry(JE, libraryStandalone(JE), () => own.bookmarksLibrary?.showPage)
+    });
+    function check() {
+      if (!JE.userConfig) return false;
+      start();
+      return true;
+    }
+    function recommendationsDeferred() {
+      const state = JE.loader?.state() ?? {};
+      return !!state["recommendations-entry"] && !state.recommendations;
+    }
+    function init() {
+      if (recommendationsDeferred() && check()) return;
+      const timer = window.setInterval(() => {
+        if (check()) window.clearInterval(timer);
+      }, READY_CHECK_MS);
+    }
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true });
+    else init();
+  }
+  var { ctx } = bookmarksHost();
+  install(ctx.core, ctx.own);
+})();
+})();
+//# sourceMappingURL=bookmarks-library-entry.js.map

@@ -8,50 +8,271 @@
   Jellyfin Enhanced not ready.
 </div>
 <script>
-(function () {
-  const MAX_WAIT = 5000;
-  const INTERVAL = 50;
-  let waited = 0;
+(() => {
+"use strict";
+(() => {
+  // client/src/host/bootstrap-pages-host.ts
+  var pagesWindow = () => window;
+  var pagesBridge = () => pagesWindow().JellyfinEnhanced;
+  var pagesClient = () => pagesWindow().ApiClient;
 
-  const loadingEl = document.getElementById("je-loading");
-  const errorEl = document.getElementById("je-error");
-  const preferencesPages = Array.from(document.querySelectorAll("#userPluginPreferencesPage"));
-  const preferencesPage = preferencesPages.find(p => p.offsetWidth > 0 && p.offsetHeight > 0);
-
-  // Scope to this page's container -- exclude the standalone page (#je-bookmarks-standalone-page)
-  // which may also have a .je-bookmarks-page in the DOM.
-  const allPages = Array.from(document.querySelectorAll(".je-bookmarks-page"));
-  const ownPage = allPages.find(el => !el.closest("#je-bookmarks-standalone-page"));
-  document.querySelectorAll(".sections.bookmarks").forEach(el => {
-    if (ownPage && ownPage.contains(el)) return;
-    if (!preferencesPage || !preferencesPage.contains(el)) {
-      el.remove();
+  // client/src/pages/page-mount.ts
+  var MAX_WAIT_MS = 5e3;
+  var INTERVAL_MS = 50;
+  var MOUNT_EVENT = "je:plugin-page-mounted";
+  var asHtml = (element) => element instanceof HTMLElement ? element : null;
+  var isRendered = (element) => element.offsetWidth > 0 || element.offsetHeight > 0;
+  function preceding(start, selector) {
+    for (let node = start.previousElementSibling; node; node = node.previousElementSibling) {
+      const match = node.matches(selector) ? node : node.querySelector(selector);
+      if (match) return match;
     }
-  });
-
-  if (!ownPage?.querySelector(".sections.bookmarks")) {
-    const newContainer = document.createElement("div");
-    newContainer.className = "sections bookmarks";
-    const target = ownPage || document.body;
-    target.appendChild(newContainer);
+    return null;
+  }
+  function locateMarkup(script, pageSelector) {
+    var _a, _b, _c, _d;
+    if (script) {
+      const page2 = preceding(script, pageSelector);
+      if (page2) return { page: page2, loading: asHtml(preceding(script, "#je-loading")), error: asHtml(preceding(script, "#je-error")) };
+    }
+    const views = [...document.querySelectorAll("#userPluginPreferencesPage")];
+    const scope = (_a = views.find((view) => view.offsetWidth > 0 && view.offsetHeight > 0)) != null ? _a : document;
+    const pages = [...scope.querySelectorAll(pageSelector)].filter((page2) => !page2.closest('[data-type="custom"]'));
+    const page = (_b = pages.reverse().find(isRendered)) != null ? _b : pages[0];
+    if (!page) return null;
+    const root = (_d = (_c = page.closest('[data-role="content"]')) == null ? void 0 : _c.parentElement) != null ? _d : document;
+    return { page, loading: root.querySelector("#je-loading"), error: root.querySelector("#je-error") };
+  }
+  var routeKey = (hash) => hash.replace(/\.html(?=\?|$)/, "");
+  var hostIdentity = () => {
+    var _a, _b, _c;
+    const api = pagesClient();
+    const server = typeof (api == null ? void 0 : api.serverId) === "function" ? api.serverId() : api == null ? void 0 : api.serverId;
+    return JSON.stringify([(_a = api == null ? void 0 : api.getCurrentUserId) == null ? void 0 : _a.call(api), server, (_b = api == null ? void 0 : api.getUrl) == null ? void 0 : _b.call(api, "/"), (_c = api == null ? void 0 : api.accessToken) == null ? void 0 : _c.call(api)]);
+  };
+  var signedIn = () => {
+    var _a, _b;
+    return !!((_b = (_a = pagesClient()) == null ? void 0 : _a.getCurrentUserId) == null ? void 0 : _b.call(_a));
+  };
+  function createTokenLease(token, container) {
+    const holders = () => !token ? [] : [...document.querySelectorAll(token.kind === "id" ? '[id="'.concat(token.id, '"]') : token.selector)];
+    const take = (element) => {
+      if ((token == null ? void 0 : token.kind) === "id") element.removeAttribute("id");
+      else if (token) element.classList.remove(token.className);
+    };
+    const give = (element) => {
+      if ((token == null ? void 0 : token.kind) === "id") element.id = token.id;
+      else if (token) element.classList.add(token.className);
+    };
+    let displaced = [];
+    function displaceOthers() {
+      const others = holders().filter((element) => element !== container);
+      others.forEach(take);
+      displaced.push(...others);
+      return others;
+    }
+    return {
+      acquire() {
+        displaceOthers();
+        give(container);
+      },
+      reclaim() {
+        const added = displaceOthers();
+        added.forEach((element) => {
+          element.replaceChildren();
+        });
+        return added.length > 0;
+      },
+      release() {
+        if (!token) return;
+        take(container);
+        displaced.filter((element) => element.isConnected).forEach(give);
+        displaced = [];
+      },
+      /** Displaced holders miss a feature's identity reset, so they are cleared here. */
+      clearDisplaced() {
+        displaced.forEach((element) => {
+          element.replaceChildren();
+        });
+      }
+    };
+  }
+  function mountPluginPage(definition) {
+    var _a;
+    const markup = locateMarkup(document.currentScript, definition.pageSelector);
+    if (!markup) return;
+    const { page, loading, error } = markup;
+    const view = page.closest('[data-role="page"], .mainAnimatedPage');
+    const container = (_a = page.querySelector(definition.containerSelector)) != null ? _a : page.appendChild(definition.createContainer());
+    const route = routeKey(location.hash);
+    const lease = createTokenLease(definition.exclusive, container);
+    const owner = new AbortController();
+    const listening = { signal: owner.signal };
+    let active = false;
+    let hiddenByEvent = false;
+    let awaitingUserData = false;
+    let timer = null;
+    let renderedFacade = null;
+    let renderedIdentity = null;
+    let activation = new AbortController();
+    let unfollow;
+    const pageView = () => ({ container, signal: activation.signal, reclaim: lease.reclaim });
+    function stopWaiting() {
+      if (timer !== null) clearInterval(timer);
+      timer = null;
+    }
+    function showFailure() {
+      if (loading) loading.style.display = "none";
+      if (error) error.style.display = "block";
+    }
+    function complete(facade) {
+      var _a2;
+      stopWaiting();
+      loading == null ? void 0 : loading.remove();
+      renderedFacade = facade;
+      renderedIdentity = hostIdentity();
+      try {
+        (_a2 = definition.render) == null ? void 0 : _a2.call(definition, facade, pageView());
+      } catch (failure) {
+        console.error("\u{1FABC} Jellyfin Enhanced: ".concat(definition.name, " page failed to render."), failure);
+        showFailure();
+        return;
+      }
+      if (definition.loadedMessage) console.log("\u{1FABC} Jellyfin Enhanced: ".concat(definition.loadedMessage));
+    }
+    function follow(bridge) {
+      var _a2, _b;
+      const updates = !!definition.update;
+      unfollow != null ? unfollow : unfollow = (_b = bridge.live) == null ? void 0 : _b.feature({
+        name: "plugin-page",
+        config: [definition.flag, ...(_a2 = definition.follows) != null ? _a2 : []],
+        answers: updates,
+        words: updates,
+        apply(change) {
+          var _a3, _b2;
+          if (((_a3 = bridge.pluginConfig) == null ? void 0 : _a3[definition.flag]) !== true) {
+            if (change.config.has(definition.flag)) location.hash = "#/home";
+          } else if (renderedFacade !== null) {
+            (_b2 = definition.update) == null ? void 0 : _b2.call(definition, renderedFacade, pageView(), change.config.size > 0 || change.words);
+          } else if (timer === null) begin();
+        }
+      });
+    }
+    function poll() {
+      var _a2, _b, _c;
+      const bridge = pagesBridge();
+      if (bridge) follow(bridge);
+      const facade = bridge && signedIn() ? definition.resolve(bridge) : null;
+      if (!facade) return false;
+      if ((_c = (_b = (_a2 = bridge == null ? void 0 : bridge.live) == null ? void 0 : _a2.kept) == null ? void 0 : _b.known) == null ? void 0 : _c.ready) return void 0;
+      complete(facade);
+      return true;
+    }
+    function startWaiting() {
+      let waited = 0;
+      timer = window.setInterval(() => {
+        if (poll() !== false) return;
+        waited += INTERVAL_MS;
+        if (waited < MAX_WAIT_MS) return;
+        stopWaiting();
+        showFailure();
+      }, INTERVAL_MS);
+    }
+    function begin() {
+      if (loading) loading.style.display = "";
+      if (error) error.style.display = "none";
+      startWaiting();
+    }
+    function activate() {
+      if (active) return;
+      active = true;
+      activation = new AbortController();
+      if (renderedIdentity !== null && renderedIdentity !== hostIdentity()) {
+        container.replaceChildren();
+        lease.clearDisplaced();
+      }
+      lease.acquire();
+      begin();
+    }
+    function deactivate() {
+      var _a2;
+      if (!active) return;
+      active = false;
+      stopWaiting();
+      unfollow == null ? void 0 : unfollow();
+      unfollow = void 0;
+      if (renderedFacade !== null) {
+        try {
+          (_a2 = definition.suspend) == null ? void 0 : _a2.call(definition, renderedFacade, pageView());
+        } catch (failure) {
+          console.error("\u{1FABC} Jellyfin Enhanced: ".concat(definition.name, " page failed to stop."), failure);
+        }
+      }
+      renderedFacade = null;
+      activation.abort();
+      lease.release();
+    }
+    function dispose() {
+      deactivate();
+      owner.abort();
+    }
+    function sync() {
+      if (owner.signal.aborted) return;
+      if (!container.isConnected) {
+        dispose();
+        return;
+      }
+      const shown = !hiddenByEvent && !(view == null ? void 0 : view.classList.contains("hide")) && !(view instanceof HTMLElement && view.hidden);
+      if (shown && !awaitingUserData && routeKey(location.hash) === route) activate();
+      else deactivate();
+    }
+    document.dispatchEvent(new CustomEvent(MOUNT_EVENT, { detail: { name: definition.name, view } }));
+    document.addEventListener(MOUNT_EVENT, (event) => {
+      const detail = event instanceof CustomEvent ? event.detail : null;
+      const same = typeof detail === "object" && detail !== null && "view" in detail && "name" in detail && detail.name === definition.name && detail.view === view;
+      if (same) dispose();
+      else sync();
+    }, listening);
+    view == null ? void 0 : view.addEventListener("viewshow", () => {
+      hiddenByEvent = false;
+      sync();
+    }, listening);
+    view == null ? void 0 : view.addEventListener("viewhide", () => {
+      hiddenByEvent = true;
+      sync();
+    }, listening);
+    view == null ? void 0 : view.addEventListener("viewdestroy", dispose, listening);
+    for (const type of ["hashchange", "popstate", "je:navigate"]) window.addEventListener(type, sync, listening);
+    window.addEventListener("pagehide", (event) => {
+      if ((event.target === window || event.target === document) && !event.persisted) dispose();
+    }, listening);
+    document.addEventListener("je:user-changed", () => {
+      deactivate();
+      awaitingUserData = true;
+      renderedIdentity = null;
+      container.replaceChildren();
+      lease.clearDisplaced();
+    }, listening);
+    document.addEventListener("je:user-data-loaded", () => {
+      awaitingUserData = false;
+      sync();
+    }, listening);
+    sync();
   }
 
-  const timer = setInterval(() => {
-    const JE = window.JellyfinEnhanced;
-
-    if (JE && JE.userConfig && JE.bookmarks) {
-      clearInterval(timer);
-      loadingEl.remove();
-      console.log("🪼 Jellyfin Enhanced: Bookmarks Page Loaded.");
-      return;
-    }
-
-    waited += INTERVAL;
-    if (waited >= MAX_WAIT) {
-      clearInterval(timer);
-      loadingEl.style.display = "none";
-      errorEl.style.display = "block";
-    }
-  }, INTERVAL);
+  // client/src/pages/bookmarks-page.ts
+  mountPluginPage({
+    name: "Bookmarks",
+    flag: "BookmarksEnabled",
+    pageSelector: ".je-bookmarks-page",
+    containerSelector: ".sections.bookmarks",
+    createContainer: () => Object.assign(document.createElement("div"), { className: "sections bookmarks" }),
+    // library-modals and library-items re-render the first `.sections.bookmarks` in the document.
+    exclusive: { kind: "class", selector: ".sections.bookmarks", className: "bookmarks" },
+    // The bookmarks feature renders the active container itself once it appears.
+    resolve: (bridge) => bridge.userConfig ? bridge.bookmarks : null,
+    loadedMessage: "Bookmarks Page Loaded."
+  });
+})();
 })();
 </script>

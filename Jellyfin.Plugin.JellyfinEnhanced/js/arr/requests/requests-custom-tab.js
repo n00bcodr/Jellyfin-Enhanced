@@ -1,193 +1,176 @@
-/**
- * Requests Custom Tab
- * Creates <div class="jellyfinenhanced requests"></div>, either inside a tab
- * panel managed by the external Custom Tabs plugin (DownloadsUseCustomTabs),
- * or inside a panel JE creates itself via the shared native-tabs registry
- * (DownloadsUseNativeTab, see enhanced/native-tabs.js) -- no external plugin
- * needed for the latter. The rest of this file (finding the active container,
- * rendering into it, polling) doesn't care which one created the wrapping
- * panel, since both end up as a `.tabContent` with `.is-active` toggled by
- * Jellyfin's own tab-switching logic.
- *
- * Uses a persistent observer to remount whenever the home page DOM is rebuilt
- * (e.g. after SPA navigation). Only runs when on the home page; suspends
- * when navigated away.
- */
-
-(function () {
-  'use strict';
-
-  if (!window.JellyfinEnhanced?.pluginConfig?.DownloadsPageEnabled) {
-    return;
+(() => {
+"use strict";
+(() => {
+  // client/src/host/context.ts
+  function sharedModule(id) {
+    const namespace = window.JellyfinEnhanced?.core?.sharedModules?.[id];
+    if (!namespace) throw new Error(`${id} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);
+    return namespace;
+  }
+  function sharedExport(namespace, name) {
+    return namespace[name];
   }
 
-  var useCustomTabs = !!window.JellyfinEnhanced?.pluginConfig?.DownloadsUseCustomTabs;
-  var useNativeTab = !!window.JellyfinEnhanced?.pluginConfig?.DownloadsUseNativeTab;
+  // client/generated-shared/stub/client/src/features/downloads/host.ts
+  var shared = /* @__PURE__ */ sharedModule("features/downloads/host");
+  var export0 = /* @__PURE__ */ sharedExport(shared, "downloadsHost");
 
-  if (!useCustomTabs && !useNativeTab) {
-    return;
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE, feature) {
+    let started = false;
+    return JE.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
   }
 
-  if (useNativeTab) {
-    window.JellyfinEnhanced.nativeTabs.register('requests', window.JellyfinEnhanced.t('requests_requests') || 'Requests', function (panel) {
-      var marker = document.createElement('div');
-      marker.className = 'jellyfinenhanced requests';
-      panel.appendChild(marker);
-    }, 'download');
-  }
-
-  var style = document.createElement('style');
-  style.textContent = [
-    '.jellyfinenhanced.requests {',
-    '  padding: 12px 3vw;',
-    '}',
-    '.backgroundContainer.withBackdrop:has(~ * #indexPage .tabContent.is-active .jellyfinenhanced.requests) {',
-    '  background: rgba(0, 0, 0, 0.7) !important;',
-    '  opacity: 1 !important;',
-    '}'
-  ].join('\n');
-  document.head.appendChild(style);
-
-  /** The last DOM node we mounted into. */
-  var lastMountedContainer = null;
-
-  /** @returns {boolean} Whether the current URL hash is the home page. */
-  function isOnHomePage() {
-    var hash = window.location.hash;
-    return hash === '' || hash === '#/home' || hash === '#/home.html'
-      || hash.indexOf('#/home?') !== -1 || hash.indexOf('#/home.html?') !== -1
-      // (Or only the Recommendations filters' fragment after it: see discovery-address.js.)
-      || hash.indexOf('#/home#') === 0 || hash.indexOf('#/home.html#') === 0;
-  }
-
-  /** Wait for JE.downloadsPage to be ready before initializing (30s timeout). */
-  function waitForDownloads(callback) {
-    var attempts = 0;
-    var check = setInterval(function () {
-      if (++attempts > 300) { clearInterval(check); return; }
-      var JE = window.JE || window.JellyfinEnhanced;
-      if (JE?.downloadsPage) {
-        clearInterval(check);
-        callback(JE);
-      }
-    }, 100);
-  }
-
-  /**
-   * Find the requests container inside the active (non-hidden) home page.
-   * Returns null if no visible container exists -- never falls back to a
-   * stale DOM-cached copy.
-   *
-   * Requires both the page and its enclosing tab to be active.
-   *
-   * @param {NodeList} [matches] - The tab watcher's own query of this
-   *   selector, made just before; anything else queries the document.
-   * @returns {HTMLElement|null}
-   */
-  function findActiveContainer(matches) {
-    var all = matches instanceof NodeList ? matches : document.querySelectorAll('.jellyfinenhanced.requests');
-    for (var i = all.length - 1; i >= 0; i--) {
-      var el = all[i];
-      if (window.JellyfinEnhanced.helpers.isActiveTabContainer(el)) return el;
+  // client/src/features/shared/tab-container.ts
+  function findActiveTabContainer(helpers, selector, matches) {
+    const all = matches ?? document.querySelectorAll(selector);
+    for (let i = all.length - 1; i >= 0; i--) {
+      const element = all[i];
+      if (element instanceof HTMLElement && helpers?.isActiveTabContainer?.(element)) return element;
     }
     return null;
   }
-
-  /**
-   * Render downloads into the given container using a scoped child element.
-   * @param {HTMLElement} container - The active .jellyfinenhanced.requests element.
-   * @param {Object} JE - The JellyfinEnhanced global object.
-   */
-  function renderDownloads(container, JE) {
-    container.classList.remove('hide');
-    container.style.display = '';
-
-    var child = document.createElement('div');
-    child.id = 'je-downloads-container-tab';
-    container.textContent = '';
-    container.appendChild(child);
-
-    JE.downloadsPage.renderForCustomTab?.(child);
-
-    lastMountedContainer = container;
-  }
-
-  /**
-   * Persistent watcher -- observes document.body (via shared observer) for
-   * DOM rebuilds and remounts the requests tab when a new active container
-   * appears. Suspends checks when not on the home page.
-   * @param {Object} JE - The JellyfinEnhanced global object.
-   */
-  function watchForContainer(JE) {
-    /** Whether we were on the home page on the last check. */
-    var wasOnHomePage = false;
-
-    /**
-     * @param {NodeList|Event} [matches] - The tab watcher's query of the
-     *   placeholders; a hashchange passes its event instead.
-     */
-    function tryMount(matches) {
-      var onHome = isOnHomePage();
-
-      // Navigated away — stop polling and clear custom tab mode so the
-      // timer's own visibility guard doesn't keep it alive.
-      if (!onHome) {
-        if (wasOnHomePage) {
-          JE.downloadsPage.stopPolling?.();
-          if (JE.downloadsPage._state) {
-            JE.downloadsPage._state._customTabMode = false;
-          }
-          lastMountedContainer = null;
-        }
-        wasOnHomePage = false;
-        return;
-      }
-
-      // Returned to home page — force a remount so polling restarts even if
-      // the container DOM node was not rebuilt (Jellyfin reuses it).
-      var justReturned = !wasOnHomePage;
-      wasOnHomePage = true;
-
-      var container = findActiveContainer(matches);
+  var isHomeAddress = (hash) => /^(?:#!?\/home(?:\.html)?(?:[?#].*)?)?$/.test(hash);
+  var KEEP_MS = 30 * 6e4;
+  function watchTabPage(JE, page) {
+    let child = null;
+    let shown = false;
+    let leftAt = 0;
+    let ended = false;
+    let outdated = false;
+    const drop = () => {
+      child?.replaceChildren();
+      child?.remove();
+      child = null;
+    };
+    const leave = () => {
+      if (!shown) return;
+      shown = false;
+      leftAt = Date.now();
+      page.hide?.();
+      if (outdated) drop();
+    };
+    const forget = () => {
+      drop();
+      leave();
+    };
+    const outdate = () => {
+      outdated = true;
+      if (!shown) drop();
+    };
+    const reconcile = (matches) => {
+      const container = isHomeAddress(window.location.hash) ? findActiveTabContainer(JE.helpers, page.selector, matches) : null;
       if (!container) {
-        // Still on the home page, but our tab panel isn't the active one
-        // (user switched to a sibling tab like Home/Favorites) -- stop
-        // polling so it doesn't keep running against a hidden tab.
-        if (lastMountedContainer) {
-          JE.downloadsPage.stopPolling?.();
-          if (JE.downloadsPage._state) {
-            JE.downloadsPage._state._customTabMode = false;
-          }
-        }
-        lastMountedContainer = null;
+        leave();
         return;
       }
-
-      var shouldMount = justReturned
-        || container !== lastMountedContainer
-        || !container.hasChildNodes()
-        || (lastMountedContainer && !document.contains(lastMountedContainer));
-
-      if (shouldMount) {
-        renderDownloads(container, JE);
+      if (ended || shown && child?.parentElement === container) return;
+      const reading = JE.live?.kept.known?.ready;
+      if (reading) {
+        void reading.then(() => {
+          reconcile();
+        });
+        return;
       }
-    }
-
-    tryMount();
-
-    // Also react immediately to hash changes so polling stops as soon as the
-    // user navigates away, without waiting for a DOM mutation to fire.
-    window.addEventListener('hashchange', tryMount);
-
-    // Observe document.body (not .mainAnimatedPages) because Jellyfin replaces
-    // .mainAnimatedPages when navigating to the admin dashboard — an observer
-    // bound to the old element would become orphaned after returning to home
-    // (issue 536). Routes to the shared multiplexed body observer.
-    JE.helpers.observeTabContainers('arr-requests-custom-tab', '.jellyfinenhanced.requests', tryMount, { passMatches: true });
+      const again = child !== null && !outdated && (shown || Date.now() - leftAt < KEEP_MS);
+      if (!child || !again) {
+        child = document.createElement("div");
+        child.id = page.childId;
+      }
+      outdated = false;
+      if (child.parentElement !== container) container.replaceChildren(child);
+      container.classList.remove("hide");
+      container.style.display = "";
+      shown = true;
+      page.show(child, again);
+    };
+    const onAddress = () => {
+      reconcile();
+    };
+    window.addEventListener("hashchange", onAddress);
+    window.addEventListener("je:spoiler-state-changed", outdate);
+    const stopListening = JE.session?.onUserChange?.(page.id, forget);
+    const watcher = JE.helpers?.observeTabContainers?.(page.id, page.selector, reconcile, { passMatches: true });
+    reconcile();
+    return { update(anew) {
+      if (anew) {
+        outdate();
+        if (!shown) return;
+        leave();
+        reconcile();
+      } else if (shown && child) page.show(child, true);
+    }, teardown() {
+      ended = true;
+      window.removeEventListener("hashchange", onAddress);
+      window.removeEventListener("je:spoiler-state-changed", outdate);
+      if (typeof stopListening === "function") stopListening();
+      if (typeof watcher === "function") watcher();
+      else if (typeof watcher === "object" && watcher !== null && "teardown" in watcher && typeof watcher.teardown === "function") watcher.teardown();
+      forget();
+    } };
   }
 
-  waitForDownloads(function (JE) {
-    watchForContainer(JE);
-  });
+  // client/generated-shared/stub/client/src/features/downloads/runtime.ts
+  var shared2 = /* @__PURE__ */ sharedModule("features/downloads/runtime");
+  var export02 = /* @__PURE__ */ sharedExport(shared2, "runtime");
 
+  // client/src/features/downloads/custom-tab.ts
+  function install(deps) {
+    const { JE, ctx } = deps;
+    const life = export02(deps);
+    if (life.installed.has("custom-tab")) return;
+    life.installed.add("custom-tab");
+    liveFeature(JE, {
+      name: "requests-tab",
+      config: ["DownloadsPageEnabled", "DownloadsUseCustomTabs", "DownloadsUseNativeTab"],
+      enabled: () => !!JE.pluginConfig?.DownloadsPageEnabled && !!(JE.pluginConfig.DownloadsUseCustomTabs || JE.pluginConfig.DownloadsUseNativeTab),
+      start(undo) {
+        if (JE.pluginConfig?.DownloadsUseNativeTab) {
+          JE.nativeTabs.register("requests", JE.t("requests_requests") || "Requests", function(panel) {
+            var marker = document.createElement("div");
+            marker.className = "jellyfinenhanced requests";
+            panel.appendChild(marker);
+          }, "download");
+        }
+        var style = document.createElement("style");
+        style.textContent = [
+          ".jellyfinenhanced.requests {",
+          "  padding: 12px 3vw;",
+          "}",
+          ".backgroundContainer.withBackdrop:has(~ div #indexPage .tabContent.is-active .jellyfinenhanced.requests) {",
+          "  background: rgba(var(--jf-palette-common-backgroundChannel, 0 0 0) / 0.7) !important;",
+          "  opacity: 1 !important;",
+          "}"
+        ].join("\n");
+        document.head.appendChild(style);
+        undo(() => {
+          style.remove();
+        });
+        const watch = watchTabPage(JE, {
+          id: "arr-requests-custom-tab",
+          selector: ".jellyfinenhanced.requests",
+          childId: "je-downloads-container-tab",
+          show: (child) => {
+            ctx.own.downloadsPage.renderForCustomTab?.(child);
+          },
+          hide: () => {
+            ctx.own.downloadsPage.stopPolling?.();
+            if (ctx.own.downloadsPage._state) ctx.own.downloadsPage._state._customTabMode = false;
+          }
+        });
+        undo(watch);
+        life.cleanup(watch.teardown);
+        return () => void 0;
+      }
+    })();
+  }
+
+  // client/src/features/downloads/custom-tab-entry.ts
+  install(export0());
 })();
+})();
+//# sourceMappingURL=requests-custom-tab.js.map

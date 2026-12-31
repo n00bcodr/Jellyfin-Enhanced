@@ -1,133 +1,112 @@
-/**
- * @file Hidden Content section wiring inside the settings panel (toggles,
- * surface filters, experimental options, manage button).
- * Split from ui.js (code motion; bodies verbatim).
- */
-(function(JE) {
-    'use strict';
+(() => {
+"use strict";
+(() => {
+  // client/src/features/shared/panel-host.ts
+  function panelHost() {
+    const host = window;
+    if (!host.JellyfinEnhanced) throw new TypeError("Jellyfin Enhanced must load before the settings panel");
+    return host.JellyfinEnhanced;
+  }
 
+  // client/src/features/hidden-content/settings/host.ts
+  function registry(JE) {
     JE.internals = JE.internals || {};
-    const internal = JE.internals.enhancedUi = JE.internals.enhancedUi || {};
+    return JE.internals.enhancedUi = JE.internals.enhancedUi || {};
+  }
 
-    /**
-     * Wires the Hidden Content settings-panel listeners.
-     * @param {object} ctx Shared panel context assembled in ui-panel.js.
-     */
+  // client/src/features/shared/dom.ts
+  function inputById(id) {
+    const element = document.getElementById(id);
+    return element instanceof HTMLInputElement ? element : null;
+  }
+
+  // client/src/features/hidden-content/settings/ui-panel-hidden-content.ts
+  var HIDDEN_BUTTON_TOGGLES = [
+    ["hiddenContentEnabledToggle", "enabled"],
+    ["hiddenShowHideButtons", "showHideButtons"],
+    ["hiddenShowButtonJellyseerr", "showButtonJellyseerr"],
+    ["hiddenShowButtonLibrary", "showButtonLibrary"],
+    ["hiddenShowButtonDetails", "showButtonDetails"],
+    ["hiddenShowButtonCast", "showButtonCast"],
+    ["hiddenExperimentalCollections", "experimentalHideCollections"]
+  ];
+  var HIDDEN_SURFACE_TOGGLES = [
+    ["hiddenFilterLibrary", "filterLibrary"],
+    ["hiddenFilterDiscovery", "filterDiscovery"],
+    ["hiddenFilterSearch", "filterSearch"],
+    ["hiddenFilterCalendar", "filterCalendar"],
+    ["hiddenFilterUpcoming", "filterUpcoming"],
+    ["hiddenFilterRecommendations", "filterRecommendations"],
+    ["hiddenFilterRequests", "filterRequests"],
+    ["hiddenFilterNextUp", "filterNextUp"],
+    ["hiddenFilterContinueWatching", "filterContinueWatching"]
+  ];
+  function installUiPanelHiddenContent(JE) {
+    const internal = registry(JE);
     internal.wireHiddenContentListeners = function(ctx) {
-        const { resetAutoCloseTimer } = ctx;
-
-        // ============================================================
-        // Hidden Content — settings panel event listeners
-        // Binds change handlers for all hidden-content toggles:
-        // master enable, button visibility, surface filters,
-        // confirmation dialog, experimental collections, and
-        // the "Manage Hidden Content" button.
-        // ============================================================
-        if (JE.hiddenContent) {
-            // Saves a switch's change. updateSettings refuses (and says why) while the hidden list
-            // is not loaded; the switch then goes back to the stored value and nothing else runs.
-            const refused = (partial, e) => {
-                if (JE.hiddenContent.updateSettings(partial) !== false) return false;
-                e.target.checked = !e.target.checked;
-                resetAutoCloseTimer();
-                return true;
-            };
-            const hiddenButtonToggles = [
-                ['hiddenShowButtonJellyseerr', 'showButtonJellyseerr'],
-                ['hiddenShowButtonLibrary', 'showButtonLibrary'],
-                ['hiddenShowButtonDetails', 'showButtonDetails'],
-                ['hiddenShowButtonCast', 'showButtonCast']
-            ];
-            for (const [id, key] of hiddenButtonToggles) {
-                const el = document.getElementById(id);
-                if (el) {
-                    el.addEventListener('change', (e) => {
-                        if (refused({ [key]: e.target.checked }, e)) return;
-                        if (key === 'showButtonLibrary' || key === 'showButtonCast') {
-                            if (e.target.checked) {
-                                JE.hiddenContent.addLibraryHideButtons();
-                            } else {
-                                JE.hiddenContent.removeLibraryHideButtons();
-                                JE.hiddenContent.addLibraryHideButtons();
-                            }
-                        }
-                        resetAutoCloseTimer();
-                    });
-                }
-            }
-            const hiddenSurfaceToggles = [
-                ['hiddenFilterLibrary', 'filterLibrary'],
-                ['hiddenFilterDiscovery', 'filterDiscovery'],
-                ['hiddenFilterSearch', 'filterSearch'],
-                ['hiddenFilterCalendar', 'filterCalendar'],
-                ['hiddenFilterUpcoming', 'filterUpcoming'],
-                ['hiddenFilterRecommendations', 'filterRecommendations'],
-                ['hiddenFilterRequests', 'filterRequests'],
-                ['hiddenFilterNextUp', 'filterNextUp'],
-                ['hiddenFilterContinueWatching', 'filterContinueWatching']
-            ];
-            const masterToggle = document.getElementById('hiddenContentEnabledToggle');
-            if (masterToggle) {
-                masterToggle.addEventListener('change', (e) => {
-                    if (refused({ enabled: e.target.checked }, e)) return;
-                    resetAutoCloseTimer();
-                });
-            }
-            const buttonsToggle = document.getElementById('hiddenShowHideButtons');
-            if (buttonsToggle) {
-                buttonsToggle.addEventListener('change', (e) => {
-                    if (refused({ showHideButtons: e.target.checked }, e)) return;
-                    if (e.target.checked) {
-                        if (JE.hiddenContent.getSettings().showButtonLibrary) {
-                            JE.hiddenContent.addLibraryHideButtons();
-                        }
-                    } else {
-                        JE.hiddenContent.removeLibraryHideButtons();
-                    }
-                    resetAutoCloseTimer();
-                });
-            }
-            for (const [id, key] of hiddenSurfaceToggles) {
-                const el = document.getElementById(id);
-                if (el) {
-                    el.addEventListener('change', (e) => {
-                        if (refused({ [key]: e.target.checked }, e)) return;
-                        resetAutoCloseTimer();
-                    });
-                }
-            }
-            const confirmToggle = document.getElementById('hiddenShowConfirmation');
-            if (confirmToggle) {
-                confirmToggle.addEventListener('change', (e) => {
-                    if (refused({ showHideConfirmation: e.target.checked }, e)) return;
-                    localStorage.removeItem('je_hide_confirm_suppressed_until');
-                    resetAutoCloseTimer();
-                });
-            }
-            const experimentalCollections = document.getElementById('hiddenExperimentalCollections');
-            if (experimentalCollections) {
-                experimentalCollections.addEventListener('change', (e) => {
-                    if (refused({ experimentalHideCollections: e.target.checked }, e)) return;
-                    if (!e.target.checked) {
-                        JE.hiddenContent.removeLibraryHideButtons();
-                        JE.hiddenContent.addLibraryHideButtons();
-                    }
-                    resetAutoCloseTimer();
-                });
-            }
-            const manageBtn = document.getElementById('manageHiddenContentBtn');
-            if (manageBtn) {
-                manageBtn.addEventListener('click', () => {
-                    // Both the page and fallback modal take over from this dialog.
-                    ctx.closePanel();
-                    // Placed as a tab or Plugin Page, the page never opens over the current view: manage here instead.
-                    const pageShown = !!(JE.pluginConfig?.HiddenContentEnabled && JE.hiddenContentPage?.showPage());
-                    if (!pageShown) {
-                        JE.hiddenContent.showManagementPanel();
-                    }
-                });
-            }
-        }
+      const { resetAutoCloseTimer } = ctx;
+      const hidden = JE.hiddenContent;
+      if (!hidden) return;
+      const boxes = [];
+      const onToggle = (id, key, handler) => {
+        const el = inputById(id);
+        if (!el) return;
+        boxes.push([el, key]);
+        el.addEventListener("change", () => {
+          try {
+            hidden.updateSettings({ [key]: el.checked });
+          } catch (error) {
+            console.warn("🪼 Jellyfin Enhanced: Hidden Content setting not changed", error);
+            el.checked = !el.checked;
+            resetAutoCloseTimer();
+            return;
+          }
+          handler();
+        });
+      };
+      for (const [id, key] of HIDDEN_BUTTON_TOGGLES) {
+        onToggle(id, key, () => {
+          if (key !== "showButtonJellyseerr" && key !== "showButtonDetails") {
+            hidden.removeLibraryHideButtons();
+            hidden.addLibraryHideButtons();
+          }
+          resetAutoCloseTimer();
+        });
+      }
+      for (const [id, key] of HIDDEN_SURFACE_TOGGLES) {
+        onToggle(id, key, () => {
+          resetAutoCloseTimer();
+        });
+      }
+      onToggle("hiddenShowConfirmation", "showHideConfirmation", () => {
+        hidden.clearConfirmationSuppression();
+        resetAutoCloseTimer();
+      });
+      const manageBtn = document.getElementById("manageHiddenContentBtn");
+      let known = hidden.isLoadOk?.() ? hidden.getSettings() : null;
+      const follow = () => {
+        if (!hidden.isLoadOk?.()) return;
+        const stored = hidden.getSettings();
+        for (const [box, key] of boxes) if (!known || stored[key] !== known[key]) box.checked = stored[key] === true;
+        known = stored;
+        if (manageBtn) manageBtn.textContent = `${JE.t("hidden_content_manage_button")} (${hidden.getHiddenCount()})`;
+      };
+      window.addEventListener("je-hidden-content-changed", follow);
+      ctx.onClose?.(() => {
+        window.removeEventListener("je-hidden-content-changed", follow);
+      });
+      if (manageBtn) {
+        manageBtn.addEventListener("click", () => {
+          ctx.closePanel();
+          const pageShown = !!(JE.pluginConfig?.HiddenContentEnabled && JE.hiddenContentPage?.showPage());
+          if (!pageShown) {
+            hidden.showManagementPanel();
+          }
+        });
+      }
     };
-
-})(window.JellyfinEnhanced);
+  }
+  installUiPanelHiddenContent(panelHost());
+})();
+})();
+//# sourceMappingURL=ui-panel-hidden-content.js.map

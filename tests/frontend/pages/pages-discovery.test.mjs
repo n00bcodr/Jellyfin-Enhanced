@@ -1,3 +1,4 @@
+// Ported from upstream's tests/frontend/pages/pages-discovery.test.mjs (ec470d75).
 // Discovery sections through their shipped scripts, on the real core runtime (navigation, session,
 // lifecycle, DOM observer, API client) and shared helpers: where a section joins its page, its header,
 // the sort button and its menu, the held places while the first page loads, the busy list during a
@@ -6,14 +7,17 @@
 // normally, with no geometry dependency.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { rules, selectors } from '../helpers/css-rules.mjs';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { createHarness, deferred, englishT, jsonResponse, plain } from '../helpers/harness.mjs';
+import { pressEnter } from '../helpers/window-keys.mjs';
 
-// The discovery modules in the manifest's order (component-scripts.json).
-const DISCOVERY = ['jellyseerr/discovery/discovery-styles.js', 'jellyseerr/discovery/discovery-busy.js',
-  'jellyseerr/discovery/discovery-menu.js', 'jellyseerr/discovery/discovery-roles.js', 'jellyseerr/discovery/discovery-section.js',
-  'jellyseerr/discovery/discovery-filters.js', 'jellyseerr/discovery/discovery-filter-panel.js',
-  'jellyseerr/discovery/discovery-filter-utils.js', 'jellyseerr/discovery/discovery-base.js'];
+// The discovery modules in the manifest's order (component-scripts.json). Upstream ships the section's parts
+// (styles, busy, menu, roles, section, filters, filter panel) as scripts of their own before
+// discovery-filter-utils.js; here they are bundled into it and published in the same order.
+const DISCOVERY = ['jellyseerr/discovery/discovery-filter-utils.js', 'jellyseerr/discovery/discovery-base.js'];
 const RUNTIME = ['core/navigation.js', 'core/session.js', 'core/lifecycle.js', 'core/dom-observer.js', 'core/ui-kit.js',
   'core/api-client.js', 'enhanced/helpers.js', 'jellyseerr/seerr-status.js', 'jellyseerr/request-manager.js',
   'jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-entry.js', ...DISCOVERY];
@@ -161,6 +165,47 @@ test('a list page\'s section begins inside the list\'s own wrapper, after its pa
   assert.ok(h.document.getElementById('jellyseerr-discovery-styles'));
 });
 
+// With a :has() on what holds the cards, every card or tag added styled the page again: each `div` of it, some 4,800.
+test('a card added to a section styles nothing outside it: no rule reaches down from a page by what the page has', () => {
+  const folder = resolve(import.meta.dirname, '../../../client/src/features/seerr');
+  const withHas = readdirSync(folder, { recursive: true }).filter(file => file.endsWith('.css'))
+    .flatMap(file => rules(readFileSync(resolve(folder, file), 'utf8'))).flatMap(([, list]) => selectors(list)).filter(selector => selector.includes(':has('));
+  assert.ok(withHas.length > 5);
+  for (const selector of withHas) {
+    // Each step of the selector, with what is inside its parentheses taken out.
+    let depth = 0;
+    const steps = [...selector].filter(c => { if (c === '(') depth++; const keep = !depth; if (c === ')') depth--; return keep; }).join('').split(/\s*[>+~\s]\s*/);
+    const last = steps.slice(0, -1).findLastIndex(step => step.includes(':has'));
+    if (last < 0) continue;
+    assert.match(steps.slice(0, last + 1).join(' '), /^html:has$|\.(jellyseerr|je)-/, `reaches down from a page: ${selector}`);
+    assert.match(steps.at(-1), /[.#[]/, `reaches every element of a kind: ${selector}`);
+  }
+});
+
+test('the A-Z rail of the list leaves while it would run beside the section, and is back without it', async t => {
+  const h = loadGenre(t, { html: NATIVE_LIST.replace('<div class="padded-left', '<div class="alphaPicker alphaPicker-fixed"></div><div class="padded-left') });
+  h.load('jellyseerr/discovery/genre-discovery.js');
+  await until(() => cardsOf(h).length === 4, 'first page');
+  const rail = h.document.querySelector('.alphaPicker-fixed');
+  rail.getBoundingClientRect = () => ({ top: 80, bottom: 600, left: 0, right: 20, width: 20, height: 520 });
+  h.window.dispatchEvent(new h.window.Event('scroll'));
+  await until(() => rail.dataset.jellyseerrRail === 'away', 'the rail leaves');
+  h.section('genre').remove();
+  await until(() => !('jellyseerrRail' in rail.dataset), 'the rail is back');
+});
+
+test('the genre lists asked for at start-up are the ones the page being opened waits for', async t => {
+  const lists = deferred();
+  const h = loadGenre(t, { routes: [[COMEDY[0], () => lists.promise.then(() => COMEDY[1])], [COMEDY_MOVIES[0], () => lists.promise.then(() => COMEDY_MOVIES[1])]] });
+  void h.JE.discoveryEntry.fetchTmdbGenreList('tv', {}); void h.JE.discoveryEntry.fetchTmdbGenreList('movie', {});
+  h.load('jellyseerr/discovery/genre-discovery.js');
+  await until(() => h.calls.some(call => call.path.endsWith('/genre/g1')), 'the page asks');
+  await new Promise(done => setTimeout(done, 20));
+  lists.resolve();
+  await until(() => cardsOf(h).length === 4, 'first page');
+  assert.equal(h.calls.filter(call => call.path.includes('/tmdb/genres/')).length, 2, 'each list once');
+});
+
 test('a person\'s section begins in the page\'s primary column, after the page\'s own lists', async t => {
   const h = setup(t, PERSON);
   h.load('jellyseerr/discovery/person-discovery.js');
@@ -173,6 +218,16 @@ test('a person\'s section begins in the page\'s primary column, after the page\'
   // Leaving the page (the section removed) takes the join with it.
   section.remove();
   await until(() => !h.document.querySelector('.jellyseerr-join-jump'), 'the line goes');
+});
+
+test('a detail page\'s section is ordered last, so a theme that orders Jellyfin\'s own lists can\'t lift it above them', async t => {
+  // Detail sections are flex children under some themes; a positive `order` on the native lists would put a
+  // section left at the default above them. A list page's section takes no inline style (the test above).
+  const h = setup(t, PERSON);
+  h.load('jellyseerr/discovery/person-discovery.js');
+  await until(() => h.section('person'), 'person section');
+  assert.equal(h.section('person').style.order, '99');
+  assert.equal(h.section('person').previousElementSibling.id, 'filmography');
 });
 
 test('the header is the title, then one row: what the titles are, in words, and filter and sort together', async t => {
@@ -300,6 +355,22 @@ test('the sort button opens Jellyfin\'s action sheet with the current order tick
   assert.deepEqual([...menuOf(h).querySelectorAll('.actionSheetMenuItem')].map(item => item.getAttribute('aria-checked')), ['false', 'true', 'false', 'false', 'false']);
 });
 
+test('Enter held too long neither chooses from the sort menu it opened nor opens the menu again', async t => {
+  const h = setup(t, PERSON);
+  h.load('jellyseerr/discovery/person-discovery.js');
+  await until(() => h.section('person'), 'person section');
+  const button = h.section('person').querySelector('.jellyseerr-sort-btn');
+  button.focus();
+  pressEnter(h);
+  pressEnter(h, true);
+  assert.ok(menuOf(h), 'the menu stays open');
+  key(h, 'ArrowDown');
+  pressEnter(h);
+  assert.deepEqual([button.textContent, h.document.activeElement], ['Top rated', button]);
+  pressEnter(h, true);
+  assert.equal(menuOf(h), null, 'the menu stays closed');
+});
+
 test('the sort menu closes without a change on Escape, on a press outside it, on a remote\'s Back, on leaving, and when the current order is chosen', async t => {
   const h = setup(t, PERSON);
   h.load('jellyseerr/discovery/person-discovery.js');
@@ -327,6 +398,11 @@ test('the sort menu closes without a change on Escape, on a press outside it, on
     closedUnchanged(JSON.stringify(back));
     assert.deepEqual([event.defaultPrevented, passedOn], [true, 0], JSON.stringify(back));
   }
+  // Escape that gives up the word an input method is writing, in one of a menu's fields, is not the menu's.
+  button.click();
+  h.document.activeElement.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, isComposing: true, bubbles: true, cancelable: true }));
+  assert.ok(menuOf(h), 'the menu stays open');
+  key(h, 'Escape');
   // Leaving the page takes the menu with it, and the menu adds no history entry of its own.
   const entries = h.window.history.length;
   button.click();
@@ -470,7 +546,10 @@ test('filter and sort primitives keep their published contract', t => {
 test('a grouped menu says what is set in each group, opens one group at a time and clears them all', t => {
   const h = createHarness({ JE: { t: englishT } });
   t.after(() => h.close());
-  h.load('jellyseerr/discovery/discovery-menu.js');
+  // (Here the menu is bundled into discovery-filter-utils.js, which publishes JE.discoveryMenu.)
+  h.load('jellyseerr/seamless-scroll.js');
+  h.load('jellyseerr/discovery/discovery-entry.js');
+  h.load('jellyseerr/discovery/discovery-filter-utils.js');
   const anchor = h.document.createElement('button');
   h.document.body.appendChild(anchor);
   const picks = [];
@@ -566,34 +645,5 @@ test('the scroll engine\'s retry row says Seerr did not answer, with Jellyfin\'s
   assert.equal(h.document.querySelector('.je-retry-row span:not(.material-icons)'), null);
 });
 
-test('the Recommendations category sorts through the same button and menu, "Most votes" included', async t => {
-  const h = createHarness({ html: '<div class="page mainAnimatedPage" id="home"></div>', JE: {
-    t: englishT, pluginConfig: { RecommendationsPageEnabled: true },
-    internals: { recommendationsPage: {
-      hidePage() {}, trackStickyBar: () => () => {},
-      resolveCategory: key => key === 'popular' ? { title: 'Popular', feeds: [{ path: '/feed' }] } : null
-    } }
-  } });
-  t.after(() => h.close());
-  for (const file of ['jellyseerr/seamless-scroll.js', 'jellyseerr/discovery/discovery-entry.js', 'jellyseerr/discovery/discovery-menu.js',
-    'jellyseerr/discovery/discovery-section.js', 'jellyseerr/discovery/discovery-filter-utils.js']) h.load(file);
-  h.JE.jellyseerrUI = { createJellyseerrCard(item) { const card = h.document.createElement('div'); card.className = 'card'; card.dataset.id = String(item.id); return card; } };
-  h.JE.discoveryFilter.setupInfiniteScroll = () => {};
-  h.JE.discoveryFilter.cleanupScrollObserver = () => {};
-  h.JE.discoveryFilter.fetchWithManagedRequest = async () => ({ totalPages: 1, results: [
-    { id: 1, mediaType: 'movie', voteCount: 5 }, { id: 2, mediaType: 'movie', voteCount: 50 }, { id: 3, mediaType: 'movie', jeSortVotes: 20 }
-  ] });
-  h.load('jellyseerr/recommendations/recommendations-data.js');
-  h.load('jellyseerr/recommendations/recommendations-category.js');
-  const P = h.JE.internals.recommendationsPage;
-  await P.showCategoryPage('popular');
-  const shown = () => [...h.document.querySelectorAll('#je-recommendations-category-container .card')].map(card => Number(card.dataset.id));
-  assert.deepEqual(shown(), [1, 2, 3]);
-  const sort = h.document.querySelector('#je-recommendations-category-sort .jellyseerr-sort-btn');
-  assert.equal(sort.textContent, 'Popular');
-  sort.click();
-  h.document.querySelector('.jellyseerr-sort-menu .actionSheetMenuItem[data-id="vote_count.desc"]').click();
-  assert.equal(sort.textContent, 'Most votes');
-  await until(() => String(shown()) === '2,3,1', 'sorted by votes');
-  P.hideCategoryPage();
-});
+// (Upstream's test that the Recommendations category sorts through the same button and menu is in
+// pages-recommendations-boundaries.test.mjs, on that page's own harness: the rewrite's category page is a different bundle.)

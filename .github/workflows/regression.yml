@@ -19,7 +19,9 @@ jobs:
   # A pull request that only changes translated locale files skips the backend, frontend and
   # browser tests; en.json does not count as translated. The browser suite only exercises the
   # injected web files, the admin pages and its own fixtures, so it also skips a PR that touches
-  # none of them (backend C#, docs). Pushes, the weekly schedule and manual runs run everything.
+  # none of them (backend C#, docs). In this tree the web files are built from client/ and css/
+  # by scripts/client*, so those count as well as the built outputs under js/ and Configuration/.
+  # Pushes, the weekly schedule and manual runs run everything.
   # The weekly run matters because the real-server jobs pull the newest Jellyfin images.
   # A job skipped by `if` counts as passing for required checks.
   changes:
@@ -41,24 +43,25 @@ jobs:
             # Every changed file except the translated locale files.
             relevant=$(awk '!/\/js\/locales\// || /\/en\.json$/' <<< "$changed")
             [ -n "$relevant" ] || code=false
-            grep -qE '^(Jellyfin\.Plugin\.JellyfinEnhanced/(js|Configuration|PluginPages|Assets)/|tests/(browser|fixtures|runner)/|tests/run\.py$|package(-lock)?\.json$|\.github/workflows/regression\.yml$)' <<< "$relevant" || browser=false
+            grep -qE '^(Jellyfin\.Plugin\.JellyfinEnhanced/(js|Configuration|PluginPages|Assets)/|client/|css/|scripts/(client|render_config_page)|tests/(browser|fixtures|runner)/|tests/run\.py$|package(-lock)?\.json$|\.github/workflows/regression\.yml$)' <<< "$relevant" || browser=false
           fi
           { echo "code=$code"; echo "browser=$browser"; } >> "$GITHUB_OUTPUT"
 
-  backend:
+  backend-jf12:
     name: Backend (Jellyfin 12)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    steps:
+    env:
+      TARGET: jf12
+    steps: &backend-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
-          dotnet-version: |
-            10.0.x
-      # Dependabot bumps package versions but cannot update the lock files
-      # (packages.lock.json), so the locked restore below would stop with NU1004.
+          dotnet-version: '10.0.x'
+      # Dependabot bumps package versions but cannot update the per-target lock files
+      # (packages.jf12.lock.json), so the locked restore below would stop with NU1004.
       # Check them here first and fail with the fix instead. The restore stays in
       # locked mode (NU1004 names the packages that changed) so nothing is resolved
       # outside the lock files.
@@ -68,8 +71,8 @@ jobs:
         run: |
           set -uo pipefail
           for project in Jellyfin.Plugin.JellyfinEnhanced/JellyfinEnhanced.csproj tests/backend/JE.Tests.csproj; do
-            if ! dotnet restore "$project" --locked-mode; then
-              echo "::error::The NuGet lock files are out of date after this dependency update. Regenerate them as described in CONTRIBUTING.md (NuGet lock files) and push them to this branch."
+            if ! dotnet restore "$project" -p:JellyfinTarget="$TARGET" --locked-mode; then
+              echo "::error::The $TARGET NuGet lock files are out of date after this dependency update. Regenerate the jf12 lock files as described in CONTRIBUTING.md (NuGet lock files) and push them to this branch."
               exit 1
             fi
           done
@@ -79,11 +82,11 @@ jobs:
           node-version: '22.14.0'
           cache: npm
       - run: npm ci
-      - run: python3 tests/run.py backend
+      - run: python3 tests/run.py backend --target ${{ env.TARGET }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: backend
+          name: backend-${{ env.TARGET }}
           path: |
             artifacts/regression/*.log
             artifacts/regression/summary.json
@@ -105,6 +108,11 @@ jobs:
       - run: npm ci
       - run: python3 -m unittest discover -s tests/runner/tests -v
       - run: python3 tests/run.py frontend
+      # The served bundle is made of the minified twins (min/js); the other runs load the readable js.
+      - name: Frontend tests on the minified files
+        run: npm run test:frontend
+        env:
+          JE_TEST_MIN_TWINS: '1'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -171,13 +179,15 @@ jobs:
     steps: *browser-steps
 
   # The built plugin installed in a real Jellyfin container.
-  server:
+  server-jf12:
     name: Real server (Jellyfin 12)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    steps:
+    env:
+      TARGET: jf12
+    steps: &server-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
@@ -188,11 +198,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: python3 tests/run.py host
+      - run: python3 tests/run.py host --target ${{ env.TARGET }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: host
+          name: host-${{ env.TARGET }}
           path: |
             artifacts/regression/*.log
             artifacts/regression/summary.json
@@ -214,8 +224,7 @@ jobs:
       - &deep-dotnet
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
-          dotnet-version: |
-            10.0.x
+          dotnet-version: '10.0.x'
       - &deep-node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:

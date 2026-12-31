@@ -46,14 +46,11 @@ Use **Search settings…** to filter sections by their contents, then select a s
 Your changes save automatically to your account on the server. There is no personal **Save** button.
 
 1. Sign in with the same account on another browser or device to load your saved preferences.
-2. Reload an already-open client to load all changes made elsewhere.
-3. Follow any refresh message shown by a control.
-
-Changing **Custom Pause Screen** or **Disable Custom Styles** asks you to refresh. Reload after first enabling **Long Press for 2x Speed (β)**.
+2. A client that is already open follows changes made elsewhere by itself, usually within a few seconds.
 
 ??? info "How it works"
 
-    Opening the panel fetches fresh general settings. There is no live synchronization of every running feature. Many controls update the current client directly, including shortcut bindings, subtitle styling, and random-picker preferences. The first reload after enabling the speed gesture installs its listeners.
+    The server tells open pages that something changed, and each page fetches what is new and applies it. A page you are typing in, or that has a dialog open, takes it over when you are done. Opening the panel also asks for your latest settings.
 
     Each account has separate files on the Jellyfin server:
 
@@ -92,7 +89,7 @@ The stock bindings are below. Actions marked *Player* only work in the video pla
 | **Quick Connect** | ++q++ | Opens Quick Connect. |
 | **Play Random Item** | ++r++ | Outside the player, clicks the dice button when available and opens a random item's details. |
 | **Cycle Aspect Ratio** | ++a++ | Player. Cycles **Auto → Cover → Fill**. |
-| **Show Playback Info** | ++i++ | Player. Toggles JE's statistics overlay. |
+| **Show Playback Info** | ++i++ | Player. Toggles Jellyfin's own Playback Info panel, or JE's statistics overlay when the player has no such entry. |
 | **Subtitle Menu** | ++s++ | Player. Opens the subtitle menu. |
 | **Audio Menu** | Unassigned | Player. Opens the audio track menu. Assign a key to use it. |
 | **Cycle Subtitle Tracks** | ++c++ | Player. Cycles tracks, including **Off**. |
@@ -136,7 +133,7 @@ Open **Playback Settings** and turn on the behavior you want.
 | **Auto-resume** | Off | Resumes on return if JE paused the video when you left. |
 | **Auto Picture-in-Picture** | Off | Tries to open browser PiP when you leave the tab and closes PiP that JE opened when you return. |
 | **Long Press for 2x Speed (β)** | Off | Hold the video for 500 ms for temporary 2× playback; release or cancel to restore the previous rate. Mouse and touch are supported. |
-| **Custom Pause Screen** | On | Shows artwork and playback information after idle time while paused. Refresh after changing the toggle. |
+| **Custom Pause Screen** | On | Shows artwork and playback information after idle time while paused. |
 | **Delay before showing (seconds):** | 5 | Sets the pause-screen idle delay, from 1–60 whole seconds. Updates the running pause screen immediately. |
 
 On the pause screen, press ++space++/++enter++ or tap the background to resume. × dismisses the overlay for the rest of that pause without resuming. See [Enhanced features](enhanced-features.md) for the pause screen and playback controls.
@@ -149,7 +146,9 @@ On the pause screen, press ++space++/++enter++ or tap the background to resume. 
 
     **Auto-resume** does not resume a video you had already paused manually before leaving.
 
-    Reload after first enabling **Long Press for 2x Speed (β)**. Moving more than ten pixels before the hold activates cancels it. Holding a paused video attempts to start playback.
+    **Auto-pause** and the 2× hold do nothing in a SyncPlay group: they would take you away from the others.
+
+    Moving more than ten pixels before the hold activates cancels it. Holding a paused video attempts to start playback.
 
     Pause-screen artwork depends on the item's available images.
 
@@ -175,7 +174,7 @@ Open **Auto-Skip Settings** and turn on the segment types you want to skip.
 
     JE reads Jellyfin's Media Segments API. It does not need a visible or English-language skip button. Segments without start/end boundaries or shorter than one second are ignored. Failed segment retrieval or an ambiguous playing-item identity can leave auto-skip inactive. If you seek back into a skipped segment, you can watch it without immediately skipping again.
 
-    Direct play and HLS work best. Progressive transcoding may not have produced the target yet. These local seeks do not synchronize a SyncPlay group. Outro skipping seeks to the segment end; Jellyfin remains responsible for next-episode autoplay.
+    Direct play and HLS work best. Progressive transcoding may not have produced the target yet. In a SyncPlay group a skip moves everybody. Outro skipping seeks to the segment end; Jellyfin remains responsible for next-episode autoplay.
 
 ### Subtitle Settings
 
@@ -189,15 +188,15 @@ Make text subtitles easier to read with your preferred colors, size, and positio
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| **Disable Custom Styles** | Off | Uses Jellyfin's subtitle styling instead of JE's overrides. Refresh after changing it. |
+| **Disable Custom Styles** | Off | Uses Jellyfin's subtitle styling instead of JE's overrides. |
 | **Subtitle Sync Button** | Off | Adds a button next to **Subtitles** in the player that syncs the subtitles to the line you just heard. Its list of lines can also be searched and jumped through. See [Subtitle Sync](enhanced-features.md#subtitle-sync). |
 | **Style** | **Clean White** | Chooses **Clean White**, **Classic Black Box**, **Netflix Style**, **Cinema Yellow**, **Soft Gray**, or **High Contrast**. Choosing a style replaces custom text/background colors. |
 | **Text** | Opaque white (`#FFFFFFFF`) | Sets text color and opacity; the opacity slider runs from 0–255. |
 | **Background** | Transparent (`#00000000`) | Sets background color and opacity, also 0–255. |
-| **Size** | **Normal** | Chooses **Tiny**, **Small**, **Normal**, **Large**, **Extra Large**, or **Gigantic**. |
+| **Size** | **Normal** | Chooses **Tiny**, **Small**, **Normal**, **Large**, **Extra Large**, or **Gigantic**. The text grows with the window and stays readable on a phone. |
 | **Font** | **Default** | Chooses **Default**, **Noto Sans**, **Sans Serif**, **Typewriter**, or **Roboto**. |
 | **Text Effect** | **Auto** | Chooses **Auto**, **None**, **Shadow**, **Outline**, or **Outline + Shadow**. **Auto** adds a shadow with the transparent preset or `#00000000`; a visible box, including a semi-transparent one, gets no Auto shadow. |
-| **Position** | Horizontal 50%, vertical 85% for newly created settings | Click or drag the grid to move the subtitle stack. Both axes are limited to 2–98%. |
+| **Position** | Horizontal 50%, vertical 85% for newly created settings | Click or drag the grid to move the subtitle stack, or go to it with Tab and use the arrow keys (Shift for bigger steps). With a TV remote, press OK on the grid first, then the arrows, and OK again when done. Both axes are limited to 2–98%. |
 
 !!! note "Subtitle formats"
 
@@ -234,9 +233,9 @@ The header's dice button helps you pick something to watch by opening a random i
 
     With current-container selection enabled, a readable playlist or collection on the current detail page takes priority. Otherwise, JE tries your pinned source.
 
-    If none is pinned, JE uses the whole library. A missing or invalid pinned source also uses the library, with a notice. If a resolved container's sample has no eligible items, JE goes directly to the whole library with a notice, bypassing the pinned source. Candidate-query errors show an error toast instead.
+    If none is pinned, JE uses the whole library. A missing or invalid pinned source also uses the library, with a notice. If a resolved container has no eligible items, JE goes directly to the whole library with a notice, bypassing the pinned source. Candidate-query errors show an error toast instead.
 
-    Container queries use direct children; whole-library queries are recursive. Each query samples at most 100 randomly ordered items. An empty filtered sample does not prove the entire source has no eligible items.
+    Container queries use direct children; whole-library queries are recursive. Each query returns at most 100 randomly ordered items; with **Unwatched Only** on, Jellyfin picks them from the unwatched ones.
 
 ### UI Settings
 
@@ -260,7 +259,7 @@ Open **UI Settings** and turn on the options you want.
 
     The progress-display selector beneath **Show Watch Progress** has no separate label.
 
-    Row removal can work without the full Hidden Content feature when the administrator enables **Enable "Remove from Continue Watching"**. The relevant **Filter Continue Watching** / **Filter Next Up** preferences and **Enable Content Hiding** must also remain on for server filtering.
+    Row removal works without the full Hidden Content feature: for you with **Add Remove from Continue Watching & Next Up Buttons**, and for everybody when the administrator enables **Enable "Remove from Continue Watching"**. The relevant **Filter Continue Watching** / **Filter Next Up** preferences and **Enable Content Hiding** must also remain on for server filtering.
 
     To review or manually restore removed entries, the administrator must enable **Enable Hidden Content**. In its management page:
 
@@ -277,7 +276,7 @@ Your poster tags: layout, tag groups, status badges, rules and locked items, and
 
 Each tab covers one job. The full setting reference for all of them is [Tags & Badges](tags.md).
 
-- **Layout:** your layout tile, label density, tag size, gap, edge spacing, hide on hover, Native Poster Tags, People Tags, presets, import and export, and optional episode-thumbnail and list-row looks. See [Layouts](tags-layouts.md#layouts).
+- **Layout:** your layout tile, label density, tag size, gap, size and opacity per tag, edge spacing, hide on hover, Native Poster Tags, People Tags, presets, import and export, and optional episode-thumbnail and list-row looks. See [Layouts](tags-layouts.md#layouts).
 - **Groups:** priority order, each group's switch, position and limit, and what Quality and Language include. **Follow server settings** keeps following the administrator; any change you make stays yours. **Reset to defaults** restores the administrator's layout, positions, order and limits but keeps group switches and includes.
 - **Status badges:** which badge families the Status group may show: Just Added, New releases, Trending, Schedule, Milestones, Series status, Leaving soon and Direct-play warning.
 - **Rules & locks:** your own rules, the first enabled match decides a card's layout and density, and items you locked from their ⋮ menu. Locks always win. See [Rules and locked items](tags-layouts.md#rules-and-locked-items).
@@ -358,19 +357,19 @@ See [Spoiler Guard settings](../spoiler-guard/spoiler-guard-settings.md) for the
 Choose the language of JE's interface. This does not set your audio or subtitle language.
 
 1. Open **Language Settings** and choose **Display Language**.
-2. Wait about 1.5 seconds for the page to reload.
+2. The page speaks the new language at once. An open dialog changes when you close it.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | **Display Language** | **Auto** | Uses Jellyfin's resolved document language, or lets you choose a JE translation. New accounts start from the administrator's **Default UI Language**. |
 
-To clear this browser's JE translations, click **Clear Translation Cache**. The page reloads after about two seconds and keeps your feature preferences and language choice. See [Other settings](../other/other-settings.md) for server cache controls.
+To clear this browser's JE translations, click **Clear Translation Cache**. JE fetches them again at once and keeps your feature preferences and language choice. See [Other settings](../other/other-settings.md) for server cache controls.
 
 ??? info "How it works"
 
-    Changing **Display Language** saves the server preference and this browser's user-language key. An existing browser language key takes priority during translation loading. Changing the preference on another device does not automatically replace it. Choose the desired language in this browser if it continues to use an older choice.
+    Changing **Display Language** saves the server preference and this browser's user-language key. A language you choose on another device is taken over here too; one you choose in Jellyfin's own display settings in this browser stays until you choose another in JE.
 
-    **Clear Translation Cache** removes this browser's JE translation-cache entries. It differs from the server's **Refresh Translation Cache** scheduled task, which signals invalidation on clients' next load. Clearing does not guarantee a newer translation: bundled translations are tried first.
+    **Clear Translation Cache** removes this browser's JE translation-cache entries. It differs from the server's **Refresh Translation Cache** scheduled task, which has every client fetch its translations again. Clearing does not guarantee a newer translation: bundled translations are tried first.
 
 ### About
 
@@ -390,10 +389,9 @@ Use the admin configuration page to turn server features on and set starting pre
 
 1. Open **Dashboard** → **Plugins** → **Jellyfin Enhanced**.
 2. Select the appropriate tab, or use **Search settings...** to find controls across tabs. Clear the search to restore normal navigation.
-3. Change the controls. Each change [saves as you make it](../getting-started/settings-overview.md#saving-and-undo), except those that wait for **Apply**.
-4. Refresh affected web clients to load the new configuration.
+3. Change the controls. Each change [saves as you make it](../getting-started/settings-overview.md#saving-and-undo), except those that wait for **Apply**. Open pages follow each saved change by themselves.
 
-**Descriptions** shows or hides explanations. Section jumps, previews, and navigation do not save edits; watch the unsaved indicator before leaving.
+**Descriptions** shows or hides explanations. Section jumps, previews, and navigation do not save edits; the page asks before you leave while something is not saved or waits for **Apply**.
 
 ??? info "How it works"
 
@@ -403,7 +401,7 @@ Use the admin configuration page to turn server features on and set starting pre
 
     **Overview** contains **Service Status**, **Optional Dependencies**, **Features**, and **Quick Actions**. Status/feature cards take you to their configuration. **Re-test all service connections** runs service checks. Connection and URL-mapping tests are also available in their integration sections. **Clear all client tag caches** is a cache action, described in [Tags & Badges](tags.md).
 
-    **New in v{version}** or, across several releases, **New since you last checked** links to newly detected settings, with the release date, release links and **New in v{version}** badges. Several releases are listed as one dropdown each, newest first. **Dismiss** acknowledges the shared server baseline; it does not enable features. Each addition is labelled with the release that added it, also when you skipped releases. In a development build, settings no release has yet say **Not released yet**.
+    **New in v{version}** or, across several releases, **New since you last checked** lists newly detected settings by tab, with the release date, **Release notes** links and **New in v{version}** badges. Several releases are listed as one dropdown each, newest first. **Hide** collapses the list until the next plugin version. **Dismiss** acknowledges the shared server baseline; it does not enable features. Each addition is labelled with the release that added it, also when you skipped releases. In a development build, settings no release has yet say **Not released yet**.
 
     A fresh installation establishes the current baseline. Existing plugin data can trigger the bundled 12.2.0.0 baseline when no acknowledgment exists. This is settings discovery rather than a complete release history.
 
@@ -472,7 +470,7 @@ Under [**Display** → **Default Language**](../open-in-jellyfin.md?tab=display&
 
 Set starting playback preferences for your users, including tab switching, auto-skip, and subtitles. Users can override the personal preferences in **Playback Settings**, **Auto-Skip Settings**, and **Subtitle Settings**.
 
-Open [**Playback** → **Player Behaviour**](../open-in-jellyfin.md?tab=playback&card=player-behaviour) to set these starting preferences. The playback-start rating badge is a server setting with no personal toggle.
+Open [**Playback** → **Player Behaviour**](../open-in-jellyfin.md?tab=playback&card=player-behaviour) to set these starting preferences. The two rating settings are server settings with no personal toggle.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -480,14 +478,11 @@ Open [**Playback** → **Player Behaviour**](../open-in-jellyfin.md?tab=playback
 | **Auto-resume on tab switch** | Off | Starts personal **Auto-resume** enabled. |
 | **Auto Picture-in-Picture on tab switch** | Off | Starts personal **Auto Picture-in-Picture** enabled. Browser restrictions still apply. |
 | **Long press/hold for 2x speed β** | Off | Starts personal **Long Press for 2x Speed (β)** enabled. Supports mouse and touch. |
+| **Show Picture-in-Picture Button in the Player** | Off | Starts personal **Picture-in-Picture Button** enabled: a button before Settings in the player controls, on touch devices whose browser supports Picture-in-Picture, and not where the player shows its own. |
+| **Show Jump to Last Position Button in the Player** | Off | Starts personal **Jump to Last Position Button** enabled: a button before Settings in the player controls that returns to the position before the last seek, on touch devices. |
 | **Enable Custom Pause Screen** | On | Starts personal **Custom Pause Screen** enabled. |
+| **Show Rating in the Video Player** | On | Adds community/critic rating chips beside the player's time information. No personal-panel toggle. |
 | **Show Age Rating When Playback Starts** | Off | Shows the official age rating, up to three recognized advisory tags and up to three genres for five seconds when playback starts. No personal-panel toggle. |
-
-Player rating chips have a separate admin server control under [**Media Tags** → **Groups**](../open-in-jellyfin.md?jeSection=media-tags&tab=groups) → **Rating**:
-
-| Setting | Default | What it does |
-| --- | --- | --- |
-| **Show Rating in the Video Player** | On | Adds community/critic rating chips beside the player's time information. Uses the server setting and has no personal-panel toggle. |
 
 Under [**Playback** → **Auto-Skip**](../open-in-jellyfin.md?tab=playback&card=auto-skip), choose starting preferences for **Auto-Skip Settings**:
 
@@ -502,7 +497,7 @@ Under [**Playback** → **Subtitles**](../open-in-jellyfin.md?tab=playback&card=
 | --- | --- | --- |
 | **Disable Custom Subtitle Styles by default** | Off | Starts **Disable Custom Styles** enabled. Users can override it. |
 | **Show Subtitle Sync Button in the Player** | Off | Starts **Subtitle Sync Button** enabled. Users can override it. |
-| **Default Subtitle Style** | **Clean White** | Supplies the initial **Style**. It applies until a user picks another style or their own colors. |
+| **Default Subtitle Style** | **Clean White** | Supplies the initial **Style** with its colours. Applied to existing users, it also replaces subtitle colours they picked themselves. |
 | **Default Subtitle Size** | **Normal** | Supplies the initial **Size**. |
 | **Default Subtitle Font** | **Default** | Supplies the initial **Font**. |
 | **Default Subtitle Text Effect** | **Auto** | Supplies the initial **Text Effect**. |
@@ -535,7 +530,7 @@ Choose the starting values:
 | **Enable Random Button** | On | Starts the header dice button enabled. |
 | **Show unwatched only** | Off | Starts **Unwatched Only** enabled. |
 | **Include movies** | On | Starts **Movies** selected. |
-| **Include shows** | On | Starts **Shows** selected. |
+| **Include shows** | On | Starts **Shows** selected. At least one item type must remain selected. |
 | **Scope to the current playlist or collection** | Off | Starts **Use the playlist or collection I'm viewing** enabled. |
 
 Users choose their own pinned source; no admin control sets it. See [Random Button Settings](#random-button-settings) for source priority and sampling limits.
@@ -554,7 +549,7 @@ Set the server's keyboard bindings, which users inherit until they choose person
 | --- | --- | --- |
 | **Disable Keyboard Shortcuts** | Off | Disables ordinary JE shortcuts and hides the personal **Shortcuts** section. You can still open the panel with ++question++. |
 
-The editable action labels and stock keys match the [Shortcuts table](#shortcuts), except **Jump to % of video**, which is not in the admin recorder.
+The editable action labels and stock keys match the [Shortcuts table](#shortcuts), except **Jump to % of video**, which is not in the admin recorder. While it is off for everyone, it is listed with a button that turns it on again.
 
 ??? note "Details"
 
@@ -614,7 +609,7 @@ Admin server settings:
 | **Add the Custom Tabs entry for me** | Off | Creates the matching managed Custom Tabs entry on save. |
 | **Let admins view and manage other users' hidden content** | On | Adds another-user selection to management. Viewing another account starts read-only; **Edit** enables changes on its behalf. Turning it off disables both viewing and editing. |
 
-Under **More Settings**, these admin values supply starting values for the matching [personal Hidden Content controls](#hidden-content). Saving new defaults leaves existing personal copies intact.
+Under **More Settings**, these admin values supply starting values for the matching [personal Hidden Content controls](#hidden-content). Saving new defaults leaves existing personal copies intact. With Hidden Content off, the defaults stay available as long as "Remove from Continue Watching" is on: a user's first removal stores them for that user, with Hidden Content turned on.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -745,7 +740,7 @@ See [Enhanced features](enhanced-features.md) for the full gesture workflow and 
 
 ??? info "How it works"
 
-    The watchlist uses Jellyfin's Likes flag. Decks sample random batches of 40 items, excluding dismissed, already-seen, and imageless cards. They do not sort newest first. **Nothing more to show here.** can mean a batch produced no eligible new cards.
+    The watchlist uses Jellyfin's Likes flag. Decks sample random batches of 40 items, excluding dismissed, already-seen, and imageless cards. They do not sort newest first. When a batch has no new card, JE goes through the whole unwatched list (up to 10,000 titles) before it says **Nothing more to show here.**
 
     A show's season picker appears only with at least two regular seasons; specials are excluded. Shows with fewer regular seasons are marked watched directly.
 

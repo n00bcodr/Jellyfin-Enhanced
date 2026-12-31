@@ -1,7 +1,4 @@
-const { test, expect } = require('@playwright/test');
-const path = require('node:path');
-const root = path.resolve(__dirname, '../../Jellyfin.Plugin.JellyfinEnhanced/js');
-const english = require('../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json');
+const { test, expect, loadScripts, BLANK } = require('./helpers/tag-page.cjs');
 const lab = process.env.JE_LANGUAGE_LAB_URL;
 
 /** Exercise native browser navigation using production language groups and layout clones. */
@@ -23,7 +20,7 @@ async function prepare(page, style, slot) {
     await page.waitForFunction(() => window.JellyfinEnhanced?.initialized && window.JellyfinEnhanced?.core?.languageTags);
     await page.waitForSelector('.card[data-type="Movie"] a.cardImageContainer[href]');
   } else {
-    await page.goto('/');
+    await page.goto(BLANK);
     await page.setContent(`<style>
       .card { width:180px; margin:20px; } .cardScalable { position:relative; height:270px; background:#234; }
       .cardOverlayContainer { position:absolute; inset:0; z-index:1; } .cardImageContainer { position:absolute; inset:0; }
@@ -31,18 +28,18 @@ async function prepare(page, style, slot) {
       </style><div class="card" data-id="language-proof"><div class="cardBox"><div class="cardScalable">
       <div class="je-tag-host"></div><div class="cardOverlayContainer"><a class="cardImageContainer" href="#language-details">Item</a></div>
       </div><div class="cardText">Title</div></div></div>`);
-    await page.evaluate(en => {
+    await page.evaluate(() => {
+      let texts;
+      const en = key => (texts ??= JSON.parse(window.jeSources.english))[key];
       window.JellyfinEnhanced = {
         currentSettings: { languageTagsEnabled: true }, pluginConfig: {},
-        t: (key, params = {}) => Object.entries(params).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, v), en[key] || key),
+        t: (key, params = {}) => Object.entries(params).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, v), en(key) || key),
         cdn: { flagSvg: () => 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="24"><path fill="red" d="M0 0h32v24H0z"/></svg>') },
         session: { getUserId: () => 'browser', getServerId: () => 'test', onUserChange() {} },
         tagPipeline: { registerRenderer(name, renderer) { this[name] = renderer; }, getRenderer(name) { return this[name]; }, clearProcessed() {}, scheduleScan() {} },
       };
-    }, english);
-    for (const file of ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'core/media-language.js', 'tags/languagetags.js']) {
-      await page.addScriptTag({ path: path.join(root, file) });
-    }
+    });
+    await loadScripts(page, ['english', 'core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'core/media-language.js', 'tags/languagetags.js']);
     await page.evaluate(() => { window.JellyfinEnhanced.initializeLanguageTags(); window.JellyfinEnhanced.tagPipeline.getRenderer('language').injectCss(); });
   }
   await page.evaluate(async ({ style, slot, isLab }) => {
@@ -129,7 +126,6 @@ async function keyboardStops(page, reverse) {
 
 for (const [style, slot] of [['flags', 'corner'], ['subtitles', 'caption'], ['subtitles', 'pill']]) {
   test(`${style} in ${slot}: keyboard focus skips language links`, async ({ page }) => {
-    test.setTimeout(lab ? 90000 : 30000);
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     page.on('console', m => { if (m.type() === 'error' && /Jellyfin Enhanced|\bJE\b/.test(m.text())) errors.push(m.text()); });
@@ -153,7 +149,6 @@ for (const [style, slot] of [['flags', 'corner'], ['subtitles', 'caption'], ['su
 
 for (const [style, slot] of [['flags', 'corner'], ['codes', 'corner'], ['subtitles', 'caption'], ['subtitles', 'pill'], ['badge', 'corner']]) {
   test(`${style} in ${slot}: native left, modifier and middle navigation`, async ({ page, context }) => {
-    test.setTimeout(lab ? 90000 : 30000);
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     page.on('console', m => { if (m.type() === 'error' && /Jellyfin Enhanced|\bJE\b/.test(m.text())) errors.push(m.text()); });

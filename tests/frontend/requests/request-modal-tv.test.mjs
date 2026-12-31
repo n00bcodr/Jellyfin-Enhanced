@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness } from '../helpers/harness.mjs';
+import { pressEnter } from '../helpers/window-keys.mjs';
 
 function setup(t, tv) {
   const h = createHarness({ JE: { t: key => key, escapeHtml: value => String(value) } });
@@ -40,6 +41,19 @@ test('TV layout opens an in-dialog list for a select and applies the choice', t 
   assert.equal(h.document.activeElement, select);
 });
 
+test('OK held too long on a select neither chooses from the list it opened nor opens the list again', t => {
+  const { h, created, select } = setup(t, true), list = () => created.modalElement.querySelector('.jellyseerr-tv-picker');
+  select.focus();
+  pressEnter(h);
+  pressEnter(h, true);
+  assert.ok(list(), 'the list stays open');
+  list().children[1].focus();
+  pressEnter(h);
+  assert.deepEqual([select.value, h.document.activeElement], ['2', select]);
+  pressEnter(h, true);
+  assert.equal(list(), null, 'the list stays closed');
+});
+
 test('Back closes only the list and not the dialog', t => {
   const { h, created, select, key } = setup(t, true);
   let popped = 0;
@@ -63,10 +77,12 @@ test("a TV remote's Back closes the dialog and its held repeats stay with it", t
   assert.equal(popped, 1);
   assert.equal(key({ key: 'Unidentified', keyCode: 10009, repeat: true }).defaultPrevented, true);
   assert.equal(popped, 1);
+  // The rewrite's dialog closes on the first Back itself (upstream's waits for popstate and pops again here):
+  // once the 500 ms are over, Back is no longer swallowed and reaches Jellyfin.
   const now = h.window.performance.now();
   h.window.performance.now = () => now + 1000;
-  key({ key: 'Unidentified', keyCode: 10009 });
-  assert.equal(popped, 2);
+  assert.equal(key({ key: 'Unidentified', keyCode: 10009 }).defaultPrevented, false);
+  assert.equal(popped, 1);
 });
 
 test('selects are left to the browser outside the TV layout', t => {

@@ -2,7 +2,7 @@
 
 Use these controls to personalize Jellyfin and manage your server. Unless marked per-user, they are administrator settings. See [Other Features](other-features.md) for usage and [Settings Overview](../getting-started/settings-overview.md) for personal defaults and overrides.
 
-Changes save as you make them (addresses, keys, maintenance mode and usage statistics wait for **Apply**). Reload the web client after changing configuration fields. Branding uploads and cache actions apply separately.
+Changes save as you make them (addresses, keys, maintenance mode and usage statistics wait for **Apply**). Open pages follow each saved change. Branding uploads and cache actions apply separately.
 
 | Admin tab | Settings covered here |
 |---|---|
@@ -32,7 +32,7 @@ Configuration fields save from the settings page; uploads are stored as soon as 
 | Setting | Default | What it does |
 |---|---|---|
 | **Icon Transparent** | Stock icon | Replaces the top-left logo beside the server version. UI recommendation: 536×536 PNG with transparency. |
-| **Favicon** | Stock favicon | Replaces the browser tab icon. UI suggests 256×256 for PNG and lists ICO, PNG, or SVG. Prefer ICO. |
+| **Favicon** | Stock favicon | Replaces the browser tab icon. UI suggests 256×256 for PNG and lists ICO or PNG. Prefer ICO. An SVG is refused, because this file is sent as an icon. |
 | **Banner Dark** | Stock banner | Replaces the light-mode loading banner. UI recommendation: 1302×378, PNG, JPG, or WebP. Prefer PNG. |
 | **Banner Light** | Stock banner | Replaces the dark-mode loading banner. UI recommendation: 1302×378, PNG, JPG, or WebP. Prefer PNG. |
 | **Apple Touch Icon** | Stock touch icon | Replaces the iOS Home Screen icon and supported PWA touch-icon assets, including Jellyfin 12's sized variants. UI recommendation: 180×180 PNG. |
@@ -63,7 +63,7 @@ Configuration fields save from the settings page; uploads are stored as soon as 
 
 Choose the icons you see in JE's panel headings and toast notifications.
 
-**How to use:** Open admin [**Display** → **Icons & Theme**](../open-in-jellyfin.md?tab=display&card=icons-theme), turn on **Use Icons in UI**, and choose **Icon Style**. Reload.
+**How to use:** Open admin [**Display** → **Icons & Theme**](../open-in-jellyfin.md?tab=display&card=icons-theme), turn on **Use Icons in UI**, and choose **Icon Style**.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -92,7 +92,7 @@ Customize the dashboard, login screen, and user-preferences menu with these opti
     ```
 
 3. Use **Test Links** to preview entered links in the current window until refresh.
-4. Leave the box so the links save, then reload.
+4. Leave the box so the links save.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -129,7 +129,7 @@ Use the user Activity Feed to see activity separately from dashboard icon colori
 
 See who is watching and open their current session details from Jellyfin's header.
 
-**How to use:** Open admin [**Extras** → **Active Streams**](../open-in-jellyfin.md?tab=extras&card=active-streams) and turn on **Active Streams Header Widget**. Reload, and open the widget; use **Refresh** for current data.
+**How to use:** Open admin [**Extras** → **Active Streams**](../open-in-jellyfin.md?tab=extras&card=active-streams) and turn on **Active Streams Header Widget**. Open the widget; use **Refresh** for current data.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -154,8 +154,7 @@ Adjust how long the Enhanced panel and ordinary JE toast messages stay visible.
 ### How to use
 
 1. Open admin [**Playback** → **Shortcuts Panel & Toast Timing**](../open-in-jellyfin.md?tab=playback&card=shortcuts-panel-toast-timing) and enter durations in milliseconds.
-2. Try **Preview autoclose** and **Preview toast**. They use your unsaved inputs.
-3. Reload.
+2. Try **Preview autoclose** and **Preview toast**. They use your unsaved inputs. Saved values count from the next toast and the next time the panel opens.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -164,9 +163,9 @@ Adjust how long the Enhanced panel and ordinary JE toast messages stay visible.
 
 ??? note "Details"
 
-    Previews fall back for invalid values or values below 200 ms and cap at 120000 ms. These preview limits do not constrain the saved settings. Preview fallbacks are 15000 ms for the panel and 3000 ms for the toast; the latter differs from the actual client default. The number inputs declare no minimum or maximum. Zero uses the client default and does not disable auto-close.
+    Previews fall back for invalid values or values below 200 ms and cap at 120000 ms. These preview limits do not constrain the saved settings. Preview fallbacks are 15000 ms for the panel and 1500 ms for the toast, as an emptied box is stored. The number inputs declare no minimum or maximum. Zero uses the client default and does not disable auto-close.
 
-    The toast field's help text says 3000 ms, but the server default and client fallback are **1500 ms**. Hidden Content's Undo toast lasts eight seconds independently; broadcasts use their own timeout.
+    Hidden Content's Undo toast lasts eight seconds independently; broadcasts use their own timeout.
 
 ## Letterboxd Integration
 
@@ -174,7 +173,7 @@ Adjust how long the Enhanced panel and ordinary JE toast messages stay visible.
 
 Add a **Letterboxd** link to supported movie and person detail pages.
 
-**How to use:** Open admin [**Extras** → **External Links**](../open-in-jellyfin.md?tab=extras&card=external-links), turn on **Enable Letterboxd Links**, and optionally enable **Show link as text**. Reload.
+**How to use:** Open admin [**Extras** → **External Links**](../open-in-jellyfin.md?tab=extras&card=external-links), turn on **Enable Letterboxd Links**, and optionally enable **Show link as text**.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -195,7 +194,7 @@ Add a **Letterboxd** link to supported movie and person detail pages.
 
 Show supported metadata and external links as icons on item detail pages.
 
-**How to use:** Open admin [**Extras** → **External Links**](../open-in-jellyfin.md?tab=extras&card=external-links) and turn on **Enable Metadata Icons (Druidblack)**. Reload, and inspect an item's metadata and external links.
+**How to use:** Open admin [**Extras** → **External Links**](../open-in-jellyfin.md?tab=extras&card=external-links) and turn on **Enable Metadata Icons (Druidblack)**. Then inspect an item's metadata and external links.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -218,7 +217,7 @@ Show ratings from several sources on detail pages, or fill Jellyfin's own Commun
 1. Open admin [**Display** → **MDBList Ratings**](../open-in-jellyfin.md?tab=display&card=mdblist-ratings) and turn on **Enable MDBList Ratings**.
 2. Enter **MDBList API Key** and click **Check**. This tests the entered key before saving and shows account quota/reset information.
 3. Leave **Show Ratings Row on Item Details** on for badges. Open **Configure ratings shown** to select and reorder them with the up/down controls.
-4. Click **Apply** and reload.
+4. Click **Apply**.
 
 ### Fetch, then sync
 
@@ -235,13 +234,13 @@ After setting up the master switch and key above:
 | **Enable MDBList Ratings** | Off | Master switch for ratings requests, display, and both rating tasks. |
 | **MDBList API Key** | Empty | Key from [MDBList preferences](https://mdblist.com/preferences/#api). Administrators can view, edit, and test it; ordinary viewer requests go through JE. |
 | **Show Ratings Row on Item Details** | On | Displays source badges on supported movie/series detail pages; seasons and episodes use their parent series. Requires the master switch. |
-| **Configure ratings shown** | Empty source list: all returned sources | Expands checkboxes and up/down controls to select and order detail-page badges independently of sync sources. |
+| **Configure ratings shown** | Empty source list: all returned sources | Expands checkboxes and up/down controls to select and order detail-page badges independently of sync sources. With the master switch or **Show Ratings Row on Item Details** off, only its scale dropdowns can be changed, and only while **Use These Scales on Poster Tags** is on. |
 | **Per-source scale** | Default | Dropdown on each row under **Configure ratings shown**: Default follows **Rating Scale**; 0-100, 0-10 or 0-5 overrides it for that source. For Roger Ebert, picking one converts the score out of 4. |
 | **Use These Scales on Poster Tags** | Off | Poster rating tags write MDBList sources with the **Rating Scale**, per-source scales and **Show % Symbol** above. Community and critic ratings do not change, and minimum score and score colours work as before. Off keeps the usual poster formats. |
 | **Show % Symbol** | Off | Adds `%` to normalized badge scores; raw-value fallbacks retain their source scale and precision. |
 | **Rating Scale** | 0-100 | Scale of the detail-page badge numbers: 0-100 (MDBList's score), 0-10, 0-5 or each source's own scale (IMDb, Metacritic User and MAL out of 10, Letterboxd out of 5, the rest out of 100). Numbers out of 10 or 5 show one decimal (for example 6.4) and ignore **Show % Symbol**; raw-value fallbacks keep their source scale. |
 
-To hide the entire row, turn off **Show Ratings Row on Item Details**. Clearing every badge checkbox saves an empty list, which shows all usable returned sources.
+To hide the entire row, turn off **Show Ratings Row on Item Details**. A list without a tick is not saved: the page asks for at least one source, and the sources chosen before stay.
 
 ### Fetch controls
 
@@ -309,7 +308,7 @@ Show community content warnings from DoesTheDogDie on movie and series pages. Se
 
 1. Open admin [**Display** → **Content Warnings (DoesTheDogDie)**](../open-in-jellyfin.md?tab=display&card=content-warnings-doesthedogdie) and turn on **Show Content Warnings**.
 2. Enter **DoesTheDogDie API Key**, from your account profile on doesthedogdie.com.
-3. Click **Apply** and reload.
+3. Click **Apply**.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -320,7 +319,7 @@ These controls are server-wide. Each user picks their own triggers from the gear
 
 !!! warning "Free tier limits"
 
-    The free API tier is for non-commercial use and allows 5,000 requests a month and 30 per minute for the whole server. A commercial server needs their Commercial tier. Results are cached for weeks, so usage depends mostly on how many different titles are opened.
+    The free API tier is for non-commercial use and allows 1,000 requests a month (some keys get more; the Overview tab shows yours) and 30 per minute for the whole server. A commercial server needs their Commercial tier. Results are cached for weeks, so usage depends mostly on how many different titles are opened.
 
 ## Hidden Content
 
@@ -341,7 +340,7 @@ Show your logo on JE's loading overlay, with a decorative progress bar.
 | Setting | Default | What it does |
 |---|---|---|
 | **Enable Splash Screen Override** | Off | Shows JE's loading overlay with a contained logo and decorative progress bar. |
-| **Splash Screen Image URL** | `/web/assets/img/banner-light.png` | Browser-reachable logo URL or suitable same-origin path. Available when the override is enabled. |
+| **Splash Screen Image URL** | `/web/assets/img/banner-light.png` | Browser-reachable logo URL or suitable same-origin path. Available when the override is enabled. Left at the default, the splash shows the banner the hosted web client ships (on Jellyfin 12 a file named `banner-light.<hash>.png` in its folder). |
 
 ??? note "Details"
 
@@ -360,7 +359,7 @@ Choose a starting language for JE's interface. Users can save a personal choice 
 **How to use:**
 
 - **Administrator default:** Choose **Default UI Language**.
-- **Personal choice:** Open the Enhanced panel → **Language Settings** and choose **Display Language**. A change saves your preference and browser language key, then reloads.
+- **Personal choice:** Open the Enhanced panel → **Language Settings** and choose **Display Language**. A change saves your preference and browser language key, and the page speaks it at once.
 
 **Administrator setting:**
 
@@ -388,9 +387,9 @@ Refresh cached JE data when it becomes stale. These actions do not reset all pre
 
 | Action | Location | What it does |
 |---|---|---|
-| **Clear All Client Caches** | Admin [**Media Tags** → **Server**](../open-in-jellyfin.md?jeSection=media-tags&tab=server), with **Server-Side Tag Cache** off; **Overview** → **Quick Actions** labels the shortcut **Clear all client tag caches** | Clears targeted JE client caches on their next page load. Keeps server-stored personal preferences and unrelated browser storage. |
+| **Clear All Client Caches** | Admin [**Media Tags** → **Server**](../open-in-jellyfin.md?jeSection=media-tags&tab=server), with **Server-Side Tag Cache** off; **Overview** → **Quick Actions** labels the shortcut **Clear all client tag caches** | Clears targeted JE client caches: on open pages at once, on others when they are opened. Keeps server-stored personal preferences and unrelated browser storage. |
 | **Rebuild Server Tag Cache** | Admin [**Media Tags** → **Server**](../open-in-jellyfin.md?jeSection=media-tags&tab=server), with **Server-Side Tag Cache** on | Rebuilds cached tag data for the library. This may take time on a large server. |
-| **Clear Translation Cache** | Per-user Enhanced panel → **Language Settings** | Clears this browser's translation entries and reloads. Does not signal other clients or reset the language selection. |
+| **Clear Translation Cache** | Per-user Enhanced panel → **Language Settings** | Clears this browser's translation entries and fetches them again. Does not signal other clients or reset the language selection. |
 
 ??? info "How it works"
 
@@ -398,7 +397,7 @@ Refresh cached JE data when it becomes stale. These actions do not reset all pre
 
     `ClearLocalStorageTimestamp` and `ClearTranslationCacheTimestamp` both start at `0`. They are invalidation markers, not durations or switches. The latter is set by **Refresh Translation Cache**, a scheduled task; there is no separate admin button with the personal cache-clear label.
 
-    For tag-cache configuration, see [Tags & Badges](../enhanced/tags.md). A translation reload still prefers a usable bundled locale; refreshing the CDN cache does not force the loader to replace it with an upstream translation.
+    For tag-cache configuration, see [Tags & Badges](../enhanced/tags.md). Fetching translations again still prefers a usable bundled locale; refreshing the CDN cache does not force the loader to replace it with an upstream translation.
 
 ## Scheduled Tasks
 
@@ -410,7 +409,7 @@ Run JE's background jobs manually or choose when they run.
 |---|---|---|
 | **Fetch Ratings from MDBList** | None | MDBList master, Fetch switch, valid key, and available quota. Fetches missing/stale movie/series ratings in batches and updates the server cache. Shows as failed when MDBList could not be read completely; what came in is kept. |
 | **Sync Ratings from MDBList to Jellyfin** | None | MDBList master, Sync switch, and usable cached data. Writes Jellyfin's rating fields locally. |
-| **Refresh Translation Cache** | Server startup | Signals clients to refresh translation caches on their next load. Can be run manually. |
+| **Refresh Translation Cache** | Server startup | Has clients fetch their translations again: open pages at once, others when they are opened. Can be run manually. |
 | **Refresh CDN Assets** | Server startup and every 24 hours | Refreshes server-local copies of external assets; no enable switch. |
 | **Sync Tags from *arr to Jellyfin** | None | Requires **Enable Tags Sync** and configured *arr integration. See [*arr Features](../arr/arr-features.md) and [*arr Settings](../arr/arr-settings.md) for prefixes, filters, and tag removal options before running. |
 
@@ -454,9 +453,9 @@ Keep maintenance on until you disable it, or set a duration.
 | **Disable remote connections** | Off | Under **Action**; disables remote access for affected non-admin users. With accounts enabled, LAN access remains available. |
 | **Affected Users** | **All non-admin users** | Choose **All non-admin users** or **Select specific users**. Shared with scheduled maintenance. Administrators are excluded from policy changes. |
 
-!!! warning "An empty user selection affects all non-admins"
+!!! warning "Select specific users: tick at least one"
 
-    An empty selection means all eligible non-admin users. **Deselect All** does not mean “affect nobody.”
+    With **Select specific users** and nobody ticked, **Apply** stores no maintenance setting and starts nothing; the page says so. **Deselect All** does not mean “affect nobody”: in the stored settings an empty list means all eligible non-admin users. A stored choice that cannot be read (a settings file that was damaged or edited by hand) starts no scheduled window: JE writes that to its log, and the page shows it with nobody ticked.
 
 ??? info "How it works"
 
@@ -498,7 +497,7 @@ Run a daily maintenance window using the server's local clock. Manual maintenanc
 
 !!! warning "Restoration and recovery"
 
-    JE restores only policy changes it recorded as applied. Accounts already disabled, or remote access already restricted before maintenance, stay that way. Partial failures can leave restoration pending. Preserve `maintenance-state.json`, check logs and actual user policies, and follow [Maintenance recovery](other-features.md#maintenance-recovery) if the journal is unreadable. Deleting it alone does not restore users.
+    JE restores only policy changes it made itself. Accounts already disabled, or remote access already restricted before maintenance, stay that way. Partial failures can leave restoration pending. Preserve `maintenance-state.json`, check logs and actual user policies, and follow [Maintenance recovery](other-features.md#maintenance-recovery) if the journal is unreadable. Deleting it alone does not restore users.
 
 ## Usage Statistics
 

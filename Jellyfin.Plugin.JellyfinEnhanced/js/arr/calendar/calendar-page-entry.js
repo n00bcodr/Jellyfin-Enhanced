@@ -1,180 +1,192 @@
-// /js/arr/calendar/calendar-page-entry.js
-// Calendar Page — what stands in for the page while it is delivered standalone (its
-// sidebar link; no Home tab, not Plugin Pages). The page's own modules then load when
-// it is opened (js/plugin.js, isEntryDelivered). At the moment the page's start-up
-// used to run at boot (stage 6, before it in FEATURE_INITIALIZERS order: right after
-// it), initializeEntry injects the page's CSS, the same sidebar link and the same
-// interception of the page's address; using either loads the page and shows it.
-// This module also resolves, as it loads, the drawer and the Plugin Pages link that
-// calendar-page-init.js reads (it did so itself when it always loaded at boot).
-// It loads with the page in every delivery, and does nothing once the page has run.
-(function () {
-  "use strict";
-
-  const JE = window.JellyfinEnhanced;
-  JE.internals = JE.internals || {};
-  const P = (JE.internals.calendarPage = JE.internals.calendarPage || {});
-
-  /** The page's component group (js/component-groups.json). */
-  const GROUP = "calendar-page";
-
-  // Resolved once at load, as calendar-page-init.js did when it loaded at boot.
-  const sidebar = document.querySelector('.mainDrawer-scrollContainer');
-  const pluginPagesExists = !!sidebar?.querySelector(
-    'a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.CalendarPage"]'
-  );
-  P.sidebar = sidebar;
-  P.pluginPagesExists = pluginPagesExists;
-
-  const logPrefix = '🪼 Jellyfin Enhanced: Calendar Page:';
-
-  /**
-   * The page's own show function, once its modules have run.
-   * @returns {Function|null}
-   */
-  function pageShow() {
-    return JE.calendarPage && typeof JE.calendarPage.showPage === "function" ? JE.calendarPage.showPage : null;
-  }
-
-  /**
-   * Whether the page's own modules have run, or have been asked for: its own
-   * start-up then adds the link and the interception.
-   * @returns {boolean}
-   */
-  function pageLoaded() {
-    return !!pageShow() || !!(JE.loader && JE.loader.state()[GROUP]);
-  }
-
-  /** Shows the page, loading it first if it has not loaded. */
-  function openPage() {
-    if (JE.loader) JE.loader.openPage(GROUP, pageShow);
-  }
-
-  /** Starts loading the page when the pointer or focus reaches its link. */
-  function prefetchPage() {
-    if (JE.loader && !pageLoaded()) JE.loader.prefetch(GROUP);
-  }
-
-  /**
-   * Intercepts hash/popstate changes to the page's address before Jellyfin's
-   * router (the same test as calendar-page-init.js).
-   * @param {HashChangeEvent|PopStateEvent} e
-   */
-  function interceptNavigation(e) {
-    const url = e?.newURL ? new URL(e.newURL) : window.location;
-    const hash = url.hash;
-    const path = url.pathname;
-    const matches = hash.startsWith("#/calendar") || path === "/calendar";
-    if (matches) {
-      if (e?.stopImmediatePropagation) e.stopImmediatePropagation();
-      if (e?.preventDefault) e.preventDefault();
-      openPage();
-    }
-  }
-
-  /** Opens the page when the address is already its own (as its start-up did). */
-  function handleNavigation() {
-    const hash = window.location.hash;
-    const path = window.location.pathname;
-    if (hash === "#/calendar" || path === "/calendar") {
-      openPage();
-    }
-  }
-
-  /**
-   * Injects the sidebar link: the markup and place of calendar-page-init.js's
-   * own link, opening the page through the loader.
-   */
-  function injectNavigation() {
-    const config = JE.pluginConfig || {};
-    if (!config.CalendarPageEnabled) return;
-    if (pluginPagesExists && config.CalendarUsePluginPages) return;
-    if (config.CalendarUseCustomTabs) return; // Skip if using custom tabs
-    if (config.CalendarUseNativeTab) return; // Skip if using the native tab
-
-    // Hide plugin page link if it exists
-    const pluginPageItem = sidebar?.querySelector(
-      'a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.CalendarPage"]'
-    );
-
-    if (pluginPageItem) {
-      pluginPageItem.style.setProperty('display', 'none', 'important');
-    }
-
-    // Check if already exists
-    if (document.querySelector(".je-nav-calendar-item")) {
-      return;
-    }
-
-    const jellyfinEnhancedSection = document.querySelector('.jellyfinEnhancedSection');
-
-    if (jellyfinEnhancedSection) {
-      const navItem = document.createElement("a", "emby-linkbutton");
-      navItem.className =
-        "navMenuOption lnkMediaFolder emby-button je-nav-calendar-item";
-      navItem.href = "#";
-      navItem.innerHTML = `
-        <span class="navMenuOptionIcon material-icons">calendar_today</span>
-        <span class="sectionName navMenuOptionText">${window.JellyfinEnhanced.t("calendar_title")}</span>
-      `;
-      navItem.addEventListener("click", (e) => {
-        e.preventDefault();
-        openPage();
-      });
-      navItem.addEventListener("pointerenter", prefetchPage);
-      navItem.addEventListener("focus", prefetchPage);
-
-      jellyfinEnhancedSection.appendChild(navItem);
-      console.log(`${logPrefix} Navigation item injected`);
-    } else {
-      console.log(`${logPrefix} jellyfinEnhancedSection not found, will wait for it`);
-    }
-  }
-
-  /**
-   * Puts the link back when Jellyfin rebuilds the sidebar (the same watcher id
-   * as the page, whose own registration replaces this one when it loads).
-   */
-  function setupNavigationWatcher() {
-    const config = JE.pluginConfig || {};
-    if (!config.CalendarPageEnabled) return;
-    if (pluginPagesExists && config.CalendarUsePluginPages) return;
-    if (config.CalendarUseCustomTabs) return; // Don't watch if using custom tabs
-    if (config.CalendarUseNativeTab) return; // Don't watch if using the native tab
-
-    JE.helpers.onSidebarRebuilt('calendar', '.je-nav-calendar-item', () => {
-      // Re-check config each time to avoid injecting when settings change
-      const currentConfig = JE.pluginConfig || {};
-      if (currentConfig.CalendarUseCustomTabs) return;
-      if (currentConfig.CalendarUseNativeTab) return;
-      if (pluginPagesExists && currentConfig.CalendarUsePluginPages) return;
-      console.log(`${logPrefix} Sidebar rebuilt, re-injecting navigation`);
-      injectNavigation();
+(() => {
+"use strict";
+(() => {
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE, feature) {
+    let started = false;
+    return JE.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
     });
   }
 
-  /**
-   * Stage 6, right after the page's own initializer: when the page has not
-   * loaded, does what its start-up did at boot until the page is opened (the
-   * page CSS, the sidebar link, the address interception).
-   */
-  function initializeEntry() {
-    if (pageLoaded()) return;
-    const config = JE.pluginConfig || {};
-    if (!config.CalendarPageEnabled) return;
-
-    P.injectStyles();
-
-    if (pluginPagesExists && config.CalendarUsePluginPages) return;
-
-    injectNavigation();
-    setupNavigationWatcher();
-
-    window.addEventListener("hashchange", interceptNavigation, true);
-    window.addEventListener("popstate", interceptNavigation, true);
-
-    handleNavigation();
+  // client/src/features/shared/dom.ts
+  function createCustomElement(tag, is) {
+    const create = document.createElement;
+    const element = create.call(document, tag, is);
+    if (element.getAttribute("is") !== is) element.setAttribute("is", is);
+    return element;
   }
 
-  P.initializeEntry = initializeEntry;
+  // client/src/features/shared/standalone-page.ts
+  var pageHeading = () => document.querySelector(".headerLeft .pageTitle");
+  var showsTitle = (name, heading = pageHeading()) => !!name && document.title === name && (!heading || heading.textContent === name);
+  var DRAWER = ".mainDrawer-scrollContainer";
+  var pluginPageLink = (page) => `a[is="emby-linkbutton"][data-itemid="Jellyfin.Plugin.JellyfinEnhanced.${page}"]`;
+  var findPluginPageLink = (pluginPage) => document.querySelector(DRAWER)?.querySelector(pluginPageLink(pluginPage)) ?? null;
+  function buildLink(page, open) {
+    const item = createCustomElement("a", "emby-linkbutton");
+    item.classList.add("navMenuOption", "lnkMediaFolder", "emby-button", page.link.className);
+    item.href = "#";
+    const icon = document.createElement("span");
+    icon.className = "navMenuOptionIcon material-icons";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = page.link.icon;
+    const label = document.createElement("span");
+    label.className = "sectionName navMenuOptionText";
+    label.textContent = page.link.title();
+    item.append(icon, label);
+    item.addEventListener("click", (event) => {
+      event.preventDefault();
+      open();
+    });
+    return item;
+  }
+  function retitle(view, title) {
+    const before = view?.getAttribute("data-title");
+    if (!view || !before || before === title) return;
+    view.setAttribute("data-title", title);
+    const heading = pageHeading();
+    if (!showsTitle(before, heading)) return;
+    document.title = title;
+    if (heading) heading.textContent = title;
+  }
+  var listed = (page) => page.forPluginPages() && (!!findPluginPageLink(page.pluginPage) || !!document.querySelector(`a[data-plugin-pages][href$="/JellyfinEnhanced/${page.pluginPage}" i]`));
+  var onPluginPages = (page) => page.forPluginPages() && !!findPluginPageLink(page.pluginPage);
+  var hasAddress = (page) => page.enabled() && (page.opensBesideTab === true || !page.tabbed());
+  var opensAtAddress = (page) => hasAddress(page) && !onPluginPages(page);
+  async function openPage(JE, group, resolveShow, at = () => false) {
+    const shown = await JE.loader?.openPage?.(group, resolveShow);
+    const { hash, pathname } = window.location;
+    if (shown === false && !resolveShow() && !(at({ hash: hash.replace(/\?.*/, ""), pathname }) && document.querySelector(".je-page-wait"))) JE.toast?.(JE.t?.("page_load_failed") ?? "", void 0, { failed: true });
+  }
+  function createPageEntry(JE, page, resolveShow) {
+    const at = (url) => page.ownsAddress(url.hash, url.pathname);
+    const open = () => {
+      void openPage(JE, page.group, resolveShow, at);
+    };
+    function interceptNavigation(event) {
+      const url = event instanceof HashChangeEvent && event.newURL ? new URL(event.newURL) : window.location;
+      if (!page.intercepts?.(url.hash, url.pathname) || !opensAtAddress(page)) return;
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      window.dispatchEvent(event instanceof PopStateEvent ? new PopStateEvent("je:popstate", { state: event.state }) : new Event("je:hashchange"));
+      open();
+    }
+    const ownLink = () => document.querySelector(`.${page.link.className}`);
+    const ownView = () => [...document.querySelectorAll(".page[data-url][data-title]")].find((view) => page.ownsAddress(view.getAttribute("data-url") ?? "", "")) ?? null;
+    function placeLink() {
+      if (!page.enabled() || page.tabbed() || listed(page)) {
+        ownLink()?.remove();
+        return;
+      }
+      if (ownLink()) return;
+      const section = document.querySelector(".jellyfinEnhancedSection");
+      if (!section) return;
+      const item = buildLink(page, open);
+      const approach = () => {
+        JE.loader?.prefetch(page.group);
+      };
+      item.addEventListener("pointerenter", approach);
+      item.addEventListener("focus", approach);
+      const previous = (page.link.after ?? []).map((name) => section.querySelector(`.${name}`)).find(Boolean);
+      section.insertBefore(item, previous?.nextSibling ?? null);
+    }
+    const leave = () => {
+      if (at(window.location)) window.location.hash = "#/home";
+    };
+    return {
+      words: true,
+      enabled: () => hasAddress(page),
+      start(undo) {
+        undo(leave);
+        undo(() => {
+          ownLink()?.remove();
+        });
+        if (page.intercepts) for (const type of ["hashchange", "popstate"]) {
+          window.addEventListener(type, interceptNavigation);
+          undo(() => {
+            window.removeEventListener(type, interceptNavigation);
+          });
+        }
+        let arrival;
+        const awaitPluginPages = () => {
+          arrival?.unsubscribe();
+          arrival = page.forPluginPages() && typeof PluginPages !== "undefined" ? JE.helpers?.onBodyMutation?.(`${page.watcher}-plugin-pages`, () => {
+            if (!listed(page)) return;
+            arrival?.unsubscribe();
+            placeLink();
+          }, { outsideCards: true }) : void 0;
+        };
+        undo(() => {
+          arrival?.unsubscribe();
+        });
+        const place = () => {
+          placeLink();
+          awaitPluginPages();
+        };
+        undo(JE.helpers?.onSidebarRebuilt?.(page.watcher, `.${page.link.className}`, place));
+        place();
+        if (at(window.location) && opensAtAddress(page) && !JE.loader?.state()[page.group]) open();
+        return (change) => {
+          if (change.words) {
+            ownLink()?.remove();
+            retitle(ownView(), page.link.title());
+          }
+          place();
+        };
+      }
+    };
+  }
+
+  // client/src/host/context.ts
+  function sharedModule(id) {
+    const namespace = window.JellyfinEnhanced?.core?.sharedModules?.[id];
+    if (!namespace) throw new Error(`${id} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);
+    return namespace;
+  }
+  function sharedExport(namespace, name) {
+    return namespace[name];
+  }
+
+  // client/generated-shared/stub/client/src/features/calendar/host.ts
+  var shared = /* @__PURE__ */ sharedModule("features/calendar/host");
+  var export0 = /* @__PURE__ */ sharedExport(shared, "calendarHost");
+
+  // client/src/features/calendar/standalone.ts
+  function calendarStandalone(JE) {
+    return {
+      group: "calendar-page",
+      watcher: "calendar",
+      logPrefix: "🪼 Jellyfin Enhanced: Calendar Page:",
+      pluginPage: "CalendarPage",
+      link: { className: "je-nav-calendar-item", icon: "calendar_today", title: () => JE.t("calendar_title") },
+      enabled: () => !!JE.pluginConfig?.CalendarPageEnabled,
+      tabbed: () => !!(JE.pluginConfig?.CalendarUseCustomTabs || JE.pluginConfig?.CalendarUseNativeTab),
+      forPluginPages: () => !!JE.pluginConfig?.CalendarUsePluginPages,
+      opensBesideTab: true,
+      ownsAddress: (hash, path) => hash === "#/calendar" || path === "/calendar",
+      intercepts: (hash, path) => hash.startsWith("#/calendar") || path === "/calendar"
+    };
+  }
+
+  // client/src/features/calendar/calendar-page-entry.ts
+  (function() {
+    "use strict";
+    const { JE, P } = export0();
+    const page = calendarStandalone(JE);
+    const start = liveFeature(JE, {
+      name: "calendar-address",
+      config: ["CalendarPageEnabled", "CalendarUseCustomTabs", "CalendarUseNativeTab", "CalendarUsePluginPages"],
+      ...createPageEntry(JE, page, () => JE.calendarPage?.showPage)
+    });
+    P.initializeEntry = () => {
+      if (!page.enabled()) return;
+      P.injectStyles(false);
+      start();
+    };
+  })();
 })();
+})();
+//# sourceMappingURL=calendar-page-entry.js.map

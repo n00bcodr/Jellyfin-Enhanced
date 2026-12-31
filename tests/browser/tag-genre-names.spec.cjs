@@ -1,4 +1,4 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect, loadScripts, fixtureFont, finishTransitions } = require('./helpers/tag-page.cjs');
 const s = require('./helpers/settings-surfaces.cjs');
 
 // Standing guard (improvements review, rounds 1 and 2): a revealed card's genre names stay beside their icons, inside
@@ -47,20 +47,25 @@ const collisions = (page) => page.evaluate(() => {
  * another chip on the same line, laid out by fixed CSS as the layout stylesheet places them.
  */
 async function syntheticCard(page, { slot, chip = null, names = ['Science Fiction', 'Thriller', 'Drama'], width = 240, css = '', tip = '', height = 360 }) {
-  await s.base(page);
-  await s.load(page, ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js']);
+  if (!await page.evaluate(() => !!window.JellyfinEnhanced)) {
+    await page.setContent('<!doctype html><html><body></body></html>');
+    await page.evaluate(() => { window.JellyfinEnhanced = { core: {}, helpers: {}, internals: {}, pluginConfig: {}, currentSettings: { tagLayoutSettingsVersion: 1 }, t: (key) => key,
+      tagPipeline: { registerRenderer() {}, clearProcessed() {}, scheduleScan() {} } }; });
+    await loadScripts(page, ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js']);
+    await fixtureFont(page);
+  }
   await page.evaluate(({ slot, chip, names, width, css, tip, height }) => {
     const row = slot === 'tc' || slot === 'bc';
     const place = { tc: 'top:6px;left:0;right:0;justify-content:center', bc: 'bottom:6px;left:0;right:0;justify-content:center', tr: 'top:6px;right:6px', tl: 'top:6px;left:6px' }[slot];
     // As the stylesheets place them (genretags.js, tag-layout-styles.js): the bound only ever sets inline styles.
     const float = slot === 'tl' ? 'left:calc(100% + 4px)' : 'right:calc(100% + 4px)';
     const style = `<style>.genre-tag{position:relative;display:inline-flex;width:26px;height:26px;box-sizing:border-box;border:1px solid #888;border-radius:50%;background:#222}
-      .genre-tag .genre-text{position:absolute;${float};top:50%;transform:translateY(-50%);white-space:nowrap;font:500 11px sans-serif;padding:2px 6px;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;background:#111;color:#eee}
+      .genre-tag .genre-text{position:absolute;${float};top:50%;transform:translateY(-50%);white-space:nowrap;font:500 11px Fixture;padding:2px 6px;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;background:#111;color:#eee}
       .genre-tag .genre-text[data-je-genre-fit="hidden"]{display:none}
-      .je-tag-host > .je-tag-more-tip{position:absolute;top:6px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 12px);box-sizing:border-box;padding:3px 7px;font:600 11px/1.25 sans-serif;background:#111;color:#fff}
+      .je-tag-host > .je-tag-more-tip{position:absolute;top:6px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 12px);box-sizing:border-box;padding:3px 7px;font:600 11px/1.25 Fixture;background:#111;color:#fff}
       .je-tag-host > .je-tag-more-tip[data-je-tip-fit="hidden"]{display:none}${css}</style>`;
     const tag = (name) => `<span class="genre-tag" title="${name}"><span class="genre-text">${name}</span></span>`;
-    const other = chip ? `<div class="je-tag-slot" data-je-slot="${chip.slot}" style="position:absolute;display:flex;${chip.css}"><div data-je-group="quality"><span class="quality-overlay-label" style="display:inline-block;padding:2px 6px;font:700 11px sans-serif;background:#1e88e5;color:#fff">${chip.text}</span></div></div>` : '';
+    const other = chip ? `<div class="je-tag-slot" data-je-slot="${chip.slot}" style="position:absolute;display:flex;${chip.css}"><div data-je-group="quality"><span class="quality-overlay-label" style="display:inline-block;padding:2px 6px;font:700 11px Fixture;background:#1e88e5;color:#fff">${chip.text}</span></div></div>` : '';
     document.body.innerHTML = style + `<div class="card je-tag-reveal" style="position:relative;width:${width}px;height:${height}px;margin:40px;background:#345">
       <div class="je-tag-host" style="position:absolute;inset:0">
         <div class="je-tag-slot" data-je-slot="${slot}" style="position:absolute;display:flex;${place}"><div data-je-group="genre" style="display:flex;flex-direction:${row ? 'row' : 'column'};gap:4px">${names.map(tag).join('')}</div></div>
@@ -107,7 +112,7 @@ test('a name with room for under 60% of itself is left out rather than cut to a 
   // A card where about half of "Science Fiction" fits beside its icon: more than the 24px floor, less than 60%.
   await syntheticCard(page, { slot: 'tr', chip: { slot: 'tl', css: 'top:6px;left:6px', text: 'DOLBY VISION' }, width: 183 });
   const room = await page.evaluate(() => document.querySelector('.genre-tag').getBoundingClientRect().left - 4 - (document.querySelector('.quality-overlay-label').getBoundingClientRect().right + 4));
-  const natural = await page.evaluate(() => { const probe = document.createElement('span'); probe.style.cssText = 'position:absolute;white-space:nowrap;font:500 11px sans-serif;padding:2px 6px'; probe.textContent = 'Science Fiction'; document.body.append(probe); const w = probe.getBoundingClientRect().width; probe.remove(); return w; });
+  const natural = await page.evaluate(() => { const probe = document.createElement('span'); probe.style.cssText = 'position:absolute;white-space:nowrap;font:500 11px Fixture;padding:2px 6px'; probe.textContent = 'Science Fiction'; document.body.append(probe); const w = probe.getBoundingClientRect().width; probe.remove(); return w; });
   expect(room).toBeGreaterThan(24);
   expect(room).toBeLessThan(0.6 * natural);
   const [first] = await modes(page);
@@ -135,13 +140,15 @@ test('names custom CSS shows inline (position: static) are never marked or moved
 for (const surface of ['hub', 'adminPage']) for (const width of [1400, 420]) {
   test(`the ${surface} preview's Hover view: genre names never cover a chip or leave their card at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
-    if (surface === 'hub') await s.hub(page, { settings: { genreTagsEnabled: true } });
-    else await s.adminPage(page, { plugin: { GenreTagsEnabled: true } });
+    if (surface === 'hub') await s.hub(page, { settings: { genreTagsEnabled: true }, painted: false });
+    else await s.adminPage(page, { plugin: { GenreTagsEnabled: true }, painted: false });
     if (surface === 'adminPage') await page.evaluate(() => window.admin.openTab('layout'));
     const toggle = page.locator(surface === 'hub' ? '#jeMthStripToggle' : '.je-ta-preview-toggle');
     if (await toggle.isVisible()) await toggle.click();
     await page.locator('.je-mtp [data-view="hover"]').first().click();
-    await page.waitForTimeout(500);
+    // The names are placed with the click; what fades in or moves is brought to its end.
+    await page.evaluate(() => window.JellyfinEnhanced.core.tagLayout.flushFit());
+    await finishTransitions(page);
     const bounded = await page.$$eval('.je-mtp-card .je-tag-host .genre-text', (els) => els.filter((el) => el.dataset.jeGenreFit).length);
     expect(bounded).toBeGreaterThan(0);
     expect(await collisions(page)).toEqual([]);

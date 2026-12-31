@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, plain, deferred } from '../helpers/harness.mjs';
+import { pressEnter } from '../helpers/window-keys.mjs';
 
 const KIDS = '22222222222222222222222222222222';
 const MOVIE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -8,7 +9,7 @@ const SERIES = 'cccccccccccccccccccccccccccccccc';
 
 /**
  * The real "Where each look applies" section over the real layout controller and tag look module, with the
- * Jellyfin API mocked: /UserViews, /Genres, /Users/{id}/Items and the
+ * Jellyfin API mocked: /UserViews, /Genres, /Items and the
  * tag pipeline's /tag-data (batch mode: no server tag cache). With realSave
  * the real JE.saveUserSettings posts the settings, failing with HTTP 500
  * while saveStatus is 500.
@@ -34,7 +35,7 @@ function setup(t, { settings = {}, genresFail = false, html = '', tagData = id =
         if (u.pathname.includes('/JellyfinEnhanced/tag-data/')) return { Items: (await Promise.all(JSON.parse(data).map(tagData))).filter(Boolean) };
         if (u.pathname.includes('/JellyfinEnhanced/user-settings/')) {
           if (io.saveStatus !== 200) throw Object.assign(new Error('Internal Server Error'), { status: io.saveStatus });
-          writes.push(JSON.parse(data));
+          writes.push(JSON.parse(data).Settings);
           return null;
         }
         if (u.pathname.endsWith('/UserViews')) return { Items: [{ Id: KIDS, Name: 'Kids' }, { Id: '33333333-3333-3333-3333-333333333333', Name: 'Movies' }] };
@@ -48,6 +49,7 @@ function setup(t, { settings = {}, genresFail = false, html = '', tagData = id =
   });
   t.after(() => h.close());
   const files = ['core/ui-kit.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'core/tag-look.js', 'enhanced/settingspanel/ui-panel-tag-looks.js', 'tags/tag-pipeline.js', 'enhanced/settingspanel/ui-panel-tag-preview.js', 'tags/tag-item-editor.js'];
+  if (realSave) { h.JE.userConfig ||= {}; h.JE.userConfig.settingsRevision = 'fixture-loaded'; }
   if (realSave) files.unshift('tags/rating-sources.js', 'enhanced/config.js');
   for (const file of files) h.load(file);
   h.JE.toast = message => toasts.push(message);
@@ -279,6 +281,8 @@ test('focus recovers after every rule change: moves to an end, deletes in the mi
   // Deleting a middle rule: the next rule's Delete.
   h.click(h.buttonIn(row('c'), 'reviews_delete'));
   assert.equal(h.document.activeElement, h.buttonIn(row('a'), 'reviews_delete'));
+  pressEnter(h, true);
+  assert.ok(row('a'), 'the key of that press, held down, deletes no second rule');
   // Deleting the last one left: the previous rule's, then the empty list.
   h.click(h.buttonIn(row('a'), 'reviews_delete'));
   assert.equal(h.document.activeElement, h.buttonIn(row('b'), 'reviews_delete'));
@@ -315,6 +319,7 @@ test('the locked list loads titles once its tab shows, in batches of 50, and unl
   await h.settle(); await h.settle();
   const itemRequests = h.requests.filter(u => u.includes('/Items'));
   assert.equal(itemRequests.length, 2);
+  assert.ok(itemRequests.every(u => new URL(u).pathname === '/Items' && new URL(u).searchParams.get('userId')), itemRequests[0]);
   assert.deepEqual(itemRequests.map(u => new URL(u).searchParams.get('Ids').split(',').length), [50, 10]);
   const items = () => Array.from(h.mount().querySelectorAll('.je-tag-looks-locked-list li'));
   assert.equal(items().length, 60);
@@ -351,6 +356,8 @@ test('the locked list loads titles once its tab shows, in batches of 50, and unl
   assert.equal(Object.keys(h.writes.at(-1).tagLayoutLocks).length, 59);
   assert.equal(h.toasts.at(-1), 'tag_look_unlocked_toast');
   assert.equal(h.document.activeElement?.dataset.jeFocusKey, second.dataset.jeFocusKey, 'focus moves to the next item\'s Unlock');
+  pressEnter(h, true);
+  assert.equal(h.document.activeElement.dataset.jeFocusKey, second.dataset.jeFocusKey, 'the key held down unlocks no second one');
 
   h.click(all);
   assert.equal(all.textContent, 'tag_looks_unlock_all_confirm', 'asks for a second click');
@@ -399,6 +406,20 @@ test('a save that fails with HTTP 500 resolves false, restores the locks and rul
   await h.settle(); await h.settle();
   assert.deepEqual(h.writes.at(-1).TagLookRules ?? h.writes.at(-1).tagLookRules, []);
   assert.equal(h.rows().length, 0);
+});
+
+test('a rule saved for somebody who has left is told to nobody, neither as saved nor as failed', async t => {
+  for (const answer of ['resolve', 'reject']) {
+    const h = setup(t, { settings: { tagLookRules: [kidsRule] } }), save = {};
+    await h.open();
+    h.JE.saveUserSettings = () => new Promise((resolve, reject) => { Object.assign(save, { resolve, reject }); });
+    h.click(h.buttonIn(h.mount(), 'reviews_delete'));
+    await h.settle();
+    h.io.epoch++; h.io.user = 'somebody-else';
+    save[answer](answer === 'reject' ? new Error('offline') : undefined);
+    await h.settle(); await h.settle();
+    assert.deepEqual(h.toasts, [], answer);
+  }
 });
 
 test('rule actions only stick when the entire form fits in the visible scroller', async t => {
@@ -455,6 +476,50 @@ test('the phone landing puts the form before saved rules, and restores desktop o
   assert.equal(h.document.activeElement, field);
 });
 
+test('what arrives while the panel is closed is there when it is shown again, and "Unlock all" asks again', async t => {
+  const h = setup(t, { settings: { tagLookRules: [kidsRule], tagLayoutLocks: { [MOVIE]: { layout: 'bands', density: 'full', lockedAt: 1 } } } });
+  let shownAgain;
+  h.JE.internals.enhancedUi.wireTagLooks({ resetAutoCloseTimer() {}, onShowAgain: fn => { shownAgain = fn; } });
+  h.JE.internals.enhancedUi.tagLooksPanel.show();
+  const mount = h.mount(), page = mount.parentNode;
+  mount.remove();
+  await h.settle(); await h.settle();
+  page.append(mount);
+  shownAgain();
+  await h.settle(); await h.settle();
+  assert.match(h.rows()[0], /tag_looks_cond_library:Kids/);
+  assert.match(mount.querySelector('.je-tag-looks-locked-list li').textContent, /Title aa/);
+  const later = [], timers = h.window.setTimeout, unlock = mount.querySelector('.je-tag-looks-unlock-all');
+  h.window.setTimeout = (callback, ms) => { later.push({ callback, ms }); return 0; };
+  h.click(unlock);
+  h.window.setTimeout = timers;
+  assert.equal(unlock.textContent, 'tag_looks_unlock_all_confirm');
+  mount.remove();
+  for (const { callback } of later) callback();
+  page.append(mount);
+  assert.equal(unlock.textContent, 'tag_looks_unlock_all');
+  h.click(unlock);
+  assert.equal(Object.keys(h.JE.currentSettings.tagLayoutLocks).length, 1, 'the first press only asks');
+});
+
+test('a panel is not kept with names that could not be loaded', async t => {
+  for (const [what, path] of [['the libraries', '/UserViews'], ['the genres', '/Genres'], ['the titles of locked items', '/Items']]) {
+    const h = setup(t, { settings: { tagLayoutLocks: { [MOVIE]: { layout: 'bands', density: 'full', lockedAt: 1 } } } });
+    const { ajax } = h.window.ApiClient;
+    let incomplete = 0;
+    const open = async () => {
+      h.JE.internals.enhancedUi.wireTagLooks({ incomplete: () => { incomplete++; } });
+      h.JE.internals.enhancedUi.tagLooksPanel.show();
+      await h.settle(); await h.settle();
+    };
+    await open();
+    assert.equal(incomplete, 0, what);
+    h.window.ApiClient.ajax = async request => { if (new URL(request.url).pathname.endsWith(path)) throw new Error('offline'); return ajax(request); };
+    await open();
+    assert.equal(incomplete, 1, what);
+  }
+});
+
 test('a lock kept or changed elsewhere (the item editor) shows in the locked list at once', async t => {
   const h = setup(t, { settings: { tagLayoutLocks: { [MOVIE]: { layout: 'bands', density: 'compact', lockedAt: 1 } } } });
   await h.open();
@@ -467,4 +532,57 @@ test('a lock kept or changed elsewhere (the item editor) shows in the locked lis
   await h.settle(); await h.settle();
   assert.equal(text().length, 2);
   assert.equal(h.mount().querySelector('[data-je-row="locked"] .je-tag-looks-count').textContent, '2');
+});
+
+/** The open rule form while the user's libraries and genres are still on their way; `arrive` lets them in. */
+async function openEarly(t, settings = {}) {
+  const h = setup(t, { settings: { tagLookRules: [], ...settings }, html: '<button id="elsewhere"></button>' });
+  const late = deferred(), ajax = h.window.ApiClient.ajax;
+  h.window.ApiClient.ajax = async (request) => { if (/\/(UserViews|Genres)$/.test(new URL(request.url).pathname)) await late.promise; return ajax(request); };
+  await h.open();
+  const part = (name) => h.form().querySelector(`[data-je-${name}]`);
+  return { ...h, part,
+    choose: (name, value) => { const el = part(name); el.value = value; el.dispatchEvent(new h.window.Event('change', { bubbles: true })); },
+    names: () => Array.from(part('cond-value').options, (o) => o.textContent),
+    async arrive() { late.resolve(); await h.settle(); await h.settle(); await h.settle(); } };
+}
+
+test('libraries and genres that arrive late leave the rule being written as it is', async t => {
+  const h = await openEarly(t);
+  h.choose('cond-field', 'type');
+  h.choose('cond-value', 'Movie');
+  h.choose('rule-layout', 'bands');
+  h.document.getElementById('elsewhere').focus();
+  await h.arrive();
+  assert.deepEqual(['cond-field', 'cond-value', 'rule-layout'].map((name) => h.part(name).value), ['type', 'Movie', 'bands']);
+});
+
+test('libraries that arrive late are in the list that has the focus', async t => {
+  const h = await openEarly(t);
+  const list = h.part('cond-value');
+  list.focus();
+  await h.arrive();
+  assert.deepEqual(h.names(), ['tag_looks_choose', 'Kids', 'Movies']);
+  assert.equal(h.document.activeElement, h.part('cond-value'), 'the focus stays');
+  assert.equal(h.part('cond-value').value, '', 'nothing is chosen for the user');
+});
+
+test('a rule opened for a change before the libraries arrive names its library once they are there', async t => {
+  const h = await openEarly(t, { tagLookRules: [kidsRule] });
+  h.click(h.buttonIn(h.mount().querySelector('[data-je-rule-id="kids"]'), 'reviews_edit'));
+  assert.equal(h.part('cond-value').selectedOptions[0].textContent, 'tag_looks_unknown_library');
+  await h.arrive();
+  assert.equal(h.part('cond-value').value, KIDS);
+  assert.deepEqual(h.names(), ['tag_looks_choose', 'Kids', 'Movies']);
+});
+
+for (const typing of [true, false]) test(`genres that arrive late ${typing ? 'leave the genre alone while it is typed' : 'become a list with the genre that was typed'}`, async t => {
+  const h = await openEarly(t);
+  h.choose('cond-field', 'genre');
+  h.choose('cond-value', 'drama');
+  if (typing) h.part('cond-value').focus();
+  await h.arrive();
+  const value = h.part('cond-value');
+  if (typing) assert.deepEqual([value.tagName, value.value, h.document.activeElement === value], ['INPUT', 'drama', true]);
+  else assert.deepEqual([value.value, h.names()], ['Drama', ['tag_looks_choose', 'Animation', 'Drama']]);
 });

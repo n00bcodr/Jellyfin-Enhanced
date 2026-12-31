@@ -1,4 +1,4 @@
-/* Saved changes, undo, history and Apply (Configuration/page/42-autosave.js). */
+/* Saved changes, undo, history and Apply (client/src/admin/config/page/autosave.ts, changes-view.ts). */
 .je-changes [hidden] { display: none !important; }
 .je-changes-stack {
     position: fixed; right: 20px; bottom: 20px; z-index: 2000;
@@ -19,8 +19,10 @@
 .je-changes-warn { border-color: rgba(251, 191, 36, 0.45); }
 .je-changes-warn .je-changes-icon.material-icons { background: rgba(251, 191, 36, 0.16); color: var(--je-warn-text, #fbbf24); }
 .je-changes-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; overflow-wrap: anywhere; }
-.je-changes-text span { font-size: 0.85em; opacity: 0.7; }
-.je-changes-warn .je-changes-text span { opacity: 1; }
+.je-changes-text > span { font-size: 0.85em; opacity: 0.7; }
+/* An arrow or another sign that Jellyfin's first web font does not have (client/src/admin/config/domain/signs.ts). */
+.je-sign { font-family: sans-serif; }
+.je-changes-warn .je-changes-text > span { opacity: 1; }
 /* In the corner the cards sit over other cards of the same shade, so they carry a coloured edge. */
 .je-changes-stack .je-changes-card {
     border: 2px solid var(--primary-accent-color, #00a4dc);
@@ -78,7 +80,8 @@
 .je-changes-chip.je-changes-new { background: color-mix(in srgb, var(--primary-accent-color, #00a4dc) 25%, transparent); }
 .je-changes-row > .je-changes-btn { grid-column: 2; }
 .je-changes-row > .je-changes-back { display: none; grid-column: 1; justify-self: start; margin-top: 4px; padding: 4px 0; font-size: 0.85em; text-align: left; }
-.je-changes-row:hover > .je-changes-back, .je-changes-row:focus-within > .je-changes-back { display: inline-flex; }
+/* Right after the words it is the row's only button: hidden, the keyboard would have nothing to reach the row by. */
+.je-changes-row:hover > .je-changes-back, .je-changes-row:focus-within > .je-changes-back, .je-changes-what + .je-changes-back { display: inline-flex; }
 .je-changes-empty { margin: 14px; opacity: 0.6; }
 
 /* Without a pointer to hover with, the second action is always there. */

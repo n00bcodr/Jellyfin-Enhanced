@@ -1,58 +1,21 @@
-// /js/jellyseerr/recommendations/recommendations-styles.js
-// Recommendations Page — tile and category-page styles (split from recommendations.js).
-// This module loads at boot while the page is delivered standalone (in the
-// recommendations-entry group; the page itself loads when it is opened), and with the
-// page otherwise. Its one rule that reaches outside the page, the global
-// .je-msym-rounded icon rule, is injected as this module loads, where the whole sheet
-// used to be. The rest is injected by the page's modules as they load
-// (P.injectTileStyles), so it still comes after the Seerr group's CSS, which loads
-// with the page and which it overrides at equal specificity.
-(function () {
-  "use strict";
-
-  const JE = window.JellyfinEnhanced;
-  JE.internals = JE.internals || {};
-  const P = (JE.internals.recommendationsPage = JE.internals.recommendationsPage || {});
-
-  /**
-   * Injects the page's global icon rule (JE's rounded Material Symbols), which
-   * other features' icons pick up as well.
-   */
-  function injectIconStyles() {
-    if (document.getElementById('je-recommendations-icon-styles')) return;
-    const style = document.createElement('style');
-    style.id = 'je-recommendations-icon-styles';
-    style.textContent = `
-      .je-msym-rounded {
-        font-family: 'JE Material Symbols Rounded';
-        font-weight: normal;
-        font-style: normal;
-        font-size: 24px;
-        line-height: 1;
-        letter-spacing: normal;
-        text-transform: none;
-        display: inline-block;
-        white-space: nowrap;
-        word-wrap: normal;
-        direction: ltr;
-        -webkit-font-feature-settings: 'liga';
-        -moz-font-feature-settings: 'liga';
-        font-feature-settings: 'liga';
-        -webkit-font-smoothing: antialiased;
-      }
-    `;
+(() => {
+"use strict";
+(() => {
+  // client/src/features/seerr/discovery/style-once.ts
+  function injectStyleOnce(id, css) {
+    if (typeof document === "undefined" || !document.head || document.getElementById(id)) return;
+    const style = document.createElement("style");
+    style.id = id;
+    style.textContent = css;
     document.head.appendChild(style);
   }
 
-  /**
-   * Injects the page's own styles: tiles, rows, filters and the category page.
-   */
-  function injectTileStyles() {
-    if (document.getElementById('je-recommendations-tile-styles')) return;
-    const style = document.createElement('style');
-    style.id = 'je-recommendations-tile-styles';
-    style.textContent = `
-      #je-recommendations-container { padding: 5em 0.5em 0; }
+  // client/src/features/seerr/recommendations/recommendation-icons.css
+  var recommendation_icons_default = "      .je-msym-rounded {\n        font-family: 'JE Material Symbols Rounded';\n        font-weight: normal;\n        font-style: normal;\n        font-size: 24px;\n        line-height: 1;\n        letter-spacing: normal;\n        text-transform: none;\n        display: inline-block;\n        white-space: nowrap;\n        word-wrap: normal;\n        direction: ltr;\n        -webkit-font-feature-settings: 'liga';\n        -moz-font-feature-settings: 'liga';\n        font-feature-settings: 'liga';\n        -webkit-font-smoothing: antialiased;\n      }\n";
+
+  // client/src/features/seerr/recommendations/recommendation-tiles.css
+  var recommendation_tiles_default = `      #je-recommendations-container { padding: 5em 0.5em 0; }
+
       [dir="ltr"] .je-pad-left {
         padding-left: max(3.3vw, env(safe-area-inset-left)) !important;
       }
@@ -65,13 +28,12 @@
       [dir="rtl"] .je-pad-right {
         padding-left: max(3.3vw, env(safe-area-inset-left)) !important;
       }
-      /* The items container carries the page padding (je-pad-*); once Jellyfin's
-         scroller upgrades it adds its own side padding too, which pushed the
-         first card ~3.3vw to the right of the section heading. */
-      .je-recommendations-section .emby-scroller {
-        padding-left: 0 !important;
-        padding-right: 0 !important;
-      }
+      /* The first card stands under its heading. Jellyfin's own rule for that (emby-scroller.scss) comes with Home: after a
+         reload of this page it is not there. */
+      [dir="ltr"] .je-recommendations-section .card > .cardBox,
+      [dir="ltr"] #je-recommendations-category-container > .card > .cardBox { margin-left: 0; margin-right: 1.2em; }
+      [dir="rtl"] .je-recommendations-section .card > .cardBox,
+      [dir="rtl"] #je-recommendations-category-container > .card > .cardBox { margin-right: 0; margin-left: 1.2em; }
       /* Standalone (Plugin Pages) host: Jellyfin's userPluginSettingsContainer is
          padded-left/right, and the rows add je-pad-* on top, which doubled the
          left gap. Cancel the host's padding so ours is the only one (and the
@@ -92,10 +54,13 @@
         align-items: center;
         gap: 19px;
         margin-bottom: 8px;
+        color: rgb(var(--jf-palette-text-primaryChannel, 255 255 255));
       }
 
       /* Row edge fades and hover scroll arrows */
       .je-recommendations-section {
+        /* The arrows' box. Jellyfin's own style for it comes with its scroller, which a reload onto the page does not load. */
+        position: relative;
         --je-fade: 56px;
       }
       .je-recommendations-section .emby-scroller {
@@ -255,19 +220,24 @@
       .je-recommendations-title.je-stuck::before {
         background-color: rgba(8, 14, 20, 0.82);
       }
+      @supports (color: color-mix(in srgb, red 82%, transparent)) {
+        .je-recommendations-category-header.je-stuck::before,
+        .je-recommendations-title.je-stuck::before {
+          background-color: color-mix(in srgb, var(--jf-palette-background-default, rgb(var(--jf-palette-common-backgroundChannel, 8 14 20))) 82%, transparent);
+        }
+      }
       .je-recommendations-category-header #je-recommendations-category-back {
         flex: 0 0 auto;
       }
       .je-recommendations-category-header h1 {
         margin: 0;
       }
-
       /* ---- Filters: the page's, at the end of its title bar, and the same on a category page's header.
          All | Movies | Series is one segmented control (a faint track holding the three, the chosen one a
          light chip with dark words); the Filters button (the "More from" sections' button and menu) is a
          pill of the same ground, its word beside Jellyfin's filter icon, filled like a chosen segment while
          anything in it narrows the page ("Filters: 2"). What is set is said under the bar, each with its x. */
-      /* (A few pixels above the bar keep it from reading as stuck until the page is scrolled.) */
+      /* (A few pixels above the bar, so it is not stuck until scrolled.) */
       .je-recommendations-title.je-reco-header {
         flex-wrap: wrap;
         row-gap: 13px;
@@ -278,7 +248,8 @@
         display: flex;
         align-items: center;
         gap: 0.6em;
-        flex: none;
+        flex: 0 1 auto;
+        flex-wrap: wrap;
       }
       .je-reco-tools {
         margin-inline-start: auto;
@@ -387,21 +358,59 @@
           margin-left: 0 !important;
         }
         .je-recommendations-category-controls > #je-recommendations-category-sort { margin-inline-start: auto; }
-        .je-recommendations-category-controls:has(> #je-recommendations-category-filter:not(:empty)) .jellyseerr-filters-btn.emby-tab-button { padding: 0 0.7em; }
-        .je-recommendations-category-controls:has(> #je-recommendations-category-filter:not(:empty)) .jellyseerr-discovery-filter .jellyseerr-filter-btn.emby-tab-button { padding: 0 0.75em; }
-        .je-recommendations-category-controls:has(> #je-recommendations-category-filter:not(:empty)) .jellyseerr-filters-name {
+        .je-recommendations-category-controls:has(> #je-recommendations-category-filter > .jellyseerr-discovery-filter) .jellyseerr-filters-btn.emby-tab-button { padding: 0 0.7em; }
+        .je-recommendations-category-controls:has(> #je-recommendations-category-filter > .jellyseerr-discovery-filter) .jellyseerr-discovery-filter .jellyseerr-filter-btn.emby-tab-button { padding: 0 0.75em; }
+        .je-recommendations-category-controls:has(> #je-recommendations-category-filter > .jellyseerr-discovery-filter) .jellyseerr-filters-name {
           position: absolute;
           width: 1px;
           height: 1px;
           overflow: hidden;
           clip-path: inset(50%);
         }
-        .je-recommendations-category-controls:has(> #je-recommendations-category-filter:not(:empty)) .jellyseerr-filters-btn[data-on] .material-icons::after { display: block; }
+        .je-recommendations-category-controls:has(> #je-recommendations-category-filter > .jellyseerr-discovery-filter) .jellyseerr-filters-btn[data-on] .material-icons::after { display: block; }
       }
     `;
-    document.head.appendChild(style);
+
+  // client/src/host/context.ts
+  function featureContext(feature, core, slots) {
+    const shared = core.core?.featureContext;
+    if (typeof shared !== "function") {
+      throw new Error(`${feature}: JE.core.featureContext is missing; core/ui-kit.js must load before feature scripts`);
+    }
+    return shared(feature, core, slots);
   }
 
-  injectIconStyles();
-  P.injectTileStyles = injectTileStyles;
+  // client/src/features/seerr/host-discovery.ts
+  function discoveryHost() {
+    const host = window;
+    const JE = host.JellyfinEnhanced ?? (host.JellyfinEnhanced = {});
+    return { JE, api: () => host.ApiClient };
+  }
+  var discoveryContexts = /* @__PURE__ */ new WeakMap();
+  function discoveryContext(JE) {
+    let ctx = discoveryContexts.get(JE);
+    if (!ctx) {
+      ctx = featureContext("seerr", JE, {
+        internalSlots: ["recommendationsPage"],
+        internalsObject: () => JE.internals ?? (JE.internals = {})
+      });
+      discoveryContexts.set(JE, ctx);
+    }
+    return ctx;
+  }
+
+  // client/src/features/seerr/recommendations/stage.ts
+  function recommendationsHost() {
+    const { JE } = discoveryHost();
+    const own = discoveryContext(JE).own;
+    return { JE, P: own.recommendationsPage ?? (own.recommendationsPage = {}) };
+  }
+
+  // client/src/features/seerr/recommendations/recommendations-styles.ts
+  injectStyleOnce("je-recommendations-icon-styles", recommendation_icons_default);
+  recommendationsHost().P.injectTileStyles = () => {
+    injectStyleOnce("je-recommendations-tile-styles", recommendation_tiles_default);
+  };
 })();
+})();
+//# sourceMappingURL=recommendations-styles.js.map

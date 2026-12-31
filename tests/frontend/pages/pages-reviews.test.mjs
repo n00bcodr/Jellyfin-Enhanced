@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as nextTurn} from 'node:timers/promises';
 import {createHarness} from '../helpers/harness.mjs';
+import {nameless} from '../helpers/names.mjs';
 
 async function setup(t,{item={Id:'item',Type:'Movie',ProviderIds:{Tmdb:'7'}},config={},spoilerBlur={},reviews=[],tmdb=[],anilist={Reviews:[]},admin=false,parent={Type:'Series',ProviderIds:{Tmdb:'9'}},lang,plugin,browser}={}) {
   let hook;const calls=[];
@@ -60,6 +61,12 @@ test('review cards escape user content and regular viewers cannot moderate other
   assert.equal(h.document.querySelector('.je-review-edit-btn'),null);assert.equal(h.document.querySelector('.je-review-delete-btn'),null);
   assert.match(h.document.querySelector('.je-avg-user-rating-chip').textContent,/8/);
 });
+test('the stars of a user review say their rating to a screen reader',async t=>{
+  const h=await setup(t,{reviews:[{userId:'other',userName:'Other',content:'Review',rating:3.5},{userId:'third',userName:'Third',content:'No stars',rating:null}]});
+  const stars=[...h.document.querySelectorAll('.je-user-star-rating')];
+  assert.equal(stars.length,1);
+  assert.equal(stars[0].getAttribute('role'),'img');assert.equal(stars[0].getAttribute('aria-label'),'3.5/5');
+});
 test('AniList reviews of an anime with an AniList id render as cards with score, logo and link beside TMDB ones',async t=>{
   const Review={Author:'Kai',Summary:'Solid',Content:'Body text',Score:85,CreatedAt:'2021-04-17T13:07:24Z',Url:'https://anilist.co/review/1'};
   const h=await setup(t,{item:{Id:'item',Type:'Series',ProviderIds:{Tmdb:'7',AniList:'113415'}},config:{ShowAnilistReviews:true},anilist:{SiteUrl:'x',Reviews:[Review,{...Review,Author:'Evil',Url:'https://evil.test/x'}]},tmdb:[{author:'Tm',content:'Hello',url:'https://www.themoviedb.org/review/9'}]});
@@ -73,6 +80,15 @@ test('AniList reviews of an anime with an AniList id render as cards with score,
   const tmdb=[...h.document.querySelectorAll('.tmdb-review-card:not(.je-anilist-review-card)')].find(card=>card.textContent.includes('Tm'));
   assert.equal(tmdb.querySelector('.je-review-source-logo').getAttribute('src'),'/cdn/mdblist-logos/tmdb.png');
   assert.equal(tmdb.querySelector('a.je-review-source').href,'https://www.themoviedb.org/review/9');
+});
+test('an anime that only AniList knows has its AniList reviews, and nothing that needs a TMDB number',async t=>{
+  const h=await setup(t,{item:{Id:'item',Type:'Series',ProviderIds:{AniList:'113415'}},config:{ShowAnilistReviews:true},anilist:{Reviews:[{Author:'Kai',Content:'Body text',Score:85}]}});
+  assert.deepEqual(h.calls.map(url=>url.replace(/^.*JellyfinEnhanced/,'')),['/anilist/reviews?anilistId=113415']);
+  assert.deepEqual([h.document.querySelectorAll('.tmdb-review-card').length,h.document.querySelectorAll('.je-anilist-review-card').length,h.document.querySelector('.je-review-write-btn')],[1,1,null]);
+});
+test('a film neither TMDB nor AniList has a number for shows no reviews and asks for none',async t=>{
+  const h=await setup(t,{item:{Id:'item',Type:'Movie',ProviderIds:{Imdb:'tt1'}},config:{ShowAnilistReviews:true}});
+  assert.deepEqual([h.calls,h.document.querySelector('.tmdb-reviews-section')],[[],null]);
 });
 test('AniList reviews are not requested without an AniList id',async t=>{
   const h=await setup(t,{config:{ShowAnilistReviews:true}});
@@ -106,12 +122,24 @@ test('review form rejects empty input, counts characters, saves trimmed content 
   assert.equal(h.document.querySelector('.je-review-form-error').textContent,'reviews_form_error_save');
   h.document.querySelector('.je-review-cancel-btn').click();assert.equal(h.document.querySelector('.je-review-form'),null);
 });
+test('the buttons of the review form that show only an icon say what they do',async t=>{
+  const h=await setup(t);h.JE.t=(key,params)=>params?.count===undefined?key:`${key} ${params.count}`;
+  h.document.querySelector('.je-review-write-btn').click();const form=h.document.querySelector('.je-review-form');
+  assert.deepEqual(nameless(form).filter(control=>control.startsWith('<button')),[]);
+  assert.equal(form.querySelector('.je-star-clear-btn').getAttribute('aria-label'),'reviews_stars 0','it takes the stars away, beside those that set 1 to 5');
+  assert.deepEqual(['.je-review-submit-btn','.je-review-cancel-btn'].map(button=>form.querySelector(button).title),['elsewhere_settings_save','elsewhere_settings_cancel']);
+});
+test('the text field of the review form has a name for a screen reader',async t=>{
+  const h=await setup(t);
+  h.document.querySelector('.je-review-write-btn').click();
+  assert.deepEqual(nameless(h.document.querySelector('.je-review-form')),[]);
+});
 test('review star picker supports half stars and rating-only submissions',async t=>{
   const h=await setup(t);const mutations=[];
   h.JE.core.api.plugin=async(path,options)=>{mutations.push({path,options});throw Error('offline');};
   h.document.querySelector('.je-review-write-btn').click();
   const star=h.document.querySelector('[data-value="4"]');star.getBoundingClientRect=()=>({left:100,width:20});
-  star.dispatchEvent(new h.window.MouseEvent('click',{clientX:105}));
+  star.dispatchEvent(new h.window.MouseEvent('click',{clientX:105,detail:1}));
   assert.equal(h.document.querySelector('.je-star-label').textContent,'3.5/5');
   h.document.querySelector('.je-review-submit-btn').click();await nextTurn();
   assert.equal(mutations[0].options.body.rating,3.5);assert.equal(mutations[0].options.body.content,'');
@@ -195,6 +223,14 @@ test('translate button keeps the original and reports a failed translation',asyn
   assert.deepEqual(toasts,['reviews_translate_failed']);assert.equal(card.querySelector('.tmdb-review-text').textContent,'Hello world');
   assert.equal(button.textContent,'translatereviews_translate');
 });
+test('a translation that ends because somebody signed out is not told to the next person',async t=>{
+  let refuse;const toasts=[],{plugin}=translationPlugin(['de']);
+  const h=await setup(t,{config:{ReviewTranslationEnabled:true,ReviewTranslationServer:true},tmdb:english,lang:'de',plugin:(url,options)=>url==='/translate'?new Promise((_resolve,reject)=>{refuse=reject;}):plugin(url,options)});await nextTurn();
+  h.JE.toast=message=>toasts.push(message);
+  h.document.querySelector('.je-review-translate').click();await nextTurn();
+  h.window.ApiClient.getCurrentUserId=()=>'user-b';refuse(Error('aborted'));await nextTurn();
+  assert.deepEqual(toasts,[]);
+});
 // The server passes LibreTranslate's 429 on as 429 (with the wait) and its 403 as code translation_refused.
 const httpError=(status,responseJSON)=>Object.assign(Error(`HTTP ${status}`),{status,responseJSON});
 for(const [label,error,toast] of [
@@ -256,13 +292,25 @@ test('review HTML becomes markup instead of showing as raw tags, and translation
   h.document.querySelector('.je-review-translate').click();await nextTurn();
   assert.equal(h.document.querySelector('.tmdb-review-card').dataset.translatedContent,"DE:I enjoyed 'The Mule'. A [real dude](https://x.test/a)!\nDE:Done now");
 });
-test('translated review keeps its links where the label survives translation',async t=>{
-  const {browser}=fakeTranslator({prefix:''});
+// Upstream 19cfe99a (#1036): strip tags until stable, so removing one tag cannot assemble another.
+test('a review tag assembled from the pieces of another is stripped too, and never shows as text',async t=>{
+  const html="Fine <<i>img src=x onerror=alert(1)> film, <<b>script>alert(2) end";
+  const {browser}=fakeTranslator();const h=await setup(t,{config:{ReviewTranslationEnabled:true},tmdb:[{author:'Tm',content:html}],lang:'de',browser});await nextTurn();
+  const text=h.document.querySelector('.tmdb-review-text');
+  assert.ok(!text.textContent.includes('<'),text.textContent);assert.ok(!text.textContent.includes('onerror'));
+  assert.equal(text.querySelector('img,script'),null);
+  assert.match(text.textContent,/Fine\s+film, alert\(2\) end/);
+  h.document.querySelector('.je-review-translate').click();await nextTurn();
+  assert.ok(!h.document.querySelector('.tmdb-review-card').dataset.translatedContent.includes('<'));
+});
+test('translated review keeps its links where the label survives translation, with one translator for text and labels',async t=>{
+  const {browser,created}=fakeTranslator({prefix:''});
   const html='A <a href="https://x.test/a">real dude</a> and <a href="https://x.test/b">Gone</a>.';
   const h=await setup(t,{config:{ReviewTranslationEnabled:true},tmdb:[{author:'Tm',content:html}],lang:'de',browser});await nextTurn();
   const card=h.document.querySelector('.tmdb-review-card');card.querySelector('.je-review-translate').click();await nextTurn();
   assert.equal(card.dataset.translatedContent,'A [real dude](https://x.test/a) and [Gone](https://x.test/b).');
   assert.equal(card.querySelector('.tmdb-review-text a').getAttribute('href'),'https://x.test/a');
+  assert.equal(created.length,1,'a browser that has to load the language first may allow one for each press');
 });
 async function translateLinked(t,content,transform){
   const {browser}=fakeTranslator({transform});
@@ -283,4 +331,59 @@ test('translated review leaves a link as plain text when neither wording is in t
 test('a failed scope lookup suppresses reviews on a movie, as other failed guard checks do',async t=>{
   const h=await setup(t,{config:{SpoilerBlurEnabled:true},spoilerBlur:{isMovieInScope:async()=>{throw new Error('offline');}}});
   assert.equal(h.document.querySelector('.tmdb-reviews-section'),null);
+});
+// BUG-009: a failed /translate/languages lookup is not remembered as "no languages" for the rest of the session.
+test('a failed translation-language lookup is asked again on the next render instead of hiding Translate until reload',async t=>{
+  let fail=true,lookups=0;
+  const plugin=async url=>{if(url==='/translate/languages'){lookups++;if(fail)throw Error('offline');return {languages:['de']};}return {reviews:[]};};
+  const h=await setup(t,{config:{ReviewTranslationEnabled:true,ReviewTranslationServer:true},tmdb:english,lang:'de',plugin});await nextTurn();
+  assert.equal(h.document.querySelector('.je-review-translate'),null,'no server language list, no server translation');
+  fail=false;h.document.querySelector('.tmdb-reviews-section').remove();await h.navigate();await nextTurn();
+  assert.equal(lookups,2);
+  assert.ok(h.document.querySelector('.je-review-translate'),'the recovered language list offers Translate');
+});
+// BUG-020 (triage G-1): the server upserts one review per user, so offering "Write a Review" after the user-review
+// request failed lets a user overwrite the review they could not see.
+test('when user reviews fail to load, no Write a Review is offered and the section says reviews are unavailable',async t=>{
+  let fail=false;const posts=[];
+  const plugin=async(url,options)=>{
+    if(options?.method==='POST'){posts.push(options.body);return {};}
+    if(url.startsWith('/reviews/')){if(fail)throw Error('HTTP 500');return {reviews:[{userId:'user-a',userName:'Me',content:'Mine',rating:4}]};}
+    return {};
+  };
+  const h=await setup(t,{plugin,tmdb:english});
+  assert.ok(h.document.querySelector('.je-review-edit-btn'),'the own review loads and is editable');
+  fail=true;h.expectConsoleError('Failed to fetch user reviews');
+  h.document.querySelector('.tmdb-reviews-section').remove();await h.navigate();await nextTurn();
+  const section=h.document.querySelector('.tmdb-reviews-section');
+  assert.ok(section,'external reviews still show');
+  assert.equal(section.querySelector('.je-review-write-btn'),null);
+  assert.equal(section.querySelector('.je-review-form'),null);
+  assert.match(section.querySelector('.je-review-unavailable')?.textContent ?? '',/couldn't be loaded/);
+  assert.equal(h.document.querySelector('.je-avg-user-rating-chip'),null);
+  assert.equal(posts.length,0);
+});
+test('a star chosen without a pointer is the whole star it is labelled with, and arrow keys give half steps',async t=>{
+  const h=await setup(t);h.document.querySelector('.je-review-write-btn').click();
+  const label=()=>h.document.querySelector('.je-star-label').textContent;
+  // Enter, Space, a remote's OK and a screen reader produce a click with detail 0 at 0,0, left of every star.
+  for(const n of [1,2,3,4,5]){
+    const star=h.document.querySelector(`[data-value="${n}"]`);star.getBoundingClientRect=()=>({left:100*n,width:20});
+    star.click();assert.equal(label(),`${n}/5`);
+  }
+  const press=key=>{const event=new h.window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true});h.document.querySelector('[data-value="4"]').dispatchEvent(event);return event.defaultPrevented;};
+  assert.equal(press('ArrowLeft'),true);assert.equal(label(),'4.5/5');press('ArrowDown');assert.equal(label(),'4/5');
+  press('ArrowRight');press('ArrowUp');press('ArrowUp');assert.equal(label(),'5/5');assert.equal(press('Tab'),false);
+  // On a TV the arrows move the focus.
+  h.document.documentElement.classList.add('layout-tv');assert.equal(press('ArrowLeft'),false);assert.equal(label(),'5/5');
+});
+test('reviews stay hidden when Spoiler Guard is on but its code did not load',async t=>{
+  const h=await setup(t,{config:{SpoilerBlurEnabled:true},spoilerBlur:null});
+  assert.equal(h.calls.length,0);assert.equal(h.document.querySelector('.tmdb-reviews-section'),null);
+});
+test('reviews wait for the Spoiler Guard group that is still arriving, then follow its answer',async t=>{
+  const h=await setup(t,{config:{SpoilerBlurEnabled:true},spoilerBlur:null});const asked=[];
+  h.JE.loader={ensure:async ids=>{asked.push(...ids);h.JE.spoilerBlur={isMovieInScope:async()=>false};}};
+  await h.navigate();
+  assert.deepEqual(asked,['spoiler-guard']);assert.ok(h.document.querySelector('.tmdb-reviews-section'));
 });

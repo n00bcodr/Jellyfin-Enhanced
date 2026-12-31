@@ -1,162 +1,170 @@
-/**
- * Calendar Custom Tab
- * Creates <div class="jellyfinenhanced calendar"></div>, either inside a tab
- * panel managed by the external Custom Tabs plugin (CalendarUseCustomTabs),
- * or inside a panel JE creates itself via the shared native-tabs registry
- * (CalendarUseNativeTab, see enhanced/native-tabs.js) -- no external plugin
- * needed for the latter. The rest of this file doesn't care which one
- * created the wrapping panel.
- *
- * Uses a persistent observer to remount whenever the home page DOM is rebuilt
- * (e.g. after SPA navigation). Only runs when on the home page; suspends
- * when navigated away.
- */
-
-(function () {
-  'use strict';
-
-  if (!window.JellyfinEnhanced?.pluginConfig?.CalendarPageEnabled) {
-    return;
+(() => {
+"use strict";
+(() => {
+  // client/src/host/context.ts
+  function sharedModule(id) {
+    const namespace = window.JellyfinEnhanced?.core?.sharedModules?.[id];
+    if (!namespace) throw new Error(`${id} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);
+    return namespace;
+  }
+  function sharedExport(namespace, name) {
+    return namespace[name];
   }
 
-  var useCustomTabs = !!window.JellyfinEnhanced?.pluginConfig?.CalendarUseCustomTabs;
-  var useNativeTab = !!window.JellyfinEnhanced?.pluginConfig?.CalendarUseNativeTab;
+  // client/generated-shared/stub/client/src/features/calendar/host.ts
+  var shared = /* @__PURE__ */ sharedModule("features/calendar/host");
+  var export0 = /* @__PURE__ */ sharedExport(shared, "calendarHost");
 
-  if (!useCustomTabs && !useNativeTab) {
-    return;
+  // client/src/features/calendar/lifetime.ts
+  function lifetime(ctx) {
+    var _a;
+    return (_a = ctx.own).calendarLifetime || (_a.calendarLifetime = { view: 0, navigation: 0, refresh: 0, events: 0, requests: 0, initialized: false, disposers: /* @__PURE__ */ new Map() });
+  }
+  function invalidate(ctx) {
+    const owner = lifetime(ctx);
+    owner.view++;
+    const state = ctx.own.calendarPage?.state;
+    if (state) state.isLoading = false;
   }
 
-  if (useNativeTab) {
-    window.JellyfinEnhanced.nativeTabs.register('calendar', window.JellyfinEnhanced.t('calendar_title') || 'Calendar', function (panel) {
-      var marker = document.createElement('div');
-      marker.className = 'jellyfinenhanced calendar';
-      panel.appendChild(marker);
-    }, 'calendar_month');
+  // client/src/features/shared/live-feature.ts
+  function liveFeature(JE, feature) {
+    let started = false;
+    return JE.live?.switched(feature) ?? (() => {
+      if (started || !feature.enabled()) return;
+      started = true;
+      feature.start(() => void 0);
+    });
   }
 
-  var style = document.createElement('style');
-  style.textContent = [
-    '.jellyfinenhanced.calendar {',
-    '  padding: 12px 3vw;',
-    '}',
-    '.backgroundContainer.withBackdrop:has(~ * #indexPage .tabContent.is-active .jellyfinenhanced.calendar) {',
-    '  background: rgba(0, 0, 0, 0.7) !important;',
-    '  opacity: 1 !important;',
-    '}'
-  ].join('\n');
-  document.head.appendChild(style);
-
-  /** The last DOM node we mounted into. */
-  var lastMountedContainer = null;
-  var clickHandlerAttached = false;
-
-  /** @returns {boolean} Whether the current URL hash is the home page. */
-  function isOnHomePage() {
-    var hash = window.location.hash;
-    return hash === '' || hash === '#/home' || hash === '#/home.html'
-      || hash.indexOf('#/home?') !== -1 || hash.indexOf('#/home.html?') !== -1
-      // (Or only the Recommendations filters' fragment after it: see discovery-address.js.)
-      || hash.indexOf('#/home#') === 0 || hash.indexOf('#/home.html#') === 0;
-  }
-
-  /** Wait for JE.calendarPage to be ready before initializing (30s timeout). */
-  function waitForCalendar(callback) {
-    var attempts = 0;
-    var check = setInterval(function () {
-      if (++attempts > 300) { clearInterval(check); return; }
-      var JE = window.JE || window.JellyfinEnhanced;
-      if (JE?.calendarPage) {
-        clearInterval(check);
-        callback(JE);
-      }
-    }, 100);
-  }
-
-  /**
-   * Find the calendar container inside the active (non-hidden) home page.
-   * Returns null if no visible container exists -- never falls back to a
-   * stale DOM-cached copy.
-   *
-   * Requires both the page and its enclosing tab to be active.
-   *
-   * @param {NodeList} [matches] - The tab watcher's own query of this
-   *   selector, made just before; anything else queries the document.
-   * @returns {HTMLElement|null}
-   */
-  function findActiveContainer(matches) {
-    var all = matches instanceof NodeList ? matches : document.querySelectorAll('.jellyfinenhanced.calendar');
-    for (var i = all.length - 1; i >= 0; i--) {
-      var el = all[i];
-      if (window.JellyfinEnhanced.helpers.isActiveTabContainer(el)) return el;
+  // client/src/features/shared/tab-container.ts
+  function findActiveTabContainer(helpers, selector, matches) {
+    const all = matches ?? document.querySelectorAll(selector);
+    for (let i = all.length - 1; i >= 0; i--) {
+      const element = all[i];
+      if (element instanceof HTMLElement && helpers?.isActiveTabContainer?.(element)) return element;
     }
     return null;
   }
-
-  /**
-   * Render calendar into the given container using a scoped child element.
-   * @param {HTMLElement} container - The active .jellyfinenhanced.calendar element.
-   * @param {Object} JE - The JellyfinEnhanced global object.
-   */
-  function renderCalendar(container, JE) {
-    container.classList.remove('hide');
-    container.style.display = '';
-
-    var child = document.createElement('div');
-    child.id = 'je-calendar-container-tab';
-    container.textContent = '';
-    container.appendChild(child);
-
-    JE.calendarPage.renderForCustomTab?.(child);
-
-    if (!clickHandlerAttached && typeof JE.calendarPage.handleEventClick === 'function') {
-      document.addEventListener("click", JE.calendarPage.handleEventClick);
-      clickHandlerAttached = true;
-    }
-
-    lastMountedContainer = container;
-  }
-
-  /**
-   * Persistent watcher -- observes document.body (via shared observer) for
-   * DOM rebuilds and remounts the calendar when a new active container
-   * appears. Suspends checks when not on the home page.
-   * @param {Object} JE - The JellyfinEnhanced global object.
-   */
-  function watchForContainer(JE) {
-    /**
-     * @param {NodeList|Event} [matches] - The tab watcher's query of the
-     *   placeholders; a hashchange passes its event instead.
-     */
-    function tryMount(matches) {
-      // Skip work entirely when not on the home page
-      if (!isOnHomePage()) return;
-
-      var container = findActiveContainer(matches);
+  var isHomeAddress = (hash) => /^(?:#!?\/home(?:\.html)?(?:[?#].*)?)?$/.test(hash);
+  var KEEP_MS = 30 * 6e4;
+  function watchTabPage(JE, page) {
+    let child = null;
+    let shown = false;
+    let leftAt = 0;
+    let ended = false;
+    let outdated = false;
+    const drop = () => {
+      child?.replaceChildren();
+      child?.remove();
+      child = null;
+    };
+    const leave = () => {
+      if (!shown) return;
+      shown = false;
+      leftAt = Date.now();
+      page.hide?.();
+      if (outdated) drop();
+    };
+    const forget = () => {
+      drop();
+      leave();
+    };
+    const outdate = () => {
+      outdated = true;
+      if (!shown) drop();
+    };
+    const reconcile = (matches) => {
+      const container = isHomeAddress(window.location.hash) ? findActiveTabContainer(JE.helpers, page.selector, matches) : null;
       if (!container) {
-        lastMountedContainer = null;
+        leave();
         return;
       }
-
-      var shouldMount = container !== lastMountedContainer
-        || !container.hasChildNodes()
-        || (lastMountedContainer && !document.contains(lastMountedContainer));
-
-      if (shouldMount) {
-        renderCalendar(container, JE);
+      if (ended || shown && child?.parentElement === container) return;
+      const reading = JE.live?.kept.known?.ready;
+      if (reading) {
+        void reading.then(() => {
+          reconcile();
+        });
+        return;
       }
-    }
-
-    tryMount();
-
-    // Observe document.body (not .mainAnimatedPages) because Jellyfin replaces
-    // .mainAnimatedPages when navigating to the admin dashboard — an observer
-    // bound to the old element would become orphaned after returning to home
-    // (issue 536). Routes to the shared multiplexed body observer.
-    JE.helpers.observeTabContainers('arr-calendar-custom-tab', '.jellyfinenhanced.calendar', tryMount, { passMatches: true });
+      const again = child !== null && !outdated && (shown || Date.now() - leftAt < KEEP_MS);
+      if (!child || !again) {
+        child = document.createElement("div");
+        child.id = page.childId;
+      }
+      outdated = false;
+      if (child.parentElement !== container) container.replaceChildren(child);
+      container.classList.remove("hide");
+      container.style.display = "";
+      shown = true;
+      page.show(child, again);
+    };
+    const onAddress = () => {
+      reconcile();
+    };
+    window.addEventListener("hashchange", onAddress);
+    window.addEventListener("je:spoiler-state-changed", outdate);
+    const stopListening = JE.session?.onUserChange?.(page.id, forget);
+    const watcher = JE.helpers?.observeTabContainers?.(page.id, page.selector, reconcile, { passMatches: true });
+    reconcile();
+    return { update(anew) {
+      if (anew) {
+        outdate();
+        if (!shown) return;
+        leave();
+        reconcile();
+      } else if (shown && child) page.show(child, true);
+    }, teardown() {
+      ended = true;
+      window.removeEventListener("hashchange", onAddress);
+      window.removeEventListener("je:spoiler-state-changed", outdate);
+      if (typeof stopListening === "function") stopListening();
+      if (typeof watcher === "function") watcher();
+      else if (typeof watcher === "object" && watcher !== null && "teardown" in watcher && typeof watcher.teardown === "function") watcher.teardown();
+      forget();
+    } };
   }
 
-  waitForCalendar(function (JE) {
-    watchForContainer(JE);
-  });
-
+  // client/src/features/calendar/calendar-custom-tab.ts
+  (function() {
+    const { JE, ctx } = export0();
+    liveFeature(JE, {
+      name: "calendar-tab",
+      config: ["CalendarPageEnabled", "CalendarUseCustomTabs", "CalendarUseNativeTab"],
+      enabled: () => !!JE.pluginConfig?.CalendarPageEnabled && !!(JE.pluginConfig.CalendarUseCustomTabs || JE.pluginConfig.CalendarUseNativeTab),
+      start(undo) {
+        const lifecycle = JE.core.lifecycle.register("arr-calendar-custom-owner");
+        undo(lifecycle);
+        if (JE.pluginConfig?.CalendarUseNativeTab) JE.nativeTabs?.register("calendar", JE.t("calendar_title") || "Calendar", (panel) => {
+          const marker = document.createElement("div");
+          marker.className = "jellyfinenhanced calendar";
+          panel.appendChild(marker);
+        }, "calendar_month");
+        const style = document.createElement("style");
+        style.textContent = `.jellyfinenhanced.calendar {padding: 12px 3vw;}
+ .backgroundContainer.withBackdrop:has(~ div #indexPage .tabContent.is-active .jellyfinenhanced.calendar) {background: rgba(var(--jf-palette-common-backgroundChannel, 0 0 0) / 0.7) !important; opacity: 1 !important;}`;
+        document.head.appendChild(style);
+        lifecycle.track(() => {
+          style.remove();
+        });
+        lifecycle.track(watchTabPage(JE, {
+          id: "arr-calendar-custom-tab",
+          selector: ".jellyfinenhanced.calendar",
+          childId: "je-calendar-container-tab",
+          show: (child, again) => {
+            JE.calendarPage?.renderForCustomTab(child, again);
+          },
+          hide: () => {
+            invalidate(ctx);
+            const state = ctx.own.calendarPage?.state;
+            if (state) state._customTabContainer = null;
+          }
+        }).teardown);
+        return () => void 0;
+      }
+    })();
+  })();
 })();
+})();
+//# sourceMappingURL=calendar-custom-tab.js.map

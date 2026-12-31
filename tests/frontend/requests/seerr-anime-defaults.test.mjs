@@ -278,7 +278,7 @@ test('handleApproveWithOptions applies anime defaults on pending TV requests wit
   for (const [label, currentOptions, expectedSettings] of [
     [
       'pending anime request without overrides',
-      { id: 42, type: 'tv', is4k: false, serverId: null, profileId: null, rootFolder: null, tags: [], userId: null },
+      { id: 42, type: 'tv', is4k: false, serverId: null, profileId: null, rootFolder: null, tags: null, userId: null },
       { serverId: 0, profileId: 8, rootFolder: '/data/media/anime/shows', tags: [2] },
     ],
     [
@@ -307,7 +307,12 @@ test('handleApproveWithOptions applies anime defaults on pending TV requests wit
                 resolveApproved(options?.body);
                 return {};
               }
-              return { requests: [], totalPages: 1, canApproveRequests: true };
+              // This tree opens the dialog only for a request the account's own list shows as pending.
+              return {
+                requests: [{ id: 42, type: 'tv', tmdbId: 236994, title: 'Dragon Ball DAIMA', requestStatus: 1 }],
+                totalPages: 1,
+                canApproveRequests: true,
+              };
             },
           },
         },
@@ -325,7 +330,8 @@ test('handleApproveWithOptions applies anime defaults on pending TV requests wit
 
     const P = h.JE.internals.requestsPage;
     P.renderPage = () => {};
-    P.state.requests = [{ id: 42, type: 'tv', tmdbId: 236994, title: 'Dragon Ball DAIMA' }];
+    P.renderSection = () => {};
+    await P.fetchRequests();
     h.JE.jellyseerrAPI = {
       fetchTvShowDetails: async tmdbId => {
         assert.equal(tmdbId, 236994);
@@ -340,6 +346,7 @@ test('handleApproveWithOptions applies anime defaults on pending TV requests wit
     const btn = h.document.createElement('button');
     btn.dataset.requestId = '42';
     btn.dataset.requestTitle = 'Dragon Ball DAIMA';
+    h.document.body.append(btn);
 
     await P.handleApproveWithOptions(btn);
     assert.equal(typeof populateTick, 'function', `${label}: populateAdvancedOptions tick scheduled`);
