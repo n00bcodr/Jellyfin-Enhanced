@@ -310,3 +310,41 @@ jobs:
           else
             python3 tests/inventory/generate.py --check
           fi
+
+  # Draws the README's test badges from this run and publishes them on the badges branch.
+  # The only job that can write to the repository; it never runs for a pull request.
+  badges:
+    name: Badges
+    needs: [backend-jf12, frontend, chromium, firefox, mobile-chromium, server-jf12, poster, mutation, history, inventory]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    continue-on-error: true # A badge that cannot be published does not make the tests fail.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Draw and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          logs="$RUNNER_TEMP/logs" out="$RUNNER_TEMP/badges"
+          mkdir "$logs"
+          # A failed run may lack artifacts; its counts are not read.
+          gh run download "$GITHUB_RUN_ID" --dir "$logs" --pattern 'backend-*' --pattern frontend-coverage --pattern 'browser-results-*' || true
+          if git fetch --depth 1 origin badges; then
+            git worktree add --detach "$out" FETCH_HEAD
+          else
+            git worktree add --detach --no-checkout "$out"
+            git -C "$out" checkout --orphan badges
+            git -C "$out" rm -rq --cached .
+          fi
+          python3 scripts/test-badges.py --logs "$logs" --out "$out" --results "$RESULTS"
+          cd "$out"
+          git add counts.json ./*.svg
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Update the test badges'
+            git push origin HEAD:refs/heads/badges
+          fi

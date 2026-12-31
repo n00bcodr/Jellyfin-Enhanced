@@ -17,10 +17,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/n00bcodr/Jellyfin-Enhanced/actions/workflows/regression.yml"><img alt="Regression tests" src="https://img.shields.io/github/actions/workflow/status/n00bcodr/Jellyfin-Enhanced/regression.yml?branch=main&label=Tests&logo=github&logoColor=white&labelColor=black&cacheSeconds=3600"></a>
-  <a href="tests/README.md"><img alt="Browser Tests: 699" src="https://img.shields.io/badge/Browser%20Tests-699-00A4DC?logo=googlechrome&logoColor=white&labelColor=black"></a>
-  <a href="tests/README.md"><img alt="Backend Tests: 3.3k" src="https://img.shields.io/badge/Backend%20Tests-3.3k-00A4DC?logo=dotnet&logoColor=white&labelColor=black"></a>
-  <a href="tests/README.md"><img alt="Frontend Tests: 3.9k" src="https://img.shields.io/badge/Frontend%20Tests-3.9k-00A4DC?logo=javascript&logoColor=white&labelColor=black"></a>
+  <a href="https://github.com/n00bcodr/Jellyfin-Enhanced/actions/workflows/regression.yml"><img alt="Tests" src="https://raw.githubusercontent.com/n00bcodr/Jellyfin-Enhanced/badges/tests.svg"></a>
+  <a href="tests/README.md"><img alt="Browser tests" src="https://raw.githubusercontent.com/n00bcodr/Jellyfin-Enhanced/badges/browser.svg"></a>
+  <a href="tests/README.md"><img alt="Backend tests" src="https://raw.githubusercontent.com/n00bcodr/Jellyfin-Enhanced/badges/backend.svg"></a>
+  <a href="tests/README.md"><img alt="Frontend tests" src="https://raw.githubusercontent.com/n00bcodr/Jellyfin-Enhanced/badges/frontend.svg"></a>
 </p>
 
 <p align="center">
