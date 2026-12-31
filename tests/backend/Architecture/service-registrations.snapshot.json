@@ -25,6 +25,7 @@
     "CdnAssetService | CdnAssetService | Singleton",
     "ClearTranslationCacheTask | ClearTranslationCacheTask | Transient",
     "CompositeImageCache | CompositeImageCache | Singleton",
+    "ContentWarningsFetchTask | ContentWarningsFetchTask | Transient",
     "DefaultHttpClientConfigurationTracker | instance:DefaultHttpClientConfigurationTracker | Singleton",
     "DefaultHttpClientFactory | DefaultHttpClientFactory | Singleton",
     "DoesTheDogDieService | DoesTheDogDieService | Singleton",

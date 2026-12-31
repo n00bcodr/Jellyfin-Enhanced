@@ -398,7 +398,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             var user = callerId?.ToString("N") ?? string.Empty;
             try
             {
-                var result = await _doesTheDogDieService.GetWarningsAsync(mediaType, tmdbId, user, cancellationToken).ConfigureAwait(false);
+                // Picks that cannot be read count as none, as on the page.
+                var result = await _doesTheDogDieService.GetWarningsAsync(mediaType, tmdbId, user, cancellationToken,
+                    callerId is null ? null : () => _userConfigurationManager.GetUserConfiguration<DddSettings>(user, "ddd-triggers.json").Triggers).ConfigureAwait(false);
                 if (result.Confirmed) SetExternalDataCacheHeaders();
                 return Ok(result);
             }

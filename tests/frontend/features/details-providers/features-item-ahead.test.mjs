@@ -170,10 +170,33 @@ test('what the server does not know is asked when the page is opened, not when i
   assert.deepEqual(h.asked.slice(4).filter(path => missing.includes(path)), ['/ddd/movie/7'], 'what this browser keeps is not asked again');
 });
 test('outside services never take the requests to the own server their turn', async t => {
-  const held = [], h = setup(t, { page: () => jsonResponse({ answers: {}, missing: [1, 2, 3, 4, 5].map(n => `/ddd/movie/${n}`) }), route: path => path.startsWith('/ddd/') ? new Promise(() => { held.push(path); }) : jsonResponse({ own: path }) });
+  const held = [], h = setup(t, { page: () => jsonResponse({ answers: {}, missing: [1, 2, 3, 4, 5].map(n => `/tmdb/movie/${n}`) }), route: path => path.startsWith('/tmdb/') ? new Promise(() => { held.push(path); }) : jsonResponse({ own: path }) });
   await h.go('#/details?id=film'); await settle();
   assert.deepEqual(plain(await h.part('/arr/links')), { own: '/arr/links' });
   assert.ok(held.length < 4, `${held.length} at once`);
+});
+test('the content warnings, which take seconds, are asked for with the page and hold no other service up', async t => {
+  const others = [1, 2, 3, 4, 5].map(n => `/tmdb/movie/${n}`);
+  const open = async missing => {
+    const waiting = new Map(), h = setup(t, { page: () => jsonResponse({ answers: {}, missing }),
+      route: path => /^\/(ddd|tmdb)\//.test(path) ? new Promise(resolve => { waiting.set(path, resolve); }) : jsonResponse({ own: path }) });
+    await h.go('#/details?id=film'); await settle();
+    return { h, waiting, turns: others.filter(path => waiting.has(path)) };
+  };
+  const without = await open(others), { h, waiting, turns } = await open([...others, '/ddd/movie/7']);
+  assert.ok(waiting.has('/ddd/movie/7'), 'asked for at once');
+  assert.deepEqual(turns, without.turns, 'the others have the turns they had');
+  assert.deepEqual(plain(await h.part('/arr/links')), { own: '/arr/links' });
+  const part = h.part('/ddd/movie/7'); waiting.get('/ddd/movie/7')(jsonResponse({ Found: true }));
+  assert.deepEqual(plain(await part), { Found: true });
+  assert.equal(h.asked.filter(path => path === '/ddd/movie/7').length, 1, 'the part takes it over');
+});
+test('titles opened one after the other have one request for content warnings beside the queue, not one each', async t => {
+  const held = [], full = [1, 2, 3, 4, 5].map(n => `/tmdb/movie/${n}`);
+  const h = setup(t, { page: path => jsonResponse({ answers: {}, missing: path.includes('/film?') ? [...full, '/ddd/movie/7'] : ['/ddd/movie/8'] }),
+    route: path => new Promise(() => { held.push(path); }) });
+  await h.go('#/details?id=film'); await settle(); await h.go('#/details?id=other'); await settle();
+  assert.deepEqual(held.filter(path => path.startsWith('/ddd/')), ['/ddd/movie/7'], 'the next one waits for its turn');
 });
 test('a page left at once asks no outside service, and one that fails is not asked twice', async t => {
   const page = deferred(), h = setup(t, { page: () => page.promise });

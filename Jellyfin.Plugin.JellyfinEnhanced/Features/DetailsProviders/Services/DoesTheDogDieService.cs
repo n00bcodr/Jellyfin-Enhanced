@@ -30,7 +30,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         internal const int MaxCacheEntries = 10000;
         /// <summary>
         /// Lookups one account may start per <see cref="UserLookupWindow"/>. A lookup costs up to two requests (the
-        /// topic list three), so one account can use at most about 600 of the free tier's 1,000 a month.
+        /// topic list and a title whose saved item is gone three), so one account can use at most about 600 of the free
+        /// tier's 1,000 a month.
         /// </summary>
         public const int UserLookupsPerWindow = 50;
 
@@ -43,9 +44,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
         private static readonly TimeSpan PositiveTtl = TimeSpan.FromDays(30);
         private static readonly TimeSpan NegativeTtl = TimeSpan.FromDays(14);
+        private static readonly TimeSpan AheadTtl = TimeSpan.FromDays(1);
         private static readonly TimeSpan RetryTtl = TimeSpan.FromHours(1);
         private static readonly TimeSpan CatalogTtl = TimeSpan.FromDays(30);
-        private static readonly TimeSpan SaveDebounce = TimeSpan.FromSeconds(10);
 
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly IApplicationPaths _applicationPaths;
@@ -63,12 +64,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             public int Refs;
         }
         private readonly SemaphoreSlim _catalogGate = new(1, 1);
-        private readonly object _saveLock = new();
+        private readonly CappedSave _save;
         private DddCatalog? _catalog;
         // When a topic list that could not be read may be asked for again, with the key that failed (under _catalogGate).
         private (string? ApiKey, DateTimeOffset RetryAt) _catalogFailure;
-        private Timer? _saveTimer;
-        private volatile bool _disposed;
 
         private readonly UserLookupBudget _userLookups = new(UserLookupsPerWindow, UserLookupWindow);
 
@@ -86,6 +85,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             _httpClientFactory = httpClientFactory;
             _applicationPaths = applicationPaths;
             _logger = logger;
+            _save = new CappedSave(SaveToDisk);
             // The failures on disk are this key's: one saved before the first lookup is another one, too.
             _keyInUse = new KeyInUse(ApiKey, long.MinValue);
             LoadFromDisk();
@@ -97,7 +97,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         private static string CacheKey(string mediaType, string tmdbId) => $"{mediaType}-{tmdbId}";
 
         /// <summary>Whether asking for this title would ask the outside service: no answer on record, or one that has run out.</summary>
-        public bool NeedsFetch(string mediaType, string tmdbId) => !_cache.TryGetValue(CacheKey(mediaType, tmdbId), out var entry) || IsExpired(entry);
+        public bool NeedsFetch(string mediaType, string tmdbId) => !_cache.TryGetValue(CacheKey(mediaType, tmdbId), out var entry) || HasRunOut(entry);
+
+        /// <summary>What the scheduled task looks up: no answer on record, one that has expired, or a lookup that failed, however long ago.</summary>
+        internal bool IsDue(string mediaType, string tmdbId) => !_cache.TryGetValue(CacheKey(mediaType, tmdbId), out var entry) || IsDue(entry);
+
+        private bool IsDue(DddCacheEntry entry) => IsExpired(entry) || Failed(entry);
+
+        // For whoever opens the title. A new one gets its votes over time, and without the task its first visitor would have asked.
+        private bool HasRunOut(DddCacheEntry entry) => IsExpired(entry)
+            || (entry.LookedUpAhead && !Failed(entry) && Clock.GetUtcNow() - DateTimeOffset.FromUnixTimeMilliseconds(entry.FetchedAtUnixMs) > AheadTtl);
+
+        private static bool Failed(DddCacheEntry entry) => !entry.Confirmed || entry.RetryAfterUnixMs != null;
 
         private bool IsExpired(DddCacheEntry entry)
         {
@@ -120,20 +131,50 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             return failedAtUnixMs < inUse.SinceUnixMs;
         }
 
-        // Whether a lookup for this account may start now. Counted against its share only when a request will be sent.
-        private bool MayLookUp(string user) =>
-            ApiKey is { } apiKey && CanCall(apiKey, useReserve: false) && _userLookups.TryUse(user, apiKey, Clock.GetUtcNow());
+        // Whether a lookup for this account (null: the scheduled task) may start now. Counted against its share only when a request will be sent.
+        private bool MayLookUp(string? user) =>
+            ApiKey is { } apiKey && CanCall(apiKey, useReserve: false) && (user == null || _userLookups.TryUse(user, apiKey, Clock.GetUtcNow()));
 
         /// <summary>
-        /// Warnings for a title, from cache when possible. When no lookup may start (the month's requests or the share of
-        /// <paramref name="user"/> are used up) the answer is the one on record, else "not known yet" (Confirmed false).
+        /// Warnings for a title, from cache when possible. Warnings past their time are answered at once and refreshed for
+        /// the next one who asks. When no lookup may start (the month's requests or the share of <paramref name="user"/>
+        /// are used up) the answer is the one on record, else "not known yet" (Confirmed false).
         /// </summary>
+        /// <param name="mediaType">Movie or show.</param>
+        /// <param name="tmdbId">Its TMDB id.</param>
         /// <param name="user">The account that asks, only to count its lookups.</param>
-        public async Task<DddCacheEntry> GetWarningsAsync(string mediaType, string tmdbId, string user, CancellationToken ct)
+        /// <param name="ct">Ends the lookup.</param>
+        /// <param name="picks">Reads the triggers this account picked; asked only about warnings past their time.</param>
+        public async Task<DddCacheEntry> GetWarningsAsync(string mediaType, string tmdbId, string user, CancellationToken ct, Func<ICollection<int>>? picks = null)
         {
             var key = CacheKey(mediaType, tmdbId);
-            if (_cache.TryGetValue(key, out var cached) && !IsExpired(cached)) return cached;
+            if (_cache.TryGetValue(key, out var cached) && !HasRunOut(cached)) return cached;
+            // A title that had nothing to tell this viewer may have by now: the page waits for that.
+            if (cached is null || !TellsSomething(cached, picks?.Invoke())) return await LookUpAsync(key, mediaType, tmdbId, user, ct).ConfigureAwait(false);
 
+            // Not with the caller's token: the refresh is for the next one, and goes on when this one leaves.
+            bool underWay;
+            lock (_inFlight) underWay = _inFlight.ContainsKey(key);
+            if (!underWay) _ = LookUpAsync(key, mediaType, tmdbId, user, CancellationToken.None);
+            return cached;
+        }
+
+        // As the page shows it (dddView): who picked triggers sees those, with a yes or a no; anybody else what most voters said yes to.
+        private static bool TellsSomething(DddCacheEntry entry, ICollection<int>? picks) =>
+            entry.Topics.Any(t => t.Yes + t.No >= 3 && (picks is { Count: > 0 } ? picks.Contains(t.Id) : t.Yes >= t.No));
+
+        /// <summary>Looks up a title that <see cref="IsDue"/> before anybody opens it. It counts against no account's share.</summary>
+        internal async Task<AheadOutcome> FetchAheadAsync(string mediaType, string tmdbId, CancellationToken ct)
+        {
+            var answer = await LookUpAsync(CacheKey(mediaType, tmdbId), mediaType, tmdbId, null, ct).ConfigureAwait(false);
+            return !IsDue(mediaType, tmdbId) ? AheadOutcome.LookedUp : answer.NothingUsable ? AheadOutcome.NothingUsable : AheadOutcome.NoAnswer;
+        }
+
+        /// <summary>What came of <see cref="FetchAheadAsync"/>: an answer, one with nothing to use about this title, or none.</summary>
+        internal enum AheadOutcome { LookedUp, NothingUsable, NoAnswer }
+
+        private async Task<DddCacheEntry> LookUpAsync(string key, string mediaType, string tmdbId, string? user, CancellationToken ct)
+        {
             TitleGate gate;
             lock (_inFlight)
             {
@@ -150,16 +191,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 await gate.Semaphore.WaitAsync(ct).ConfigureAwait(false);
                 try
                 {
-                    if (_cache.TryGetValue(key, out cached) && !IsExpired(cached)) return cached;
+                    if (_cache.TryGetValue(key, out var cached) && !(user == null ? IsDue(cached) : HasRunOut(cached))) return cached;
 
                     if (!MayLookUp(user)) return cached ?? new DddCacheEntry { FetchedAtUnixMs = Clock.GetUtcNow().ToUnixTimeMilliseconds() };
 
-                    var fetched = await FetchTitleAsync(mediaType, tmdbId, ct).ConfigureAwait(false);
+                    var fetched = await FetchTitleAsync(mediaType, tmdbId, cached?.ItemId ?? 0, ct).ConfigureAwait(false);
+                    fetched.LookedUpAhead = user == null;
                     // A failed refresh keeps the warnings on record.
-                    if (!fetched.Confirmed && cached is { Found: true }) fetched = cached.KeptUntil(fetched.FetchedAtUnixMs + (long)RetryTtl.TotalMilliseconds);
+                    if (!fetched.Confirmed && cached is { Found: true }) fetched = cached.KeptUntil(fetched.FetchedAtUnixMs + (long)RetryTtl.TotalMilliseconds, fetched.NothingUsable);
+                    // The page shows nothing for a failure on record. One of the task's stays off it: whoever opens the title asks, as without the task.
+                    if (user == null && !fetched.Confirmed) return fetched;
                     _cache[key] = fetched;
                     ProviderCache.Trim(_cache, MaxCacheEntries, IsExpired, e => (e.Found, e.Confirmed, e.FetchedAtUnixMs));
-                    ScheduleSave();
+                    _save.Schedule();
                     return fetched;
                 }
                 finally
@@ -197,7 +241,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 if (fresh != null)
                 {
                     _catalog = fresh;
-                    ScheduleSave();
+                    _save.Schedule();
                 }
                 else
                 {
@@ -274,6 +318,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             using var response = await client.SendAsync(request, ct).ConfigureAwait(false);
 
             ReadAllowance(apiKey, response);
+            // (A 429 has its line above.)
+            if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.TooManyRequests)
+            {
+                var key = response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden ? ": check the API key" : string.Empty;
+                _logger.Warning($"[DoesTheDogDie] Answered {(int)response.StatusCode} to {path}{key}");
+            }
+
             var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             return (response.StatusCode, body);
         }
@@ -306,18 +357,35 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             }
         }
 
-        private async Task<DddCacheEntry> FetchTitleAsync(string mediaType, string tmdbId, CancellationToken ct)
+        /// <param name="mediaType">Movie or show.</param>
+        /// <param name="tmdbId">Its TMDB id.</param>
+        /// <param name="savedItemId">The item it was found as before, 0 for none.</param>
+        /// <param name="ct">Ends the lookup.</param>
+        private async Task<DddCacheEntry> FetchTitleAsync(string mediaType, string tmdbId, int savedItemId, CancellationToken ct)
         {
             var now = Clock.GetUtcNow().ToUnixTimeMilliseconds();
             var unconfirmed = new DddCacheEntry { Found = false, Confirmed = false, FetchedAtUnixMs = now };
 
             try
             {
+                // The search takes seconds: only for a title that was not found before, or whose item is gone or another title's now.
+                DddCacheEntry? saved = null;
+                if (savedItemId > 0)
+                {
+                    (saved, var isItsItem) = await FetchItemAsync(savedItemId, tmdbId, now, ct).ConfigureAwait(false);
+                    if (isItsItem) return saved ?? unconfirmed;
+                }
+
                 var search = await GetAsync($"/items?tmdb={Uri.EscapeDataString(tmdbId)}", ct).ConfigureAwait(false);
+                if (search?.Status == HttpStatusCode.NotFound) return new DddCacheEntry { FetchedAtUnixMs = now, NothingUsable = true };
                 if (search == null || search.Value.Status != HttpStatusCode.OK) return unconfirmed;
 
                 using var searchDoc = JsonDocument.Parse(search.Value.Body);
-                if (searchDoc.RootElement.ValueKind != JsonValueKind.Array) return unconfirmed;
+                if (searchDoc.RootElement.ValueKind != JsonValueKind.Array)
+                {
+                    _logger.Warning($"[DoesTheDogDie] Answered the search for {mediaType}:{tmdbId} without a list");
+                    return unconfirmed;
+                }
 
                 // One TMDB id can be both a movie and a show. Told by the name of the type where an answer has no id of it.
                 var wantedType = mediaType == "tv" ? TvItemType : MovieItemType;
@@ -332,41 +400,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                     return new DddCacheEntry { Found = false, Confirmed = true, FetchedAtUnixMs = now };
                 }
                 var itemId = idEl.GetInt32();
-
-                var detail = await GetAsync($"/items/{itemId}", ct).ConfigureAwait(false);
-                if (detail == null || detail.Value.Status != HttpStatusCode.OK) return unconfirmed;
-
-                using var detailDoc = JsonDocument.Parse(detail.Value.Body);
-                var root = detailDoc.RootElement;
-                var topics = new List<DddTopicStat>();
-                if (root.TryGetProperty("topicItemStats", out var stats) && stats.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var s in stats.EnumerateArray())
-                    {
-                        var yes = s.TryGetProperty("yesSum", out var y) && y.TryGetInt32(out var yv) ? yv : 0;
-                        var no = s.TryGetProperty("noSum", out var nn) && nn.TryGetInt32(out var nv) ? nv : 0;
-                        if (yes + no == 0 || !s.TryGetProperty("topicId", out var tid)) continue;
-                        topics.Add(new DddTopicStat
-                        {
-                            Id = tid.GetInt32(),
-                            Name = s.TryGetProperty("topicName", out var tn) ? tn.GetString() ?? string.Empty : string.Empty,
-                            Yes = yes,
-                            No = no,
-                        });
-                    }
-                }
-                // Without its list the answer says nothing about the title: no reason to forget what is on record.
-                else return unconfirmed;
-
-                return new DddCacheEntry
-                {
-                    Found = true,
-                    Confirmed = true,
-                    ItemId = itemId,
-                    Name = root.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? string.Empty : string.Empty,
-                    Topics = topics,
-                    FetchedAtUnixMs = now,
-                };
+                return (itemId == savedItemId ? saved : (await FetchItemAsync(itemId, tmdbId, now, ct).ConfigureAwait(false)).Entry) ?? unconfirmed;
             }
             // A caller that gave up must not cache a failure for every other viewer.
             catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -375,6 +409,47 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 _logger.Warning($"[DoesTheDogDie] Lookup failed for {mediaType}:{tmdbId}: {ex.Message}");
                 return unconfirmed;
             }
+        }
+
+        // The votes for one item: null without an answer, NothingUsable with one that has no votes in it. IsItsItem is false when
+        // the item is gone or says that it is another title's.
+        private async Task<(DddCacheEntry? Entry, bool IsItsItem)> FetchItemAsync(int itemId, string tmdbId, long now, CancellationToken ct)
+        {
+            var detail = await GetAsync($"/items/{itemId}", ct).ConfigureAwait(false);
+            var nothing = new DddCacheEntry { FetchedAtUnixMs = now, NothingUsable = true };
+            if (detail?.Status is HttpStatusCode.NotFound or HttpStatusCode.Gone) return (nothing, false);
+            if (detail == null || detail.Value.Status != HttpStatusCode.OK) return (null, true);
+
+            using var detailDoc = JsonDocument.Parse(detail.Value.Body);
+            var root = detailDoc.RootElement;
+            var isItsItem = !root.TryGetProperty("tmdbId", out var tmdb) || tmdb.ToString() == tmdbId;
+            // Without its list the answer says nothing about the title: no reason to forget what is on record.
+            if (!root.TryGetProperty("topicItemStats", out var stats) || stats.ValueKind != JsonValueKind.Array) return (nothing, isItsItem);
+
+            var topics = new List<DddTopicStat>();
+            foreach (var s in stats.EnumerateArray())
+            {
+                var yes = s.TryGetProperty("yesSum", out var y) && y.TryGetInt32(out var yv) ? yv : 0;
+                var no = s.TryGetProperty("noSum", out var nn) && nn.TryGetInt32(out var nv) ? nv : 0;
+                if (yes + no == 0 || !s.TryGetProperty("topicId", out var tid)) continue;
+                topics.Add(new DddTopicStat
+                {
+                    Id = tid.GetInt32(),
+                    Name = s.TryGetProperty("topicName", out var tn) ? tn.GetString() ?? string.Empty : string.Empty,
+                    Yes = yes,
+                    No = no,
+                });
+            }
+
+            return (new DddCacheEntry
+            {
+                Found = true,
+                Confirmed = true,
+                ItemId = itemId,
+                Name = root.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? string.Empty : string.Empty,
+                Topics = topics,
+                FetchedAtUnixMs = now,
+            }, isItsItem);
         }
 
         private async Task<DddCatalog?> FetchCatalogAsync(CancellationToken ct)
@@ -446,54 +521,37 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
             }
         }
 
-        private void SaveToDisk()
+        private bool SaveToDisk()
         {
-            lock (_saveLock)
+            try
             {
-                try
-                {
-                    var dir = Path.GetDirectoryName(CacheFilePath);
-                    if (dir != null) Directory.CreateDirectory(dir);
+                var dir = Path.GetDirectoryName(CacheFilePath);
+                if (dir != null) Directory.CreateDirectory(dir);
 
-                    var data = new DddCacheDiskFormat
-                    {
-                        SchemaVersion = CurrentSchemaVersion,
-                        Catalog = _catalog,
-                        Items = new Dictionary<string, DddCacheEntry>(_cache),
-                    };
-                    var tempPath = CacheFilePath + ".tmp";
-                    using (var stream = File.Create(tempPath))
-                    {
-                        JsonSerializer.Serialize(stream, data);
-                    }
-                    File.Move(tempPath, CacheFilePath, overwrite: true);
-                }
-                catch (Exception ex)
+                var data = new DddCacheDiskFormat
                 {
-                    _logger.Error($"[DoesTheDogDie] Failed to save cache to disk: {ex.Message}");
+                    SchemaVersion = CurrentSchemaVersion,
+                    Catalog = _catalog,
+                    Items = new Dictionary<string, DddCacheEntry>(_cache),
+                };
+                var tempPath = CacheFilePath + ".tmp";
+                using (var stream = File.Create(tempPath))
+                {
+                    JsonSerializer.Serialize(stream, data);
                 }
+                File.Move(tempPath, CacheFilePath, overwrite: true);
+                return true;
             }
-        }
-
-        // Debounced so a burst of lookups writes once.
-        private void ScheduleSave()
-        {
-            if (_disposed) { SaveToDisk(); return; }
-            var timer = _saveTimer;
-            if (timer != null)
+            catch (Exception ex)
             {
-                try { timer.Change(SaveDebounce, Timeout.InfiniteTimeSpan); return; }
-                catch (ObjectDisposedException) { }
+                _logger.Error($"[DoesTheDogDie] Failed to save cache to disk: {ex.Message}");
+                return false;
             }
-            _saveTimer = new Timer(_ => SaveToDisk(), null, SaveDebounce, Timeout.InfiniteTimeSpan);
         }
 
         public void Dispose()
         {
-            if (_disposed) return;
-            _disposed = true;
-            _saveTimer?.Dispose();
-            SaveToDisk();
+            _save.Dispose();
             _catalogGate.Dispose();
         }
     }

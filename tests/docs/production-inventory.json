@@ -446,6 +446,10 @@
       "category": "Features"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/Tasks/ContentWarningsFetchTask.cs",
+      "category": "Features"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/Tasks/MdblistRatingsFetchRunner.cs",
       "category": "Features"
     },
@@ -12807,6 +12811,11 @@
       "key": "JellyfinEnhancedClearTranslationCache"
     },
     {
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/Tasks/ContentWarningsFetchTask.cs",
+      "class": "ContentWarningsFetchTask",
+      "key": "JellyfinEnhancedContentWarningsFetch"
+    },
+    {
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/Tasks/MdblistRatingsFetchTask.cs",
       "class": "MdblistRatingsFetchTask",
       "key": "JellyfinEnhancedMdblistRatingsFetch"
@@ -12990,11 +12999,11 @@
   ],
   "counts": {
     "build_targets": 1,
-    "files": 800,
+    "files": 801,
     "routes": 256,
     "configuration_properties": 839,
     "storage_references": 121,
-    "scheduled_tasks": 17,
+    "scheduled_tasks": 18,
     "locales": 33
   }
 }

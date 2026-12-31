@@ -275,7 +275,7 @@ test('decorative lane widens while idle but reserves a normal slot', async t => 
 test('requests that wait for Seerr or Sonarr never hold up one the server answers itself', async t => {
     const wire = transport(), h = setup(t, wire), sent = () => wire.calls.map(call => call.url.replace(/^.*JellyfinEnhanced/, ''));
     // A Seerr that hangs keeps what asks for it for 15 seconds; the item page before asked for more than there are places.
-    const slow = ['/jellyseerr/user-status', '/arr/requests/pending-count', '/tmdb/movie/1', '/arr/progress', '/jellyseerr/movie/1', '/ddd/movie/1'].map(path => h.api.plugin(path));
+    const slow = ['/jellyseerr/user-status', '/arr/requests/pending-count', '/tmdb/movie/1', '/arr/progress', '/jellyseerr/movie/1', '/mdblist-ratings/movie/1'].map(path => h.api.plugin(path));
     assert.equal(wire.calls.length, 4);
     const feed = h.api.plugin('/activity?limit=200'), streams = h.api.plugin('/active-streams/sessions'); await flush();
     assert.deepEqual(sent().slice(4), ['/activity?limit=200'], 'one more place, for one request at a time');

@@ -7,11 +7,12 @@ interface Queued {
  * One scheduler instance owns all slots, including reservations awaiting a microtask. While every slot waits for the same
  * service beside the server (one that hangs keeps its slot for 15 seconds), one request that does not wait for it has a slot
  * more, and while they all wait for some service one that the server answers itself has: the calendar never waits for Seerr,
- * and a page of JE's own for neither.
+ * and a page of JE's own for neither. DoesTheDogDie takes seconds for a title nobody has opened yet: one request to it at a
+ * time has a slot of its own, so that it waits for no other service and none waits for it.
  */
 export function createScheduler(config: ApiConfig['concurrency'], now: () => number,
     recordWait: (priority: Priority, waitMs: number) => void) {
-    let activeLow = 0;
+    let activeLow = 0, ownSlot = false;
     /** What each slot in use waits for; `undefined`: the server itself. */
     const active: (string | undefined)[] = [];
     const normal: Queued[] = [], low: Queued[] = [], stale: Queued[] = [];
@@ -23,11 +24,12 @@ export function createScheduler(config: ApiConfig['concurrency'], now: () => num
             ? beside.length === config.maxConcurrent && beside.every(other => other === beside[0] && other !== service)
             : beside.length === active.length);
     };
-    /** The first request of a queue there is room for. */
-    const next = (queue: Queued[]): Queued | undefined => {
-        const index = queue.findIndex(entry => room(entry.options.outside));
+    const take = (queue: Queued[], wanted: (entry: Queued) => boolean): Queued | undefined => {
+        const index = queue.findIndex(wanted);
         return index < 0 ? undefined : queue.splice(index, 1)[0];
     };
+    /** The first request of a queue there is room for. */
+    const next = (queue: Queued[]) => take(queue, entry => room(entry.options.outside));
     const occupy = (lane: Priority, options: ConcurrencyOptions): void => { active.push(options.outside); if (lane === 'low') activeLow++; };
     const cap = () => normal.length === 0 && active.length === activeLow
         ? Math.max(config.maxLowConcurrent, config.maxConcurrent - 1) : config.maxLowConcurrent;
@@ -72,6 +74,10 @@ export function createScheduler(config: ApiConfig['concurrency'], now: () => num
     }
     async function run<T>(fn: () => Promise<T>, options: ConcurrencyOptions = {}): Promise<T> {
         if (options.signal?.aborted) throw abortError();
+        if (options.outside === 'ddd' && !ownSlot) {
+            ownSlot = true;
+            try { return await fn(); } finally { ownSlot = false; }
+        }
         let lane: Priority = options.priority === 'low' ? 'low' : 'normal';
         if (active.length < config.maxConcurrent && normal.length === 0 &&
             (lane === 'normal' || (low.length === 0 && activeLow < cap()))) occupy(lane, options);
@@ -90,11 +96,8 @@ export function createScheduler(config: ApiConfig['concurrency'], now: () => num
         if (options.priority !== 'low') return;
         options.priority = 'normal';
         for (const queue of [low, stale]) {
-            const index = queue.findIndex(entry => entry.options === options);
-            if (index < 0) continue;
-            const entry = queue.splice(index, 1)[0];
-            if (entry) normal.push(entry);
-            drain(); return;
+            const entry = take(queue, waiting => waiting.options === options);
+            if (entry) { normal.push(entry); drain(); return; }
         }
     }
     return { run, promote,
