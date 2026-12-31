@@ -654,6 +654,20 @@ More answers are in the [full FAQ](https://n00bcodr.github.io/Jellyfin-Enhanced/
 
 </details>
 
+## 🤖 How this project uses AI
+
+Jellyfin Enhanced wasn't built by AI, but it is embracing AI going forward, and I'd rather tell you that here than have you wonder.
+
+This isn't AI slop, and it wasn't built overnight. It started as a small userscript for keyboard shortcuts and has grown steadily since June 2025, through more than 1,700 commits, 110 releases, and countless bug reports and ideas from the people who use it. More than 2,100 of you have starred it along the way, and I'm truly grateful for every one. A project this size is hard for one person to manage, and AI helps with that. I already use it wherever it helps at my day job, and I'm doing the same here. Most pull requests we get now are written with AI too.
+
+The plugin also has a lot of moving parts. It talks to Jellyfin, Seerr, Sonarr, Radarr, TMDB, MDBList, Wikidata and more, each with its own API. AI makes it much easier to find the right API and use it properly.
+
+**Using AI doesn't mean merging blindly.** Every change is tested and understood before it goes in, whoever or whatever wrote it. More than 18,000 automated tests run on code changes, including in real browsers and on a real Jellyfin server. [AGENTS.md](AGENTS.md) gives contributors' AI agents the same strict rules the rest of the project follows, and [CONTRIBUTING.md](CONTRIBUTING.md) asks people to understand what they submit and to say when they used AI.
+
+**A huge thank you to [Jake](https://github.com/4eh5xitv6787h645ebv), a long-time official collaborator on this project.** He led the TypeScript rewrite and built the AI pipelines behind much of the recent work. In his own development setup he works through around 3,000 issues and feature requests for the plugin, with many new features and improvements on the way.
+
+I know many people in the self-hosted community feel strongly about AI, and I respect that. I see it as a powerful tool that is here to stay, and one that should be used with care. If you'd rather not run software that uses AI in its development, that's your choice to make, and now you can make it knowingly. The code is all here to read, and if something is wrong, [tell us](https://github.com/n00bcodr/Jellyfin-Enhanced/issues) and we'll fix it.
+
 ## ⭐ Star history
 
 <a href="https://www.star-history.com/?repos=n00bcodr%2FJellyfin-Enhanced&type=date&legend=top-left">
