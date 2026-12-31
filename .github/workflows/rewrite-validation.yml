@@ -1,4 +1,4 @@
-name: Jellyfin 12 rewrite validation
+name: Client and contract checks
 
 on:
   pull_request:
