@@ -2394,14 +2394,12 @@
 <p><strong>How to use — personal preferences:</strong></p>
 <ol>
 <li>Open the <strong>Jellyfin Enhanced</strong> panel from the user profile menu, or from the sidebar in the Legacy layout. You can also press <span class="keys"><kbd class="key-question">?</kbd></span>.</li>
-<li>Select <strong>Media Tags</strong> and choose your tags on its tabs (see <a href="#the-media-tags-section">The Media Tags section</a>). Changes save automatically to your Jellyfin account on the server.</li>
-<li>Refresh another open client to load changes you made elsewhere.</li>
+<li>Select <strong>Media Tags</strong> and choose your tags on its tabs (see <a href="#the-media-tags-section">The Media Tags section</a>). Changes save automatically to your Jellyfin account on the server, and your other open pages follow by themselves.</li>
 </ol>
 <p><strong>How to use — admin defaults:</strong></p>
 <ol>
 <li>Open <a href="../../open-in-jellyfin/?jeSection=media-tags"><strong>Media Tags</strong></a> on your server's Jellyfin Enhanced configuration page. Its sections are <a class="je-quiet" href="../../open-in-jellyfin/?jeSection=media-tags&amp;tab=overview">Overview</a>, <a class="je-quiet" href="../../open-in-jellyfin/?jeSection=media-tags&amp;tab=layout">Layout defaults</a>, <a class="je-quiet" href="../../open-in-jellyfin/?jeSection=media-tags&amp;tab=groups">Groups</a>, <a class="je-quiet" href="../../open-in-jellyfin/?jeSection=media-tags&amp;tab=rules">Rules</a>, <a class="je-quiet" href="../../open-in-jellyfin/?jeSection=media-tags&amp;tab=colours">Colours</a>, <a class="je-quiet" href="../../open-in-jellyfin/?jeSection=media-tags&amp;tab=badges">Status badges</a> and <a class="je-quiet" href="../../open-in-jellyfin/?jeSection=media-tags&amp;tab=server">Server</a>.</li>
-<li>Change settings. Each change saves on its own and joins the page's <a href="../../getting-started/settings-overview/#saving-and-undo">history</a>.</li>
-<li>Refresh affected web clients.</li>
+<li>Change settings. Each change saves on its own and joins the page's <a href="../../getting-started/settings-overview/#saving-and-undo">history</a>. Open web pages follow by themselves.</li>
 </ol>
 <p><a class="glightbox" data-type="image" data-width="100%" href="../../images/media-tags-admin-overview.png"><img alt="The Media Tags tab of the configuration page: its sections in the sidebar, the Overview cards and the live preview of a new user's cards" src="../../images/media-tags-admin-overview.png" /></a></p>
 <p>A live preview shows the cards a brand-new account would get from the current server defaults, including unsaved changes, using the saved server Tag Styles (refreshed after each <strong>Colours</strong> save). It does not use your own account's groups or colours.</p>
@@ -2426,11 +2424,11 @@
 </tr>
 <tr>
 <td><strong>Layout defaults</strong></td>
-<td>Default layout, <strong>Label density</strong>, <strong>Tag size</strong>, <strong>Tag gap</strong> and <strong>Edge spacing</strong>, each group's order, limit and position under <strong>Group placement</strong> (nine anchors for Corners, the layout's slots otherwise; <strong>Reorder groups</strong> shows the order buttons), <strong>Card shapes</strong> for episode thumbnails and list rows (each with its own look, edited with <strong>Edit look</strong>), <strong>Hide tags on hover</strong>, <strong>No tags on the search page</strong>, and <strong>Apply defaults to all users</strong></td>
+<td>Default layout, <strong>Label density</strong>, <strong>Tag size</strong>, <strong>Tag gap</strong> and <strong>Edge spacing</strong>, <strong>Size and opacity per tag</strong> (each kind of tag's opacity and size for users who have not set their own), each group's order, limit and position under <strong>Group placement</strong> (nine anchors for Corners, the layout's slots otherwise; <strong>Reorder groups</strong> shows the order buttons), <strong>Card shapes</strong> for episode thumbnails and list rows (each with its own look, edited with <strong>Edit look</strong>), <strong>Hide tags on hover</strong>, <strong>No tags on the search page</strong>, and <strong>Apply defaults to all users</strong></td>
 </tr>
 <tr>
 <td><strong>Groups</strong></td>
-<td>The <strong>Tag groups</strong> card: one row per group (Quality, Genre, Language, Rating, Age Rating, Status, Awards, Logos, Custom, People) with a summary of its choice and its switch for new users; <strong>Edit</strong> opens its server settings (Quality's display and audio-language options under <strong>Display behaviour</strong> and <strong>Audio language defaults</strong>)</td>
+<td>The <strong>Tag groups</strong> card: one row per group (Quality, Genre, Language, Rating, Age Rating, Status, Awards, Logos, Custom, People) with a summary of its choice and its switch for new users (Awards: for everyone); <strong>Edit</strong> opens its server settings (Quality's display and audio-language options under <strong>Display behaviour</strong> and <strong>Audio language defaults</strong>)</td>
 </tr>
 <tr>
 <td><strong>Rules</strong></td>
@@ -2473,7 +2471,7 @@
 <tbody>
 <tr>
 <td><strong>Layout</strong></td>
-<td>Your default look: one tile per <a href="../tags-layouts/#layouts">layout</a> with a line describing the selected one, <strong>Label density</strong> (<strong>Full</strong> / <strong>Compact</strong>), <strong>Tag size</strong>, <strong>Gap</strong>, per-shape looks for <strong>Episode thumbnails</strong> and <strong>List rows</strong>, and the quick switches <strong>Hide tags on hover</strong>, <strong>Show Tags in Native Clients</strong> (only while the administrator has <a href="../tags-server/#native-poster-tags-experimental">Native Poster Tags</a> on), <strong>Show People Tags</strong>.</td>
+<td>Your default look: one tile per <a href="../tags-layouts/#layouts">layout</a> with a line describing the selected one, <strong>Label density</strong> (<strong>Full</strong> / <strong>Compact</strong>), <strong>Tag size</strong>, <strong>Gap</strong>, <strong>Size and opacity per tag</strong> (opacity and size for each kind of tag, e.g. a large solid resolution tag beside small half-transparent sound and language tags), per-shape looks for <strong>Episode thumbnails</strong> and <strong>List rows</strong>, and the quick switches <strong>Hide tags on hover</strong>, <strong>Show Tags in Native Clients</strong> (only while the administrator has <a href="../tags-server/#native-poster-tags-experimental">Native Poster Tags</a> on), <strong>Show People Tags</strong>.</td>
 </tr>
 <tr>
 <td><strong>Groups</strong></td>
@@ -2531,7 +2529,7 @@
 <tr>
 <td><a href="../tags-quality/#language-tags">Language Tags</a></td>
 <td>Distinct flags (three by default) or a no-dialogue symbol</td>
-<td>Supported library cards; cached series/season flags cover their episodes, collection flags cover linked movies and series</td>
+<td>Supported library cards; cached series/season flags cover their episodes, collection flags cover its movies and series</td>
 </tr>
 <tr>
 <td><a href="../tags-groups/#rating-tags">Rating Tags</a></td>

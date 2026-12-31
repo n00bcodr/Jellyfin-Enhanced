@@ -2890,7 +2890,7 @@
 <li>Turn on <strong>Enable Elsewhere</strong>. Enter the key first if this checkbox is disabled.</li>
 <li>Choose <strong>Default Region</strong>, such as <code>US</code>, <code>GB</code>, <code>DE</code>, or <code>AU</code>. Optionally configure <strong>Default Providers</strong>, <strong>Ignore Providers</strong>, and <strong>Custom Branding</strong>.</li>
 <li>Turn on any review or release-date features you want, then click <strong>Apply</strong> to save the key.</li>
-<li>Reload the client and open a supported item detail page.</li>
+<li>Open a supported item detail page.</li>
 </ol>
 <details class="note">
 <summary>Configured key versus tested key</summary>
@@ -2996,12 +2996,13 @@
 <div class="language-text highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>Apple TV,Google Play Movies
 </span></code></pre></div>
 <details class="info">
-<summary>Pattern matching and invalid patterns</summary>
-<p>Each entry becomes a case-insensitive regular expression. Simple patterns match anywhere in a name. For full-name matches, anchor the patterns:</p>
+<summary>Pattern matching</summary>
+<p>A provider whose full name you enter is always hidden, whatever signs the name holds: <code>Disney+</code> works as it is written. Upper and lower case make no difference.</p>
+<p>Each entry is also a case-insensitive regular expression, which matches anywhere in a name. To hide only the exact name, anchor the pattern:</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>^Apple TV$,^Google Play Movies$
 </span></code></pre></div>
-<p>To match a literal name containing regex metacharacters such as <code>+</code>, <code>.</code>, or parentheses, escape them with a backslash. For example, <code>\+</code> matches a literal plus sign. A pattern such as <code>.*with Ads</code> hides matching subscription-provider names; it does not filter a separate ad-supported availability category.</p>
-<p>If any entry is an invalid regex, the entire ignore step is skipped and an error is logged in the browser console. <strong>Default Providers</strong> still applies. With <strong>Default Providers</strong> set to <code>Netflix,Amazon Prime Video</code> and <strong>Ignore Providers</strong> set to <code>^Netflix$</code>, only Amazon Prime Video survives when both services are returned.</p>
+<p>To match a sign such as <code>+</code>, <code>.</code>, or a parenthesis inside a longer name, escape it with a backslash. For example, <code>\+</code> matches a literal plus sign. A pattern such as <code>.*with Ads</code> hides matching subscription-provider names; it does not filter a separate ad-supported availability category.</p>
+<p>An entry that is not a valid regular expression hides the names that contain its text. The other entries keep working. With <strong>Default Providers</strong> set to <code>Netflix,Amazon Prime Video</code> and <strong>Ignore Providers</strong> set to <code>^Netflix$</code>, only Amazon Prime Video survives when both services are returned.</p>
 </details>
 <h2 id="usage">Usage<a class="headerlink" href="#usage" title="Permanent link">&para;</a></h2>
 <p>The provider panel shows services for your saved <strong>Default Search Country</strong>, or the admin <strong>Default Region</strong> until you set one. Automatic lookup uses the admin provider lists and, when enabled, season lookup.</p>
@@ -3035,8 +3036,7 @@
 <li>Open <strong>Search Settings</strong> and choose <strong>Default Search Country</strong> from the dropdown. Its <strong>Reset to plugin default</strong> icon selects the current admin country.</li>
 <li>Type in the country or provider autocomplete field, then select a suggestion to add a removable chip. While suggestions are open, use <span class="keys"><kbd class="key-arrow-up">Up</kbd></span> or <span class="keys"><kbd class="key-arrow-down">Down</kbd></span> to navigate, <span class="keys"><kbd class="key-enter">Enter</kbd></span> to add, and <span class="keys"><kbd class="key-escape">Esc</kbd></span> to dismiss suggestions. Remove a chip with its × control.</li>
 <li>Set <strong>Show providers per season (when seasons differ)</strong> if available.</li>
-<li>Click <strong>Save</strong> to submit your selections. <strong>Cancel</strong> or a click on the backdrop closes the dialog without saving.</li>
-<li>Reload or revisit the page to update automatic results for your new country and season preference.</li>
+<li>Click <strong>Save</strong> to submit your selections. <strong>Cancel</strong> or a click on the backdrop closes the dialog without saving. The page shows the results for your new choices at once.</li>
 </ol>
 <figure class="je-video">
   <video autoplay loop muted playsinline controls preload="metadata" aria-label="Changing streaming countries and providers in Search Settings">
@@ -3081,7 +3081,7 @@
 <summary>Saving, resetting, and reopening the dialog</summary>
 <p>Preferences are saved in <code>elsewhere.json</code>. <strong>Save</strong> updates the manual-search variables and closes the dialog, but does not rebuild automatic results already on the page.</p>
 <p>Closing without saving does not reset the dialog's unsaved controls; they can still be present when you reopen it. The country reset selects the admin country rather than clearing your saved override back to an inherited empty value.</p>
-<p>Save failures are logged without an error shown in this dialog. If preferences do not persist after reloading, check the browser console and Jellyfin logs.</p>
+<p>If loading or saving preferences fails, the dialog shows an error and keeps the controls available for recovery. Failed loads do not become editable empty defaults. A failed save keeps your choices so you can retry; it does not report success or close the dialog.</p>
 </details>
 <h2 id="per-season-providers">Per-season providers<a class="headerlink" href="#per-season-providers" title="Permanent link">&para;</a></h2>
 <p>Show which services carry different parts of a series. A series page groups different provider sets under labels such as <strong>Seasons 1–6</strong> and <strong>Season 7</strong>; a season page shows that season's filtered providers.</p>
@@ -3091,8 +3091,7 @@
 <ol>
 <li>Use a default/aired-order series with a TMDB ID and numbered Jellyfin seasons visible to your account, or an eligible season page with its parent-series ID and season number.</li>
 <li>Keep the admin <strong>Per-season providers</strong> on.</li>
-<li>In the panel's <strong>Search Settings</strong>, leave <strong>Show providers per season (when seasons differ)</strong> on and click <strong>Save</strong>.</li>
-<li>Reload or revisit the series or season page.</li>
+<li>In the panel's <strong>Search Settings</strong>, leave <strong>Show providers per season (when seasons differ)</strong> on and click <strong>Save</strong>. The open series or season page follows.</li>
 </ol>
 <table>
 <thead>
@@ -3117,8 +3116,8 @@
 </table>
 <details class="info">
 <summary>Grouping, display orders, and fallbacks</summary>
-<p>Grouping considers integer-numbered Jellyfin seasons returned for you, rather than every season TMDB knows about. If all considered seasons have the same provider set, the display stays at series level.</p>
-<p>Admin filters run before grouping and fallback. A regular season with missing data or no matching providers falls back to the filtered series providers. In series grouping, specials (season 0) without matching providers are omitted; they do not inherit series providers. A specials detail page with no usable season result can still fall back to the title-level panel. Different raw season data can collapse to the same set after filtering.</p>
+<p>Grouping considers integer-numbered Jellyfin seasons returned for you, rather than every season TMDB knows about. If all considered seasons have the same provider set, that set is shown without season labels.</p>
+<p>Admin filters run before grouping and fallback. A regular season without subscription data for the country falls back to the filtered series providers. A season that is only on providers the filters remove shows none; it does not show the series' providers, which may not carry it. In series grouping, specials (season 0) without matching providers are omitted; they do not inherit series providers. A specials detail page without season data can still fall back to the title-level panel. Different raw season data can collapse to the same set after filtering.</p>
 <p>DVD, absolute, and other alternate display orders keep title-level results because their numbers may not match TMDB's aired order. Manual searches and Seerr cards are always title-level. A season page without a TMDB external link can show the panel through its parent series only when both season settings permit lookup and the parent uses default/aired order.</p>
 </details>
 <h2 id="custom-branding">Custom Branding<a class="headerlink" href="#custom-branding" title="Permanent link">&para;</a></h2>
@@ -3130,7 +3129,6 @@
 <li>Optionally add an icon, either way:
     - <strong>Upload Icon:</strong> drop or pick a PNG, JPG, GIF, WebP or SVG file. It is stored on the server straight away and used instead of the icon URL; the bin button removes it.
     - <strong>Custom Branding Icon URL:</strong> each viewer's browser loads the icon, so use a web address it can open, such as <code>https://example.com/logo.png</code>, or a path Jellyfin serves, such as <code>/web/favicons/touchicon.png</code>. A file path on the server, such as <code>/config/logo.png</code>, doesn't work. If the admin page can't load the image, a warning appears under the field.</li>
-<li>Reload the client.</li>
 </ol>
 <table>
 <thead>
@@ -3172,9 +3170,8 @@
 <p>Read TMDB community reviews on movie and series pages. See <a href="../elsewhere-features/#tmdb-reviews">TMDB Reviews</a> for card behavior and limits.</p>
 <h3 id="how-to-use_3">How to use<a class="headerlink" href="#how-to-use_3" title="Permanent link">&para;</a></h3>
 <ol>
-<li>Configure and test <strong>TMDB API Key</strong>. Keep <strong>Enable Elsewhere</strong> on to edit the review controls.</li>
+<li>Configure and test <strong>TMDB API Key</strong>. <strong>Enable Elsewhere</strong> can stay off.</li>
 <li>Turn on <strong>Show TMDB Reviews</strong> and, optionally, <strong>Expand reviews by default</strong>.</li>
-<li>Reload the client.</li>
 </ol>
 <table>
 <thead>
@@ -3200,7 +3197,7 @@
 <p>Opening or closing <strong>Reviews ({count})</strong> saves your expansion choice, including for local-only reviews. Opening a writing form also opens the section.</p>
 <details class="info">
 <summary>Control dependencies and loading limits</summary>
-<p>The admin UI disables both controls when <strong>Enable Elsewhere</strong> is off. It also disables expansion when <strong>Show TMDB Reviews</strong> is off. This dependency applies to the admin UI: loading TMDB reviews does not require <strong>Enable Elsewhere</strong>. Local reviews are independent of both toggles.</p>
+<p>TMDB reviews and both controls work without <strong>Enable Elsewhere</strong>. The admin UI disables <strong>Show TMDB Reviews</strong> until a TMDB key is set, and <strong>Expand reviews by default</strong> only while TMDB, user written and AniList reviews are all off.</p>
 <p>Your expansion choice is stored in <code>settings.json</code>. TMDB requests use <code>en-US</code>, page 1, and show at most ten TMDB cards. The count includes all fetched TMDB reviews plus visible local reviews and can exceed the cards shown. Failed or empty lookups can leave <strong>Reviews (0)</strong>.</p>
 </details>
 <h2 id="anilist-reviews">AniList Reviews<a class="headerlink" href="#anilist-reviews" title="Permanent link">&para;</a></h2>
@@ -3209,7 +3206,7 @@
 <h3 id="how-to-use_4">How to use<a class="headerlink" href="#how-to-use_4" title="Permanent link">&para;</a></h3>
 <ol>
 <li>Make sure AniList is a metadata provider for your anime library, so items have an AniList ID.</li>
-<li>Turn on <strong>Show AniList Reviews</strong>, and reload the client.</li>
+<li>Turn on <strong>Show AniList Reviews</strong>.</li>
 </ol>
 <table>
 <thead>
@@ -3244,7 +3241,7 @@
 <ol>
 <li>Turn on <strong>Enable Review Translation</strong> in <a href="../../open-in-jellyfin/?tab=elsewhere&amp;card=review-translation"><strong>Elsewhere &amp; Reviews</strong></a>.</li>
 <li>Optionally enter your <strong>LibreTranslate URL</strong> (and <strong>API Key</strong> if your instance needs one) for browsers without a built-in translator.</li>
-<li>Click <strong>Apply</strong> and reload the client.</li>
+<li>Click <strong>Apply</strong>.</li>
 </ol>
 <table>
 <thead>
@@ -3263,7 +3260,7 @@
 <tr>
 <td><strong>LibreTranslate URL (optional)</strong></td>
 <td>Empty</td>
-<td>Base address of your LibreTranslate instance, for example <code>http://localhost:5000</code>. Used when the browser cannot translate.</td>
+<td>Base address of your LibreTranslate instance, for example <code>http://localhost:5000</code>. Used when the browser cannot translate. A redirect to another host is not followed.</td>
 </tr>
 <tr>
 <td><strong>LibreTranslate API Key (optional)</strong></td>
@@ -3284,7 +3281,7 @@
 <p>Let viewers share text reviews and/or star ratings on your server. Local reviews need no TMDB API key or enabled provider panel.</p>
 <h3 id="how-to-use_6">How to use<a class="headerlink" href="#how-to-use_6" title="Permanent link">&para;</a></h3>
 <ol>
-<li>Turn on <strong>Enable User Written Reviews</strong> in <a href="../../open-in-jellyfin/?tab=elsewhere&amp;card=user-reviews"><strong>Elsewhere &amp; Reviews</strong></a>, and reload the client.</li>
+<li>Turn on <strong>Enable User Written Reviews</strong> in <a href="../../open-in-jellyfin/?tab=elsewhere&amp;card=user-reviews"><strong>Elsewhere &amp; Reviews</strong></a>.</li>
 <li>On an eligible detail page, expand <strong>Reviews ({count})</strong> and click <strong>Write a Review</strong> if you have no review for that item, or <strong>Edit</strong> on your existing review.</li>
 </ol>
 <p>See <a href="../elsewhere-features/#user-reviews">User Reviews</a> for writing, editing, deletion, character limits, and the picker limitation.</p>
@@ -3335,7 +3332,7 @@
 </div>
 <details class="note">
 <summary>Admin control dependency</summary>
-<p>The admin UI disables the five subordinate local-review controls when <strong>Enable User Written Reviews</strong> is off.</p>
+<p>The admin UI disables the controls below <strong>Enable User Written Reviews</strong> while it is off. The two <strong>Hide reviews</strong> switches stay usable while the Activity Feed is on: the feed leaves out entries of deleted accounts when either of them is on.</p>
 </details>
 <h3 id="author-visibility-and-moderation">Author visibility and moderation<a class="headerlink" href="#author-visibility-and-moderation" title="Permanent link">&para;</a></h3>
 <p>Choose whose reviews other viewers can see, and remove reviews when needed. Local reviews are shared server data, rather than private personal notes.</p>
@@ -3372,10 +3369,11 @@
 <details class="note">
 <summary>Removing stars, deleting reviews, and failures</summary>
 <p>Removing stars or deleting the review clears the Jellyfin rating only while mirroring is enabled and the current rating still matches the previous review stars ×2. A value changed elsewhere is preserved.</p>
+<p>On a title that was deleted and has just come back, the stars are copied once Jellyfin has given back what the person had on it before, usually within seconds. When another copy of the title was deleted, that can take up to 13 minutes from a refresh of the title. Stars that still wait when Jellyfin is restarted are not copied; the review itself stays.</p>
 <p>A mirroring failure is logged and does not undo the review save or deletion.</p>
 </details>
 <h3 id="spoiler-guard">Spoiler Guard<a class="headerlink" href="#spoiler-guard" title="Permanent link">&para;</a></h3>
-<p>Hide both local and TMDB review panels on guarded items in the web client. This includes guarded movies and a guarded series' child pages.</p>
+<p>Hide both local and TMDB reviews of guarded series, and of guarded movies, seasons and episodes until the viewer has watched them.</p>
 <ol>
 <li>Use the admin <strong>Enable Spoiler Guard</strong> and <strong>Hide reviews on Spoiler Guard series</strong> settings in <a href="../../open-in-jellyfin/?tab=display&amp;card=spoiler-guard"><strong>Display</strong></a>.</li>
 <li>Set your personal <strong>Reviews</strong> preference in Spoiler Guard to override the admin policy, or leave it unset to inherit that policy.</li>
@@ -3409,7 +3407,7 @@
 <p>See <a href="../../spoiler-guard/spoiler-guard-settings/">Spoiler Guard settings</a>.</p>
 <details class="note">
 <summary>State-loading failures and API access</summary>
-<p>If Spoiler Guard state fails to load, reviews are hidden before your personal override is checked. Hiding the panel is a web-client behavior; it does not make local reviews inaccessible through the review API.</p>
+<p>If Spoiler Guard state fails to load, reviews of what you have not watched are hidden before your personal override is checked. The review API leaves the hidden texts out as well, except your own.</p>
 </details>
 <h2 id="release-dates">Release Dates<a class="headerlink" href="#release-dates" title="Permanent link">&para;</a></h2>
 <p><a class="je-open" href="../../open-in-jellyfin/?tab=elsewhere&amp;card=release-dates">Elsewhere &amp; Reviews &gt; Release Dates</a></p>
@@ -3418,7 +3416,7 @@
 <ol>
 <li>Configure the shared <strong>TMDB API Key</strong>.</li>
 <li>Turn on <strong>Show Release/Air Date</strong> under <a href="../../open-in-jellyfin/?tab=elsewhere&amp;card=release-dates"><strong>Release Dates</strong></a>.</li>
-<li>Reload the client and open an identifiable movie, series, season, or episode.</li>
+<li>Open an identifiable movie, series, season, or episode.</li>
 </ol>
 <table>
 <thead>
@@ -3444,7 +3442,7 @@
 <p>Dates use your locale's format and preserve the calendar day. Missing dates leave out the chip. This feature does not require <strong>Enable Elsewhere</strong>.</p>
 <details class="note">
 <summary>Country preference and child items</summary>
-<p>Movie release dates follow your Seerr <strong>Streaming Region</strong> when the admin turns on <strong>Use each user's Seerr streaming region</strong>, otherwise your <strong>Default Search Country</strong>, otherwise the <strong>Default Region</strong>. The Requests page's digital date follows the same order. Child pages need a parent-series TMDB ID, even when an episode uses its Jellyfin premiere date.</p>
+<p>Movie release dates follow your Seerr <strong>Streaming Region</strong> when the admin turns on <strong>Use each user's Seerr streaming region</strong>, otherwise your <strong>Default Search Country</strong>, otherwise the <strong>Default Region</strong>. The Requests page's cinema and digital dates follow the same order. Child pages need a parent-series TMDB ID, even when an episode uses its Jellyfin premiere date.</p>
 </details>
 <h2 id="integration-with-seerr">Integration with Seerr<a class="headerlink" href="#integration-with-seerr" title="Permanent link">&para;</a></h2>
 <p>Show subscription-provider logos on JE's Seerr cards inside Jellyfin, including Seerr results in Jellyfin search. This setting does not configure the external Seerr website.</p>
@@ -3453,7 +3451,7 @@
 <li>Complete <a href="../../seerr/seerr-settings/">Seerr connection setup</a>.</li>
 <li>Configure the shared <strong>TMDB API Key</strong> in <a href="../../open-in-jellyfin/?tab=elsewhere&amp;card=tmdb"><strong>Elsewhere &amp; Reviews</strong></a>.</li>
 <li>Open <a href="../../open-in-jellyfin/?tab=seerr&amp;card=discovery-ui-extras"><strong>Seerr</strong></a>, turn on <strong>Show Streaming Providers on Posters</strong>.</li>
-<li>Reload the client and browse JE's Seerr cards. For Jellyfin search cards, keep <strong>Show Seerr Results in Search</strong> on.</li>
+<li>Browse JE's Seerr cards. For Jellyfin search cards, keep <strong>Show Seerr Results in Search</strong> on.</li>
 </ol>
 <p>Admin settings in <strong>Seerr</strong>, except the TMDB key:</p>
 <table>
@@ -3543,7 +3541,7 @@
 </tr>
 <tr>
 <td><code>tmdb-cache.json</code></td>
-<td>Persistent shared TMDB response cache; not the local-review store.</td>
+<td>Persistent shared TMDB response cache, without the answers to searches; not the local-review store.</td>
 </tr>
 </tbody>
 </table>
@@ -3567,8 +3565,8 @@
 <td>Authenticated TMDB proxy; missing configured key returns 503. Parental restrictions can refuse lookups.</td>
 </tr>
 <tr>
-<td><code>GET tmdb/validate?apiKey=…</code></td>
-<td>Admin-only test of the supplied key, including an unsaved key.</td>
+<td><code>GET tmdb/validate</code></td>
+<td>Admin-only test of the key in the <code>X-Arr-ApiKey</code> header (or the <code>apiKey</code> query parameter), including an unsaved key.</td>
 </tr>
 <tr>
 <td><code>GET watch-providers?items=movie:603,tv:1399&amp;region=US</code></td>
@@ -3612,7 +3610,7 @@
 </tr>
 </tbody>
 </table>
-<p>Review media types are <code>movie</code> and <code>tv</code>. Season keys use <code>&lt;seriesTmdbId&gt;:s&lt;n&gt;</code>; episode keys use <code>&lt;seriesTmdbId&gt;:s&lt;n&gt;:e&lt;n&gt;</code>. Reviews are keyed by author, media type, and item key. POST accepts <code>content</code> and/or <code>rating</code>, with the same 2,000-character and 1–5 half-star limits as the UI.</p>
+<p>Review media types are <code>movie</code> and <code>tv</code>. Season keys use <code>&lt;seriesTmdbId&gt;:s&lt;n&gt;</code>; episode keys use <code>&lt;seriesTmdbId&gt;:s&lt;n&gt;:e&lt;n&gt;</code>. Reviews are keyed by author, media type, and item key. POST accepts <code>content</code> and/or <code>rating</code>, with the same 2,000-character limit and half-star ratings (0.5–5) as the UI.</p>
 <p>Provider batches return a <code>region</code> and a <code>results</code> map. An empty array means no usable regional subscription entries after server extraction, which also validates names and logo paths. <code>null</code> can mean a blocked/failed lookup or an unusable response. Parental restrictions apply to TMDB proxy and provider-batch requests. A missing TMDB key returns 503 for provider batches too.</p>
 <p>The review-ratings response maps keys to <code>{average, count}</code> or <code>null</code> when no visible rated review exists; its API average is on the five-star scale. <strong>Enable User Written Reviews</strong> governs the client UI, not authorization or availability of the review endpoints. <strong>Show average user rating on poster cards</strong> governs poster inclusion, not access to the direct ratings endpoint.</p>
 </details>
@@ -3621,7 +3619,7 @@
 <h3 id="elsewhere-not-showing">Elsewhere Not Showing<a class="headerlink" href="#elsewhere-not-showing" title="Permanent link">&para;</a></h3>
 <p>Check the key and the item's TMDB link first. The server also needs a working connection to TMDB.</p>
 <ol>
-<li>Check <strong>Enable Elsewhere</strong>, test <strong>TMDB API Key</strong>, click <strong>Apply</strong>, and reload.</li>
+<li>Check <strong>Enable Elsewhere</strong>, test <strong>TMDB API Key</strong>, and click <strong>Apply</strong>.</li>
 <li>Confirm the detail section has a matching TMDB movie/TV external link. A metadata ID alone is not enough.</li>
 <li>For a season without that link, check the parent TMDB ID, aired/default order, season number, and both season settings.</li>
 <li>Check DNS, internet connectivity, and firewall rules on the server or inside its container. TMDB API access starts from Jellyfin.</li>
@@ -3689,7 +3687,7 @@
 <li>Check the relevant feature toggle and <strong>TMDB API Key</strong> for TMDB reviews or dates. For local reviews, check <strong>Enable User Written Reviews</strong>.</li>
 <li>Verify item IDs and child numbering. If the review panel is absent, check <a href="#spoiler-guard">Spoiler Guard</a>.</li>
 <li>Check author filtering, which can reduce reviews and averages. Poster average chips also need rating tags enabled; check <strong>Show Rating Tags</strong> and see <a href="#averages-and-poster-controls">Averages and poster controls</a> for the admin default and your personal override.</li>
-<li>If a preference change has not appeared, reload or revisit after <strong>Search Settings</strong> → <strong>Save</strong>.</li>
+<li>If a preference change has not appeared, check that <strong>Search Settings</strong> closed after <strong>Save</strong>: it stays open and says so when the choices could not be saved.</li>
 </ol>
 <p>Missing release data simply leaves out date chips.</p>
 <details class="note">

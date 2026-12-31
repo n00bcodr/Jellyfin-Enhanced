@@ -770,6 +770,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#older-browsers-and-smart-tvs" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Older browsers and smart TVs
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#what-works-for-native-clients" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2474,6 +2485,10 @@
 <td>Web enhancements can run when the app loads the server's injected web page. Playback tools need browser playback.</td>
 </tr>
 <tr>
+<td>The browser of a smart TV, and LG's Jellyfin app</td>
+<td>The same web enhancements, on LG TVs from 2016 on and Samsung TVs from 2017 on. See <a href="#older-browsers-and-smart-tvs">older browsers and smart TVs</a>.</td>
+</tr>
+<tr>
 <td>Jellyfin Desktop and other desktop web wrappers</td>
 <td>Web enhancements depend on loading the server's web interface. With Jellyfin Desktop's built-in mpv player, player shortcuts and bookmarks work through Jellyfin's own player controls (frame stepping and Subtitle Sync excepted); JE's other browser playback tools aren't available in an external or native player.</td>
 </tr>
@@ -2487,17 +2502,47 @@
 </tr>
 </tbody>
 </table>
-<div class="admonition note">
-<p class="admonition-title">Minimum browser and TV WebView engine</p>
-<p>JE's injected client scripts use ES2020+ syntax (such as optional chaining <code>?.</code> and nullish coalescing <code>??</code>) and require <strong>Chromium 80+</strong> (or an equivalent modern browser/WebView engine). Older smart TV WebViews such as <strong>LG webOS 6 and older</strong> (Chromium ≤ 79) cannot parse the injected scripts and will not show JE's web interface features, though <a href="#what-works-for-native-clients">server features</a> still apply.</p>
-</div>
 <p>Browser playback tools include the pause screen, subtitle styling, long-press speed changes, automatic skipping, and picture-in-picture. What you can use also depends on your browser's playback capabilities.</p>
 <p><a class="glightbox" data-type="image" data-width="100%" href="../../images/enhanced/phone-detail.webp"><img alt="Enhanced movie details in a phone browser: the top of the page and further down" src="../../images/enhanced/phone-detail.webp" /></a></p>
 <details class="note">
 <summary>Playback limits</summary>
 <p>JE's browser playback tools (the ones listed above) control a browser video element, which external and native players don't provide. Player shortcuts and bookmarks are the exception for Jellyfin Desktop's built-in mpv player: they work through Jellyfin's own player controls instead. Independently hosted web clients don't automatically pass through JE's injection middleware; connecting to a JE server alone doesn't install JE's client scripts in a separately served web shell.</p>
-<p>Auto-skip seeks a browser video element. Progressive transcoding can limit seeking, and the seek isn't synchronized to other SyncPlay members.</p>
+<p>Auto-skip seeks a browser video element. Progressive transcoding can limit seeking. In a SyncPlay group a skip moves everybody.</p>
 </details>
+<h3 id="older-browsers-and-smart-tvs">Older browsers and smart TVs<a class="headerlink" href="#older-browsers-and-smart-tvs" title="Permanent link">&para;</a></h3>
+<p>JE's web interface features need <strong>Chromium 38 or newer</strong>. A browser older than Chromium 80 can't read JE's normal scripts, so your server sends it a copy written for older browsers. There's nothing to turn on, and other browsers get the same files as before.</p>
+<table>
+<thead>
+<tr>
+<th>TV</th>
+<th>Its browser</th>
+<th>What to expect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>LG webOS 6 (2021), Samsung Tizen 5.5 and 6.0 (2020 and 2021)</td>
+<td>Chromium 69 to 79</td>
+<td>As in a current browser, apart from small visual differences.</td>
+</tr>
+<tr>
+<td>LG webOS 5 (2020), Samsung Tizen 5.0 (2019)</td>
+<td>Chromium 63 to 68</td>
+<td>The same.</td>
+</tr>
+<tr>
+<td>LG webOS 4 (2018 and 2019), Samsung Tizen 4 (2018)</td>
+<td>Chromium 53 to 56</td>
+<td>Works. Some boxes are arranged more simply.</td>
+</tr>
+<tr>
+<td>LG webOS 3 (2016 and 2017), Samsung Tizen 3 (2017)</td>
+<td>Chromium 38 to 47</td>
+<td>Works, with a slow start and simpler looks. Bookmarks, Calendar and JE's other pages don't open if the separate Plugin Pages plugin delivers them.</td>
+</tr>
+</tbody>
+</table>
+<p>This was tested with these versions of Chromium on a computer, not on the TVs themselves. The TV has to load the web interface <strong>from your server</strong>, as its own browser and LG's Jellyfin app do. An app that brings its own copy of the web interface, such as most Jellyfin apps for Samsung TVs, doesn't load JE's scripts at any version; <a href="#what-works-for-native-clients">server features</a> still apply there. JE's admin pages need Chromium 80 or newer. TVs from before 2016 aren't supported.</p>
 <h3 id="what-works-for-native-clients">What works for native clients<a class="headerlink" href="#what-works-for-native-clients" title="Permanent link">&para;</a></h3>
 <p>Native apps can benefit from JE's server features even though they don't show its panel or buttons. Set your personal policies in the web interface first.</p>
 <table>
@@ -2518,7 +2563,7 @@
 </tr>
 <tr>
 <td>Hidden Content</td>
-<td>Filtering on supported item, search, and Home-row responses when the server feature and your applicable filters are on.</td>
+<td>Filtering on supported item, search, <strong>More Like This</strong>, movie <strong>Suggestions</strong>, and Home-row responses when the server feature and your applicable filters are on.</td>
 </tr>
 <tr>
 <td>Spoiler Guard</td>
@@ -2623,7 +2668,7 @@
 <ol>
 <li>Open the admin page and enter credentials and instance settings in the relevant tab.</li>
 <li>Use addresses reachable from the Jellyfin server for API calls. Set browser-facing URL mappings separately.</li>
-<li>Click <strong>Apply</strong> and refresh your client.</li>
+<li>Click <strong>Apply</strong>. Open pages follow by themselves.</li>
 </ol>
 <div class="admonition tip">
 <p class="admonition-title">Addresses inside containers</p>

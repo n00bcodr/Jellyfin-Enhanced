@@ -2450,9 +2450,9 @@
 <p>Merged translations normally reach your installed plugin with a plugin release. They do not immediately replace translations included with the version you already have.</p>
 <ol>
 <li>To select a language, open personal <strong>Settings</strong> → <strong>Language Settings</strong> → <strong>Display Language</strong>.</li>
-<li>Choose your language. JE saves your choice to your account and browser, then reloads the page.</li>
+<li>Choose your language. JE saves your choice to your account and browser, and the page speaks it at once.</li>
 </ol>
-<p><strong>Clear Translation Cache</strong> removes this browser's saved translations and reloads. It normally loads the translation included with your installed plugin again.</p>
+<p><strong>Clear Translation Cache</strong> removes this browser's saved translations and fetches them again. It normally loads the translation included with your installed plugin again.</p>
 <details class="info">
 <summary>How it works</summary>
 <p>When you open JE, it looks for translations in this order:</p>
@@ -2464,7 +2464,7 @@
 <p>JE uses English if it cannot load your selected language.</p>
 <p>For a regional choice such as <code>fr-CA</code>, JE uses included French (<code>fr</code>) if Canadian French is not included. If no matching included translation can be loaded, JE tries the regional translation from the repository and may then use English without trying the repository's base-language translation.</p>
 <p>The language menu lists translations included with your plugin and checks GitHub for newly added languages. Seeing a new language in the menu does not mean the translations you already have were updated from the repository.</p>
-<p><strong>Refresh Translation Cache</strong> asks all clients to clear their saved translations on their next page load. This scheduled task runs when Jellyfin starts by default.</p>
+<p><strong>Refresh Translation Cache</strong> has all clients fetch their saved translations again: open pages at once, others when they are opened. This scheduled task runs when Jellyfin starts by default.</p>
 </details>
 <p>See <a href="../faq/#how-do-i-change-the-plugins-language">How do I change the plugin's language?</a> for administrator defaults and personal overrides.</p>
 <p>If a translated string is wrong, report it through Weblate. Include the language, affected screen, English source or string key, and suggested correction. Use <a href="../support/">Support &amp; Community</a> if you need help finding the string.</p>

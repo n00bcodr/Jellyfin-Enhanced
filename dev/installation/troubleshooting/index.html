@@ -2618,7 +2618,7 @@
 <p>This release supports Jellyfin 12.x. On Jellyfin 13 and newer the administrator page shows <strong>This Jellyfin version is not supported yet</strong> and the startup log reports <code>UNSUPPORTED JELLYFIN VERSION</code>. Replacing the file or restarting won't help. Stay on Jellyfin 12.x until a JE release lists Jellyfin 13 support.</p>
 <details class="info">
 <summary>How it works</summary>
-<p>For administrator diagnostics, authenticated <code>GET /JellyfinEnhanced/host-compat</code> reports the build target, server version, whether the server is unsupported and whether the plugin file changed after it was loaded. A signed-out request or an ordinary user cannot use it. There is no configuration switch to disable the check.</p>
+<p>For administrator diagnostics, authenticated <code>GET /JellyfinEnhanced/host-compat</code> reports the build target, server version, whether the server is unsupported and whether the plugin file changed after it was loaded. A signed-out request or an ordinary user cannot use it. There is no configuration switch to disable the compatibility check.</p>
 </details>
 <h2 id="scripts-not-loading">Scripts Not Loading<a class="headerlink" href="#scripts-not-loading" title="Permanent link">&para;</a></h2>
 <p>Check the page Jellyfin sends to your browser, then check whether JE's scripts load.</p>
@@ -2651,6 +2651,7 @@
 <li>Check the status, response type, and response body of the script request and the <code>/JellyfinEnhanced/bundle.js?g=…&amp;v=…</code> requests. JE makes one when the page loads and more later, as you open pages or features that need other scripts.</li>
 <li>Check browser messages for blocked scripts, browser extensions, content-security-policy errors, or failed assets.</li>
 </ol>
+<p>A TV or another browser from before Chromium 80 first reports a syntax error in <code>/JellyfinEnhanced/script</code>, then asks for it again with <code>old=1</code> at the end of the address. That is normal: the second answer is the copy for older browsers. If JE is missing on such a device only, check that your proxy passes the whole address on, and that the browser is <a href="../../getting-started/compatibility/#older-browsers-and-smart-tvs">new enough</a>.</p>
 <p>Administrator diagnostic setting, under <a href="../../open-in-jellyfin/?tab=admin&amp;card=developer-settings"><strong>Admin</strong> → <strong>Developer Settings</strong></a>:</p>
 <p><a class="glightbox" data-type="image" data-width="100%" href="../../images/admin/developer.webp"><img alt="Developer Settings with the Dev Mode switch" src="../../images/admin/developer.webp" /></a></p>
 <table>
@@ -2679,7 +2680,7 @@
 <p>Run <strong>Jellyfin Enhanced Startup</strong> manually after fixing an error that stopped JE's background services from starting. For a missing script with normal settings, use the page and request checks above.</p>
 <details class="info">
 <summary>How it works</summary>
-<p><strong>Jellyfin Enhanced Startup</strong> runs when Jellyfin starts. It starts JE's background services and runs <strong>Refresh Tag Cache</strong> if the server tag cache is enabled and empty, unless the cache is idle because nothing reads it (then nothing is loaded or built until something does). JE normally adds its script when Jellyfin serves the web page.</p>
+<p><strong>Jellyfin Enhanced Startup</strong> runs when Jellyfin starts. On a slow start Jellyfin may pass over the task, and the task list then still shows the run of an earlier start; JE does the same work without it, as soon as Jellyfin is ready. The first run by hand within a minute of that adds nothing, the next one does all of it again. The task starts JE's background services and runs <strong>Refresh Tag Cache</strong> if the server tag cache is enabled and empty, unless the cache is idle because nothing reads it (then nothing is loaded or built until something does). JE normally adds its script when Jellyfin serves the web page.</p>
 <p>If you deliberately chose the older method that writes to <code>index.html</code>, running the task also retries that operation.</p>
 </details>
 <h2 id="update-not-working">Update Not Working<a class="headerlink" href="#update-not-working" title="Permanent link">&para;</a></h2>
@@ -2695,18 +2696,18 @@
 <p>Uninstalling JE attempts to remove any old script added to the web files and leaves your saved user data in place. Reinstalling or downgrading the plugin does not restore earlier settings; restore a backup separately if you need them. See <a href="../../getting-started/settings-overview/">Settings Overview</a> for backups and restoration.</p>
 </details>
 <h3 id="preferences-changed-after-an-upgrade">Preferences changed after an upgrade<a class="headerlink" href="#preferences-changed-after-an-upgrade" title="Permanent link">&para;</a></h3>
-<p>If your preferences changed after an upgrade, check for a user-folder migration error before trying to recover the data. The recovery steps below apply to a failed migration that left a <code>.case-rename-…</code> folder.</p>
-<p>To recover from this failure:</p>
+<p>If your preferences, bookmarks or hidden titles disappeared after an upgrade on Linux, update JE and restart Jellyfin. JE then puts back what an earlier version left in a <code>.case-rename-…</code> folder. Of two copies of a file it keeps the newer one, so settings you have saved since are not replaced by older ones.</p>
+<p>If something is still missing:</p>
 <ol>
-<li>Find <code>Failed to migrate user dir</code> in the server log and identify the affected user folder.</li>
-<li>Stop Jellyfin and back up both the lowercase folder and the leftover <code>.case-rename-…</code> folder.</li>
+<li>Look for <code>Failed to migrate</code> in the server log. It names the user folder and the reason, for example a full disk. JE leaves such a folder as it is, so once the reason is gone another restart brings the rest back. If it does not, go on.</li>
+<li>Stop Jellyfin and back up the lowercase folder and every folder whose name starts with the same ID.</li>
 <li>Compare their files and copy the versions you want to keep into the lowercase folder. Replacing a file replaces all the settings or bookmarks inside it; keep the backups.</li>
 <li>Start Jellyfin and reload your client to check the restored data.</li>
 </ol>
 <details class="info">
 <summary>How it works</summary>
 <p>JE stores each user's data in a folder named with their lowercase ID, without hyphens. When Jellyfin starts, JE checks older uppercase or hyphenated folders and renames them if the lowercase folder is missing. If a hyphenated old folder and the lowercase folder both exist, JE tries to keep the newer copy of each file; the lowercase folder's copy wins when modification times match. It chooses whole files rather than combining the bookmarks or settings inside them. Keep <code>.pre-case-merge-…</code> file backups and <code>.migrated-…</code> copies of old folders when investigating unexpected changes.</p>
-<p>On a case-sensitive filesystem, such as a typical Linux installation, you can have separate uppercase and lowercase folders for the same user. If their names differ only in capitalization, JE can move the uppercase folder to a <code>.case-rename-…</code> name and then fail because the lowercase folder already exists. The old data stays in that <code>.case-rename-…</code> folder without a file merge. JE checks old ID-named folders again on later starts, but skips folders with the <code>.case-rename-…</code> suffix, so restarting does not recover that data automatically.</p>
+<p>On a case-sensitive filesystem, such as a typical Linux installation, you can have separate uppercase and lowercase folders for the same user. JE merges them in the same way. Earlier versions could move the uppercase folder to a <code>.case-rename-…</code> name and then stop because the lowercase folder already existed; JE recognizes those folders at every start and merges them too.</p>
 </details>
 <h2 id="plugin-restart-required">Plugin Restart Required<a class="headerlink" href="#plugin-restart-required" title="Permanent link">&para;</a></h2>
 <p>If the configuration page shows <strong>Plugin restart required</strong> or the logs contain <code>STALE PLUGIN BUILD:</code>, the plugin file on disk was replaced after Jellyfin loaded it. Jellyfin's <strong>Dashboard</strong> → <strong>Restart</strong> restarts the server inside the same process and keeps the previous build loaded in memory. Do a full process restart:</p>
@@ -2792,11 +2793,11 @@
 </tr>
 <tr>
 <td>Stale translation strings</td>
-<td>Personal <strong>Language Settings</strong> → <strong>Clear Translation Cache</strong> reloads this browser. <strong>Refresh Translation Cache</strong> signals clients to refresh translations on their next page load. See <a href="../../faq-support/contributing-translations/#translation-updates">Translation Updates</a> for bundled-locale limits.</td>
+<td>Personal <strong>Language Settings</strong> → <strong>Clear Translation Cache</strong> has this browser fetch its translations again. <strong>Refresh Translation Cache</strong> does so for all clients. See <a href="../../faq-support/contributing-translations/#translation-updates">Translation Updates</a> for bundled-locale limits.</td>
 </tr>
 <tr>
 <td>Stale browser tag data</td>
-<td>With <strong>Server-Side Tag Cache</strong> off, use administrator <strong>Overview</strong> → <strong>Quick Actions</strong> → <strong>Clear all client tag caches</strong>, or <a href="../../open-in-jellyfin/?jeSection=media-tags&amp;tab=server"><strong>Media Tags</strong> → <strong>Server</strong> → <strong>Clear All Client Caches</strong></a>, then reload affected clients.</td>
+<td>With <strong>Server-Side Tag Cache</strong> off, use administrator <strong>Overview</strong> → <strong>Quick Actions</strong> → <strong>Clear all client tag caches</strong>, or <a href="../../open-in-jellyfin/?jeSection=media-tags&amp;tab=server"><strong>Media Tags</strong> → <strong>Server</strong> → <strong>Clear All Client Caches</strong></a>. Open pages drop their tags at once, others when they are opened.</td>
 </tr>
 <tr>
 <td>Stale server tag data</td>

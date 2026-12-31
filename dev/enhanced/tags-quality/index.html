@@ -2803,7 +2803,7 @@
 <details class="info">
 <summary>Genre sources and hover behavior</summary>
 <p>Genres come from Jellyfin metadata. Unfamiliar names use a generic icon.</p>
-<p>With <strong>Server-Side Tag Cache</strong> on, series and season cards keep their own genres when present and use episode or parent-series genres only when their own are missing. Batch fallback does the same: a season card shows its own genres, else its parent series'. Series cards without genres use the first episode.</p>
+<p>A season card shows its own genres, else its series', and those of its first episode only when the series has none either. A series card without genres uses its first episode's. It makes no difference whether <strong>Server-Side Tag Cache</strong> is on.</p>
 <p>The names stay inside the card and clear of the other tags. Each one sits beside its icon, toward the middle of the card, and ends a few pixels before the next chip on its line or the card's edge: a long name is shortened with an ellipsis while at least 60% of it fits, and a name with less room is left out (its icon still names it in its tooltip). Icons side by side (a top or bottom centre row, a band) list their names one per line under the row, or above it when the row is in the lower half of the card. The same applies to the live previews' <strong>Hover</strong> view, and to the "More tags: …" note a card with a <code>+N</code> chip shows on hover: it takes the first band across the card, from the top down, that no chip or name touches, or is left out when there is none (the card link still describes the hidden tags).</p>
 <p>With <strong>Hide tags on hover</strong> on, names do not expand on the poster and the overlays fade out instead; the Summary and Minimal hover reveal still lists each genre by name, and a caption strip still shows names on hover. There is no genre-name expansion in a static native poster image.</p>
 </details>
@@ -2888,7 +2888,7 @@
 </tbody>
 </table>
 <h3 id="grouping-regions-and-partial-dubs">Grouping, regions, and partial dubs<a class="headerlink" href="#grouping-regions-and-partial-dubs" title="Permanent link">&para;</a></h3>
-<p>With <strong>Server-Side Tag Cache</strong> enabled, series and season cards show audio languages across their episodes. A dub missing from some episodes has a dimmed flag or code with a dashed outline and “not on all episodes” in its title/alt text.</p>
+<p>Series and season cards show audio languages across their episodes; collection cards show those of their members, with <strong>Server-Side Tag Cache</strong> enabled. A dub missing from some episodes has a dimmed flag or code with a dashed outline and “not on all episodes” in its title/alt text.</p>
 <p><a class="glightbox" data-type="image" data-width="100%" href="../../images/tags/language-coverage.webp"><img alt="Language priorities and series coverage indicators" src="../../images/tags/language-coverage.webp" /></a></p>
 <details class="info">
 <summary>Flag grouping, coverage, and regions</summary>
@@ -2896,11 +2896,10 @@
 <p>Languages sharing a flag are grouped before the three-flag limit. Their names are stored in the flag's title/alt text. Hover a flag or code to read those names. Tags remain visible on hover unless <strong>Hide tags on hover</strong> is enabled.</p>
 <p>Priority filtering also operates on grouped flags: a matching flag can represent additional languages sharing it. An empty priority list leaves flags unchanged even with strict filtering on. A personal list overrides the administrator list. Strict mode follows the personal override when set, otherwise the administrator value.</p>
 <p>Server-list matching uses the flag's language code, its base code, or its displayed language names, and compares codes the way the audio-language filter does across every language the chip represents: <code>ja</code> matches <code>jpn</code>, <code>en</code> matches <code>en-US</code>, and <code>te</code> finds the India flag Hindi claimed first. Personal ISO priorities match every represented language canonically.</p>
-<p>Cached audio and subtitle languages use the union across episodes. Subtitle tracks use the same access and Spoiler Guard stripping paths as audio. With the server cache off, container cards use their representative episode instead of the full union. Forced-only subtitle tracks are left out entirely; an SDH track shares its language's chip with the ordinary track, and a grouped subtitle chip carries SDH if any represented track is SDH. The tooltip reads, for example, <strong>Subtitles (SDH): English</strong>. Flags, Codes, the Summary pill and native posters preserve the marker. It appears only while Subtitles is enabled.</p>
+<p>Cached audio and subtitle languages use the union across episodes. Subtitle tracks use the same access and Spoiler Guard stripping paths as audio. With the server cache off, collection cards have no language flags. Forced-only subtitle tracks are left out entirely; an SDH track shares its language's chip with the ordinary track, and a grouped subtitle chip carries SDH if any represented track is SDH. The tooltip reads, for example, <strong>Subtitles (SDH): English</strong>. Flags, Codes, the Summary pill and native posters preserve the marker. It appears only while Subtitles is enabled.</p>
 <p>The cached audio flags use the union of audio languages across episodes. Full-coverage flags normally come first, but administrator priorities can put a partial flag ahead of them. A grouped flag is partial only when all its represented languages are partial.</p>
 <p>Specials do not count against a series' full-coverage languages. Tracks with no usable language tag are ignored: none, <code>und</code> (undetermined), <code>mul</code> (several languages), <code>mis</code> (uncoded) and the local-use codes <code>qaa</code>–<code>qtz</code> (broadcast "original version" tracks are <code>qaa</code>). Equivalent tags such as <code>eng</code>/<code>en</code> or <code>fre</code>/<code>fr-FR</code> can count as the same dub. Regional variants that coexist in one episode, such as <code>es-419</code> and <code>es-ES</code>, are assessed separately.</p>
-<p>In batch fallback mode, series/season poster flags reflect a representative episode and do not show partial coverage.</p>
-<p>Cached collection flags combine languages from linked movie and series members. A collection containing an English movie and a Japanese movie can therefore show both flags; it does not mean every member has both languages. The flags follow the members: when a member file gains or loses an audio or subtitle track, or a member is deleted, the collection changes with it.</p>
+<p>Cached collection flags combine languages from the collection's movies and series, linked or in its folder. A collection containing an English movie and a Japanese movie can therefore show both flags; it does not mean every member has both languages. The flags follow the members: when a member file gains or loses an audio or subtitle track, or a member is deleted, the collection changes with it.</p>
 <p>Regional flags require explicit regional metadata. For example, <code>pt-BR</code> shows Brazil, <code>pt</code>/<code>pt-PT</code> show Portugal, <code>es-419</code>/<code>es-MX</code> show Mexico, and <code>zh-Hant</code> shows Taiwan. A base language such as <code>pt</code>, <code>es</code>, or <code>zh</code> keeps its default flag; JE does not guess a region.</p>
 </details>
 <div class="admonition note">
@@ -2939,7 +2938,7 @@
 <tr>
 <td>Admin: <strong>Tag Prefix</strong></td>
 <td><code>JE Language:</code> (trailing space)</td>
-<td>Prefixes synchronized language tags</td>
+<td>Prefixes synchronized language tags; other tags with the same prefix are left alone</td>
 </tr>
 <tr>
 <td>Admin: <strong>Link audio languages to their tag page</strong></td>
@@ -2958,7 +2957,8 @@
 <p>The synchronized series tags combine languages across episodes. The detail-page row itself uses a representative episode for series/seasons. It can therefore show fewer languages than cached poster flags or synchronized series tags.</p>
 <p>For playable items, changing the selected media version can change the row. More than three languages can scroll horizontally; missing usable data shows a dash.</p>
 <p>Synchronization directly tags movies and series, not seasons or episodes. With the server cache on, cache updates can sync new or changed items after library changes. Cache-excluded items skip that update path but can still be processed by the standalone task.</p>
-<p>Updates remove stale tags only under the current prefix. Changing the prefix leaves old-prefix tags behind. Disabling synchronization does not delete existing tags.</p>
+<p>Updates remove a tag only when it is the current prefix followed by a language name exactly as Jellyfin Enhanced writes it, and the title no longer has that language. Your own tags with the same prefix, such as <code>Audio: Commentary</code> with the prefix <code>Audio:</code>, stay. A tag you made by hand that reads exactly like one of these, such as <code>Audio: French</code>, cannot be told apart and is treated as one of them.</p>
+<p>Changing the prefix leaves old-prefix tags behind; remove them in Jellyfin if you no longer want them. Disabling synchronization does not delete existing tags.</p>
 </details>
 <h2 id="languages">Languages<a class="headerlink" href="#languages" title="Permanent link">&para;</a></h2>
 <p>Media Tags follow the language Jellyfin Enhanced's text uses (your Jellyfin display language, else the Jellyfin Enhanced display language, else the browser's):</p>

@@ -2402,7 +2402,7 @@
 </tr>
 <tr>
 <td><code>je:pause-screen-hidden</code></td>
-<td>The pause screen closed: playback resumed, the viewer dismissed it, the title changed, or the player closed.</td>
+<td>The pause screen closed: playback resumed, the viewer dismissed it, the title changed, the player closed, or the viewer opened Subtitle Sync or turned the pause screen off.</td>
 </tr>
 </tbody>
 </table>
@@ -2436,7 +2436,7 @@
 <li>To give the space back to the disc, remove your element. Hiding it is not enough.</li>
 <li>Content taller than 70% of the window scrolls, without changing the volume. Text inherits the pause screen's colour and size, a little smaller in short landscape windows.</li>
 <li>It is not shown where the disc is not shown either: windows up to 768 px wide, unless they are short and landscape. The events still fire.</li>
-<li>Clicks inside the slot do not resume playback. <span class="keys"><kbd class="key-space">Space</kbd></span> and <span class="keys"><kbd class="key-enter">Enter</kbd></span> go to a focused button (also <code>role="button"</code>), link or form field in the slot, and resume playback anywhere else. Text typed in an <code>&lt;input&gt;</code> or <code>&lt;textarea&gt;</code> never triggers player shortcuts, unless the field is inside a shadow root, where JE's own shortcuts still apply.</li>
+<li>Clicks inside the slot do not resume playback. <span class="keys"><kbd class="key-space">Space</kbd></span> and <span class="keys"><kbd class="key-enter">Enter</kbd></span> go to a focused button (also <code>role="button"</code>), link or form field in the slot. On the pause screen's own close button they close it and the video stays paused; anywhere else they resume playback. Text typed in an <code>&lt;input&gt;</code> or <code>&lt;textarea&gt;</code> never triggers player shortcuts, unless the field is inside a shadow root, where JE's own shortcuts still apply.</li>
 <li>On TV layouts the remote's arrows move between the overlay and its close button only, so controls in the slot cannot be reached with a remote.</li>
 </ul>
 <p>The <a href="../css-customization/#css-variables">CSS variables</a> <code>--pause-screen-disc-w</code>, <code>--pause-screen-disc-right</code> and <code>--pause-screen-text-size</code> size and place the slot.</p>

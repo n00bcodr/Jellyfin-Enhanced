@@ -2871,14 +2871,15 @@
 <h3 id="does-this-work-on-mobile-apps">Does this work on mobile apps?<a class="headerlink" href="#does-this-work-on-mobile-apps" title="Permanent link">&para;</a></h3>
 <p>To use JE's web controls, your app must load the web interface served by your Jellyfin server. Playback enhancements also need a browser player that JE can control. Check <a href="../../getting-started/compatibility/">Compatibility</a> for your app and playback mode.</p>
 <h3 id="does-this-work-on-android-tv-or-other-tv-platforms">Does this work on Android TV or other TV platforms?<a class="headerlink" href="#does-this-work-on-android-tv-or-other-tv-platforms" title="Permanent link">&para;</a></h3>
-<p>Native apps do not receive JE's web controls, but enabled server features can still affect them. Examples include Spoiler Guard, hiding content from supported lists and Home rows, automatic requests, Native Poster Tags, and data synchronized into Jellyfin. Each has its own switches and limits on the screens and clients it supports. See <a href="../../getting-started/compatibility/">Compatibility</a>.</p>
+<p>On an LG TV from 2016 on, JE's web controls work in the TV's browser and in LG's Jellyfin app. On a Samsung TV from 2017 on, they work in the TV's browser. Most Jellyfin apps for Samsung TVs bring their own copy of the web interface, so JE's controls don't appear in them. See <a href="../../getting-started/compatibility/#older-browsers-and-smart-tvs">older browsers and smart TVs</a>.</p>
+<p>Native apps, such as Jellyfin for Android TV, do not receive JE's web controls, but enabled server features can still affect them. Examples include Spoiler Guard, hiding content from supported lists and Home rows, automatic requests, Native Poster Tags, and data synchronized into Jellyfin. Each has its own switches and limits on the screens and clients it supports. See <a href="../../getting-started/compatibility/">Compatibility</a>.</p>
 <h3 id="is-this-plugin-affiliated-with-seerr">Is this plugin affiliated with Seerr?<a class="headerlink" href="#is-this-plugin-affiliated-with-seerr" title="Permanent link">&para;</a></h3>
 <p>JE is an independent project that integrates with Seerr. Report JE integration problems through <a href="../report-issues/">JE's bug-report process</a>. If the same problem occurs directly in Seerr, investigate that service separately.</p>
 <h3 id="how-do-i-change-the-plugins-language">How do I change the plugin's language?<a class="headerlink" href="#how-do-i-change-the-plugins-language" title="Permanent link">&para;</a></h3>
 <p>You can choose a JE language independently of Jellyfin's language.</p>
 <ol>
 <li>In your personal <strong>Settings</strong>, open <strong>Language Settings</strong> → <strong>Display Language</strong>.</li>
-<li>Select a language. JE saves your preference and reloads the page.</li>
+<li>Select a language. JE saves your preference, and the page speaks it at once.</li>
 </ol>
 <table>
 <thead>
@@ -2903,7 +2904,7 @@
 </table>
 <details class="info">
 <summary>How it works</summary>
-<p>With <strong>Auto</strong> in your personal settings, JE follows Jellyfin's language and uses English if that translation is unavailable. <strong>Clear Translation Cache</strong> clears this browser's saved translations and reloads. It normally reloads the translation included with your installed plugin. See <a href="../contributing-translations/">Contributing Translations</a> for languages, loading order, and release timing.</p>
+<p>With <strong>Auto</strong> in your personal settings, JE follows Jellyfin's language and uses English if that translation is unavailable. <strong>Clear Translation Cache</strong> clears this browser's saved translations and fetches them again, normally from your installed plugin. See <a href="../contributing-translations/">Contributing Translations</a> for languages, loading order, and release timing.</p>
 </details>
 <h3 id="where-is-the-userscript-version">Where is the userscript version?<a class="headerlink" href="#where-is-the-userscript-version" title="Permanent link">&para;</a></h3>
 <p>The userscript is discontinued. An <a href="https://github.com/n00bcodr/Jellyfin-Enhanced/raw/05dd5b54802f149e45c76102dabf6235aaf7a5fb/jf_enhanced.user.js">archived userscript</a> remains for the old basic shortcut implementation; it is not a substitute for the current plugin.</p>
@@ -3010,7 +3011,7 @@
 <details class="note">
 <summary>Details</summary>
 <p>An authenticated request to Jellyfin's <code>/MediaSegments/{itemId}</code> can confirm the item's segments; a signed-out request may return 401. Do not share API keys in reports. JE does not need a visible native skip button or English button text.</p>
-<p>Direct play/stream and HLS support the intended local seek. Progressive transcodes can stall or fail to seek ahead, and this local seek does not synchronize a SyncPlay group. Seeking backward into a skipped segment suppresses immediate re-skipping.</p>
+<p>Direct play/stream and HLS support the intended local seek. Progressive transcodes can stall or fail to seek ahead. In a SyncPlay group a skip moves everybody. Seeking backward into a skipped segment suppresses immediate re-skipping.</p>
 </details>
 <h3 id="seerr-integration-not-connecting">Seerr integration not connecting?<a class="headerlink" href="#seerr-integration-not-connecting" title="Permanent link">&para;</a></h3>
 <p>Test the connection from Jellyfin first, then check account import and permissions separately.</p>
@@ -3032,15 +3033,15 @@
 <h3 id="tags-not-showing-on-posters">Tags not showing on posters?<a class="headerlink" href="#tags-not-showing-on-posters" title="Permanent link">&para;</a></h3>
 <p>Open <strong>Media Tags</strong> in the Enhanced panel, turn on the tag groups you want on its <strong>Groups</strong> tab, and check the item's metadata; your saved choices override administrator defaults. See <a href="../../enhanced/tags/">Tags &amp; Badges</a> for setup, scopes, and native posters, and the <a href="../../enhanced/tags-groups/#rating-tags">score sources and fallback rules</a> for season/episode differences between server-cache, batch, and player paths. For stale data, use <a href="../../installation/troubleshooting/#stale-caches-or-missing-assets">targeted cache troubleshooting</a>.</p>
 <h3 id="bookmarks-not-syncing-across-devices">Bookmarks not syncing across devices?<a class="headerlink" href="#bookmarks-not-syncing-across-devices" title="Permanent link">&para;</a></h3>
-<p>Sign in with the same Jellyfin account and reload the other device. JE saves bookmarks, main Enhanced preferences, and shortcut overrides on the server for that account.</p>
+<p>Sign in with the same Jellyfin account on both devices. A page that is open follows by itself. JE saves bookmarks, main Enhanced preferences, and shortcut overrides on the server for that account.</p>
 <ol>
-<li>Reload the page to pick up changes to bookmarks and other saved data. Reopen the personal panel to reload your main settings.</li>
+<li>Check that both devices reach the server; an open page takes changes over within a few seconds.</li>
 <li>If a bookmark still does not save or appear, check its failed request and the server log for storage errors.</li>
 </ol>
 <p>See <a href="../../enhanced/enhanced-features/#smart-bookmarks">Smart Bookmarks</a> for bookmarks and <a href="../../getting-started/settings-overview/">Settings Overview</a> for user-data storage and backups.</p>
 <details class="info">
 <summary>How it works</summary>
-<p>Reopening the personal panel reloads your main settings from <code>settings.json</code>. Browser storage also holds caches and local UI state.</p>
+<p>The server tells open pages that your saved data changed, and they fetch it. Without a connection they look again when you change the page or come back to the tab. Browser storage also holds caches and local UI state.</p>
 </details>
 <h3 id="why-did-changing-an-administrator-default-not-change-my-settings">Why did changing an administrator default not change my settings?<a class="headerlink" href="#why-did-changing-an-administrator-default-not-change-my-settings" title="Permanent link">&para;</a></h3>
 <p>Saved personal preferences take precedence over administrator defaults. Ordinary administrator saves do not continually replace your choices.</p>
@@ -3051,7 +3052,7 @@
 </ol>
 <div class="admonition warning">
 <p class="admonition-title">Warning</p>
-<p>This action replaces personal choices. Back up first and have users reload their clients afterward. See <a href="../../getting-started/settings-overview/">Settings Overview</a> for its scope and recovery instructions.</p>
+<p>This action replaces personal choices. Back up first. Open pages take the new settings over by themselves. See <a href="../../getting-started/settings-overview/">Settings Overview</a> for its scope and recovery instructions.</p>
 </div>
 <details class="note">
 <summary>Details</summary>
@@ -3113,7 +3114,7 @@
 <p>It preserves playback progress and watched state.</p>
 <ol>
 <li>Enable your personal <strong>Add Remove from Continue Watching &amp; Next Up Buttons</strong> preference.</li>
-<li>For lasting row filtering, a server admin must enable <strong>Enable "Remove from Continue Watching"</strong> or <strong>Enable Hidden Content</strong>.</li>
+<li>With that preference on, what you remove stays off the row. With it off, earlier removals only count while a server admin has <strong>Enable "Remove from Continue Watching"</strong> or <strong>Enable Hidden Content</strong> on.</li>
 <li>Enable your personal <strong>Enable Content Hiding</strong> and the filter for the affected row.</li>
 </ol>
 <p>Administrator settings:</p>
@@ -3129,7 +3130,7 @@
 <tr>
 <td><strong>Enable "Remove from Continue Watching"</strong></td>
 <td>Off</td>
-<td>Turns on server row filtering and sets the starting value of the personal removal-button preference.</td>
+<td>Turns on server row filtering for everybody and sets the starting value of the personal removal-button preference.</td>
 </tr>
 <tr>
 <td><strong>Enable Hidden Content</strong></td>
@@ -3263,7 +3264,7 @@
 <p>Enable <strong>Disable Custom Styles</strong> to use Jellyfin's own subtitle styles.</p>
 <ol>
 <li>Open personal <strong>Settings</strong> → <strong>Subtitle Settings</strong>.</li>
-<li>Turn on <strong>Disable Custom Styles</strong> and reload.</li>
+<li>Turn on <strong>Disable Custom Styles</strong>.</li>
 </ol>
 <p>Personal setting:</p>
 <table>
@@ -3317,8 +3318,8 @@
 <p>Collect evidence promptly. Then follow <a href="../report-issues/">Report issues</a> for the environment details to include.</p>
 <details class="note">
 <summary>Details</summary>
-<p>Look for the <code>Jellyfin.Plugin.JellyfinEnhanced</code> logger category and the dedicated <code>JellyfinEnhanced_yyyy-mm-dd.log</code> file. JE's dedicated logs are in Jellyfin's configured log directory; its messages also appear in Jellyfin's main log.</p>
-<p>When JE starts, it removes dedicated log files created more than three days ago. It checks the file's creation time, not the date in its name, and only performs this cleanup when starting.</p>
+<p>Look for the <code>Jellyfin.Plugin.JellyfinEnhanced</code> logger category and the dedicated <code>JellyfinEnhanced_yyyy-mm-dd.log</code> file. JE's dedicated logs are in Jellyfin's configured log directory; its messages also appear in Jellyfin's main log. API keys, tokens and passwords in a message are written as <code>***</code>. A day's file stops at 50 MB; Jellyfin's own log has the rest of the day, debug lines only if it is set to keep them.</p>
+<p>JE keeps the dedicated log files of today and the three days before, by the date in their names. It removes older ones when it starts and with the first line of each new day.</p>
 <p>A proxy login page returned instead of JSON or a script is useful evidence. Leave <strong>Dev Mode</strong> off unless you need to check which individual script fails to load. See <a href="../../installation/troubleshooting/#scripts-not-loading">Scripts Not Loading</a> for that diagnostic option.</p>
 </details>
 <h3 id="common-error-messages-and-solutions">Common error messages and solutions<a class="headerlink" href="#common-error-messages-and-solutions" title="Permanent link">&para;</a></h3>
@@ -3345,6 +3346,10 @@
 <tr>
 <td>Bookmarks/settings fail to save</td>
 <td><a href="../../installation/troubleshooting/#permission-issues">Check the failing storage operation</a>.</td>
+</tr>
+<tr>
+<td><code>The settings in … could not be read</code>, or every administrator setting is back at its default</td>
+<td>The plugin XML file is damaged, often after an edit by hand (a bare <code>&amp;</code> is enough). JE kept your file beside it with <code>.corrupt-</code> and the time in its name. Stop Jellyfin, correct that copy, put it back as <code>Jellyfin.Plugin.JellyfinEnhanced.xml</code>, and start Jellyfin.</td>
 </tr>
 <tr>
 <td>Seerr search/account/permission failure</td>

@@ -2837,13 +2837,11 @@
 <p>Your changes save automatically to your account on the server. There is no personal <strong>Save</strong> button.</p>
 <ol>
 <li>Sign in with the same account on another browser or device to load your saved preferences.</li>
-<li>Reload an already-open client to load all changes made elsewhere.</li>
-<li>Follow any refresh message shown by a control.</li>
+<li>A client that is already open follows changes made elsewhere by itself, usually within a few seconds.</li>
 </ol>
-<p>Changing <strong>Custom Pause Screen</strong> or <strong>Disable Custom Styles</strong> asks you to refresh. Reload after first enabling <strong>Long Press for 2x Speed (β)</strong>.</p>
 <details class="info">
 <summary>How it works</summary>
-<p>Opening the panel fetches fresh general settings. There is no live synchronization of every running feature. Many controls update the current client directly, including shortcut bindings, subtitle styling, and random-picker preferences. The first reload after enabling the speed gesture installs its listeners.</p>
+<p>The server tells open pages that something changed, and each page fetches what is new and applies it. A page you are typing in, or that has a dialog open, takes it over when you are done. Opening the panel also asks for your latest settings.</p>
 <p>Each account has separate files on the Jellyfin server:</p>
 <table>
 <thead>
@@ -2927,7 +2925,7 @@
 <tr>
 <td><strong>Show Playback Info</strong></td>
 <td><span class="keys"><kbd class="key-i">I</kbd></span></td>
-<td>Player. Toggles JE's statistics overlay.</td>
+<td>Player. Toggles Jellyfin's own Playback Info panel, or JE's statistics overlay when the player has no such entry.</td>
 </tr>
 <tr>
 <td><strong>Subtitle Menu</strong></td>
@@ -3064,7 +3062,7 @@
 <tr>
 <td><strong>Custom Pause Screen</strong></td>
 <td>On</td>
-<td>Shows artwork and playback information after idle time while paused. Refresh after changing the toggle.</td>
+<td>Shows artwork and playback information after idle time while paused.</td>
 </tr>
 <tr>
 <td><strong>Delay before showing (seconds):</strong></td>
@@ -3081,7 +3079,8 @@
 <details class="note">
 <summary>Details</summary>
 <p><strong>Auto-resume</strong> does not resume a video you had already paused manually before leaving.</p>
-<p>Reload after first enabling <strong>Long Press for 2x Speed (β)</strong>. Moving more than ten pixels before the hold activates cancels it. Holding a paused video attempts to start playback.</p>
+<p><strong>Auto-pause</strong> and the 2× hold do nothing in a SyncPlay group: they would take you away from the others.</p>
+<p>Moving more than ten pixels before the hold activates cancels it. Holding a paused video attempts to start playback.</p>
 <p>Pause-screen artwork depends on the item's available images.</p>
 </details>
 <h3 id="auto-skip-settings">Auto-Skip Settings<a class="headerlink" href="#auto-skip-settings" title="Permanent link">&para;</a></h3>
@@ -3130,7 +3129,7 @@
 <details class="info">
 <summary>How it works</summary>
 <p>JE reads Jellyfin's Media Segments API. It does not need a visible or English-language skip button. Segments without start/end boundaries or shorter than one second are ignored. Failed segment retrieval or an ambiguous playing-item identity can leave auto-skip inactive. If you seek back into a skipped segment, you can watch it without immediately skipping again.</p>
-<p>Direct play and HLS work best. Progressive transcoding may not have produced the target yet. These local seeks do not synchronize a SyncPlay group. Outro skipping seeks to the segment end; Jellyfin remains responsible for next-episode autoplay.</p>
+<p>Direct play and HLS work best. Progressive transcoding may not have produced the target yet. In a SyncPlay group a skip moves everybody. Outro skipping seeks to the segment end; Jellyfin remains responsible for next-episode autoplay.</p>
 </details>
 <h3 id="subtitle-settings">Subtitle Settings<a class="headerlink" href="#subtitle-settings" title="Permanent link">&para;</a></h3>
 <p>Make text subtitles easier to read with your preferred colors, size, and position. These are per-user preferences for the web player.</p>
@@ -3152,7 +3151,7 @@
 <tr>
 <td><strong>Disable Custom Styles</strong></td>
 <td>Off</td>
-<td>Uses Jellyfin's subtitle styling instead of JE's overrides. Refresh after changing it.</td>
+<td>Uses Jellyfin's subtitle styling instead of JE's overrides.</td>
 </tr>
 <tr>
 <td><strong>Subtitle Sync Button</strong></td>
@@ -3177,7 +3176,7 @@
 <tr>
 <td><strong>Size</strong></td>
 <td><strong>Normal</strong></td>
-<td>Chooses <strong>Tiny</strong>, <strong>Small</strong>, <strong>Normal</strong>, <strong>Large</strong>, <strong>Extra Large</strong>, or <strong>Gigantic</strong>.</td>
+<td>Chooses <strong>Tiny</strong>, <strong>Small</strong>, <strong>Normal</strong>, <strong>Large</strong>, <strong>Extra Large</strong>, or <strong>Gigantic</strong>. The text grows with the window and stays readable on a phone.</td>
 </tr>
 <tr>
 <td><strong>Font</strong></td>
@@ -3192,7 +3191,7 @@
 <tr>
 <td><strong>Position</strong></td>
 <td>Horizontal 50%, vertical 85% for newly created settings</td>
-<td>Click or drag the grid to move the subtitle stack. Both axes are limited to 2–98%.</td>
+<td>Click or drag the grid to move the subtitle stack, or go to it with Tab and use the arrow keys (Shift for bigger steps). With a TV remote, press OK on the grid first, then the arrows, and OK again when done. Both axes are limited to 2–98%.</td>
 </tr>
 </tbody>
 </table>
@@ -3258,8 +3257,8 @@
 <details class="info">
 <summary>How it works</summary>
 <p>With current-container selection enabled, a readable playlist or collection on the current detail page takes priority. Otherwise, JE tries your pinned source.</p>
-<p>If none is pinned, JE uses the whole library. A missing or invalid pinned source also uses the library, with a notice. If a resolved container's sample has no eligible items, JE goes directly to the whole library with a notice, bypassing the pinned source. Candidate-query errors show an error toast instead.</p>
-<p>Container queries use direct children; whole-library queries are recursive. Each query samples at most 100 randomly ordered items. An empty filtered sample does not prove the entire source has no eligible items.</p>
+<p>If none is pinned, JE uses the whole library. A missing or invalid pinned source also uses the library, with a notice. If a resolved container has no eligible items, JE goes directly to the whole library with a notice, bypassing the pinned source. Candidate-query errors show an error toast instead.</p>
+<p>Container queries use direct children; whole-library queries are recursive. Each query returns at most 100 randomly ordered items; with <strong>Unwatched Only</strong> on, Jellyfin picks them from the unwatched ones.</p>
 </details>
 <h3 id="ui-settings">UI Settings<a class="headerlink" href="#ui-settings" title="Permanent link">&para;</a></h3>
 <p>Choose the extra information you see on item details and add removal buttons to home rows. These controls are per-user preferences.</p>
@@ -3314,7 +3313,7 @@
 <details class="info">
 <summary>How it works</summary>
 <p>The progress-display selector beneath <strong>Show Watch Progress</strong> has no separate label.</p>
-<p>Row removal can work without the full Hidden Content feature when the administrator enables <strong>Enable "Remove from Continue Watching"</strong>. The relevant <strong>Filter Continue Watching</strong> / <strong>Filter Next Up</strong> preferences and <strong>Enable Content Hiding</strong> must also remain on for server filtering.</p>
+<p>Row removal works without the full Hidden Content feature: for you with <strong>Add Remove from Continue Watching &amp; Next Up Buttons</strong>, and for everybody when the administrator enables <strong>Enable "Remove from Continue Watching"</strong>. The relevant <strong>Filter Continue Watching</strong> / <strong>Filter Next Up</strong> preferences and <strong>Enable Content Hiding</strong> must also remain on for server filtering.</p>
 <p>To review or manually restore removed entries, the administrator must enable <strong>Enable Hidden Content</strong>. In its management page:</p>
 <ul>
 <li>Use <strong>Add back to Continue Watching</strong> for a Continue Watching-only entry.</li>
@@ -3327,7 +3326,7 @@
 <p><a class="glightbox" data-type="image" data-width="100%" href="../../images/tags/media-tags-hub.webp"><img alt="Media Tags on its Layout tab with the live preview" src="../../images/tags/media-tags-hub.webp" /></a></p>
 <p>Each tab covers one job. The full setting reference for all of them is <a href="../tags/">Tags &amp; Badges</a>.</p>
 <ul>
-<li><strong>Layout:</strong> your layout tile, label density, tag size, gap, edge spacing, hide on hover, Native Poster Tags, People Tags, presets, import and export, and optional episode-thumbnail and list-row looks. See <a href="../tags-layouts/#layouts">Layouts</a>.</li>
+<li><strong>Layout:</strong> your layout tile, label density, tag size, gap, size and opacity per tag, edge spacing, hide on hover, Native Poster Tags, People Tags, presets, import and export, and optional episode-thumbnail and list-row looks. See <a href="../tags-layouts/#layouts">Layouts</a>.</li>
 <li><strong>Groups:</strong> priority order, each group's switch, position and limit, and what Quality and Language include. <strong>Follow server settings</strong> keeps following the administrator; any change you make stays yours. <strong>Reset to defaults</strong> restores the administrator's layout, positions, order and limits but keeps group switches and includes.</li>
 <li><strong>Status badges:</strong> which badge families the Status group may show: Just Added, New releases, Trending, Schedule, Milestones, Series status, Leaving soon and Direct-play warning.</li>
 <li><strong>Rules &amp; locks:</strong> your own rules, the first enabled match decides a card's layout and density, and items you locked from their ⋮ menu. Locks always win. See <a href="../tags-layouts/#rules-and-locked-items">Rules and locked items</a>.</li>
@@ -3538,7 +3537,7 @@
 <p>Choose the language of JE's interface. This does not set your audio or subtitle language.</p>
 <ol>
 <li>Open <strong>Language Settings</strong> and choose <strong>Display Language</strong>.</li>
-<li>Wait about 1.5 seconds for the page to reload.</li>
+<li>The page speaks the new language at once. An open dialog changes when you close it.</li>
 </ol>
 <table>
 <thead>
@@ -3556,11 +3555,11 @@
 </tr>
 </tbody>
 </table>
-<p>To clear this browser's JE translations, click <strong>Clear Translation Cache</strong>. The page reloads after about two seconds and keeps your feature preferences and language choice. See <a href="../../other/other-settings/">Other settings</a> for server cache controls.</p>
+<p>To clear this browser's JE translations, click <strong>Clear Translation Cache</strong>. JE fetches them again at once and keeps your feature preferences and language choice. See <a href="../../other/other-settings/">Other settings</a> for server cache controls.</p>
 <details class="info">
 <summary>How it works</summary>
-<p>Changing <strong>Display Language</strong> saves the server preference and this browser's user-language key. An existing browser language key takes priority during translation loading. Changing the preference on another device does not automatically replace it. Choose the desired language in this browser if it continues to use an older choice.</p>
-<p><strong>Clear Translation Cache</strong> removes this browser's JE translation-cache entries. It differs from the server's <strong>Refresh Translation Cache</strong> scheduled task, which signals invalidation on clients' next load. Clearing does not guarantee a newer translation: bundled translations are tried first.</p>
+<p>Changing <strong>Display Language</strong> saves the server preference and this browser's user-language key. A language you choose on another device is taken over here too; one you choose in Jellyfin's own display settings in this browser stays until you choose another in JE.</p>
+<p><strong>Clear Translation Cache</strong> removes this browser's JE translation-cache entries. It differs from the server's <strong>Refresh Translation Cache</strong> scheduled task, which has every client fetch its translations again. Clearing does not guarantee a newer translation: bundled translations are tried first.</p>
 </details>
 <h3 id="about">About<a class="headerlink" href="#about" title="Permanent link">&para;</a></h3>
 <p>Check <strong>About</strong> to see your installed plugin version. This section has no settings.</p>
@@ -3575,16 +3574,15 @@
 <ol>
 <li>Open <strong>Dashboard</strong> → <strong>Plugins</strong> → <strong>Jellyfin Enhanced</strong>.</li>
 <li>Select the appropriate tab, or use <strong>Search settings...</strong> to find controls across tabs. Clear the search to restore normal navigation.</li>
-<li>Change the controls. Each change <a href="../../getting-started/settings-overview/#saving-and-undo">saves as you make it</a>, except those that wait for <strong>Apply</strong>.</li>
-<li>Refresh affected web clients to load the new configuration.</li>
+<li>Change the controls. Each change <a href="../../getting-started/settings-overview/#saving-and-undo">saves as you make it</a>, except those that wait for <strong>Apply</strong>. Open pages follow each saved change by themselves.</li>
 </ol>
-<p><strong>Descriptions</strong> shows or hides explanations. Section jumps, previews, and navigation do not save edits; watch the unsaved indicator before leaving.</p>
+<p><strong>Descriptions</strong> shows or hides explanations. Section jumps, previews, and navigation do not save edits; the page asks before you leave while something is not saved or waits for <strong>Apply</strong>.</p>
 <details class="info">
 <summary>How it works</summary>
 <p>The tabs are <a href="../../open-in-jellyfin/?tab=overview"><strong>Overview</strong></a>, <a href="../../open-in-jellyfin/?tab=display"><strong>Display</strong></a>, <a href="../../open-in-jellyfin/?jeSection=media-tags"><strong>Media Tags</strong></a>, <a href="../../open-in-jellyfin/?tab=elsewhere"><strong>Elsewhere &amp; Reviews</strong></a>, <a href="../../open-in-jellyfin/?tab=playback"><strong>Playback</strong></a>, <a href="../../open-in-jellyfin/?tab=pages"><strong>Pages</strong></a>, <a href="../../open-in-jellyfin/?tab=extras"><strong>Extras</strong></a>, <a href="../../open-in-jellyfin/?tab=keyboard&amp;card=keyboard-shortcuts"><strong>Keyboard</strong></a>, <a href="../../open-in-jellyfin/?tab=services"><strong>Services</strong></a>, <a href="../../open-in-jellyfin/?tab=seerr"><strong>Seerr</strong></a>, <a href="../../open-in-jellyfin/?tab=arr"><strong>*arr</strong></a>, <a href="../../open-in-jellyfin/?tab=admin"><strong>Admin</strong></a>, <strong>Credits</strong>, and <strong>Docs</strong>. The sidebar groups them and lists each tab's cards (for Media Tags, its sections) underneath. Saving a setting on the other tabs never changes a Media Tags setting. See <a href="../tags/">Tags &amp; badges</a>.</p>
 <p>Some server effects happen immediately. Page integrations can have additional requirements, described below.</p>
 <p><strong>Overview</strong> contains <strong>Service Status</strong>, <strong>Optional Dependencies</strong>, <strong>Features</strong>, and <strong>Quick Actions</strong>. Status/feature cards take you to their configuration. <strong>Re-test all service connections</strong> runs service checks. Connection and URL-mapping tests are also available in their integration sections. <strong>Clear all client tag caches</strong> is a cache action, described in <a href="../tags/">Tags &amp; Badges</a>.</p>
-<p><strong>New in v{version}</strong> or, across several releases, <strong>New since you last checked</strong> links to newly detected settings, with the release date, release links and <strong>New in v{version}</strong> badges. Several releases are listed as one dropdown each, newest first. <strong>Dismiss</strong> acknowledges the shared server baseline; it does not enable features. Each addition is labelled with the release that added it, also when you skipped releases. In a development build, settings no release has yet say <strong>Not released yet</strong>.</p>
+<p><strong>New in v{version}</strong> or, across several releases, <strong>New since you last checked</strong> lists newly detected settings by tab, with the release date, <strong>Release notes</strong> links and <strong>New in v{version}</strong> badges. Several releases are listed as one dropdown each, newest first. <strong>Hide</strong> collapses the list until the next plugin version. <strong>Dismiss</strong> acknowledges the shared server baseline; it does not enable features. Each addition is labelled with the release that added it, also when you skipped releases. In a development build, settings no release has yet say <strong>Not released yet</strong>.</p>
 <p>A fresh installation establishes the current baseline. Existing plugin data can trigger the bundled 12.2.0.0 baseline when no acknowledgment exists. This is settings discovery rather than a complete release history.</p>
 </details>
 <h4 id="server-defaults-and-overwriting-personal-settings">Server defaults and overwriting personal settings<a class="headerlink" href="#server-defaults-and-overwriting-personal-settings" title="Permanent link">&para;</a></h4>
@@ -3700,7 +3698,7 @@
 <h3 id="playback-defaults">Playback defaults<a class="headerlink" href="#playback-defaults" title="Permanent link">&para;</a></h3>
 <p><a class="je-open" href="../../open-in-jellyfin/?tab=playback">Playback</a></p>
 <p>Set starting playback preferences for your users, including tab switching, auto-skip, and subtitles. Users can override the personal preferences in <strong>Playback Settings</strong>, <strong>Auto-Skip Settings</strong>, and <strong>Subtitle Settings</strong>.</p>
-<p>Open <a href="../../open-in-jellyfin/?tab=playback&amp;card=player-behaviour"><strong>Playback</strong> → <strong>Player Behaviour</strong></a> to set these starting preferences. The playback-start rating badge is a server setting with no personal toggle.</p>
+<p>Open <a href="../../open-in-jellyfin/?tab=playback&amp;card=player-behaviour"><strong>Playback</strong> → <strong>Player Behaviour</strong></a> to set these starting preferences. The two rating settings are server settings with no personal toggle.</p>
 <table>
 <thead>
 <tr>
@@ -3731,31 +3729,29 @@
 <td>Starts personal <strong>Long Press for 2x Speed (β)</strong> enabled. Supports mouse and touch.</td>
 </tr>
 <tr>
+<td><strong>Show Picture-in-Picture Button in the Player</strong></td>
+<td>Off</td>
+<td>Starts personal <strong>Picture-in-Picture Button</strong> enabled: a button before Settings in the player controls, on touch devices whose browser supports Picture-in-Picture, and not where the player shows its own.</td>
+</tr>
+<tr>
+<td><strong>Show Jump to Last Position Button in the Player</strong></td>
+<td>Off</td>
+<td>Starts personal <strong>Jump to Last Position Button</strong> enabled: a button before Settings in the player controls that returns to the position before the last seek, on touch devices.</td>
+</tr>
+<tr>
 <td><strong>Enable Custom Pause Screen</strong></td>
 <td>On</td>
 <td>Starts personal <strong>Custom Pause Screen</strong> enabled.</td>
 </tr>
 <tr>
+<td><strong>Show Rating in the Video Player</strong></td>
+<td>On</td>
+<td>Adds community/critic rating chips beside the player's time information. No personal-panel toggle.</td>
+</tr>
+<tr>
 <td><strong>Show Age Rating When Playback Starts</strong></td>
 <td>Off</td>
 <td>Shows the official age rating, up to three recognized advisory tags and up to three genres for five seconds when playback starts. No personal-panel toggle.</td>
-</tr>
-</tbody>
-</table>
-<p>Player rating chips have a separate admin server control under <a href="../../open-in-jellyfin/?jeSection=media-tags&amp;tab=groups"><strong>Media Tags</strong> → <strong>Groups</strong></a> → <strong>Rating</strong>:</p>
-<table>
-<thead>
-<tr>
-<th>Setting</th>
-<th>Default</th>
-<th>What it does</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><strong>Show Rating in the Video Player</strong></td>
-<td>On</td>
-<td>Adds community/critic rating chips beside the player's time information. Uses the server setting and has no personal-panel toggle.</td>
 </tr>
 </tbody>
 </table>
@@ -3804,7 +3800,7 @@
 <tr>
 <td><strong>Default Subtitle Style</strong></td>
 <td><strong>Clean White</strong></td>
-<td>Supplies the initial <strong>Style</strong>. It applies until a user picks another style or their own colors.</td>
+<td>Supplies the initial <strong>Style</strong> with its colours. Applied to existing users, it also replaces subtitle colours they picked themselves.</td>
 </tr>
 <tr>
 <td><strong>Default Subtitle Size</strong></td>
@@ -3882,7 +3878,7 @@
 <tr>
 <td><strong>Include shows</strong></td>
 <td>On</td>
-<td>Starts <strong>Shows</strong> selected.</td>
+<td>Starts <strong>Shows</strong> selected. At least one item type must remain selected.</td>
 </tr>
 <tr>
 <td><strong>Scope to the current playlist or collection</strong></td>
@@ -3916,7 +3912,7 @@
 </tr>
 </tbody>
 </table>
-<p>The editable action labels and stock keys match the <a href="#shortcuts">Shortcuts table</a>, except <strong>Jump to % of video</strong>, which is not in the admin recorder.</p>
+<p>The editable action labels and stock keys match the <a href="#shortcuts">Shortcuts table</a>, except <strong>Jump to % of video</strong>, which is not in the admin recorder. While it is off for everyone, it is listed with a button that turns it on again.</p>
 <details class="note">
 <summary>Details</summary>
 <p>Personal overrides remain in effect until users reset them in their own editor. Personal <span class="keys"><kbd class="key-backspace">Backspace</kbd></span> restores the saved administrator binding, which may differ from the stock key.</p>
@@ -4024,7 +4020,7 @@
 </tr>
 </tbody>
 </table>
-<p>Under <strong>More Settings</strong>, these admin values supply starting values for the matching <a href="#hidden-content">personal Hidden Content controls</a>. Saving new defaults leaves existing personal copies intact.</p>
+<p>Under <strong>More Settings</strong>, these admin values supply starting values for the matching <a href="#hidden-content">personal Hidden Content controls</a>. Saving new defaults leaves existing personal copies intact. With Hidden Content off, the defaults stay available as long as "Remove from Continue Watching" is on: a user's first removal stores them for that user, with Hidden Content turned on.</p>
 <table>
 <thead>
 <tr>
@@ -4339,7 +4335,7 @@
 <p>See <a href="../enhanced-features/">Enhanced features</a> for the full gesture workflow and <a href="../../advanced/api/">API reference</a> for event routes.</p>
 <details class="info">
 <summary>How it works</summary>
-<p>The watchlist uses Jellyfin's Likes flag. Decks sample random batches of 40 items, excluding dismissed, already-seen, and imageless cards. They do not sort newest first. <strong>Nothing more to show here.</strong> can mean a batch produced no eligible new cards.</p>
+<p>The watchlist uses Jellyfin's Likes flag. Decks sample random batches of 40 items, excluding dismissed, already-seen, and imageless cards. They do not sort newest first. When a batch has no new card, JE goes through the whole unwatched list (up to 10,000 titles) before it says <strong>Nothing more to show here.</strong></p>
 <p>A show's season picker appears only with at least two regular seasons; specials are excluded. Shows with fewer regular seasons are marked watched directly.</p>
 <p>The selected deck mode is remembered locally for the browser. Switching decks or restarting resets the queue, seen set, and undo history.</p>
 <p>The open admin activity panel refreshes every ten seconds and docks at widths of at least 1100 pixels. Narrower screens use a dialog.</p>

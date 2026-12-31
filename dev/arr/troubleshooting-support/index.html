@@ -1639,6 +1639,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#rows-with-a-message-over-them" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rows with a message over them
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#history-missing-or-shorter-than-expected" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2540,13 +2551,12 @@
 <li>Sign in as a Jellyfin administrator. Sonarr/Radarr/Bazarr links and request-card service icons are administrator-only.</li>
 <li>Under <strong>Jellyfin Enhanced</strong> → <strong>*arr</strong> → <a href="../../open-in-jellyfin/?tab=arr&amp;card=arr-ui-links"><strong>*arr UI Links</strong></a>, turn on <strong>Enable *arr Links on Detail Pages</strong>.</li>
 <li>Check that the relevant Sonarr/Radarr card is enabled and has both <strong>URL</strong> and <strong>API Key</strong>. Use <strong>Test</strong> to check the current connection.</li>
-<li>Open a movie or series detail page with a visible TMDB external link. Season and episode pages do not get these service links.</li>
+<li>Open a movie or series detail page with at least one of Jellyfin's external links, such as TMDB, TheTVDB or IMDb. Season and episode pages do not get these service links.</li>
 <li>Confirm the title exists in that upstream instance. Instances without a matching title are omitted.</li>
-<li>Hard-reload the web client after changing connection settings.</li>
 </ol>
 <details class="note">
 <summary>Matching, browser addresses, and badges</summary>
-<p>Sonarr needs a TVDB provider ID; Radarr uses the movie's TMDB ID. Detail-link lookups are cached for the session.</p>
+<p>Sonarr needs a TVDB provider ID; Radarr uses the movie's TMDB ID. An answer counts for five minutes; a page opened after that asks again, and one opened after a failed lookup asks at once.</p>
 <p>Bazarr needs <strong>Bazarr URL</strong> and the same detail-page prerequisites, but no API key. Its links open a movie/series overview. Shoko's <strong>Open in Shoko</strong> link appears on anime Calendar events, rather than item detail pages.</p>
 <p>If a link appears but opens the wrong address, check <strong>URL Mappings (optional)</strong>, <strong>Bazarr URL Mappings</strong>, or <strong>Shoko URL Mappings</strong>. The left side must be the Jellyfin server address used by the client, including any base path. The right side is the browser-facing service address. A successful API test does not establish browser reachability; mappings do not change the server's API destination.</p>
 <p>If the single-instance status badge is missing, enable <strong>Show status badge for single-instance</strong> and <strong>Show links as text</strong>. If Sonarr reports no statistics, the badge reads <code>0/0</code> with gray status. <strong>Enable Metadata Icons (Druidblack)</strong> under <a href="../../open-in-jellyfin/?tab=extras&amp;card=metadata-icons-sidebar-links"><strong>Extras</strong></a> forces icon mode, where visible badges are omitted and details remain in tooltips.</p>
@@ -2579,6 +2589,10 @@
 <td>Inspect upstream/proxy logs. A public URL may return an HTML login or Cloudflare page instead of JSON, even after an HTTP-success test.</td>
 </tr>
 <tr>
+<td>Redirected to another address</td>
+<td>The URL, or a login page in front of it, sends requests to another host. The API key never goes there. Enter the final address, or let the Jellyfin server past the login page. A redirect within the same host, such as <code>http</code> to <code>https</code>, is followed for tags, links, Calendar and Requests, but not by <strong>Test</strong>, Search and Manage.</td>
+</tr>
+<tr>
 <td>URL rejected</td>
 <td>Use an absolute HTTP(S) service URL. Check the URL limits in the details below.</td>
 </tr>
@@ -2592,8 +2606,8 @@
 <summary>Connection testing, URL limits, and error reporting</summary>
 <p><strong>Test</strong> checks the unsaved URL/key against <code>/api/v3/system/status</code> without saving. <strong>Validate Mappings</strong> checks syntax only. Authentication failures can return 401/403.</p>
 <p>For services behind interactive login proxies, use an internal API address in <strong>URL</strong>, <strong>Shoko URL</strong>, or the relevant connection field, and put the public address in browser mappings. Loopback addresses are allowed, but <code>localhost</code> refers to the Jellyfin server/container, not your browser's machine. LAN addresses are not generally prohibited.</p>
-<p>The URL guard rejects specified cloud-metadata hosts/IPs, unspecified addresses such as <code>0.0.0.0</code>, and IPv4 <code>169.254.0.0/16</code>. The container aliases <code>host.containers.internal</code> and <code>host.docker.internal</code> have limited exceptions for host mappings in that range; metadata ranges remain blocked. Use the alias rather than a literal link-local IP where your container runtime provides it.</p>
-<p>Queue, Calendar, and title-lookup errors identify the affected instance. The same error notification will not keep repeating until the connection recovers, so check the browser console and server logs even if you see no new notification. History errors appear in server logs rather than the named instance errors shown for the queue.</p>
+<p>The URL guard rejects specified cloud-metadata hosts/IPs, unspecified addresses such as <code>0.0.0.0</code>, IPv4 <code>169.254.0.0/16</code>, and IPv6 link-local addresses (<code>fe80::</code>). A computer name that leads to a normal address as well is used by the normal one. The container aliases <code>host.containers.internal</code> and <code>host.docker.internal</code> have limited exceptions for host mappings in that range; metadata ranges remain blocked. Use the alias rather than a literal link-local IP where your container runtime provides it.</p>
+<p>Queue, Calendar, and title-lookup errors identify the affected instance for administrators. Everyone else reads only that some downloads or releases can't be shown right now and that an administrator can see why. The same error notification will not keep repeating until the connection recovers, so check the browser console and server logs even if you see no new notification. History errors appear in server logs rather than the named instance errors shown for the queue.</p>
 </details>
 <p>If settings show an unreadable Sonarr/Radarr instance list, saving other settings preserves its stored value. Corrupt lists do not trigger legacy fallback. Recover from a backup where possible.</p>
 <div class="admonition warning">
@@ -2618,7 +2632,7 @@
 <ol>
 <li>Check <strong>Show synced tags as links</strong>, the exact prefix spelling/case, and <strong>Tag Filters</strong>.</li>
 <li>Use one unprefixed name per line for <strong>Show as Links Filter</strong> and <strong>Hide Specific Links Filter</strong>. The hide filter wins.</li>
-<li>Reload the web client after updating metadata or filters.</li>
+<li>After updating metadata, open the title again. Changed filters apply at once.</li>
 </ol>
 <p>Seeing existing tag links does not require administrator status or <strong>Enable Tags Sync</strong>.</p>
 <details class="info">
@@ -2629,7 +2643,7 @@
 <h3 id="calendar-not-loading">Calendar Not Loading<a class="headerlink" href="#calendar-not-loading" title="Permanent link">&para;</a></h3>
 <p>A blank Calendar page and a Calendar with no events need different checks. Start by confirming the page is enabled and opens from the right place.</p>
 <ol>
-<li>Under <a href="../../open-in-jellyfin/?tab=pages&amp;card=calendar-page"><strong>Pages</strong> → <strong>Calendar Page</strong></a>, turn on <strong>Enable Calendar Page</strong>, and reload the web client.</li>
+<li>Under <a href="../../open-in-jellyfin/?tab=pages&amp;card=calendar-page"><strong>Pages</strong> → <strong>Calendar Page</strong></a>, turn on <strong>Enable Calendar Page</strong>.</li>
 <li>Verify at least one source: a complete enabled Sonarr/Radarr instance, or both <strong>Shoko URL</strong> and <strong>Shoko API Key</strong>. A Shoko-only Calendar needs neither Sonarr nor Radarr. <strong>Enable *arr Links on Detail Pages</strong> is not required.</li>
 <li>Check how you are opening it: standalone, Plugin Pages, native Home tab, or Custom Tabs. Use the matching entry point; see <a href="../arr-settings/#page-placement">page placement</a>.</li>
 <li>Distinguish a blank/unready page from <strong>No upcoming releases</strong>. The former points to client injection or placement; the latter can be successful loading with no visible events.</li>
@@ -2646,14 +2660,14 @@
 <ol>
 <li>Return to <strong>Today</strong>, change the view, and clear selected chips and <strong>NOT</strong>. <strong>AND</strong> between mutually exclusive release categories can show nothing.</li>
 <li>Turn on <strong>Unmonitored</strong> if the missing upstream event is unmonitored; it is excluded by default.</li>
-<li>Check <strong>Filter by Library Access</strong> and your Jellyfin library permissions. Future-title root-folder inference is best-effort; unknown roots and unmatched Shoko events can remain visible.</li>
+<li>Check <strong>Filter by Library Access</strong> and your Jellyfin library permissions. For an account limited to some libraries, a future title whose root folder cannot be tied to an accessible library is hidden, as are unmatched Shoko events.</li>
 <li>Review <strong>Show Requested Only (Default)</strong> and <strong>Force Only Requested Items</strong>. These need request data for your linked Seerr account; they exclude Shoko events. Forced mode hides the <strong>Requests</strong> chip.</li>
 <li>For Shoko, verify the six episode-type switches; only <strong>Episodes</strong> defaults on. Enter both <strong>Shoko URL</strong> and <strong>Shoko API Key</strong>. A URL without a key, or a key without a URL, produces an error. Check Shoko API v3 access and server logs.</li>
 <li>Check <a href="#hidden-content-filtering">Hidden Content filtering</a> and named source failures.</li>
 </ol>
 <details class="info">
 <summary>Highlighting, matching, and event times</summary>
-<p>Watchlist highlighting uses Jellyfin's like (Likes) flag, not the favorite (heart) flag. Under <a href="../../open-in-jellyfin/?tab=seerr&amp;card=watchlist"><strong>Seerr</strong></a>, <strong>Add requested media to Watchlist</strong> and <strong>Sync Seerr Watchlist → Jellyfin</strong> set this flag for matching library items; see <a href="../../seerr/seerr-settings/">Seerr settings</a>. Watched markers reflect whether you have played or started the matched episode or movie; watching other episodes does not mark an upcoming episode.</p>
+<p>Watchlist highlighting uses Jellyfin's like (Likes) flag, not the favorite (heart) flag. Under <a href="../../open-in-jellyfin/?tab=seerr&amp;card=watchlist"><strong>Seerr</strong></a>, <strong>Requested media goes on the requester's watchlist</strong> and <strong>Seerr to Jellyfin: add Seerr watchlist items to Jellyfin</strong> set this flag for matching library items; see <a href="../../seerr/seerr-settings/">Seerr settings</a>. Watched markers reflect whether you have played or started the matched episode or movie; watching other episodes does not mark an upcoming episode.</p>
 <p>If an available event does nothing when clicked, confirm Jellyfin has scanned and matched it. The <strong>Available</strong> arrow opens details rather than starting playback. A Shoko event is <strong>Available</strong> when Shoko reports an episode file. Shoko matching needs <code>Shoko Series</code>/<code>Shoko Episode</code> provider IDs. Unmatched anime may still offer an administrator's <strong>Open in Shoko</strong> link. Event dates use your browser's local time. Shoko air dates are also converted to your browser's local time, so depending on your timezone an event can show a time or appear on the previous day.</p>
 </details>
 <h4 id="blank-screen-cannot-find-module-error">Blank screen / Cannot find module error<a class="headerlink" href="#blank-screen-cannot-find-module-error" title="Permanent link">&para;</a></h4>
@@ -2670,11 +2684,11 @@
 <h4 id="downloads-not-showing">Downloads Not Showing<a class="headerlink" href="#downloads-not-showing" title="Permanent link">&para;</a></h4>
 <p>Check the queue source and your access rules if Downloads is empty. Administrators and viewers can get different results.</p>
 <ol>
-<li>Under <a href="../../open-in-jellyfin/?tab=pages&amp;card=requests-page"><strong>Pages</strong> → <strong>Requests Page</strong></a>, enable <strong>Enable Requests Page</strong> and <strong>Show Downloads in Requests Page</strong>, then save and reload.</li>
+<li>Under <a href="../../open-in-jellyfin/?tab=pages&amp;card=requests-page"><strong>Pages</strong> → <strong>Requests Page</strong></a>, enable <strong>Enable Requests Page</strong> and <strong>Show Downloads in Requests Page</strong>.</li>
 <li>Verify complete enabled Sonarr/Radarr cards and use <strong>Test</strong>. Confirm the upstream queue contains records.</li>
 <li>Compare administrator and viewer results. With <strong>Filter Downloads by User Requests</strong> on, administrators bypass filtering. Viewers need enabled/configured Seerr, a linked account, and requested titles.</li>
 <li>Clear download search/status selections and check Hidden Content filtering.</li>
-<li>Inspect named queue errors and server logs. Healthy instances can return data despite another source failing.</li>
+<li>As an administrator, inspect named queue errors and server logs; other users aren't told which instance failed. Healthy instances can return data despite another source failing.</li>
 </ol>
 <p>Auto-refresh is not required for the initial load. Neither queue nor History requires <strong>Enable *arr Links on Detail Pages</strong>.</p>
 <div class="admonition warning">
@@ -2719,6 +2733,10 @@
 <p>Queue and History have separate shared server caches with a lifetime tied to the interval, clamped to 5–300 seconds internally. A manual refresh may still return cached data.</p>
 </details>
 <p><strong>Completed</strong> describes transfer completion; <strong>Importing</strong>, <strong>Warning</strong>, and <strong>Failed</strong> come from upstream tracking. A finished download that Sonarr/Radarr won't import (import blocked) or flags as an error shows as <strong>Warning</strong>, not <strong>Completed</strong>; one they have marked as failed shows <strong>Failed</strong>. <strong>Delayed</strong>, <strong>Download client unavailable</strong> and <strong>Fallback</strong> are shown as Sonarr/Radarr report them. Check Sonarr/Radarr's import errors and Jellyfin scanning when 100% progress does not become library availability. Seerr availability updates are separate; see <a href="../../seerr/seerr-settings/">Seerr settings</a> for its library-sync controls.</p>
+<h4 id="rows-with-a-message-over-them">Rows with a message over them<a class="headerlink" href="#rows-with-a-message-over-them" title="Permanent link">&para;</a></h4>
+<p>Requests, Calendar, Recommendations, Bookmarks and Leaving Soon open with what they showed you last and update it as soon as the answers are there. When an answer does not come, the rows stay and the usual message, such as <strong>Unable to load requests</strong>, stands above them until it can be read again.</p>
+<p>The rows are kept in your browser, for your account only, in the calendar with the marks for what you have watched or put on your watchlist, and shown for up to 36 hours (the download queue for 10 minutes). They are deleted when you sign out, when Jellyfin opens there and asks you to sign in, for example because the device was removed or the password changed, when another user signs in there, and when your rights, a JE setting or the titles you hide or guard change. Otherwise they are deleted when you next open Jellyfin in that browser, signed in, more than 36 hours after you last had one of these pages open. The rows of Requests are kept with who asked for a title, if you may see that. A title that you may no longer see because its own rating or tags were changed can stand there until the current answer has come.</p>
+<p>JE cannot delete anything while Jellyfin is closed. If you close the window without signing out and nobody opens Jellyfin there again, the rows stay on that computer. On a computer you share, sign out.</p>
 <h4 id="history-missing-or-shorter-than-expected">History missing or shorter than expected<a class="headerlink" href="#history-missing-or-shorter-than-expected" title="Permanent link">&para;</a></h4>
 <p>History shows recent import results, rather than a full archive. Check section and access settings if it is missing.</p>
 <ol>
@@ -2728,13 +2746,13 @@
 </ol>
 <details class="info">
 <summary>History record limits</summary>
-<p>JE reads the latest 200 history records per instance, retains import/failure events, groups Sonarr records by download ID, and keeps at most 200 merged cards before viewer filtering and pagination. <strong>Imported</strong>, <strong>Import Failed</strong>, and mixed <strong>Partially Imported</strong> groups are shown; grabs, renames, and deletions are omitted. This is a recent window, not a full archive. Check server logs for History errors; these do not appear as the named instance errors shown for the queue.</p>
+<p>JE reads the latest 200 history records per instance, retains import/failure events, groups Sonarr records by download ID and season, and keeps at most 200 merged cards before viewer filtering and pagination. <strong>Imported</strong>, <strong>Import Failed</strong>, and mixed <strong>Partially Imported</strong> groups are shown; grabs, renames, and deletions are omitted. This is a recent window, not a full archive. <strong>Unable to load history</strong> means an instance's history could not be read and there was nothing else to show. When other instances still returned rows, no notice appears. The server logs give the cause.</p>
 </details>
 <h3 id="search-and-manage-not-working">Search and Manage not working<a class="headerlink" href="#search-and-manage-not-working" title="Permanent link">&para;</a></h3>
 <p>The item-menu <strong>Search in Sonarr/Radarr</strong>, <strong>Interactive Search</strong>, and <strong>Manage</strong> rows are administrator tools. Check the switches and the item first if they are missing.</p>
 <ol>
 <li>Sign in as a Jellyfin administrator.</li>
-<li>Under <a href="../../open-in-jellyfin/?tab=arr&amp;card=search-manage"><strong>*arr</strong> → <strong>Search &amp; Manage</strong></a>, turn on <strong>Enable Search in the item menu</strong>. <strong>Manage</strong> also needs <strong>Enable Manage (monitor and add)</strong>. Reload the web client.</li>
+<li>Under <a href="../../open-in-jellyfin/?tab=arr&amp;card=search-manage"><strong>*arr</strong> → <strong>Search &amp; Manage</strong></a>, turn on <strong>Enable Search in the item menu</strong>. <strong>Manage</strong> also needs <strong>Enable Manage (monitor and add)</strong>.</li>
 <li>Check that an enabled Sonarr card (for series, seasons, and episodes) or Radarr card (for movies) has <strong>URL</strong> and <strong>API Key</strong>.</li>
 <li>Open the menu of a single movie, series, season, or episode. Menus for several selected items, and other item types, don't get the rows. <strong>Interactive Search</strong> isn't offered for a whole series; open a season or an episode.</li>
 <li>On the TV layout, if a card's menu has no rows, open the item's details page and use its <strong>More</strong> button.</li>
@@ -2805,7 +2823,7 @@
 <p>The download ring and the import pickup are administrator tools that ride on Search and Manage.</p>
 <ol>
 <li>Sign in as a Jellyfin administrator.</li>
-<li>Under <a href="../../open-in-jellyfin/?tab=arr&amp;card=search-manage"><strong>*arr</strong> → <strong>Search &amp; Manage</strong></a>, check that <strong>Enable Search in the item menu</strong> is on, and <strong>Show download progress on artwork</strong> or <strong>Pick up Sonarr/Radarr imports right away and refresh open pages</strong> is on. Reload the web client.</li>
+<li>Under <a href="../../open-in-jellyfin/?tab=arr&amp;card=search-manage"><strong>*arr</strong> → <strong>Search &amp; Manage</strong></a>, check that <strong>Enable Search in the item menu</strong> is on, and <strong>Show download progress on artwork</strong> or <strong>Pick up Sonarr/Radarr imports right away and refresh open pages</strong> is on.</li>
 <li>Check that an enabled Sonarr or Radarr card has <strong>URL</strong> and <strong>API Key</strong>, and that the title is in that instance's download queue (<strong>Downloads</strong> page or the arr's <strong>Activity</strong> → <strong>Queue</strong>).</li>
 </ol>
 <table>
@@ -2818,7 +2836,7 @@
 <tbody>
 <tr>
 <td>No ring on any card or poster</td>
-<td>The switches and administrator sign-in above. After changing settings, reload the web client.</td>
+<td>The switches and administrator sign-in above.</td>
 </tr>
 <tr>
 <td>The ring shows on both copies of a title (HD and 4K)</td>
@@ -2844,14 +2862,13 @@
 </table>
 <details class="info">
 <summary>What the ring and the refresh read</summary>
-<p>The browser asks JE's server, never Sonarr or Radarr. Answers carry only Jellyfin item ids and progress, no titles, addresses, or keys, and the server refuses them for anyone who isn't an administrator. When a switch is off, or Search is off, the server answers that the feature is disabled and the browser stops asking until the web client is reloaded. When the server doesn't answer, the browser retries after 5, 15, and 60 seconds.</p>
+<p>The browser asks JE's server, never Sonarr or Radarr. Answers carry only Jellyfin item ids and progress, no titles, addresses, or keys, and the server refuses them for anyone who isn't an administrator. When a switch is off, or Search is off, the server answers that the feature is disabled and the browser stops asking until it is switched on again. When the server doesn't answer, the browser retries after 5, 15, and 60 seconds.</p>
 </details>
 <h3 id="hidden-content-filtering">Hidden Content filtering<a class="headerlink" href="#hidden-content-filtering" title="Permanent link">&para;</a></h3>
 <p>Hidden Content filters remove matching hidden items from selected parts of Calendar and Requests. You can change your personal filters.</p>
 <ol>
 <li>Check that the server's <strong>Enable Hidden Content</strong> and your personal <strong>Enable Content Hiding</strong> are both on.</li>
-<li>Open your personal <strong>Hidden Content</strong> settings and review <strong>Filter Calendar</strong> and <strong>Filter Requests</strong>.</li>
-<li>Reload the relevant page after changing these options.</li>
+<li>Open your personal <strong>Hidden Content</strong> settings and review <strong>Filter Calendar</strong> and <strong>Filter Requests</strong>. Open pages follow at once.</li>
 </ol>
 <table>
 <thead>
@@ -2918,11 +2935,11 @@
 </tr>
 <tr>
 <td><code>GET arr/queue</code></td>
-<td>Signed-in viewer; applies request-ownership filtering.</td>
+<td>Signed-in viewer while <strong>Enable Requests Page</strong> is on, administrators always (others get <code>404</code>); applies request-ownership filtering.</td>
 </tr>
 <tr>
 <td><code>GET arr/history?take=…&amp;skip=…</code></td>
-<td>Signed-in viewer; applies History enablement, administrator restriction, and ownership gates. <code>take</code> defaults 20, capped at 50; <code>skip</code> defaults 0 and cannot be negative.</td>
+<td>As <code>arr/queue</code>; empty while <strong>Show Downloads in Requests Page</strong> or the history is off; applies administrator restriction and ownership gates. <code>take</code> defaults 20, capped at 50; <code>skip</code> defaults 0 and cannot be negative.</td>
 </tr>
 <tr>
 <td><code>GET arr/requests?take=…&amp;skip=…&amp;filter=…&amp;userOnly=…&amp;fields=…</code></td>
@@ -2938,15 +2955,15 @@
 </tr>
 <tr>
 <td><code>GET arr/calendar?start=…&amp;end=…</code></td>
-<td>Signed-in viewer; library filtering applies. Defaults to today UTC through 90 days; invalid dates keep defaults, reversed ranges swap, and ranges over 365 days are capped.</td>
+<td>Signed-in viewer; library filtering applies. Defaults to today UTC through 90 days; invalid dates keep defaults, reversed ranges swap, and ranges over 365 days are capped. Releases may be up to a minute old; <strong>Try again</strong> on the page (<code>anew=true</code>) asks Sonarr and Radarr anew.</td>
 </tr>
 <tr>
 <td><code>POST arr/calendar/user-data</code></td>
-<td>Signed-in viewer; reads caller-specific watchlist/watched flags for supplied events, without saving preferences.</td>
+<td>Signed-in viewer; reads caller-specific watchlist/watched flags for supplied events, without saving preferences. The Calendar page gets them with the events (<code>GET arr/calendar?states=true</code>).</td>
 </tr>
 </tbody>
 </table>
-<p>Enabling or disabling a page controls its display and navigation; it does not turn off every data-reading API. Batch links return per-ID <code>matches</code>/<code>errors</code>; absent instances yield empty results, while all-disabled or corrupt configuration can report errors. Bazarr has no dedicated integration endpoint; Shoko data is available through Calendar.</p>
+<p>Enabling or disabling a page controls its display and navigation. With the Calendar or Requests page off, <code>arr/calendar</code>, <code>arr/queue</code> and <code>arr/history</code> answer only administrators; other data-reading APIs stay on. Batch links return per-ID <code>matches</code>/<code>errors</code>; absent instances yield empty results, while all-disabled or corrupt configuration can report errors. Bazarr has no dedicated integration endpoint; Shoko data is available through Calendar.</p>
 </details>
 <h2 id="support">Support<a class="headerlink" href="#support" title="Permanent link">&para;</a></h2>
 <p>Check the <a href="../../faq-support/faq/">FAQ</a> and <a href="../../faq-support/report-issues/">issue-reporting guide</a>. You can report issues on <a href="https://github.com/n00bcodr/Jellyfin-Enhanced/issues">GitHub</a>.</p>

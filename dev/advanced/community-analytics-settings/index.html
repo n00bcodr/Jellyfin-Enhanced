@@ -2460,7 +2460,7 @@
 <p>JE checks whether a report is due at startup and through the <strong>Send Anonymous Usage Report</strong> scheduled task. Turning reporting on and saving queues an immediate attempt.</p>
 <p>To stop reporting:</p>
 <ol>
-<li>Turn off <strong>Share Anonymous Usage Statistics</strong> and click <strong>Apply</strong>.</li>
+<li>Turn off <strong>Share Anonymous Usage Statistics</strong> and click <strong>Apply</strong>. From then on JE sends no report, also not one it was still preparing.</li>
 </ol>
 <div class="admonition note">
 <p class="admonition-title">Opting out and remote history</p>
@@ -2472,7 +2472,7 @@
 <p>The scheduled task's default trigger is every 24 hours. It sends only when the configured interval has elapsed or the plugin version, Jellyfin version or build target has changed. Running the task manually uses the same check. Saving an off-to-on transition bypasses the check for its immediate attempt.</p>
 <p>Failed registration or reporting logs a warning, retains unsent counts and leaves the last-success timestamp unchanged. Repeated credential rejection can cause JE to clear its credentials and register again on the next attempt.</p>
 <p>Credentials, the last report projection and report state are saved in plugin configuration. Action counters are stored locally in <code>usage-counters.json</code>.</p>
-<p>Opting out queues a best-effort <code>/rest/v1/rpc/set_opted_out</code> request using the installation ID and secret. Re-enabling queues a report intended to clear that flag.</p>
+<p>Opting out queues a <code>/rest/v1/rpc/set_opted_out</code> request using the installation ID and secret. A report or registration that had already left gets its answer first, for at most 15 seconds, so that the opt-out arrives after it. If it fails, JE sends it again after an hour, then at growing intervals of up to a day, and at the next server start, until it arrives or reporting is turned on again. Meanwhile the empty file <code>analytics-optout-pending</code> marks it in the plugin's configuration folder. If the service refuses it (<code>403</code>: it does not know the installation, or something on the way blocks the server) 30 times without a restart, about a month, JE gives up and logs that. Re-enabling queues a report intended to clear that flag.</p>
 </details>
 <details class="note">
 <summary>Details</summary>

@@ -2722,7 +2722,7 @@
 
 <h1 id="other-settings">Other Settings<a class="headerlink" href="#other-settings" title="Permanent link">&para;</a></h1>
 <p>Use these controls to personalize Jellyfin and manage your server. Unless marked per-user, they are administrator settings. See <a href="../other-features/">Other Features</a> for usage and <a href="../../getting-started/settings-overview/">Settings Overview</a> for personal defaults and overrides.</p>
-<p>Changes save as you make them (addresses, keys, maintenance mode and usage statistics wait for <strong>Apply</strong>). Reload the web client after changing configuration fields. Branding uploads and cache actions apply separately.</p>
+<p>Changes save as you make them (addresses, keys, maintenance mode and usage statistics wait for <strong>Apply</strong>). Open pages follow each saved change. Branding uploads and cache actions apply separately.</p>
 <table>
 <thead>
 <tr>
@@ -2782,7 +2782,7 @@
 <tr>
 <td><strong>Favicon</strong></td>
 <td>Stock favicon</td>
-<td>Replaces the browser tab icon. UI suggests 256×256 for PNG and lists ICO, PNG, or SVG. Prefer ICO.</td>
+<td>Replaces the browser tab icon. UI suggests 256×256 for PNG and lists ICO or PNG. Prefer ICO. An SVG is refused, because this file is sent as an icon.</td>
 </tr>
 <tr>
 <td><strong>Banner Dark</strong></td>
@@ -2846,7 +2846,7 @@
 <h2 id="icon-settings">Icon Settings<a class="headerlink" href="#icon-settings" title="Permanent link">&para;</a></h2>
 <p><a class="je-open" href="../../open-in-jellyfin/?tab=display">Display</a></p>
 <p>Choose the icons you see in JE's panel headings and toast notifications.</p>
-<p><strong>How to use:</strong> Open admin <a href="../../open-in-jellyfin/?tab=display&amp;card=icons-theme"><strong>Display</strong> → <strong>Icons &amp; Theme</strong></a>, turn on <strong>Use Icons in UI</strong>, and choose <strong>Icon Style</strong>. Reload.</p>
+<p><strong>How to use:</strong> Open admin <a href="../../open-in-jellyfin/?tab=display&amp;card=icons-theme"><strong>Display</strong> → <strong>Icons &amp; Theme</strong></a>, turn on <strong>Use Icons in UI</strong>, and choose <strong>Icon Style</strong>.</p>
 <table>
 <thead>
 <tr>
@@ -2887,7 +2887,7 @@
 <li>
 <p>Use <strong>Test Links</strong> to preview entered links in the current window until refresh.</p>
 </li>
-<li>Leave the box so the links save, then reload.</li>
+<li>Leave the box so the links save.</li>
 </ol>
 <table>
 <thead>
@@ -2949,7 +2949,7 @@
 <h2 id="active-streams-widget">Active Streams Widget<a class="headerlink" href="#active-streams-widget" title="Permanent link">&para;</a></h2>
 <p><a class="je-open" href="../../open-in-jellyfin/?tab=extras">Extras</a></p>
 <p>See who is watching and open their current session details from Jellyfin's header.</p>
-<p><strong>How to use:</strong> Open admin <a href="../../open-in-jellyfin/?tab=extras&amp;card=active-streams"><strong>Extras</strong> → <strong>Active Streams</strong></a> and turn on <strong>Active Streams Header Widget</strong>. Reload, and open the widget; use <strong>Refresh</strong> for current data.</p>
+<p><strong>How to use:</strong> Open admin <a href="../../open-in-jellyfin/?tab=extras&amp;card=active-streams"><strong>Extras</strong> → <strong>Active Streams</strong></a> and turn on <strong>Active Streams Header Widget</strong>. Open the widget; use <strong>Refresh</strong> for current data.</p>
 <table>
 <thead>
 <tr>
@@ -2990,8 +2990,7 @@
 <h3 id="how-to-use_2">How to use<a class="headerlink" href="#how-to-use_2" title="Permanent link">&para;</a></h3>
 <ol>
 <li>Open admin <a href="../../open-in-jellyfin/?tab=playback&amp;card=shortcuts-panel-toast-timing"><strong>Playback</strong> → <strong>Shortcuts Panel &amp; Toast Timing</strong></a> and enter durations in milliseconds.</li>
-<li>Try <strong>Preview autoclose</strong> and <strong>Preview toast</strong>. They use your unsaved inputs.</li>
-<li>Reload.</li>
+<li>Try <strong>Preview autoclose</strong> and <strong>Preview toast</strong>. They use your unsaved inputs. Saved values count from the next toast and the next time the panel opens.</li>
 </ol>
 <table>
 <thead>
@@ -3016,13 +3015,13 @@
 </table>
 <details class="note">
 <summary>Details</summary>
-<p>Previews fall back for invalid values or values below 200 ms and cap at 120000 ms. These preview limits do not constrain the saved settings. Preview fallbacks are 15000 ms for the panel and 3000 ms for the toast; the latter differs from the actual client default. The number inputs declare no minimum or maximum. Zero uses the client default and does not disable auto-close.</p>
-<p>The toast field's help text says 3000 ms, but the server default and client fallback are <strong>1500 ms</strong>. Hidden Content's Undo toast lasts eight seconds independently; broadcasts use their own timeout.</p>
+<p>Previews fall back for invalid values or values below 200 ms and cap at 120000 ms. These preview limits do not constrain the saved settings. Preview fallbacks are 15000 ms for the panel and 1500 ms for the toast, as an emptied box is stored. The number inputs declare no minimum or maximum. Zero uses the client default and does not disable auto-close.</p>
+<p>Hidden Content's Undo toast lasts eight seconds independently; broadcasts use their own timeout.</p>
 </details>
 <h2 id="letterboxd-integration">Letterboxd Integration<a class="headerlink" href="#letterboxd-integration" title="Permanent link">&para;</a></h2>
 <p><a class="je-open" href="../../open-in-jellyfin/?tab=extras">Extras</a></p>
 <p>Add a <strong>Letterboxd</strong> link to supported movie and person detail pages.</p>
-<p><strong>How to use:</strong> Open admin <a href="../../open-in-jellyfin/?tab=extras&amp;card=external-links"><strong>Extras</strong> → <strong>External Links</strong></a>, turn on <strong>Enable Letterboxd Links</strong>, and optionally enable <strong>Show link as text</strong>. Reload.</p>
+<p><strong>How to use:</strong> Open admin <a href="../../open-in-jellyfin/?tab=extras&amp;card=external-links"><strong>Extras</strong> → <strong>External Links</strong></a>, turn on <strong>Enable Letterboxd Links</strong>, and optionally enable <strong>Show link as text</strong>.</p>
 <table>
 <thead>
 <tr>
@@ -3055,7 +3054,7 @@
 <h2 id="metadata-icons">Metadata Icons<a class="headerlink" href="#metadata-icons" title="Permanent link">&para;</a></h2>
 <p><a class="je-open" href="../../open-in-jellyfin/?tab=extras&amp;card=metadata-icons-sidebar-links">Extras &gt; Metadata Icons &amp; Sidebar Links</a></p>
 <p>Show supported metadata and external links as icons on item detail pages.</p>
-<p><strong>How to use:</strong> Open admin <a href="../../open-in-jellyfin/?tab=extras&amp;card=external-links"><strong>Extras</strong> → <strong>External Links</strong></a> and turn on <strong>Enable Metadata Icons (Druidblack)</strong>. Reload, and inspect an item's metadata and external links.</p>
+<p><strong>How to use:</strong> Open admin <a href="../../open-in-jellyfin/?tab=extras&amp;card=external-links"><strong>Extras</strong> → <strong>External Links</strong></a> and turn on <strong>Enable Metadata Icons (Druidblack)</strong>. Then inspect an item's metadata and external links.</p>
 <table>
 <thead>
 <tr>
@@ -3085,7 +3084,7 @@
 <li>Open admin <a href="../../open-in-jellyfin/?tab=display&amp;card=mdblist-ratings"><strong>Display</strong> → <strong>MDBList Ratings</strong></a> and turn on <strong>Enable MDBList Ratings</strong>.</li>
 <li>Enter <strong>MDBList API Key</strong> and click <strong>Check</strong>. This tests the entered key before saving and shows account quota/reset information.</li>
 <li>Leave <strong>Show Ratings Row on Item Details</strong> on for badges. Open <strong>Configure ratings shown</strong> to select and reorder them with the up/down controls.</li>
-<li>Click <strong>Apply</strong> and reload.</li>
+<li>Click <strong>Apply</strong>.</li>
 </ol>
 <h3 id="fetch-then-sync">Fetch, then sync<a class="headerlink" href="#fetch-then-sync" title="Permanent link">&para;</a></h3>
 <p>After setting up the master switch and key above:</p>
@@ -3122,7 +3121,7 @@
 <tr>
 <td><strong>Configure ratings shown</strong></td>
 <td>Empty source list: all returned sources</td>
-<td>Expands checkboxes and up/down controls to select and order detail-page badges independently of sync sources.</td>
+<td>Expands checkboxes and up/down controls to select and order detail-page badges independently of sync sources. With the master switch or <strong>Show Ratings Row on Item Details</strong> off, only its scale dropdowns can be changed, and only while <strong>Use These Scales on Poster Tags</strong> is on.</td>
 </tr>
 <tr>
 <td><strong>Per-source scale</strong></td>
@@ -3146,7 +3145,7 @@
 </tr>
 </tbody>
 </table>
-<p>To hide the entire row, turn off <strong>Show Ratings Row on Item Details</strong>. Clearing every badge checkbox saves an empty list, which shows all usable returned sources.</p>
+<p>To hide the entire row, turn off <strong>Show Ratings Row on Item Details</strong>. A list without a tick is not saved: the page asks for at least one source, and the sources chosen before stay.</p>
 <h3 id="fetch-controls">Fetch controls<a class="headerlink" href="#fetch-controls" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -3290,7 +3289,7 @@
 <ol>
 <li>Open admin <a href="../../open-in-jellyfin/?tab=display&amp;card=content-warnings-doesthedogdie"><strong>Display</strong> → <strong>Content Warnings (DoesTheDogDie)</strong></a> and turn on <strong>Show Content Warnings</strong>.</li>
 <li>Enter <strong>DoesTheDogDie API Key</strong>, from your account profile on doesthedogdie.com.</li>
-<li>Click <strong>Apply</strong> and reload.</li>
+<li>Click <strong>Apply</strong>.</li>
 </ol>
 <table>
 <thead>
@@ -3316,7 +3315,7 @@
 <p>These controls are server-wide. Each user picks their own triggers from the gear icon on the section, so there is no admin trigger list.</p>
 <div class="admonition warning">
 <p class="admonition-title">Free tier limits</p>
-<p>The free API tier is for non-commercial use and allows 5,000 requests a month and 30 per minute for the whole server. A commercial server needs their Commercial tier. Results are cached for weeks, so usage depends mostly on how many different titles are opened.</p>
+<p>The free API tier is for non-commercial use and allows 1,000 requests a month (some keys get more; the Overview tab shows yours) and 30 per minute for the whole server. A commercial server needs their Commercial tier. Results are cached for weeks, so usage depends mostly on how many different titles are opened.</p>
 </div>
 <h2 id="hidden-content">Hidden Content<a class="headerlink" href="#hidden-content" title="Permanent link">&para;</a></h2>
 <p><a class="je-open" href="../../open-in-jellyfin/?tab=pages&amp;card=hidden-content">Pages &gt; Hidden Content</a></p>
@@ -3343,7 +3342,7 @@
 <tr>
 <td><strong>Splash Screen Image URL</strong></td>
 <td><code>/web/assets/img/banner-light.png</code></td>
-<td>Browser-reachable logo URL or suitable same-origin path. Available when the override is enabled.</td>
+<td>Browser-reachable logo URL or suitable same-origin path. Available when the override is enabled. Left at the default, the splash shows the banner the hosted web client ships (on Jellyfin 12 a file named <code>banner-light.&lt;hash&gt;.png</code> in its folder).</td>
 </tr>
 </tbody>
 </table>
@@ -3359,7 +3358,7 @@
 <p><strong>How to use:</strong></p>
 <ul>
 <li><strong>Administrator default:</strong> Choose <strong>Default UI Language</strong>.</li>
-<li><strong>Personal choice:</strong> Open the Enhanced panel → <strong>Language Settings</strong> and choose <strong>Display Language</strong>. A change saves your preference and browser language key, then reloads.</li>
+<li><strong>Personal choice:</strong> Open the Enhanced panel → <strong>Language Settings</strong> and choose <strong>Display Language</strong>. A change saves your preference and browser language key, and the page speaks it at once.</li>
 </ul>
 <p><strong>Administrator setting:</strong></p>
 <table>
@@ -3415,7 +3414,7 @@
 <tr>
 <td><strong>Clear All Client Caches</strong></td>
 <td>Admin <a href="../../open-in-jellyfin/?jeSection=media-tags&amp;tab=server"><strong>Media Tags</strong> → <strong>Server</strong></a>, with <strong>Server-Side Tag Cache</strong> off; <strong>Overview</strong> → <strong>Quick Actions</strong> labels the shortcut <strong>Clear all client tag caches</strong></td>
-<td>Clears targeted JE client caches on their next page load. Keeps server-stored personal preferences and unrelated browser storage.</td>
+<td>Clears targeted JE client caches: on open pages at once, on others when they are opened. Keeps server-stored personal preferences and unrelated browser storage.</td>
 </tr>
 <tr>
 <td><strong>Rebuild Server Tag Cache</strong></td>
@@ -3425,7 +3424,7 @@
 <tr>
 <td><strong>Clear Translation Cache</strong></td>
 <td>Per-user Enhanced panel → <strong>Language Settings</strong></td>
-<td>Clears this browser's translation entries and reloads. Does not signal other clients or reset the language selection.</td>
+<td>Clears this browser's translation entries and fetches them again. Does not signal other clients or reset the language selection.</td>
 </tr>
 </tbody>
 </table>
@@ -3433,7 +3432,7 @@
 <summary>How it works</summary>
 <p>After confirmation, <strong>Clear All Client Caches</strong> updates the server's client-cache signal.</p>
 <p><code>ClearLocalStorageTimestamp</code> and <code>ClearTranslationCacheTimestamp</code> both start at <code>0</code>. They are invalidation markers, not durations or switches. The latter is set by <strong>Refresh Translation Cache</strong>, a scheduled task; there is no separate admin button with the personal cache-clear label.</p>
-<p>For tag-cache configuration, see <a href="../../enhanced/tags/">Tags &amp; Badges</a>. A translation reload still prefers a usable bundled locale; refreshing the CDN cache does not force the loader to replace it with an upstream translation.</p>
+<p>For tag-cache configuration, see <a href="../../enhanced/tags/">Tags &amp; Badges</a>. Fetching translations again still prefers a usable bundled locale; refreshing the CDN cache does not force the loader to replace it with an upstream translation.</p>
 </details>
 <h2 id="scheduled-tasks">Scheduled Tasks<a class="headerlink" href="#scheduled-tasks" title="Permanent link">&para;</a></h2>
 <p>Run JE's background jobs manually or choose when they run.</p>
@@ -3460,7 +3459,7 @@
 <tr>
 <td><strong>Refresh Translation Cache</strong></td>
 <td>Server startup</td>
-<td>Signals clients to refresh translation caches on their next load. Can be run manually.</td>
+<td>Has clients fetch their translations again: open pages at once, others when they are opened. Can be run manually.</td>
 </tr>
 <tr>
 <td><strong>Refresh CDN Assets</strong></td>
@@ -3548,8 +3547,8 @@
 </tbody>
 </table>
 <div class="admonition warning">
-<p class="admonition-title">An empty user selection affects all non-admins</p>
-<p>An empty selection means all eligible non-admin users. <strong>Deselect All</strong> does not mean “affect nobody.”</p>
+<p class="admonition-title">Select specific users: tick at least one</p>
+<p>With <strong>Select specific users</strong> and nobody ticked, <strong>Apply</strong> stores no maintenance setting and starts nothing; the page says so. <strong>Deselect All</strong> does not mean “affect nobody”: in the stored settings an empty list means all eligible non-admin users. A stored choice that cannot be read (a settings file that was damaged or edited by hand) starts no scheduled window: JE writes that to its log, and the page shows it with nobody ticked.</p>
 </div>
 <details class="info">
 <summary>How it works</summary>
@@ -3622,7 +3621,7 @@
 </details>
 <div class="admonition warning">
 <p class="admonition-title">Restoration and recovery</p>
-<p>JE restores only policy changes it recorded as applied. Accounts already disabled, or remote access already restricted before maintenance, stay that way. Partial failures can leave restoration pending. Preserve <code>maintenance-state.json</code>, check logs and actual user policies, and follow <a href="../other-features/#maintenance-recovery">Maintenance recovery</a> if the journal is unreadable. Deleting it alone does not restore users.</p>
+<p>JE restores only policy changes it made itself. Accounts already disabled, or remote access already restricted before maintenance, stay that way. Partial failures can leave restoration pending. Preserve <code>maintenance-state.json</code>, check logs and actual user policies, and follow <a href="../other-features/#maintenance-recovery">Maintenance recovery</a> if the journal is unreadable. Deleting it alone does not restore users.</p>
 </div>
 <h2 id="usage-statistics">Usage Statistics<a class="headerlink" href="#usage-statistics" title="Permanent link">&para;</a></h2>
 <p><a class="je-open" href="../../open-in-jellyfin/?tab=admin&amp;card=usage-statistics">Admin &gt; Usage Statistics</a></p>

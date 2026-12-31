@@ -2689,7 +2689,7 @@
 <ol>
 <li>Configure your services under <strong>Jellyfin Enhanced</strong> → <a href="../../open-in-jellyfin/?tab=arr"><strong>*arr</strong></a>.</li>
 <li>Choose the features you want to enable.</li>
-<li>Addresses and keys wait for <strong>Apply</strong>; everything else saves on its own. Reload the web client.</li>
+<li>Addresses and keys wait for <strong>Apply</strong>; everything else saves on its own. Pages that are open follow each saved change.</li>
 </ol>
 <div class="admonition note">
 <p class="admonition-title">Back up your connections</p>
@@ -2744,7 +2744,7 @@
 </ol>
 <div class="admonition note">
 <p class="admonition-title">Complete both connection fields</p>
-<p>Only cards with both <strong>URL</strong> and <strong>API Key</strong> are saved. Incomplete cards are omitted; a card with a URL but no key produces a warning.</p>
+<p>An instance needs both <strong>URL</strong> and <strong>API Key</strong>. While one is missing, <strong>Apply</strong> refuses the changes and names the instance: fill it in or remove it. A new card with nothing in it is ignored.</p>
 </div>
 <h3 id="instance-fields">Instance Fields<a class="headerlink" href="#instance-fields" title="Permanent link">&para;</a></h3>
 <p>Use a distinct name to recognize each server in links and pages. The checkbox beside the collapsed card's name enables or disables the instance.</p>
@@ -2857,7 +2857,7 @@
 <p>Add service links so you can open a title in Sonarr, Radarr, or Bazarr from Jellyfin. These links are for administrators.</p>
 <ol>
 <li>Turn on <strong>Enable *arr Links on Detail Pages</strong> and choose icons or text.</li>
-<li>Reload the web client.</li>
+<li>Open a movie or series.</li>
 </ol>
 <table>
 <thead>
@@ -2887,7 +2887,7 @@
 </table>
 <details class="info">
 <summary>Title-matching requirements</summary>
-<p>The detail page must show a TMDB external link. Sonarr additionally needs TVDB; Radarr uses the movie's TMDB ID. Unmatched titles have no Sonarr/Radarr link.</p>
+<p>The detail page must show at least one of Jellyfin's external links, such as TMDB, TheTVDB or IMDb. Sonarr needs the series' TVDB ID; Radarr uses the movie's TMDB ID. Unmatched titles have no Sonarr/Radarr link.</p>
 </details>
 <h3 id="single-instance">Single Instance<a class="headerlink" href="#single-instance" title="Permanent link">&para;</a></h3>
 <p>One matching instance opens directly. Enable <strong>Show status badge for single-instance</strong> and <strong>Show links as text</strong> to see Sonarr episode-file counts or Radarr <strong>Downloaded</strong>/<strong>Missing</strong> badges.</p>
@@ -2910,7 +2910,6 @@
 <ol>
 <li>Configure an enabled, named Sonarr or Radarr instance under <a href="../../open-in-jellyfin/?tab=arr&amp;card=sonarr"><strong>Sonarr</strong></a> or <a href="../../open-in-jellyfin/?tab=arr&amp;card=radarr"><strong>Radarr</strong></a>.</li>
 <li>Turn on <strong>Enable Search in the item menu</strong>, and <strong>Enable Manage (monitor and add)</strong> if you want it.</li>
-<li>Reload the web client.</li>
 </ol>
 <table>
 <thead>
@@ -2945,6 +2944,16 @@
 <td><strong>Poll Interval (seconds)</strong></td>
 <td>30</td>
 <td>Sets how often the ring and import pickup check Sonarr and Radarr; see "How often JE asks Sonarr and Radarr" under <a href="../arr-features/#download-progress-and-import-pickup">Download progress and import pickup</a>. The same setting as <strong>Poll Interval (seconds)</strong> under <a href="#requests-page-settings">Requests Page Settings</a>, shown here while either switch above is on, so you can change it with the Requests page or its auto-refresh off. Form range 30–300 seconds.</td>
+</tr>
+<tr>
+<td><strong>Wait for a finished file (seconds)</strong></td>
+<td>3</td>
+<td>Under <strong>Pickup timing</strong>, shown while import pickup is on. An imported file is picked up once it has stopped changing for this long. Range 0–60 seconds.</td>
+</tr>
+<tr>
+<td><strong>Wait for metadata (minutes)</strong></td>
+<td>10</td>
+<td>Under <strong>Pickup timing</strong>. How long pickup waits for Jellyfin to read an imported file and its metadata. After that, a file Jellyfin has read is shown as it is, and any other import is left to the library scan. Range 1–120 minutes.</td>
 </tr>
 </tbody>
 </table>
@@ -2990,7 +2999,7 @@
 </table>
 <details class="info">
 <summary>Bazarr link requirements and limits</summary>
-<p>Bazarr has no API-key input, tag sync, Calendar source, queue, or History integration. Its detail links require administrator service links and a visible TMDB link. They open <code>/movies/</code> or <code>/series/</code>, not a specific item.</p>
+<p>Bazarr has no API-key input, tag sync, Calendar source, queue, or History integration. Its detail links require administrator service links and at least one of Jellyfin's external links on the page. They open <code>/movies/</code> or <code>/series/</code>, not a specific item.</p>
 </details>
 <h2 id="shoko">Shoko<a class="headerlink" href="#shoko" title="Permanent link">&para;</a></h2>
 <p><a class="je-open" href="../../open-in-jellyfin/?tab=arr&amp;card=shoko">*arr &gt; Shoko</a></p>
@@ -3130,6 +3139,7 @@
 </tr>
 </tbody>
 </table>
+<p>Without a Sonarr or Radarr instance this card stays available: tags of earlier syncs are still shown as links, and a sync with <strong>Clear old tags before sync</strong> on removes them.</p>
 <div class="admonition warning">
 <p class="admonition-title">Review cleanup and filter format</p>
 <p><strong>Clear old tags before sync</strong> also removes tags on unmatched items and on items whose source answered with no tags. A Radarr or Sonarr instance that cannot be read leaves that service's movies or series as they are for the run, and the run shows as failed in Scheduled Tasks; disable an instance you no longer use. Use commas or semicolons for <strong>Sync to Jellyfin Filter</strong>, even though the form says one per line.</p>
@@ -3145,7 +3155,6 @@
 <ol>
 <li>Turn on <strong>Enable Calendar Page</strong>.</li>
 <li>Choose page placement and display options.</li>
-<li>Reload the web client.</li>
 </ol>
 <p><a class="glightbox" data-type="image" data-width="100%" href="../../images/admin/calendar-options.webp"><img alt="Calendar weekday, time and visibility defaults" src="../../images/admin/calendar-options.webp" /></a></p>
 <table>
@@ -3205,12 +3214,12 @@
 <tr>
 <td><strong>Filter by Library Access</strong></td>
 <td>On</td>
-<td>Filters releases by your library access, with best-effort checks for future titles.</td>
+<td>Filters releases by your library access. A future title whose root folder cannot be tied to an accessible library is hidden from accounts limited to some libraries.</td>
 </tr>
 <tr>
 <td><strong>Show Requested Only (Default)</strong></td>
 <td>Off</td>
-<td>Initially selects <strong>Requests</strong>; viewers can change filters.</td>
+<td>Initially selects <strong>Requests</strong>; viewers can change filters, and their own choice is kept.</td>
 </tr>
 <tr>
 <td><strong>Force Only Requested Items</strong></td>
@@ -3222,7 +3231,7 @@
 <details class="info">
 <summary>Highlighting and access limits</summary>
 <p>Watchlist highlighting uses Jellyfin's like (Likes) flag, not the favorite (heart) flag. Library filtering checks matched-item access and infers unmatched-title access from Calendar root folders. Unknown roots remain visible.</p>
-<p>Under <a href="../../open-in-jellyfin/?tab=seerr&amp;card=watchlist"><strong>Seerr</strong></a>, <strong>Add requested media to Watchlist</strong> and <strong>Sync Seerr Watchlist → Jellyfin</strong> set the like flag for matching library items; see <a href="../../seerr/seerr-settings/">Seerr settings</a>.</p>
+<p>Under <a href="../../open-in-jellyfin/?tab=seerr&amp;card=watchlist"><strong>Seerr</strong></a>, <strong>Requested media goes on the requester's watchlist</strong> and <strong>Seerr to Jellyfin: add Seerr watchlist items to Jellyfin</strong> set the like flag for matching library items; see <a href="../../seerr/seerr-settings/">Seerr settings</a>.</p>
 <p>Requested-only display requires Seerr data for the linked viewer and matches TMDB ID plus media type. It excludes Shoko events and can be empty when request data is unavailable. These options only change what you see in Calendar; they do not restrict access to Calendar data from the server. Library filtering is best-effort for future titles; unmatched Shoko events have no root folder to check. Broader Calendar visibility does not grant playback access.</p>
 </details>
 <p>Standalone address: <code>/web/index.html#/calendar</code>, including your Jellyfin base path. Use the Plugin Pages entry when that installed integration is selected. See <a href="../arr-features/#calendar-page">Calendar usage</a> and <a href="#page-placement">page placement</a>.</p>
@@ -3232,7 +3241,6 @@
 <ol>
 <li>Turn on <strong>Enable Requests Page</strong>.</li>
 <li>Choose sections, access rules, placement, and refresh options.</li>
-<li>Reload the web client.</li>
 </ol>
 <p>These are admin (server) settings:</p>
 <p><a class="glightbox" data-type="image" data-width="100%" href="../../images/admin/requests-options.webp"><img alt="Requests page downloads, issues and history settings" src="../../images/admin/requests-options.webp" /></a></p>
@@ -3278,7 +3286,7 @@
 <tr>
 <td><strong>Show Pending Count on the Requests Tab</strong></td>
 <td>Off</td>
-<td>Shows how many requests wait for approval as a number on the Requests tab. Jellyfin administrators see it, and so do Seerr users with Admin or Manage Requests when <strong>Filter Downloads by User Requests</strong> is off, they have no rating limit, and the Requests page lists every request for them (the number must match that list). It needs the native or Custom Tabs tab. Recounted every Poll Interval (even with Auto-Refresh off) while Home or the header link is shown, and at once after you approve, decline or remove a request.</td>
+<td>Shows how many requests wait for approval as a number on the Requests tab. Jellyfin administrators see it, and so do Seerr users with Admin or Manage Requests when the Requests page lists every request for them (the number must match that list) and they have no rating limit. It needs the native or Custom Tabs tab. Recounted every Poll Interval, but at most every 15 seconds (even with Auto-Refresh off), while Home or the header link is shown, and at once after you approve, decline or remove a request.</td>
 </tr>
 <tr>
 <td><strong>Colour the Requests Tab While Requests Are Waiting</strong></td>
@@ -3288,7 +3296,7 @@
 <tr>
 <td><strong>Show Request Updates on the Requests Tab</strong></td>
 <td>Off</td>
-<td>Shows each user how many of their own requests were approved, declined or became available since they last opened the Requests page. Opening the page clears it. People who see the pending count keep that number instead. Each user can turn it off under <strong>UI Settings</strong> in their Enhanced panel (<strong>Show Request Updates</strong>). It needs the native or Custom Tabs tab and is recounted every Poll Interval.</td>
+<td>Shows each user how many of their own requests were approved, declined or became available since they last opened the Requests page. Opening the page clears it. People who see the pending count keep that number instead. Each user can turn it off under <strong>UI Settings</strong> in their Enhanced panel (<strong>Show Request Updates</strong>). It needs the native or Custom Tabs tab and is recounted every Poll Interval (at most every 15 seconds).</td>
 </tr>
 <tr>
 <td><strong>Colour the Requests Tab While There Are Updates</strong></td>
@@ -3323,7 +3331,7 @@
 <tr>
 <td><strong>Poll Interval (seconds)</strong></td>
 <td>30</td>
-<td>How often enabled sections refresh. Shown when <strong>Enable Auto-Refresh</strong> is on; form range 30–300 seconds. Save enforces a minimum of 30. It also sets how often the download ring and import pickup check Sonarr and Radarr, with or without auto-refresh; while either is on, the same field is also shown under <a href="#search-manage">Search &amp; Manage</a>.</td>
+<td>How often enabled sections refresh while <strong>Enable Auto-Refresh</strong> is on, how often the number on the Requests tab is read, and how long the server keeps Sonarr's and Radarr's answers; form range 30–300 seconds. Saving enforces a minimum of 30. It also sets how often the download ring and import pickup check Sonarr and Radarr, with or without auto-refresh; while either is on, the same field is also shown under <a href="#search-manage">Search &amp; Manage</a>.</td>
 </tr>
 </tbody>
 </table>
@@ -3333,7 +3341,7 @@
 </div>
 <div class="admonition warning">
 <p class="admonition-title">Turning off ownership filtering shares download titles</p>
-<p>Turning off <strong>Filter Downloads by User Requests</strong> exposes all queue/history titles to authenticated viewers, subject to the History administrator restriction.</p>
+<p>Turning off <strong>Filter Downloads by User Requests</strong> exposes all queue/history titles to authenticated viewers, subject to the History administrator restriction. Viewers with Jellyfin parental controls still see only titles within their limit.</p>
 </div>
 <p>Opening the page loads data independently of polling. Use the refresh button at the right of the Requests title to reload enabled sections.</p>
 <details class="info">

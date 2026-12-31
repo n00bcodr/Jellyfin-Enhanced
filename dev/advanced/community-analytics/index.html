@@ -2393,7 +2393,7 @@
 </ul>
 <details class="info">
 <summary>How it works</summary>
-<p>The build target is <code>jf12</code> (releases that also supported Jellyfin 10.11 could report <code>jf10</code>). During registration, the service returns the installation ID and secret. JE stores them in its plugin configuration.</p>
+<p>JE reports build target <code>jf12</code> only. Historical analytics may still contain <code>jf10</code> records. During registration, the service returns the installation ID and secret. JE stores them in its plugin configuration.</p>
 </details>
 <h2 id="feature-toggle-states">Feature toggle states<a class="headerlink" href="#feature-toggle-states" title="Permanent link">&para;</a></h2>
 <p>This category shows which features participating servers use. It shares on/off settings, whether TMDB and MDBList keys are configured, and a selected set of text settings.</p>
@@ -2476,7 +2476,7 @@
 </tbody>
 </table>
 <p>Actions count only while reporting <strong>and</strong> the usage-count category are enabled. JE does not reconstruct earlier activity. Each off-to-on reporting transition clears counters at the point you enable reporting.</p>
-<p>Every successful report advances the counting period and subtracts the captured counter snapshot. This also happens when <strong>Feature usage counts</strong> is unchecked and those earlier counts were omitted from the report. Increments during transmission carry forward. Failed attempts do not subtract the captured counts. If no report gets through for 90 days, the counts are kept and the period start moves to the current day, because older periods are not accepted.</p>
+<p>Every successful report advances the counting period and subtracts the captured counter snapshot. This also happens when <strong>Feature usage counts</strong> is unchecked and those earlier counts were omitted from the report. Increments during transmission carry forward. Failed attempts do not subtract the captured counts. If no report gets through for 90 days, the counts are kept and the period start moves to the day before the next attempt, because older periods are not accepted. A period start that lies in the future or cannot be read moves to the current day.</p>
 </details>
 <h2 id="data-file-sizes">Data file sizes<a class="headerlink" href="#data-file-sizes" title="Permanent link">&para;</a></h2>
 <p>This category shares the total size of your custom branding directory, without file names or contents. It does not include other plugin data-file sizes.</p>

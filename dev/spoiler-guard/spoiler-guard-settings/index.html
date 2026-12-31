@@ -1378,17 +1378,6 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#strict-refresh-mode" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Strict refresh mode
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
   <a href="#hide-metadata-on-unwatched-episodes" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2762,7 +2751,7 @@
 </ol>
 <div class="admonition note">
 <p class="admonition-title">Master switch required</p>
-<p>All automatic modes need <strong>Enable Spoiler Guard</strong>. Users can still remove direct entries afterward. An already-loaded JE web session may need a reload to show automatic additions.</p>
+<p>All automatic modes need <strong>Enable Spoiler Guard</strong>. Users can still remove direct entries afterward. Open JE web pages show automatic additions by themselves.</p>
 </div>
 <table>
 <thead>
@@ -2813,16 +2802,17 @@
 <h3 id="auto-enable-when-new-titles-are-added-to-the-library">Auto-enable when new titles are added to the library<a class="headerlink" href="#auto-enable-when-new-titles-are-added-to-the-library" title="Permanent link">&para;</a></h3>
 <p>This adds newly created shows and movies to users' protection lists. New items are queued from any library source.</p>
 <div class="admonition note">
-<p class="admonition-title">Protection can take time</p>
-<p>New titles in the saved type and library scope are treated as guarded for everyone from the moment Jellyfin reports them. After the batch, protection depends on each user's changes having been written successfully.</p>
+<p class="admonition-title">Protected from the first moment</p>
+<p>A new title counts as protected for everyone from the moment it appears in the library, also while its batch is waiting or being written. The button on its page and the user's list show the protection once it is written. For a user whose file cannot be written, the title stays protected until the server restarts; the log names such a batch.</p>
 </div>
 <details class="note">
 <summary>Batch timing and eligibility</summary>
 <p>Batch processing starts about ten seconds after the first addition and writes each user's changes together.</p>
 <ul>
-<li>Only newly created titles count. Existing-title rescans and metadata refreshes do not re-arm a title a user removed. Adding a new library can arm its newly created titles. Use <a href="#guarding-titles-already-in-the-library">apply-existing</a> for older items.</li>
+<li>Only newly created titles count. Existing-title rescans and metadata refreshes do not re-arm a title a user removed. Nor does a better file of a movie, as when Radarr upgrades it, or a title that is back within a day: it keeps the protection each user had. Adding a new library can arm its newly created titles. Use <a href="#guarding-titles-already-in-the-library">apply-existing</a> for older items.</li>
+<li>A new version of a movie (a 4K file beside the 1080p one) is not a new title: it joins the protection of a movie that is already protected and arms nothing for one that is not. It is armed as a title when a user can see no other version of the movie, or when only the new version is in the chosen libraries.</li>
 <li>The batch rechecks the saved type/library scope. Turning off the master or this mode before processing drops the queued batch.</li>
-<li>Users with library permissions are included, even disabled accounts. Parental-rating and tag restrictions are not applied by this bulk check. Users created after an addition do not receive its entries retroactively.</li>
+<li>Users with library permissions are included, even disabled accounts. A title a user's parental rating or tag restrictions hide is not armed for that user. Users created after an addition do not receive its entries retroactively.</li>
 <li>Played titles are not skipped. Their stored entries can become active if the titles are later marked unplayed. Existing direct entries are preserved. There is no per-user switch to opt out of this automatic mode.</li>
 </ul>
 </details>
@@ -2896,7 +2886,7 @@
 <summary>Eligibility and scheduled-task behavior</summary>
 <p>Both this action and Dashboard → scheduled tasks → <strong>Spoiler Guard: apply to existing titles</strong> use these rules:</p>
 <ul>
-<li><strong>Scope and users:</strong> Saved content-type/library scope; users with library permissions, including disabled accounts. The bulk check does not apply parental-rating or tag restrictions.</li>
+<li><strong>Scope and users:</strong> Saved content-type/library scope; users with library permissions, including disabled accounts. A title a user's parental rating or tag restrictions hide is not armed for that user.</li>
 <li><strong>Already guarded:</strong> Direct Series/Movie entries are skipped. A movie protected only through collection membership can gain a direct entry.</li>
 <li><strong>Fully watched:</strong> Played movies are skipped. Series are skipped only when they have at least one on-disk episode and all on-disk episodes, including specials, are played. A series with no episodes is not considered fully watched.</li>
 <li><strong>Partially watched:</strong> Included by default. The optional skip-started check uses Jellyfin's <code>IsResumable</code> state, plus played episodes for series. Its query parameter defaults to <code>skipStarted=false</code>.</li>
@@ -2904,29 +2894,6 @@
 <li><strong>Progress:</strong> The task reports progress and can be cancelled from the dashboard.</li>
 </ul>
 <p>The scheduled task has no default triggers. A normal dashboard run includes started titles. Running again can re-arm titles users removed since the earlier pass, unless watched/started skip rules exclude them. There is no removal history. Rescans never do this.</p>
-</details>
-<h2 id="strict-refresh-mode">Strict refresh mode<a class="headerlink" href="#strict-refresh-mode" title="Permanent link">&para;</a></h2>
-<p>A detail-page toggle normally refreshes matching item images while text waits for navigation. Turn on strict refresh to reload descriptions, titles, and ratings too, with a brief page flash.</p>
-<table>
-<thead>
-<tr>
-<th>Setting</th>
-<th>Default</th>
-<th>What it does</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><strong>Strict refresh mode (full page reload after toggle)</strong></td>
-<td>Off</td>
-<td>Adds a full reload to the normal detail-toggle image refresh.</td>
-</tr>
-</tbody>
-</table>
-<details class="info">
-<summary>How it works</summary>
-<p>The full reload is scheduled after 600 ms. Image refresh covers matching item-image URLs in sources, source sets, and inline backgrounds, not every image or trickplay URL.</p>
-<p>Supported watched-state changes always use an image refresh after about 200 ms, without a full reload. Seerr-modal toggles and personal preference saves do not use the detail-toggle refresh path. See <a href="../spoiler-guard-features/#after-toggling-what-happens-on-your-screen">refresh behavior</a>.</p>
 </details>
 <h2 id="hide-metadata-on-unwatched-episodes">Hide metadata on unwatched episodes<a class="headerlink" href="#hide-metadata-on-unwatched-episodes" title="Permanent link">&para;</a></h2>
 <p>Choose which information to hide while you browse protected titles. These admin policies also apply to eligible movies, series, seasons, and extras; see the <a href="../spoiler-guard-features/#what-spoiler-guard-protects">item-scope matrix</a>.</p>
@@ -2982,7 +2949,7 @@
 <tr>
 <td><strong>Replace episode titles</strong></td>
 <td>On</td>
-<td>Uses <code>Season X, Episode Y</code> for numbered protected episodes, and <code>Season N</code> for eligible numbered seasons. One without a number shows the description placeholder.</td>
+<td>Uses <code>Season X, Episode Y</code> for numbered protected episodes, and <code>Season N</code> for eligible numbered seasons. Without numbers, the placeholder text is shown.</td>
 </tr>
 <tr>
 <td><strong>Hide cast on unwatched episodes</strong></td>
@@ -2997,7 +2964,7 @@
 <tr>
 <td><strong>Hide reviews on Spoiler Guard series</strong></td>
 <td>On</td>
-<td>Suppresses JE's web Reviews panel on guarded series and child pages, and directly guarded movies.</td>
+<td>Hides reviews of guarded series, and of guarded movies, seasons and episodes until the viewer has watched them.</td>
 </tr>
 </tbody>
 </table>
@@ -3023,13 +2990,13 @@
 <p>You can replace episode titles, hide scores, and remove guest stars or the whole cast.</p>
 <details class="note">
 <summary>Title, score, and character-role limits</summary>
-<p>Title replacement applies to supported routes/response shapes, including common lists and detail pages. Ordinary episode rewriting requires both season and episode numbers. User overrides, advanced reveals, missing numbering, and unsupported surfaces can alter results.</p>
+<p>Title replacement applies to supported routes/response shapes, including common lists and detail pages. An episode without a season or episode number is named by the placeholder text. User overrides, advanced reveals, and unsupported surfaces can alter results.</p>
 <p>JE community/critic score overlays are suppressed on guarded series and season cards and unwatched episode cards without falling back to the series score. Played episodes keep their scores. Category metadata reveals do not relax card score overlays. Ordinary DTO genres and official age ratings remain; JE age badges can retain series classification.</p>
 <p>The quality overlays controlled by <strong>Hide tags</strong> are derived from stream metadata. Tagline hiding empties eligible tagline arrays.</p>
 <p>Cast filtering does not by itself clear surviving character roles. Roles are cleared when effective title replacement applies, even if cast filtering is off or personally opted out. Hiding descriptions alone leaves them.</p>
 </details>
 <h3 id="reviews">Reviews<a class="headerlink" href="#reviews" title="Permanent link">&para;</a></h3>
-<p>Spoiler Guard can hide JE's Reviews panel on protected detail pages, even after an episode or directly protected movie is played.</p>
+<p>Spoiler Guard can hide the reviews of protected titles. Those of a movie or an episode show once the viewer has watched it, those of a season once they have watched an episode of it, and they hide again when it is marked unwatched. Those of a protected series stay hidden.</p>
 <p>Users can opt out with <strong>Reviews</strong> in their personal settings.</p>
 <div class="admonition note">
 <p class="admonition-title">Reviews must also be enabled</p>
@@ -3037,8 +3004,8 @@
 </div>
 <details class="note">
 <summary>Review scope and API limits</summary>
-<p>Review suppression runs in JE's injected web client. It covers guarded Series/Season/Episode pages, including watched episodes, and guarded movies, including played movies and movies guarded through a collection. A failed state load can suppress the panel broadly on eligible page types.</p>
-<p>The Reviews API applies author visibility rules but does not suppress responses based on the viewer's Spoiler Guard state.</p>
+<p>The Reviews panel is missing on the pages of guarded series, of their seasons that were not started, of their episodes that were not watched, and of guarded movies that were not watched, including movies guarded through a collection. A movie counts as watched in any of its versions, as for its description. A failed state load can suppress the panel broadly on eligible page types, except for what was watched.</p>
+<p>The server decides: it leaves the TMDB, AniList and household reviews out of its answers to that viewer by the same rule, the activity list included, so other apps do not get them either. While it cannot read what was watched, they stay out. The viewer's own review is still answered, and the average user rating stays. The administrator's list of all reviews holds every text.</p>
 </details>
 <h3 id="auxiliary-metadata">Auxiliary metadata<a class="headerlink" href="#auxiliary-metadata" title="Permanent link">&para;</a></h3>
 <p>Title replacement can also remove text from links, paths, track names, and other metadata that might contain the title. Hiding descriptions alone changes only the description. This can affect clients or tools that require raw paths.</p>
@@ -3207,11 +3174,11 @@
 </table>
 <div class="admonition note">
 <p class="admonition-title">Refresh existing content</p>
-<p>Preference saves do not refresh detail-page images or trigger strict reload. Navigate or reload to update existing content.</p>
+<p>A saved preference draws an open detail page of a guarded title again, without loading the page.</p>
 </div>
 <details class="note">
 <summary>Preference storage and limits</summary>
-<p>Users cannot enable a protection category the admin disabled. <strong>Season posters</strong> and <strong>Seek previews</strong> are the only image policies with a per-user override; other image replacement follows admin policy. On a shared address where JE cannot tell which signed-in user fetched an image, either opt-out applies only when every user whose protection covers the item unchecked it; played-state and saved-progress reveals still follow the first such user. If initial state loading fails, preference controls are disabled to avoid overwriting unknown state.</p>
+<p>Users cannot enable a protection category the admin disabled. <strong>Season posters</strong> and <strong>Seek previews</strong> are the only image policies with a per-user override; other image replacement follows admin policy. On a shared address where JE cannot tell which signed-in user fetched an image, a picture is covered when it would be for one of them: who unchecked it does not count, and of the others the one who has seen the least decides. Jellyfin gives seek previews only to signed-in apps, so for them that concerns only an app that uses an API key. If initial state loading fails, preference controls are disabled to avoid overwriting unknown state.</p>
 <p>Checking a category saves <code>null</code> (inherit); unchecking saves <code>false</code>. The inherited defaults are nullable. <strong>Don't ask me to confirm when turning Spoiler Guard off</strong> defaults to <code>false</code>. These preferences live in <code>UserSpoilerBlur.Prefs</code> within <code>spoilerblur.json</code>.</p>
 <p>The dialog's <strong>Don't ask again for 15 minutes</strong> is a separate per-account, per-browser local-storage snooze. Unchecking the permanent preference restores confirmation subject to any active snooze.</p>
 </details>
@@ -3221,19 +3188,19 @@
 <details class="info">
 <summary>How it works</summary>
 <p>When the master is on, recognized authenticated-user DTO responses receive per-user image-tag markers. A client echoing those tags lets the server select the user's policy. Userless API-key responses do not automatically receive a user marker.</p>
-<p>Requests without usable identity may pass through. Ambiguous image requests apply the first scope-matching candidate's played/progress state and exemptions; a <strong>Season posters</strong> or <strong>Seek previews</strong> opt-out applies only when every scope-matching candidate made it. Markers are not credentials. See <a href="../spoiler-guard-features/#per-user-isolation">per-user identity and limits</a>.</p>
+<p>Requests without usable identity may pass through. When an image request could come from several users who guard the item, the one who has seen the least of it decides; who opted out with <strong>Season posters</strong> or <strong>Seek previews</strong> does not count for that kind of picture. Markers are not credentials. See <a href="../spoiler-guard-features/#per-user-isolation">per-user identity and limits</a>.</p>
 </details>
 <h2 id="health-spoiler-state-corruption-recovery">Health: spoiler-state corruption recovery<a class="headerlink" href="#health-spoiler-state-corruption-recovery" title="Permanent link">&para;</a></h2>
 <p>Spoiler Guard stores each account's title lists and preferences in a file. Back up the per-user configuration directory so you can restore protection if that file becomes unreadable.</p>
 <p><strong>How to recover:</strong></p>
 <ol>
 <li>Check server logs and the authenticated health endpoint described below.</li>
-<li>Restore a known-good file or reconfigure your title list and preferences.</li>
-<li>Reload any web session whose state failed to load.</li>
+<li>Restore a known-good file, or open your settings, go to <strong>Spoiler Guard</strong> and choose <strong>Start anew</strong>. What can still be read stays on your list, and a copy of the damaged file stays on the server.</li>
+<li>Web pages whose state failed to load ask for it again by themselves, at the latest after five minutes.</li>
 </ol>
 <div class="admonition warning">
-<p class="admonition-title">Unreadable state can stop protection</p>
-<p>Some reads return empty defaults when state is unreadable. An empty health response does not prove every store is readable. There is no in-UI health banner.</p>
+<p class="admonition-title">Unreadable state</p>
+<p>While the file cannot be read, image and metadata filtering keep the last state read since the server started. With none, they guard every series and movie in the library until the file reads, so titles you never guarded can look protected for a while. JE leaves a damaged file where it is and refuses changes to it until it is repaired or started anew. The page says so once, and your Spoiler Guard settings show it above the switches. An empty health response does not prove every store is readable.</p>
 </div>
 <details class="note">
 <summary>Storage and corruption handling</summary>
@@ -3241,8 +3208,8 @@
 <div class="language-text highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>&lt;Jellyfin PluginsPath&gt;/configurations/Jellyfin.Plugin.JellyfinEnhanced/&lt;user-id-N&gt;/spoilerblur.json
 </span></code></pre></div>
 <p>The user ID uses 32 hexadecimal characters without hyphens. <code>Series</code>, <code>Movies</code>, and <code>Collections</code> are keyed by item ID; <code>PendingTmdb</code> uses <code>tv:&lt;id&gt;</code> or <code>movie:&lt;id&gt;</code> keys. Entries retain IDs/names and enable/request timestamps, and <code>Prefs</code> holds personal choices. Fresh lists are empty.</p>
-<p>Strict Spoiler Guard operations can quarantine an unreadable store as <code>spoilerblur.json.corrupt-&lt;timestamp&gt;-&lt;suffix&gt;</code> and return an error. Relevant interactive endpoints record corruption and return HTTP 503 asking you to reconfigure. A quarantine move does not immediately write a replacement defaults file. If moving fails, deletion can be attempted instead.</p>
-<p>Image/metadata filtering and the raw inspection GET use lenient reads that can return empty defaults without quarantine or a health event. Bulk operations can log failures without recording health events.</p>
+<p>A damaged store stays at its place, and nothing is written over it. Relevant interactive endpoints record corruption and return HTTP 503 with <code>damaged: true</code>. <strong>Start anew</strong> first copies the file to <code>spoilerblur.json.corrupt-&lt;timestamp&gt;</code>; without that copy it changes nothing.</p>
+<p>Image/metadata filtering reads without a health event, as the warning above describes. Bulk operations can log failures without recording health events.</p>
 </details>
 <details class="note">
 <summary>Inspecting and acknowledging health events</summary>
@@ -3255,7 +3222,7 @@
 <p><strong>How to use:</strong> Choose a route from the reference below and authenticate with the appropriate user or admin account. Back up current state before replacing a whole file.</p>
 <div class="admonition warning">
 <p class="admonition-title">Full-state replacement</p>
-<p>A raw <code>spoilerblur.json</code> POST replaces the entire document rather than merging. Omitted lists or preferences can be removed or reset. Back up the current state before using this repair or automation route.</p>
+<p>A raw <code>spoilerblur.json</code> POST replaces the entire document rather than merging, except with <code>StartAnew: true</code>, which only starts a damaged file anew. Omitted lists or preferences can be removed or reset. The one exception is a series or movie its owner cannot see at the moment (no library access, parental rating or tags): the GET leaves it out, and the POST keeps it. Back up the current state before using this repair or automation route.</p>
 </div>
 <details class="note">
 <summary>Endpoint reference</summary>
@@ -3328,12 +3295,12 @@
 <tr>
 <td>GET <code>/user-settings/{userId}/spoilerblur.json</code></td>
 <td>Self or Administrator role</td>
-<td>Lenient full-state inspection. No body.</td>
+<td>State inspection, without series and movies the owner cannot see at the moment. No body.</td>
 </tr>
 <tr>
 <td>POST <code>/user-settings/{userId}/spoilerblur.json</code></td>
 <td>Self or Administrator role</td>
-<td>Full JSON replacement; 2,097,152 bytes (2 MiB), at most 1,000 entries in each dictionary.</td>
+<td>Full JSON replacement; 2,097,152 bytes (2 MiB), at most 1,000 entries in each dictionary, counting the entries it keeps; a dictionary that is already longer may not grow.</td>
 </tr>
 <tr>
 <td>GET <code>/spoiler-blur/apply-existing/preview?skipStarted=false</code></td>
@@ -3363,8 +3330,9 @@
 </tbody>
 </table>
 <p>“No action-specific body limit” does not mean unlimited server acceptance. Supplied movie/collection display names are sanitized and capped at 200 characters. Direct-entry DELETE does not require the same item lookup as POST and can succeed with <code>removed=false</code>. Direct-state and preference actions work even with the master off; pending POST returns 503 when it is off, and apply-existing preview/start return 409.</p>
-<p>Pending media types normalize to <code>tv</code>/<code>movie</code>; TMDB IDs must be positive 32-bit integers. Pending POST returns <code>{success, promoted, jellyfinId, name}</code>, where <code>promoted</code> is <code>pending</code>, <code>series</code>, or <code>movie</code>. New pending inserts at the normal 500-entry cap return 429 with <code>code="pending_cap_exceeded"</code>; existing entries can still be updated or promoted. Pending DELETE reports <code>removed</code>, <code>removedFrom</code>, and a resolved Jellyfin ID when applicable; no-op success uses <code>removed=false, removedFrom="none"</code>.</p>
-<p>The raw file POST's 1,000-entry-per-dictionary cap differs from normal pending insertion. Exceeding it returns 413. Corrupt existing data can return 503; temporary I/O or save failures can return 500.</p>
+<p>Pending media types normalize to <code>tv</code>/<code>movie</code>; TMDB IDs must be positive 32-bit integers. Pending POST returns <code>{success, promoted, jellyfinId, name}</code>, where <code>promoted</code> is <code>pending</code>, <code>series</code>, or <code>movie</code>. New pending inserts at the normal 500-entry cap return 429 with <code>code="pending_cap_exceeded"</code>; existing entries can still be updated or promoted. If protection for the title is switched off while the POST is being handled, it stays off and the POST returns 409 with <code>code="pending_withdrawn"</code>. Pending DELETE reports <code>removed</code>, <code>removedFrom</code>, and a resolved Jellyfin ID when applicable; no-op success uses <code>removed=false, removedFrom="none"</code>.</p>
+<p>Removing a movie removes the entry of every version of it. The answer's <code>movieIds</code> names the removed versions the caller may see, and is left out when that cannot be determined. If the versions cannot be read, both DELETE routes return 503 and change nothing.</p>
+<p>The raw file POST's 1,000-entry-per-dictionary cap differs from normal pending insertion. Exceeding it returns 413. Corrupt existing data returns 503; temporary I/O or save failures can return 500.</p>
 </details>
 <h2 id="what-gets-logged">What gets logged<a class="headerlink" href="#what-gets-logged" title="Permanent link">&para;</a></h2>
 <p>JE logs Spoiler Guard activity so you can investigate automatic protection or storage problems.</p>
@@ -3372,7 +3340,7 @@
 <details class="note">
 <summary>Log events and levels</summary>
 <p>Selected diagnostic warnings are rate-limited; ordinary informational events are not all rate-limited.</p>
-<p>Look for first-play events (<code>SpoilerAutoEnable</code>), library-add batches (<code>SpoilerAutoEnableOnLibraryAdd</code>), apply-existing per-user/summary results (<code>SpoilerApplyExisting</code>), Seerr pending records and promotions (<code>SpoilerSeerrPromoter</code>), failed cache evictions, unexpected response shapes, and corruption/quarantine paths.</p>
+<p>Look for first-play events (<code>SpoilerAutoEnable</code>), library-add batches (<code>SpoilerAutoEnableOnLibraryAdd</code>), apply-existing per-user/summary results (<code>SpoilerApplyExisting</code>), Seerr pending records and promotions (<code>SpoilerSeerrPromoter</code>), failed cache evictions, unexpected response shapes, and corruption paths.</p>
 <p>Informational events normally use INFO; corruption and unexpected-shape diagnostics use WARNING.</p>
 </details>
 <h2 id="internal-property-names">Internal property names<a class="headerlink" href="#internal-property-names" title="Permanent link">&para;</a></h2>
@@ -3437,10 +3405,6 @@
 <tr>
 <td><strong>Libraries</strong></td>
 <td><code>SpoilerAutoEnableLibraryIds</code>; defaults to an empty string; selected IDs are stored comma-separated.</td>
-</tr>
-<tr>
-<td><strong>Strict refresh mode (full page reload after toggle)</strong></td>
-<td><code>SpoilerBlurStrictRefresh</code></td>
 </tr>
 <tr>
 <td><strong>Hide episode descriptions</strong></td>
