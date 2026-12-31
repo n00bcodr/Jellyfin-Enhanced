@@ -4,6 +4,13 @@ name: "Jellyfin Enhanced CodeQL config"
 # (note) queries are code-style suggestions (catch-all handlers, LINQ Where/Select
 # hints, nested ifs, missing XML docs, ...). Leave them out so only errors and
 # warnings are reported.
+
+# Made from client/ by scripts/client-build.mjs, which is scanned itself: every finding would come up two or three times.
+paths-ignore:
+  - Jellyfin.Plugin.JellyfinEnhanced/js
+  - Jellyfin.Plugin.JellyfinEnhanced/min
+  - Jellyfin.Plugin.JellyfinEnhanced/PluginPages
+
 query-filters:
   - exclude:
       problem.severity:

@@ -80,3 +80,20 @@ jobs:
       uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
       with:
         category: "/language:${{matrix.language}}"
+        # C# is uploaded below, without what the compiler generates.
+        upload: ${{ matrix.language == 'csharp' && 'failure-only' || 'always' }}
+        output: sarif-results
+
+    # paths-ignore has no effect on a language that is built, so the findings in obj/ (.NET's regex generator) go here.
+    - if: matrix.language == 'csharp'
+      name: Leave out compiler-generated files
+      run: |
+        jq '.runs[].results |= map(select(any(.locations[]?; .physicalLocation.artifactLocation.uri | test("(^|/)obj/")) | not))' \
+          sarif-results/csharp.sarif > csharp.sarif
+
+    - if: matrix.language == 'csharp'
+      name: Upload the C# results
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+      with:
+        sarif_file: csharp.sarif
+        category: "/language:csharp"
