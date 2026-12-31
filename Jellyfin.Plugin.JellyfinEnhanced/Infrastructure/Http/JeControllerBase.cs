@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Jellyfin.Data;
 using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Shared.Host;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Live;
 using Jellyfin.Plugin.JellyfinEnhanced.Shared.Settings;
 using Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Auth;
@@ -73,6 +74,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http
         /// else's. It allows nothing: a page's stamp speaks of the caller's own data only.
         /// </summary>
         private string? _callersOwn;
+
+        /// <summary>Says that a user has no Seerr account: nothing is wrong, and every page asks again, so once a day is enough.</summary>
+        /// <param name="line">The line for the log.</param>
+        /// <param name="userId">Whom it is about.</param>
+        protected void LogNoSeerrAccount(string line, string userId)
+        {
+            if (OutageLog.IsNews("Seerr account " + userId, "none", TimeSpan.FromDays(1))) _logger.Warning(line);
+            else _logger.Debug(line);
+        }
 
         /// <summary>For a route that names no user and is always about the caller: whose data it is, in the same way.</summary>
         /// <param name="caller">The caller, as the request's own claims say it.</param>
@@ -160,7 +170,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http
                 // below will silently no-op, so warn here to give a
                 // diagnostic trail if a hidden user reports the symptom
                 // again with no obvious cause.
-                _logger.Warning($"{endpoint}: could not resolve viewer user id from claims on {target}; self-review bypass disabled.");
+                _logger.Warning($"[Reviews] {endpoint}: could not resolve viewer user id from claims on {target}; self-review bypass disabled.");
             }
 
             return new ReviewVisibilityContext
@@ -224,7 +234,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http
                 out var hiddenAsOrphan);
             if (hiddenAsOrphan && OrphanedReviewAuthors.FirstReport(review.UserId))
             {
-                _logger.Warning($"Hiding the reviews of unknown userId={review.UserId} from non-admin viewers (first seen on {itemLabel}).");
+                _logger.Warning($"[Reviews] Hiding the reviews of unknown userId={review.UserId} from non-admin viewers (first seen on {itemLabel}).");
             }
             return visible;
         }
@@ -281,7 +291,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http
                     var review = kvp.Value;
                     if (review == null)
                     {
-                        _logger.Warning($"Skipping review key={storeKey}: empty record.");
+                        _logger.Warning($"[Reviews] Skipping review key={storeKey}: empty record.");
                         continue;
                     }
 
@@ -303,7 +313,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Http
                         // Same per-review isolation as GetItemReviews: one unusable record
                         // (e.g. an author id the user manager rejects) skips only itself
                         // instead of failing every chip in the batch.
-                        _logger.Warning($"Skipping review key={storeKey} due to filter error: {ex.Message}");
+                        _logger.Warning($"[Reviews] Skipping review key={storeKey} due to filter error: {ex.Message}");
                     }
                 }
             }

@@ -67,14 +67,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
             if (!IsFeatureEnabled(config))
             {
-                _logger.Info("Audio Language Tags Sync is disabled in plugin configuration.");
+                _logger.Info("[AudioLanguageTags] Audio Language Tags Sync is disabled in plugin configuration.");
                 progress?.Report(100);
                 return;
             }
 
             var tagPrefix = AudioLanguageTagHelper.GetPrefix(config);
 
-            _logger.Info("Starting Audio Language Tags Sync task...");
+            _logger.Info("[AudioLanguageTags] Starting Audio Language Tags Sync task...");
             progress?.Report(0);
 
             var allItems = _libraryManager.GetItemIds(new InternalItemsQuery
@@ -84,7 +84,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 Recursive = true
             });
 
-            _logger.Info($"Found {allItems.Count} items in Jellyfin library");
+            _logger.Info($"[AudioLanguageTags] Found {allItems.Count} items in Jellyfin library");
 
             var nameCache = new Dictionary<string, (string Base, string? Variant)>(StringComparer.OrdinalIgnoreCase);
             var updatedCount = 0;
@@ -116,7 +116,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                         // Logged in batches of 50
                         if (updatedItemNames.Count >= 50)
                         {
-                            _logger.Info($"Updated audio language tags for {updatedItemNames.Count} items ({processed + 1}/{allItems.Count} processed): {string.Join(", ", updatedItemNames.Take(10))}...");
+                            _logger.Info($"[AudioLanguageTags] Updated audio language tags for {updatedItemNames.Count} items ({processed + 1}/{allItems.Count} processed): {string.Join(", ", updatedItemNames.Take(10))}...");
                             updatedItemNames.Clear();
                         }
                     }
@@ -128,10 +128,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
             if (updatedItemNames.Count > 0)
             {
-                _logger.Info($"Updated audio language tags for {updatedItemNames.Count} items: {string.Join(", ", updatedItemNames.Take(10))}{(updatedItemNames.Count > 10 ? "..." : string.Empty)}");
+                _logger.Info($"[AudioLanguageTags] Updated audio language tags for {updatedItemNames.Count} items: {string.Join(", ", updatedItemNames.Take(10))}{(updatedItemNames.Count > 10 ? "..." : string.Empty)}");
             }
 
-            _logger.Info($"Audio Language Tags Sync completed. Updated {updatedCount} items out of {allItems.Count}");
+            _logger.Info($"[AudioLanguageTags] Audio Language Tags Sync completed. Updated {updatedCount} items out of {allItems.Count}");
             progress?.Report(100);
         }
     }

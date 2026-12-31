@@ -212,7 +212,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Leaving soon: other copies of '{Title.Name}' could not be looked up: {ex.Message}");
+                _logger.Warning($"[LeavingSoon] Other copies of '{Title.Name}' could not be looked up: {ex.Message}");
                 return null;
             }
         }
@@ -243,7 +243,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Leaving soon: the files of '{Title.Name}' could not be looked up: {ex.Message}");
+                _logger.Warning($"[LeavingSoon] The files of '{Title.Name}' could not be looked up: {ex.Message}");
                 return null;
             }
         }

@@ -47,7 +47,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 _subscribed = true;
             }
 
-            _logger.Info("[Auto-Season-Request] Successfully subscribed to playback events");
+            _logger.Debug("[Auto-Season-Request] Successfully subscribed to playback events");
         }
 
         // Handle playback stopped events to check if we should request next season.
@@ -213,7 +213,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
         // Cleanup when the plugin is disposed.
         public void Dispose()
         {
-            _logger.Info("[Auto-Season-Request] Unsubscribing from playback events");
+            _logger.Debug("[Auto-Season-Request] Unsubscribing from playback events");
 
             lock (_subscriptionLock)
             {

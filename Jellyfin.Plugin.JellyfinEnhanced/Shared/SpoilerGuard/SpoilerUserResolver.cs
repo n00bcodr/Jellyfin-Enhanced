@@ -209,10 +209,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             _logger = logger;
             _versions = new MovieVersionIndex(libraryManager, () => CollectionScopeClock, ex => WarnRateLimited(
                 "movie-versions:" + ex.GetType().FullName,
-                $"Spoiler Guard: could not read which movies have other versions; every movie counts as guarded for users who guard one until it reads. {ex.Message}"));
+                $"Could not read which movies have other versions; every movie counts as guarded for users who guard one until it reads. {ex.Message}"));
             Arriving = new ArrivingTitles(libraryManager, () => CollectionScopeClock, ex => WarnRateLimited(
                 "arriving-titles:" + ex.GetType().FullName,
-                $"Spoiler Guard: could not tell which titles are new, so those without a guard of their own count as guarded for users who are to get one for new titles. {ex.Message}"));
+                $"Could not tell which titles are new, so those without a guard of their own count as guarded for users who are to get one for new titles. {ex.Message}"));
             // Jellyfin does not report the other versions of a new film.
             Arriving.Met += (item, _) => _versions.Note(item);
 
@@ -343,7 +343,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             {
                 WarnRateLimited(
                     "movie-in-collection:" + ex.GetType().FullName,
-                    $"Spoiler Guard: movie-in-collection linked-children walk failed for {movieId}: {ex.Message}");
+                    $"Movie-in-collection linked-children walk failed for {movieId}: {ex.Message}");
                 failed = true;
                 return null;
             }
@@ -519,7 +519,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             }
             catch (Exception ex)
             {
-                WarnRateLimited("library-has-item:" + ex.GetType().FullName, $"Spoiler Guard: could not tell whether item {id} is still in the library, so its entry stays. {ex.Message}");
+                WarnRateLimited("library-has-item:" + ex.GetType().FullName, $"Could not tell whether item {id} is still in the library, so its entry stays. {ex.Message}");
                 return true;
             }
         }
@@ -544,7 +544,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 }
                 catch (Exception ex)
                 {
-                    WarnRateLimited("movie-version-visible:" + ex.GetType().FullName, $"Spoiler Guard: could not tell whether {user.Id} may see version {version}, so its guard is stored under the film's other versions. {ex.Message}");
+                    WarnRateLimited("movie-version-visible:" + ex.GetType().FullName, $"Could not tell whether {user.Id} may see version {version}, so its guard is stored under the film's other versions. {ex.Message}");
                     return false;
                 }
             }
@@ -671,7 +671,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 var known = _lastReadState.TryGetValue(userIdN, out var last) && last.Generation >= generation;
                 WarnRateLimited(
                     "userstate-load:" + ex.GetType().FullName,
-                    $"Spoiler Guard resolver: could not read the state of {userId}; {(known ? "keeping the last state known" : "guarding every series and movie until it reads")}. {ex.Message}");
+                    $"Resolver: could not read the state of {userId}; {(known ? "keeping the last state known" : "guarding every series and movie until it reads")}. {ex.Message}");
                 state = known ? last.State : EverythingGuarded(out complete);
                 // One that was saved, not read: when is not known, so it counts as older than every decision.
                 state.Arriving ??= new ArrivingTitles.Reader(Arriving, state, userId, 0, unknown: !known);
@@ -714,7 +714,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             }
             catch (Exception ex)
             {
-                WarnRateLimited("userstate-everything:" + ex.GetType().FullName, $"Spoiler Guard resolver: could not list the library to guard it. {ex.Message}");
+                WarnRateLimited("userstate-everything:" + ex.GetType().FullName, $"Resolver: could not list the library to guard it. {ex.Message}");
             }
 
             return state;
@@ -722,7 +722,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
 
         public void WarnRateLimited(string key, string message)
         {
-            if (_warned.TryAdd(key, true)) _logger.Warning(message);
+            if (_warned.TryAdd(key, true)) _logger.Warning($"[SpoilerGuard] {message}");
         }
 
         // The damaged spoilerblur.json files that were refused since the

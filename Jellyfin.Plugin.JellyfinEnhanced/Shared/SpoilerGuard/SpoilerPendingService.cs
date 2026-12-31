@@ -80,10 +80,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 });
             if (capExceeded[0])
             {
-                _logger.Warning($"Spoiler Guard pending: cap of {MaxPendingTmdbPerUser} reached for {userDisplay} — rejecting new {pendingKey}");
+                _logger.Warning($"[SpoilerGuard] Pending: cap of {MaxPendingTmdbPerUser} reached for {userDisplay} — rejecting new {pendingKey}");
                 return new SpoilerBlurPendingResult("cap-exceeded", null, null, false);
             }
-            _logger.Info($"Spoiler Guard pending recorded {pendingKey} for {userDisplay} (not yet in library)");
+            _logger.Info($"[SpoilerGuard] Pending recorded {pendingKey} for {userDisplay} (not yet in library)");
 
             // TOCTOU recovery: the scanner may have added the item between the
             // top-of-method lookup and this write — ItemAdded fired before our
@@ -98,7 +98,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Spoiler Guard pending TOCTOU recheck threw {ex.GetType().Name}: {ex.Message}");
+                _logger.Warning($"[SpoilerGuard] Pending TOCTOU recheck threw {ex.GetType().Name}: {ex.Message}");
             }
             return new SpoilerBlurPendingResult("pending", null, null, pendingChanged > 0);
         }
@@ -140,11 +140,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 });
             if (!guarded)
             {
-                _logger.Info($"Spoiler Guard pending {pendingKey} was switched off for {userDisplay} while its title arrived");
+                _logger.Info($"[SpoilerGuard] Pending {pendingKey} was switched off for {userDisplay} while its title arrived");
                 return new SpoilerBlurPendingResult(Withdrawn, null, null, false);
             }
 
-            _logger.Info($"Spoiler Guard pending resolved to {kind} '{item.Name}' ({itemKey}) for {userDisplay}");
+            _logger.Info($"[SpoilerGuard] Pending resolved to {kind} '{item.Name}' ({itemKey}) for {userDisplay}");
             return new SpoilerBlurPendingResult(kind, itemKey, item.Name, changed > 0);
         }
 

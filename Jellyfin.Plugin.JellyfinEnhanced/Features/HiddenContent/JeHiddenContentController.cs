@@ -122,7 +122,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                     if (_hiddenContentDocumentService.StartAnew(authorizedUserId))
                     {
                         HiddenContentResponseFilter.InvalidateUser(authorizedUserId);
-                        _logger.Info($"Started the damaged hidden-content.json of {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} anew with what could still be read");
+                        _logger.Info($"[HiddenContent] Started the damaged hidden-content.json of {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} anew with what could still be read");
                     }
 
                     return Ok(new { success = true, file = "hidden-content.json" });
@@ -142,7 +142,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                     }
                     catch (IOException ioEx)
                     {
-                        _logger.Warning($"hidden-content.json temporarily unreadable for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ioEx.Message}");
+                        _logger.Warning($"[HiddenContent] hidden-content.json temporarily unreadable for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ioEx.Message}");
                         return StatusCode(500, new { success = false, message = "Hidden-content store is temporarily unavailable. Please retry." });
                     }
 
@@ -151,12 +151,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                     _userConfigurationManager.SaveUserConfiguration(authorizedUserId, "hidden-content.json", userConfiguration);
                 }
                 HiddenContentResponseFilter.InvalidateUser(authorizedUserId);
-                _logger.Info($"Saved hidden content for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to hidden-content.json");
+                _logger.Info($"[HiddenContent] Saved hidden content for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to hidden-content.json");
                 return Ok(new { success = true, file = "hidden-content.json" });
             }
             catch (Exception ex) when (ex is not UserDocumentTooLargeException)
             {
-                _logger.Error($"Failed to save hidden content for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
+                _logger.Error($"[HiddenContent] Failed to save hidden content for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to save hidden content." });
             }
         }
@@ -232,7 +232,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
                 catch (Exception ex)
                 {
                     // Per-user guard: one unreadable config must not break the whole list.
-                    _logger.Warning($"Skipping user {_userDisplayResolver.ResolveUserDisplay(userIdN)} in hidden-content-users: {ex.Message}");
+                    _logger.Warning($"[HiddenContent] Skipping user {_userDisplayResolver.ResolveUserDisplay(userIdN)} in hidden-content-users: {ex.Message}");
                 }
             }
 
@@ -281,7 +281,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Admin hidden-content read failed for {_userDisplayResolver.ResolveUserDisplay(userId)}: {ex.Message}");
+                _logger.Warning($"[HiddenContent] Admin hidden-content read failed for {_userDisplayResolver.ResolveUserDisplay(userId)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to load hidden content." });
             }
         }
@@ -338,7 +338,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
 
                 if (removed > 0)
                     HiddenContentResponseFilter.InvalidateUser(userIdN);
-                _logger.Info($"Admin unhid {removed} item(s) for {_userDisplayResolver.ResolveUserDisplay(userIdN)}.");
+                _logger.Info($"[HiddenContent] Admin unhid {removed} item(s) for {_userDisplayResolver.ResolveUserDisplay(userIdN)}.");
                 return Ok(new { success = true, removed });
             }
             catch (Exception ex) when (UserConfigurationManager.IsDamage(ex))
@@ -347,12 +347,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
             }
             catch (IOException ioEx)
             {
-                _logger.Warning($"hidden-content.json temporarily unreadable for {_userDisplayResolver.ResolveUserDisplay(userIdN)}: {ioEx.Message}");
+                _logger.Warning($"[HiddenContent] hidden-content.json temporarily unreadable for {_userDisplayResolver.ResolveUserDisplay(userIdN)}: {ioEx.Message}");
                 return StatusCode(500, new { success = false, message = "Hidden-content store is temporarily unavailable. Please retry." });
             }
             catch (Exception ex)
             {
-                _logger.Error($"Admin unhide failed for {_userDisplayResolver.ResolveUserDisplay(userIdN)}: {ex.Message}");
+                _logger.Error($"[HiddenContent] Admin unhide failed for {_userDisplayResolver.ResolveUserDisplay(userIdN)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to update hidden content." });
             }
         }
@@ -441,7 +441,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
 
                 if (added > 0)
                     HiddenContentResponseFilter.InvalidateUser(userIdN);
-                _logger.Info($"Admin hid {added} item(s) for {_userDisplayResolver.ResolveUserDisplay(userIdN)}.");
+                _logger.Info($"[HiddenContent] Admin hid {added} item(s) for {_userDisplayResolver.ResolveUserDisplay(userIdN)}.");
                 return Ok(new { success = true, added });
             }
             catch (Exception ex) when (UserConfigurationManager.IsDamage(ex))
@@ -450,12 +450,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
             }
             catch (IOException ioEx) when (ioEx is not UserDocumentTooLargeException)
             {
-                _logger.Warning($"hidden-content.json temporarily unreadable for {_userDisplayResolver.ResolveUserDisplay(userIdN)}: {ioEx.Message}");
+                _logger.Warning($"[HiddenContent] hidden-content.json temporarily unreadable for {_userDisplayResolver.ResolveUserDisplay(userIdN)}: {ioEx.Message}");
                 return StatusCode(500, new { success = false, message = "Hidden-content store is temporarily unavailable. Please retry." });
             }
             catch (Exception ex) when (ex is not UserDocumentTooLargeException)
             {
-                _logger.Error($"Admin hide failed for {_userDisplayResolver.ResolveUserDisplay(userIdN)}: {ex.Message}");
+                _logger.Error($"[HiddenContent] Admin hide failed for {_userDisplayResolver.ResolveUserDisplay(userIdN)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to update hidden content." });
             }
         }
@@ -641,7 +641,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
             }
             catch (Exception ex) when (ex is not UserDocumentTooLargeException)
             {
-                _logger.Error($"Failed to add {targetScope} hide for user {userId}: {ex.Message}");
+                _logger.Error($"[HiddenContent] Failed to add {targetScope} hide for user {userId}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to hide item." });
             }
         }
@@ -707,7 +707,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to remove {targetScope} hide for user {userId}: {ex.Message}");
+                _logger.Error($"[HiddenContent] Failed to remove {targetScope} hide for user {userId}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to unhide." });
             }
         }

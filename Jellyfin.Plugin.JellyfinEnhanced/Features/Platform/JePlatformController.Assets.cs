@@ -150,7 +150,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             catch (Exception ex)
             {
                 // The client falls back to loading the component scripts individually.
-                _logger.Error($"Failed to build the component bundle: {ex.Message}");
+                _logger.Error($"[ClientScript] Failed to build the component bundle: {ex.Message}");
                 return StatusCode(500);
             }
 
@@ -312,13 +312,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 stream = OpenForClient(fallbackPath);
                 if (stream != null && IsNewLanguage(sanitizedLang))
                 {
-                    _logger.Info($"Locale file not found for {sanitizedLang}, falling back to base language {baseLang}");
+                    _logger.Info($"[Locales] Locale file not found for {sanitizedLang}, falling back to base language {baseLang}");
                 }
             }
 
             if (stream == null)
             {
-                if (IsNewLanguage(sanitizedLang)) _logger.Warning($"Locale file not found for language: {sanitizedLang}");
+                if (IsNewLanguage(sanitizedLang)) _logger.Warning($"[Locales] Locale file not found for language: {sanitizedLang}");
                 return NotFound();
             }
 

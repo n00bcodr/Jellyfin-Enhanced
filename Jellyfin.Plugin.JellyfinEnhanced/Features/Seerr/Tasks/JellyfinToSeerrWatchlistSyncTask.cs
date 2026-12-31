@@ -91,7 +91,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
             if (string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
             {
-                _logger.Warning("[Jellyfin→Seerr Watchlist Sync] Jellyseerr URL or API key not configured.");
+                _logger.Warning("[Jellyfin→Seerr Watchlist Sync] Seerr URL or API key not configured.");
                 progress?.Report(100);
                 return;
             }
@@ -103,7 +103,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
             if (urls.Length == 0)
             {
-                _logger.Warning("[Jellyfin→Seerr Watchlist Sync] No valid Jellyseerr URL found.");
+                _logger.Warning("[Jellyfin→Seerr Watchlist Sync] No valid Seerr URL found.");
                 progress?.Report(100);
                 return;
             }
@@ -159,7 +159,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
                 try
                 {
-                    _logger.Info($"=================================================================================================================================");
                     _logger.Info($"[Jellyfin→Seerr Watchlist Sync] Processing user: {jellyfinUser.Username}");
 
                     var normalizedUserId = NormalizeUserId(jellyfinUser.Id.ToString());
@@ -289,7 +288,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 progress?.Report((double)processedUsers / totalUsers * 100);
             }
 
-            _logger.Info($"=================================================================================================================================");
             _logger.Info($"[Jellyfin→Seerr Watchlist Sync] Completed. Added {totalItemsAdded} total items across {processedUsers} users");
             progress?.Report(100);
             SeerrTaskException.ThrowIfUsersFailed(failedUsers);

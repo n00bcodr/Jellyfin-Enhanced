@@ -41,7 +41,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
                 }
                 catch (Exception ex)
                 {
-                    logger.Warning($"Could not read a user's Seerr requests from {url}: {ex.Message}");
+                    logger.Warning($"[Seerr] Could not read a user's Seerr requests from {url}: {ex.Message}");
                 }
             }
 

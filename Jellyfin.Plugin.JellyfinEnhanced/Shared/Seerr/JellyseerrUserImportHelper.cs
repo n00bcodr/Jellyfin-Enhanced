@@ -58,7 +58,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
                     if (error != null)
                     {
                         var msg = $"Import failed at {url}: {error.Code} {error.HttpStatus} — {error.Message}";
-                        logger.Warning(msg);
+                        logger.Warning($"[Seerr] {msg}");
                         if (!IsOver(error))
                         {
                             result.Errors.Add($"{msg} The import may still be running there.");
@@ -86,13 +86,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
                 }
                 catch (Exception ex) when (SeerrRequestOutcomes.IsProvablyUnsent(ex))
                 {
-                    logger.Debug($"Connection error during bulk import at {url}: {ex.Message}");
+                    logger.Debug($"[Seerr] Connection error during bulk import at {url}: {ex.Message}");
                     result.Errors.Add($"Connection error at {url}: {ex.Message}");
                 }
                 catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
                 {
                     // Also HttpClient's own timeout, which it reports as a cancellation, and an answer that is not whole.
-                    logger.Warning($"No usable answer to the bulk import at {url}; it may still be running there: {ex.Message}");
+                    logger.Warning($"[Seerr] No usable answer to the bulk import at {url}; it may still be running there: {ex.Message}");
                     result.Errors.Add($"No usable answer from {url}; the import may still be running there: {ex.Message}");
                     result.Unanswered = true;
                     return result;

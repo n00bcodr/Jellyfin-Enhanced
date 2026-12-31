@@ -94,7 +94,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                 return null;
             }
 
-            _logger.Warning($"Rejecting oversized Spoiler Guard payload for {_userDisplayResolver.ResolveUserDisplay(userId)} (series={state.Series.Count}, movies={state.Movies.Count}, collections={state.Collections.Count}, pending={state.PendingTmdb.Count}; cap {MaxSpoilerEntriesPerDict}).");
+            _logger.Warning($"[SpoilerGuard] Rejecting oversized Spoiler Guard payload for {_userDisplayResolver.ResolveUserDisplay(userId)} (series={state.Series.Count}, movies={state.Movies.Count}, collections={state.Collections.Count}, pending={state.PendingTmdb.Count}; cap {MaxSpoilerEntriesPerDict}).");
             return StatusCode(413, new { success = false, message = $"Spoiler Guard list exceeds the maximum of {MaxSpoilerEntriesPerDict} entries per category." });
         }
 
@@ -129,7 +129,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                         if (_userConfigurationManager.StartAnew(authorizedUserId, fileName, DamagedSpoilerGuard.Read) is { } left)
                         {
                             foreach (var key in left.PendingTmdb.Keys) SpoilerSeerrPendingPromoter.RegisterPending(key, Guid.ParseExact(authorizedUserId, "N"));
-                            _logger.Info($"Started the damaged {fileName} of {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} anew with what could still be read");
+                            _logger.Info($"[SpoilerGuard] Started the damaged {fileName} of {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} anew with what could still be read");
                         }
 
                         return Ok(new { success = true, file = fileName });
@@ -162,7 +162,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                     }
                 }
 
-                _logger.Info($"Saved Spoiler Guard state for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to {fileName}");
+                _logger.Info($"[SpoilerGuard] Saved Spoiler Guard state for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to {fileName}");
                 return Ok(new { success = true, file = fileName });
             }
             catch (Exception ex)
@@ -309,7 +309,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                 CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted,
                 TaskScheduler.Default);
-            _logger.Info($"SpoilerApplyExisting: run started from the config page by {_userDisplayResolver.ResolveUserDisplay(UserHelper.GetCurrentUserId(User)?.ToString("N") ?? string.Empty)} (skip started: {skipStarted})");
+            _logger.Info($"[SpoilerGuard] SpoilerApplyExisting: run started from the config page by {_userDisplayResolver.ResolveUserDisplay(UserHelper.GetCurrentUserId(User)?.ToString("N") ?? string.Empty)} (skip started: {skipStarted})");
             return Accepted(new { success = true, taskId = worker.Id, completedRuns });
         }
 
@@ -505,7 +505,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
             }
             catch (Exception ex)
             {
-                _logger.Warning($"GetItemById<BaseItem> threw for {seriesGuid}: {ex.GetType().Name}: {ex.Message}");
+                _logger.Warning($"[SpoilerGuard] GetItemById<BaseItem> threw for {seriesGuid}: {ex.GetType().Name}: {ex.Message}");
             }
             if (item is not MediaBrowser.Controller.Entities.TV.Series series)
             {
@@ -544,7 +544,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                     };
                     return 1;
                 });
-                _logger.Info($"Spoiler Guard enabled for series '{series.Name}' ({key}) by {_userDisplayResolver.ResolveUserDisplay(userKey)}");
+                _logger.Info($"[SpoilerGuard] Enabled for series '{series.Name}' ({key}) by {_userDisplayResolver.ResolveUserDisplay(userKey)}");
                 return Ok(new { success = true, seriesId = key, name = series.Name });
             }
             catch (Exception ex)
@@ -585,10 +585,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                 {
                     // Log so a client/server desync (two tabs, stale cache) is
                     // observable instead of silently returning success.
-                    _logger.Info($"Spoiler Guard disable was a no-op for series {key} by {_userDisplayResolver.ResolveUserDisplay(userKey)} — series was not in the user's spoiler-blur list.");
+                    _logger.Info($"[SpoilerGuard] Disable was a no-op for series {key} by {_userDisplayResolver.ResolveUserDisplay(userKey)} — series was not in the user's spoiler-blur list.");
                     return Ok(new { success = true, seriesId = key, removed = false });
                 }
-                _logger.Info($"Spoiler Guard disabled for series {key} by {_userDisplayResolver.ResolveUserDisplay(userKey)}");
+                _logger.Info($"[SpoilerGuard] Disabled for series {key} by {_userDisplayResolver.ResolveUserDisplay(userKey)}");
                 return Ok(new { success = true, seriesId = key, removed = NamedVersions(userId.Value, [key]) is not { Count: 0 } });
             }
             catch (Exception ex)
@@ -631,7 +631,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
             }
             catch (Exception ex)
             {
-                _logger.Warning($"GetItemById<BaseItem> threw for {movieGuid}: {ex.GetType().Name}: {ex.Message}");
+                _logger.Warning($"[SpoilerGuard] GetItemById<BaseItem> threw for {movieGuid}: {ex.GetType().Name}: {ex.Message}");
             }
             if (item is not MediaBrowser.Controller.Entities.Movies.Movie movie)
             {
@@ -679,7 +679,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                     }
                     return changed ? 1 : 0;
                 });
-                _logger.Info($"Spoiler Guard enabled for movie '{movie.Name}' ({key}) by {_userDisplayResolver.ResolveUserDisplay(userKey)}");
+                _logger.Info($"[SpoilerGuard] Enabled for movie '{movie.Name}' ({key}) by {_userDisplayResolver.ResolveUserDisplay(userKey)}");
                 return Ok(new { success = true, movieId = key, name = movie.Name });
             }
             catch (Exception ex)
@@ -715,10 +715,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                     userKey, fileName, state => (removedKeys = MovieGuardEntries.Remove(state, versions, _spoilerResolver.LibraryHasItem)).Count);
                 if (removedKeys.Count == 0)
                 {
-                    _logger.Info($"Spoiler Guard disable was a no-op for movie {key} by {_userDisplayResolver.ResolveUserDisplay(userKey)} — movie was not in the user's spoiler-blur list.");
+                    _logger.Info($"[SpoilerGuard] Disable was a no-op for movie {key} by {_userDisplayResolver.ResolveUserDisplay(userKey)} — movie was not in the user's spoiler-blur list.");
                     return Ok(new { success = true, movieId = key, removed = false });
                 }
-                _logger.Info($"Spoiler Guard disabled for movie {key} by {_userDisplayResolver.ResolveUserDisplay(userKey)}");
+                _logger.Info($"[SpoilerGuard] Disabled for movie {key} by {_userDisplayResolver.ResolveUserDisplay(userKey)}");
                 return NamedVersions(userId.Value, removedKeys) is not { } movieIds ? Ok(new { success = true, movieId = key, removed = true })
                     : movieIds.Count == 0 ? Ok(new { success = true, movieId = key, removed = false })
                     : Ok(new { success = true, movieId = key, removed = true, movieIds });
@@ -745,7 +745,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
             }
             catch (Exception ex)
             {
-                _spoilerResolver.WarnRateLimited("removed-versions-visible:" + ex.GetType().FullName, $"Spoiler Guard: could not tell which removed versions {userId} may see, so the answer names none. {ex.Message}");
+                _spoilerResolver.WarnRateLimited("removed-versions-visible:" + ex.GetType().FullName, $"Could not tell which removed versions {userId} may see, so the answer names none. {ex.Message}");
                 return null;
             }
         }
@@ -782,7 +782,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
             }
             catch (Exception ex)
             {
-                _logger.Warning($"GetItemById<BaseItem> threw for {collGuid}: {ex.GetType().Name}: {ex.Message}");
+                _logger.Warning($"[SpoilerGuard] GetItemById<BaseItem> threw for {collGuid}: {ex.GetType().Name}: {ex.Message}");
             }
             if (item is not MediaBrowser.Controller.Entities.Movies.BoxSet boxSet)
             {
@@ -824,7 +824,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                     };
                     return 1;
                 });
-                _logger.Info($"Spoiler Guard enabled for collection '{boxSet.Name}' ({key}) by {_userDisplayResolver.ResolveUserDisplay(userKey)}");
+                _logger.Info($"[SpoilerGuard] Enabled for collection '{boxSet.Name}' ({key}) by {_userDisplayResolver.ResolveUserDisplay(userKey)}");
                 return Ok(new { success = true, collectionId = key, name = boxSet.Name });
             }
             catch (Exception ex)
@@ -862,10 +862,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                 });
                 if (!removed)
                 {
-                    _logger.Info($"Spoiler Guard disable was a no-op for collection {key} by {_userDisplayResolver.ResolveUserDisplay(userKey)} — collection was not in the user's spoiler-blur list.");
+                    _logger.Info($"[SpoilerGuard] Disable was a no-op for collection {key} by {_userDisplayResolver.ResolveUserDisplay(userKey)} — collection was not in the user's spoiler-blur list.");
                     return Ok(new { success = true, collectionId = key, removed = false });
                 }
-                _logger.Info($"Spoiler Guard disabled for collection {key} by {_userDisplayResolver.ResolveUserDisplay(userKey)}");
+                _logger.Info($"[SpoilerGuard] Disabled for collection {key} by {_userDisplayResolver.ResolveUserDisplay(userKey)}");
                 return Ok(new { success = true, collectionId = key, removed = true });
             }
             catch (Exception ex)
@@ -1017,7 +1017,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                 {
                     return Ok(new { success = true, removed = false, removedFrom = "none" });
                 }
-                _logger.Info($"Spoiler Guard pending DELETE removed {pendingKey} ({removedFrom}) for {_userDisplayResolver.ResolveUserDisplay(userKey)}");
+                _logger.Info($"[SpoilerGuard] Pending DELETE removed {pendingKey} ({removedFrom}) for {_userDisplayResolver.ResolveUserDisplay(userKey)}");
                 return NamedVersions(userId.Value, removedKeys) is { } movieIds
                     ? Ok(new { success = true, removed = true, removedFrom, jellyfinId = removedJellyfinId, movieIds })
                     : Ok(new { success = true, removed = true, removedFrom, jellyfinId = removedJellyfinId });
@@ -1043,7 +1043,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard
                 return StatusCode(503, new { success = false, damaged = true, message = "The Spoiler Guard data is damaged and was left as it is. What was guarded stays guarded, and other titles can be guarded too. It can be repaired on the server or started anew in the settings under Spoiler Guard." });
             }
 
-            _logger.Error($"Failed to {attempt} for {user}: {ex.GetType().Name}: {ex.Message}");
+            _logger.Error($"[SpoilerGuard] Failed to {attempt} for {user}: {ex.GetType().Name}: {ex.Message}");
             return StatusCode(500, new { success = false, message });
         }
     }

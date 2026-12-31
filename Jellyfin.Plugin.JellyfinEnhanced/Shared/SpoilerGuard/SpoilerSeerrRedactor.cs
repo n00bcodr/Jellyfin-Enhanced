@@ -332,7 +332,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 {
                     _owner._resolver.WarnRateLimited(
                         "part-name:" + ex.GetType().FullName,
-                        $"Spoiler Guard: could not look up which title video {itemId} belongs to, so its name is hidden: {ex.Message}");
+                        $"Could not look up which title video {itemId} belongs to, so its name is hidden: {ex.Message}");
                     return StackedParts.UnknownName;
                 }
             }
@@ -352,7 +352,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 {
                     _owner._resolver.WarnRateLimited(
                         "picture-version:" + ex.GetType().FullName,
-                        $"Spoiler Guard: could not look up item {itemId}, so its picture counts as guarded: {ex.Message}");
+                        $"Could not look up item {itemId}, so its picture counts as guarded: {ex.Message}");
                 }
 
                 return SpoilerFieldStripFilter.WithMark(version, SpoilerFieldStripFilter.PictureToken(itemId, _scope.Config, watched: false));
@@ -516,7 +516,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         {
             _resolver.WarnRateLimited(
                 $"{source}-redact:{ex.GetType().FullName}",
-                $"Spoiler Guard: could not check the {source} answer for {path}, so it was not sent: {ex.GetType().Name}: {ex.Message}");
+                $"Could not check the {source} answer for {path}, so it was not sent: {ex.GetType().Name}: {ex.Message}");
             return new System.IO.InvalidDataException($"Spoiler Guard could not check the {source} answer.", ex);
         }
 
@@ -744,7 +744,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                     index.MoviesFailed = true;
                     _resolver.WarnRateLimited(
                         "seerr-redact-collection:" + ex.GetType().FullName,
-                        $"Spoiler Guard: collection lookup failed for {id}: {ex.Message}");
+                        $"Collection lookup failed for {id}: {ex.Message}");
                 }
             }
 
@@ -784,7 +784,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 index.MoviesFailed |= films.Count > 0;
                 _resolver.WarnRateLimited(
                     "seerr-redact-lookup:" + ex.GetType().FullName,
-                    $"Spoiler Guard: could not look up the outside ids of {series.Count} guarded series and {films.Count} films: {ex.Message}");
+                    $"Could not look up the outside ids of {series.Count} guarded series and {films.Count} films: {ex.Message}");
                 return new Dictionary<Guid, IReadOnlyDictionary<string, string>>();
             }
         }
@@ -938,7 +938,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             {
                 _resolver.WarnRateLimited(
                     "listed-episodes:" + ex.GetType().FullName,
-                    $"Spoiler Guard: could not look up the episodes of a list, so their names are hidden: {ex.Message}");
+                    $"Could not look up the episodes of a list, so their names are hidden: {ex.Message}");
                 return [];
             }
         }
@@ -974,7 +974,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             {
                 _resolver.WarnRateLimited(
                     "seerr-redact-progress:" + ex.GetType().FullName,
-                    $"Spoiler Guard: played-episode lookup failed: {ex.Message}");
+                    $"Played-episode lookup failed: {ex.Message}");
                 return new SeriesProgress();
             }
 

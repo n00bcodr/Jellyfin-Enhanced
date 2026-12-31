@@ -47,7 +47,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             _serverConfigurationManager = serverConfigurationManager;
             _logger = logger;
             _analyticsReportingService = analyticsReportingService;
-            _logger.Info($"{PluginName} v{Version} initialized. Plugin logs will be written to: {_logger.CurrentLogFilePath}");
+            _logger.Info($"[Start] {PluginName} v{Version} initialized. Plugin logs will be written to: {_logger.CurrentLogFilePath}");
             LoadStoredConfiguration();
             Shared.Library.LargeReadLog.Start(_logger);
             ConfigurationChanged += DropServiceAnswers;
@@ -59,11 +59,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 // resolved (the service itself needs only the app host), so the line
                 // lands before any scheduled task runs. StartupService repeats it so
                 // the verdict also shows up in the startup-task log on every boot.
-                _logger.Error($"UNSUPPORTED JELLYFIN VERSION: {hostCompatibility.GetCompatibilityMessage(isStale, includeReleasesLink: true)}");
+                _logger.Error($"[Start] UNSUPPORTED JELLYFIN VERSION: {hostCompatibility.GetCompatibilityMessage(isStale, includeReleasesLink: true)}");
             }
             else if (isStale)
             {
-                _logger.Warning($"STALE PLUGIN BUILD: {hostCompatibility.GetCompatibilityMessage(isStale)}");
+                _logger.Warning($"[Start] STALE PLUGIN BUILD: {hostCompatibility.GetCompatibilityMessage(isStale)}");
             }
 
             // Set the User-Agent used by every outbound HTTP call to Seerr and to the icon and style sheet hosts.
@@ -142,7 +142,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
-                        _logger.Error($"{SettingsNotReadException.Missing(ConfigurationFilePath).Message} It could not be made just now: {ex.Message}");
+                        _logger.Error($"[Settings] {SettingsNotReadException.Missing(ConfigurationFilePath).Message} It could not be made just now: {ex.Message}");
                     }
                 }
 
@@ -181,7 +181,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                     stored = Parse(text, out damage);
                     if (stored == null && text != null && !IsDamaged(text, isRunning))
                     {
-                        if (_unread?.StartsWith(NotWhole, StringComparison.Ordinal) != true) _logger.Error($"The settings in {path} could not be read: {NotWhole} ({damage}). Nothing changes until it is whole, and nothing is saved, so that the file stays as it is. It is read again without a restart; with the same text for a minute, it counts as damaged.");
+                        if (_unread?.StartsWith(NotWhole, StringComparison.Ordinal) != true) _logger.Error($"[Settings] The settings in {path} could not be read: {NotWhole} ({damage}). Nothing changes until it is whole, and nothing is saved, so that the file stays as it is. It is read again without a restart; with the same text for a minute, it counts as damaged.");
                         _unread = $"{NotWhole}: {damage.TrimEnd('.')}";
                         return false;
                     }
@@ -192,7 +192,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     var problem = ex.Message.TrimEnd('.');
-                    if (_unread != problem) _logger.Error($"The settings file could not be read ({problem}), so nobody can tell what is set. Hidden titles and Spoiler Guard are on until it can be read, the maintenance schedule waits, and every other setting has its default. The file stays as it is, and nothing is saved. It is tried again without a restart.");
+                    if (_unread != problem) _logger.Error($"[Settings] The settings file could not be read ({problem}), so nobody can tell what is set. Hidden titles and Spoiler Guard are on until it can be read, the maintenance schedule waits, and every other setting has its default. The file stays as it is, and nothing is saved. It is tried again without a restart.");
                     _unread = problem;
                     return false;
                 }
@@ -230,7 +230,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 Configuration = stored ?? new PluginConfiguration();
                 _unread = null;
                 _isMadeHere = false;
-                if (isRunning && stored != null) _logger.Info($"The settings in {path} can be read again and are in force.");
+                if (isRunning && stored != null) _logger.Info($"[Settings] The settings in {path} can be read again and are in force.");
                 return true;
             }
         }
@@ -254,7 +254,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                _logger.Error($"The settings in force could not be written into {ConfigurationFilePath} again. The next save tries it: {ex.Message}");
+                _logger.Error($"[Settings] The settings in force could not be written into {ConfigurationFilePath} again. The next save tries it: {ex.Message}");
             }
         }
 
@@ -292,7 +292,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 isKept = true;
                 WholeFile.PutLeftover(path, settings);
                 (_known, _putBack) = (settings, null);
-                _logger.Warning($"A save of the settings had been cut off. They are complete in {path} again.");
+                _logger.Warning($"[Settings] A save of the settings had been cut off. They are complete in {path} again.");
             };
             try
             {
@@ -300,7 +300,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             }
             catch (Exception ex)
             {
-                _logger.Error($"A save of the settings had been cut off. They are complete in {path}.je-new and in force, but could not be put back into {path}: {ex.Message.TrimEnd('.')}. Leave both files as they are. It is tried again at the next save and the next start.");
+                _logger.Error($"[Settings] A save of the settings had been cut off. They are complete in {path}.je-new and in force, but could not be put back into {path}: {ex.Message.TrimEnd('.')}. Leave both files as they are. It is tried again at the next save and the next start.");
             }
         }
 
@@ -315,7 +315,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             {
                 _unread = "it is damaged, and no copy of it could be made: " + ex.Message.TrimEnd('.');
                 // (The message names the copy, which is another one at every look.)
-                if (_notKept != ex.HResult) _logger.Error($"The settings in {ConfigurationFilePath} could not be read ({damage}). {(stays ? "Those from before stay in force" : "Nobody can tell what was set, so hidden titles and Spoiler Guard are on, the maintenance schedule waits, and every other setting has its default")}. The file could not be kept either, and nothing is saved until it can: {ex.Message}");
+                if (_notKept != ex.HResult) _logger.Error($"[Settings] The settings in {ConfigurationFilePath} could not be read ({damage}). {(stays ? "Those from before stay in force" : "Nobody can tell what was set, so hidden titles and Spoiler Guard are on, the maintenance schedule waits, and every other setting has its default")}. The file could not be kept either, and nothing is saved until it can: {ex.Message}");
                 _notKept = ex.HResult;
                 return false;
             }
@@ -325,7 +325,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
         {
             var aside = ConfigurationFilePath + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
             UserConfigurationManager.WriteUserDocument(aside, text);
-            _logger.Error($"The settings in {ConfigurationFilePath} could not be read ({damage}). The file was kept as {aside}.{advice}");
+            _logger.Error($"[Settings] The settings in {ConfigurationFilePath} could not be read ({damage}). The file was kept as {aside}.{advice}");
         }
 
         /// <summary>Whether somebody else has written the settings file since JE read or wrote it.</summary>
@@ -360,7 +360,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 }
                 catch (Exception ex)
                 {
-                    _logger.Error($"Jellyfin Enhanced: failed to read the settings file again: {ex}");
+                    _logger.Error($"[Settings] Failed to read the settings file again: {ex}");
                 }
                 finally
                 {
@@ -397,7 +397,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 }
                 catch (Exception ex)
                 {
-                    _logger.Error($"Jellyfin Enhanced: not everything follows the settings that could be read again. Restart Jellyfin: {ex}");
+                    _logger.Error($"[Settings] Not everything follows the settings that could be read again. Restart Jellyfin: {ex}");
                 }
             });
             return true;
@@ -409,7 +409,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
         /// </summary>
         private void KeepKeysFromOtherAccounts()
         {
-            void Failed(string problem) => _logger.Warning($"The settings with the keys of your services ({ConfigurationFilePath}) can be read by other accounts of this machine, and that could not be changed: {problem}");
+            void Failed(string problem) => _logger.Warning($"[Settings] The settings with the keys of your services ({ConfigurationFilePath}) can be read by other accounts of this machine, and that could not be changed: {problem}");
             OwnerOnlyFile.Tighten(ConfigurationFilePath, Failed);
             OwnerOnlyFile.TightenAll(Path.GetDirectoryName(ConfigurationFilePath)!, Path.GetFileName(ConfigurationFilePath) + ".corrupt-*", Failed);
         }
@@ -480,7 +480,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Jellyfin Enhanced: could not store the Custom tag rule key: {ex.Message}");
+                _logger.Warning($"[Settings] Could not store the Custom tag rule key: {ex.Message}");
             }
         }
 
@@ -537,7 +537,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                     fullSave: false);
                 if (!saved) return;
                 _logger.Info(
-                    $"Normalized shortcut list: dropped {duplicatesDropped} duplicate(s), " +
+                    $"[Settings] Normalized shortcut list: dropped {duplicatesDropped} duplicate(s), " +
                     $"{malformed.Count} malformed entry/entries" +
                     (malformed.Count > 0 ? $" [{string.Join(", ", malformed)}]" : "") +
                     $", added {missing.Count} missing default(s)" +
@@ -546,17 +546,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             catch (IOException ex)
             {
                 RollbackShortcuts(originalShortcuts);
-                _logger.Error($"Failed to save normalized shortcut list to disk (check permissions and free space): {ex}");
+                _logger.Error($"[Settings] Failed to save normalized shortcut list to disk (check permissions and free space): {ex}");
             }
             catch (UnauthorizedAccessException ex)
             {
                 RollbackShortcuts(originalShortcuts);
-                _logger.Error($"Permission denied saving normalized shortcut list: {ex}");
+                _logger.Error($"[Settings] Permission denied saving normalized shortcut list: {ex}");
             }
             catch (Exception ex)
             {
                 RollbackShortcuts(originalShortcuts);
-                _logger.Error($"Unexpected error normalizing shortcut list: {ex}");
+                _logger.Error($"[Settings] Unexpected error normalizing shortcut list: {ex}");
             }
         }
 
@@ -573,7 +573,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to roll back shortcut list after save failure: {ex}");
+                _logger.Error($"[Settings] Failed to roll back shortcut list after save failure: {ex}");
             }
         }
 
@@ -630,7 +630,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
             catch (Exception ex)
             {
                 // Fall through to the bare version below.
-                _logger.Debug($"ScriptCacheKey: couldn't read assembly file metadata, using bare version: {ex.Message}");
+                _logger.Debug($"[ClientScript] ScriptCacheKey: couldn't read assembly file metadata, using bare version: {ex.Message}");
             }
 
             return version;
@@ -725,11 +725,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 if (saved is PluginConfiguration answering && _answersFrom == Shared.Seerr.ServiceAnswerSource.Of(answering)) return;
                 Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services.StatusTagsTrendingService.Invalidate();
                 Shared.Seerr.SeerrCaches.ClearAllSeerrCachesOnConfigChange();
-                _logger.Info("Jellyfin Enhanced: Seerr, TMDB, Sonarr, Radarr or Shoko settings changed — Seerr caches cleared.");
+                _logger.Info("[Settings] Seerr, TMDB, Sonarr, Radarr or Shoko settings changed — Seerr caches cleared.");
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Jellyfin Enhanced: failed to clear Seerr caches on config update: {ex.Message}");
+                _logger.Warning($"[Settings] Failed to clear Seerr caches on config update: {ex.Message}");
             }
         }
 
@@ -841,7 +841,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 {
                     var leavingProblems = Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.LeavingSoonSources.NormalizeSource(leavingConfig, Configuration);
                     foreach (var problem in leavingProblems)
-                        _logger.Warning($"Jellyfin Enhanced: Leaving soon setting not saved ({problem}); keeping the current value.");
+                        _logger.Warning($"[Settings] Leaving soon setting not saved ({problem}); keeping the current value.");
                 }
 
                 // Logos tag group: unknown modes, regions and maximums fall back to the defaults.
@@ -860,7 +860,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 if (configuration is PluginConfiguration stylesConfig
                     && !Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags.TagStyleSet.ApplyToSave(stylesConfig, Configuration, out var styleError))
                 {
-                    _logger.Warning($"Jellyfin Enhanced: Tag Styles not saved ({styleError}); keeping the current styles.");
+                    _logger.Warning($"[Settings] Tag Styles not saved ({styleError}); keeping the current styles.");
                 }
 
                 if (configuration is PluginConfiguration choosing) autoMovieChoice.Keep(choosing);
@@ -1041,7 +1041,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                     }
                     catch (Exception ex)
                     {
-                        _logger.Warning($"Jellyfin Enhanced: failed to {description}: {ex.Message}");
+                        _logger.Warning($"[Settings] Failed to {description}: {ex.Message}");
                     }
                 });
             }
@@ -1061,7 +1061,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 var indexPath = IndexHtmlPath;
                 if (!File.Exists(indexPath))
                 {
-                    _logger.Error($"Could not find index.html at path: {indexPath}");
+                    _logger.Error($"[ClientScript] Could not find index.html at path: {indexPath}");
                     return;
                 }
 
@@ -1070,15 +1070,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
 
                 if (regex.IsMatch(content))
                 {
-                    _logger.Info("Found old Jellyfin Enhanced script tag in index.html. Removing it now.");
+                    _logger.Info("[ClientScript] Found old Jellyfin Enhanced script tag in index.html. Removing it now.");
                     content = regex.Replace(content, string.Empty);
                     WholeFile.Replace(indexPath, content);
-                    _logger.Info("Successfully removed old script tag.");
+                    _logger.Info("[ClientScript] Successfully removed old script tag.");
                 }
             }
             catch (Exception ex)
             {
-                _logger.Error($"Error during cleanup of old script from index.html: {ex.Message}");
+                _logger.Error($"[ClientScript] Error during cleanup of old script from index.html: {ex.Message}");
             }
         }
 
@@ -1370,14 +1370,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 }
                 catch (Exception ex)
                 {
-                    _logger.Warning($"Could not update Plugin Pages live, a restart is needed: {ex.InnerException?.Message ?? ex.Message}");
+                    _logger.Warning($"[PluginPages] Could not update Plugin Pages live, a restart is needed: {ex.InnerException?.Message ?? ex.Message}");
                 }
             }
             }
             }
             catch (Exception ex)
             {
-                _logger.Error($"Could not update the Plugin Pages configuration {pluginPagesConfig}: {ex.Message}");
+                _logger.Error($"[PluginPages] Could not update the Plugin Pages configuration {pluginPagesConfig}: {ex.Message}");
             }
         }
         private void UpdateIndexHtml(bool inject)
@@ -1392,7 +1392,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                 var indexPath = IndexHtmlPath;
                 if (!File.Exists(indexPath))
                 {
-                    _logger.Error($"Could not find index.html at path: {indexPath}");
+                    _logger.Error($"[ClientScript] Could not find index.html at path: {indexPath}");
                     return;
                 }
 
@@ -1409,24 +1409,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced
                     if (content.Contains(closingBodyTag))
                     {
                         content = content.Replace(closingBodyTag, $"{scriptTag}\n{closingBodyTag}");
-                        _logger.Info($"Successfully injected/updated the {PluginName} script.");
+                        _logger.Info($"[ClientScript] Successfully injected/updated the {PluginName} script.");
                     }
                     else
                     {
-                        _logger.Warning("Could not find </body> tag in index.html. Script not injected.");
+                        _logger.Warning("[ClientScript] Could not find </body> tag in index.html. Script not injected.");
                         return; // Return early if injection point not found
                     }
                 }
                 else
                 {
-                    _logger.Info($"Successfully removed the {PluginName} script from index.html during uninstall.");
+                    _logger.Info($"[ClientScript] Successfully removed the {PluginName} script from index.html during uninstall.");
                 }
 
                 WholeFile.Replace(indexPath, content);
             }
             catch (Exception ex)
             {
-                _logger.Error($"Error while trying to update index.html: {ex.Message}");
+                _logger.Error($"[ClientScript] Error while trying to update index.html: {ex.Message}");
             }
         }
 

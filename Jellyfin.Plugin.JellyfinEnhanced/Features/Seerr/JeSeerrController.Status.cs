@@ -54,7 +54,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                     {
                         return true;
                     }
-                    _logger.Warning($"Seerr status check failed at {url}: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
+                    _logger.Warning($"[Seerr] Seerr status check failed at {url}: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
                 }
                 catch
                 {
@@ -62,7 +62,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 }
             }
 
-            _logger.Warning("Could not establish a connection with any configured Seerr URL. Status is inactive.");
+            _logger.Warning("[Seerr] Could not establish a connection with any configured Seerr URL. Status is inactive.");
             return false;
         }
 
@@ -98,7 +98,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 var (_, error) = await Shared.Seerr.SeerrHttpHelper.ReadDocumentAsync(resp, requestUri, "results");
                 if (error == null) return Ok(new { ok = true });
 
-                _logger.Warning($"Seerr validate failed for {url}: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
+                _logger.Warning($"[Seerr] Seerr validate failed for {url}: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
                 int httpCode = error.Code switch
                 {
                     Shared.Seerr.SeerrErrorCode.HtmlResponse => 502,
@@ -117,7 +117,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Seerr validate failed for {url}: {ex.Message}");
+                _logger.Warning($"[Seerr] Seerr validate failed for {url}: {ex.Message}");
                 return StatusCode(502, new
                 {
                     ok = false,

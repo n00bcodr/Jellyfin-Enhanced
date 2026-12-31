@@ -12364,7 +12364,7 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Admin/Services/WhatsNewService.cs"
     },
     {
-      "literal": "Saved enhanced bookmarks for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to bookmark.json",
+      "literal": "[Bookmarks] Saved enhanced bookmarks for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to bookmark.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Bookmarks/JeBookmarksController.cs"
     },
     {
@@ -12380,7 +12380,7 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Bookmarks/Services/BookmarkDocumentService.cs"
     },
     {
-      "literal": "Saved user elsewhere settings for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to elsewhere.json",
+      "literal": "[Elsewhere] Saved user elsewhere settings for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to elsewhere.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/DetailsProviders/JeDetailsProvidersController.cs"
     },
     {
@@ -12432,7 +12432,7 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/HiddenContent/Events/ContinueWatchingPlaybackEvents.cs"
     },
     {
-      "literal": "Saved hidden content for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to hidden-content.json",
+      "literal": "[HiddenContent] Saved hidden content for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to hidden-content.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/HiddenContent/JeHiddenContentController.cs"
     },
     {
@@ -12568,7 +12568,7 @@
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Seerr/Services/DiscoveryFilterProfiles.cs"
     },
     {
-      "literal": "Saved user shortcuts for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to shortcuts.json",
+      "literal": "[Settings] Saved user shortcuts for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to shortcuts.json",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/Settings/JeSettingsController.cs"
     },
     {

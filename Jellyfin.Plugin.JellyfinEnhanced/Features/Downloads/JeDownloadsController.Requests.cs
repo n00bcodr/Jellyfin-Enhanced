@@ -54,7 +54,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
 
                 if (string.IsNullOrEmpty(jellyfinUserId))
                 {
-                    _logger.Warning("Could not find Jellyfin User ID in claims.");
+                    _logger.Warning("[Requests] Could not find Jellyfin User ID in claims.");
                     return BadRequest(new { message = "Jellyfin User ID was not provided in claims." });
                 }
 
@@ -64,7 +64,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                     return SeerrAccountUnavailable();
                 if (jellyseerrUser == null)
                 {
-                    _logger.Warning($"Could not find a Seerr user for Jellyfin user {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}. Aborting request.");
+                    LogNoSeerrAccount($"[Requests] Could not find a Seerr user for Jellyfin user {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}, so nothing is asked for them.", jellyfinUserId);
                     return NotFound(new { message = "Current Jellyfin user is not linked to a Seerr user." });
                 }
 
@@ -140,7 +140,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                     // Before anything is looked up for a row.
                     (json, var dropped) = SeerrOwnRequests.KeepOwn(json, jellyseerrUser.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
                     if (dropped > 0)
-                        _logger.Warning($"Seerr at {jellyseerrUrl} did not limit the list to one user; {dropped} requests of other users were left out.");
+                        _logger.Warning($"[Requests] Seerr at {jellyseerrUrl} did not limit the list to one user; {dropped} requests of other users were left out.");
                 }
 
                 if (json != null)
@@ -476,7 +476,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                 // Now we surface a structured 502 so the frontend can render a
                 // banner (and the user knows to fix their config rather than
                 // assume they have no requests).
-                _logger.Warning($"Failed to fetch Seerr requests: {ex.Message}");
+                _logger.Warning($"[Requests] Failed to fetch Seerr requests: {ex.Message}");
                 return StatusCode(502, new
                 {
                     error = true,
@@ -1034,7 +1034,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                 }
                 catch (Exception ex)
                 {
-                    _logger.Warning($"Failed to enrich request with TMDB data: {ex.Message}");
+                    _logger.Warning($"[Requests] Failed to enrich request with TMDB data: {ex.Message}");
                     return new TmdbEnrichmentResult();
                 }
             }

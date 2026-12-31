@@ -30,6 +30,8 @@ public sealed class NativeStatusRefreshService : BackgroundService
     // What the schedules came from: a save of anything else keeps them, and the badges on the posters with them.
     private string? _source;
     private bool _trendingMissLogged;
+    // One line per refresh pass, not per poster: a page of cold series would otherwise log once for each.
+    private bool _seriesMissLogged;
 
     public NativeStatusRefreshService(IServiceProvider services, Logger logger)
         : this(new Lazy<StatusTagsTrendingService>(services.GetRequiredService<StatusTagsTrendingService>), new Lazy<StatusTagsSeriesService>(services.GetRequiredService<StatusTagsSeriesService>), logger, TimeProvider.System) { }
@@ -54,6 +56,7 @@ public sealed class NativeStatusRefreshService : BackgroundService
         _source = source;
         _snapshots.Clear();
         _trendingMissLogged = false;
+        _seriesMissLogged = false;
     }
 
     private void RequestRefresh()
@@ -90,7 +93,11 @@ public sealed class NativeStatusRefreshService : BackgroundService
             {
                 if (_snapshots.Count >= MaxSeries) _snapshots.Remove(_snapshots.Keys.First());
                 _snapshots[tmdbId] = (null, DateTimeOffset.MinValue);
-                _logger.Debug("[StatusTags] Native series snapshot cold/stale; omitting schedule badges and queueing background refresh.");
+                if (!_seriesMissLogged)
+                {
+                    _seriesMissLogged = true;
+                    _logger.Debug("[StatusTags] Native series snapshot cold/stale; omitting schedule badges and queueing background refresh.");
+                }
             }
             RequestRefresh();
             return null;
@@ -120,6 +127,7 @@ public sealed class NativeStatusRefreshService : BackgroundService
         {
             SetConfig(config);
             source = _source;
+            _seriesMissLogged = false;
             pending = _snapshots.Where(p => p.Value.Until <= _clock.GetUtcNow()).Select(p => p.Key).ToArray();
         }
         if (!config.NativePosterTagsEnabled || !config.StatusTagsEnabled) return;

@@ -317,12 +317,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin
             }
             catch (RedirectedElsewhereException ex)
             {
-                _logger.Warning($"{serviceName} validate failed for {url}: {ex.Message}");
+                _logger.Warning($"[Admin] {serviceName} validate failed for {url}: {ex.Message}");
                 return StatusCode(502, new { ok = false, message = $"{serviceName} {ConfiguredAddressHttp.RedirectedElsewhere}." });
             }
             catch (Exception ex)
             {
-                _logger.Warning($"{serviceName} validate failed for {url}: {ex.Message}");
+                _logger.Warning($"[Admin] {serviceName} validate failed for {url}: {ex.Message}");
                 return StatusCode(502, new { ok = false, message = $"Could not reach {serviceName}. Check the URL is correct and the server is running." });
             }
         }

@@ -169,7 +169,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
 
             if (failures > 0)
             {
-                _logger.Warning($"Movie collections batch: {failures} of {requested.Count} TMDB lookups failed ({lastError}).");
+                _logger.Warning($"[TMDB] Movie collections batch: {failures} of {requested.Count} TMDB lookups failed ({lastError}).");
             }
 
             return Content(Features.Seerr.Services.MovieCollectionsBatch.Serialize(requested, results), "application/json");
@@ -279,7 +279,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 var response = await _tmdbResponseCache.GetAsync("discover/tv", query, config.TMDB_API_KEY, HttpContext.RequestAborted);
                 if (!response.IsSuccess)
                 {
-                    _logger.Warning($"TMDB discover/tv for company {studioId} (page {page}) returned {response.StatusCode}.");
+                    _logger.Warning($"[TMDB] TMDB discover/tv for company {studioId} (page {page}) returned {response.StatusCode}.");
                     return StatusCode(502, new { error = true, code = "tmdb_error", message = "TMDB did not answer the series-by-studio lookup." });
                 }
 
@@ -313,7 +313,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to fetch series for company {studioId} from TMDB. Error: {ex.Message}");
+                _logger.Error($"[TMDB] Failed to fetch series for company {studioId} from TMDB. Error: {ex.Message}");
                 return StatusCode(502, new { error = true, code = "tmdb_error", message = "Failed to connect to TMDB." });
             }
         }
@@ -338,7 +338,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger.Warning($"The library could not be read for the series of a studio: {ex.GetType().Name}: {ex.Message}");
+                _logger.Warning($"[Discovery] The library could not be read for the series of a studio: {ex.GetType().Name}: {ex.Message}");
             }
             return found;
         }
@@ -436,7 +436,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to get studio info for {studioId}: {ex.Message}");
+                _logger.Error($"[Discovery] Failed to get studio info for {studioId}: {ex.Message}");
                 return StatusCode(500, new { message = "Failed to get studio info" });
             }
         }
@@ -470,7 +470,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to get boxset info for {boxsetId}: {ex.Message}");
+                _logger.Error($"[Discovery] Failed to get boxset info for {boxsetId}: {ex.Message}");
                 return StatusCode(500, new { message = "Failed to get boxset info" });
             }
         }
@@ -497,7 +497,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to get person info for {personId}: {ex.Message}");
+                _logger.Error($"[TMDB] Failed to get person info for {personId}: {ex.Message}");
                 return StatusCode(500, new { message = "Failed to get person info" });
             }
         }
@@ -591,7 +591,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             catch (Exception ex) when (ex is InvalidOperationException or IOException or System.Data.Common.DbException)
             {
                 // What the library/database layer throws.
-                _logger.Error($"Failed to get batch person info ({personIds.Count} ids): {ex.Message}");
+                _logger.Error($"[TMDB] Failed to get batch person info ({personIds.Count} ids): {ex.Message}");
                 return StatusCode(500, new { message = "Failed to get person info" });
             }
         }
@@ -630,7 +630,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             catch (Exception ex) when (ex is InvalidOperationException or IOException or System.Data.Common.DbException)
             {
                 // What the library/database layer throws.
-                _logger.Warning($"Could not resolve item {itemId.Value} for person ages: {ex.GetType().Name}: {ex.Message}");
+                _logger.Warning($"[TMDB] Could not resolve item {itemId.Value} for person ages: {ex.GetType().Name}: {ex.Message}");
                 return null;
             }
         }
@@ -663,11 +663,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 tmdbTimeout.CancelAfter(PersonTmdbTimeout);
                 try
                 {
-                    // _logger.Info($"Fetching TMDB data for person {person.Id} (TMDB ID: {tmdbPersonId})");
+                    // _logger.Info($"[TMDB] Fetching TMDB data for person {person.Id} (TMDB ID: {tmdbPersonId})");
                     var tmdbPersonData = await GetTmdbPersonData(tmdbPersonId, tmdbTimeout.Token).ConfigureAwait(false);
                     if (tmdbPersonData != null)
                     {
-                        // _logger.Info($"TMDB data received: BirthPlace={tmdbPersonData.BirthPlace}, BirthDate={tmdbPersonData.BirthDate}, DeathDate={tmdbPersonData.DeathDate}");
+                        // _logger.Info($"[TMDB] TMDB data received: BirthPlace={tmdbPersonData.BirthPlace}, BirthDate={tmdbPersonData.BirthDate}, DeathDate={tmdbPersonData.DeathDate}");
 
                         // Use TMDB death date if Jellyfin doesn't have it
                         if (!endDate.HasValue && tmdbPersonData.DeathDate.HasValue)
@@ -685,24 +685,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                         if (!string.IsNullOrEmpty(tmdbPersonData.BirthPlace))
                         {
                             birthPlace = tmdbPersonData.BirthPlace;
-                            // _logger.Debug($"Using TMDB birthplace: {birthPlace}");
+                            // _logger.Debug($"[TMDB] Using TMDB birthplace: {birthPlace}");
                         }
                     }
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && tmdbTimeout.IsCancellationRequested)
                 {
                     if (OutageLog.IsNews("TMDB people", "slow"))
-                        _logger.Warning($"TMDB lookup for person {person.Id} (TMDB ID: {tmdbPersonId}) exceeded {PersonTmdbTimeout.TotalSeconds:0}s; using Jellyfin data only");
+                        _logger.Warning($"[TMDB] TMDB lookup for person {person.Id} (TMDB ID: {tmdbPersonId}) exceeded {PersonTmdbTimeout.TotalSeconds:0}s; using Jellyfin data only");
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
-                    _logger.Warning($"Failed to enrich person {person.Id} with TMDB data: {ex.Message}");
+                    _logger.Warning($"[TMDB] Failed to enrich person {person.Id} with TMDB data: {ex.Message}");
                     // Continue with Jellyfin data only
                 }
             }
             else
             {
-                // _logger.Debug($"No TMDB ID available for person {person.Id}");
+                // _logger.Debug($"[TMDB] No TMDB ID available for person {person.Id}");
             }
 
             int? currentAge = null;
@@ -755,11 +755,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 var config = JellyfinEnhanced.Instance?.Configuration;
                 if (config == null || string.IsNullOrEmpty(config.TMDB_API_KEY))
                 {
-                    _logger.Warning("TMDB API key not configured in plugin settings");
+                    _logger.Warning("[TMDB] TMDB API key not configured in plugin settings");
                     return null;
                 }
 
-                // _logger.Debug($"Fetching TMDB person data from: https://api.themoviedb.org/3/person/{tmdbPersonId}");
+                // _logger.Debug($"[TMDB] Fetching TMDB person data from: https://api.themoviedb.org/3/person/{tmdbPersonId}");
                 var response = await _tmdbResponseCache.GetAsync($"person/{tmdbPersonId}", string.Empty, config.TMDB_API_KEY, cancellationToken);
 
                 if (!response.IsSuccess)
@@ -767,7 +767,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                     // A page asks for each person it shows.
                     var status = (System.Net.HttpStatusCode)response.StatusCode;
                     if (OutageLog.IsNews("TMDB people", status.ToString()))
-                        _logger.Warning($"TMDB answered {(int)status} {status} for person {tmdbPersonId}; Jellyfin's own dates and places are shown for people TMDB does not answer for.");
+                        _logger.Warning($"[TMDB] TMDB answered {(int)status} {status} for person {tmdbPersonId}; Jellyfin's own dates and places are shown for people TMDB does not answer for.");
                     return null;
                 }
 
@@ -780,7 +780,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             }
             catch (Exception ex)
             {
-                if (OutageLog.IsNews("TMDB people", ex.Message)) _logger.Warning($"Failed to get TMDB person data for ID {tmdbPersonId}: {ex.Message}");
+                if (OutageLog.IsNews("TMDB people", ex.Message)) _logger.Warning($"[TMDB] Failed to get TMDB person data for ID {tmdbPersonId}: {ex.Message}");
                 return null;
             }
         }
@@ -816,7 +816,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to get genre info for {genreId}: {ex.Message}");
+                _logger.Error($"[Discovery] Failed to get genre info for {genreId}: {ex.Message}");
                 return StatusCode(500, new { message = "Failed to get genre info" });
             }
         }

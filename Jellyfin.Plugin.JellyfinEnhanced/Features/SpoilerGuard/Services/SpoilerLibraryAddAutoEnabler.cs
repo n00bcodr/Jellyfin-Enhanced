@@ -190,7 +190,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             }
             catch (Exception ex)
             {
-                _logger.Warning($"SpoilerAutoEnableOnLibraryAdd: handler failed before queueing: {ex.Message}");
+                _logger.Warning($"[SpoilerGuard] SpoilerAutoEnableOnLibraryAdd: handler failed before queueing: {ex.Message}");
             }
         }
 
@@ -209,7 +209,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             }
             catch (Exception ex)
             {
-                _logger.Warning($"SpoilerAutoEnableOnLibraryAdd: handler failed before queueing: {ex.Message}");
+                _logger.Warning($"[SpoilerGuard] SpoilerAutoEnableOnLibraryAdd: handler failed before queueing: {ex.Message}");
             }
         }
 
@@ -266,7 +266,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                 }
                 catch (Exception ex)
                 {
-                    _logger.Warning($"SpoilerAutoEnableOnLibraryAdd: flush failed: {ex.Message}");
+                    _logger.Warning($"[SpoilerGuard] SpoilerAutoEnableOnLibraryAdd: flush failed: {ex.Message}");
                 }
             }
         }
@@ -276,7 +276,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             // Whether new titles are to be guarded is unknown while the settings cannot be read: they stay guarded in memory until then.
             if (JellyfinEnhanced.Instance?.Configuration is { IsStandIn: true })
             {
-                if (_stopped && !_queue.IsEmpty) _logger.Warning($"SpoilerAutoEnableOnLibraryAdd: Jellyfin stops before its settings could be read; \"apply to existing titles\" arms the {_queue.Count} library change(s) of this time");
+                if (_stopped && !_queue.IsEmpty) _logger.Warning($"[SpoilerGuard] SpoilerAutoEnableOnLibraryAdd: Jellyfin stops before its settings could be read; \"apply to existing titles\" arms the {_queue.Count} library change(s) of this time");
                 else if (!_queue.IsEmpty) ScheduleFlush();
                 return;
             }
@@ -307,7 +307,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             catch (Exception ex)
             {
                 // Before any user's turn, so for all of them.
-                _logger.Warning($"SpoilerAutoEnableOnLibraryAdd: batch of {batch.Items.Count} failed: {ex.Message}");
+                _logger.Warning($"[SpoilerGuard] SpoilerAutoEnableOnLibraryAdd: batch of {batch.Items.Count} failed: {ex.Message}");
                 failed = batch.Users;
             }
 
@@ -319,7 +319,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                 return;
             }
 
-            _logger.Warning($"SpoilerAutoEnableOnLibraryAdd: gave up on a batch of {batch.Items.Count} library change(s) for {(failed == null ? "every user" : failed.Count + " user(s)")} after {MaxTries} tries; \"apply to existing titles\" arms new titles that are still unguarded");
+            _logger.Warning($"[SpoilerGuard] SpoilerAutoEnableOnLibraryAdd: gave up on a batch of {batch.Items.Count} library change(s) for {(failed == null ? "every user" : failed.Count + " user(s)")} after {MaxTries} tries; \"apply to existing titles\" arms new titles that are still unguarded");
             // The next update of these versions is looked at again.
             foreach (var id in batch.Items.Keys) _primaryOf.TryRemove(id, out _);
         }
@@ -398,13 +398,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                 }
                 catch (Exception ex) when (ex is InvalidDataException or Newtonsoft.Json.JsonException)
                 {
-                    _logger.Warning($"SpoilerAutoEnableOnLibraryAdd: skipping user {userKey} due to corrupt spoilerblur.json: {ex.Message}");
+                    _logger.Warning($"[SpoilerGuard] SpoilerAutoEnableOnLibraryAdd: skipping user {userKey} due to corrupt spoilerblur.json: {ex.Message}");
                     failed.Add(user.Id);
                     continue;
                 }
                 catch (Exception ex)
                 {
-                    _logger.Warning($"SpoilerAutoEnableOnLibraryAdd: write for user {userKey} failed: {ex.Message}");
+                    _logger.Warning($"[SpoilerGuard] SpoilerAutoEnableOnLibraryAdd: write for user {userKey} failed: {ex.Message}");
                     failed.Add(user.Id);
                     continue;
                 }
@@ -412,19 +412,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                 if (result.VersionsCovered > 0)
                 {
                     usersWritten++;
-                    _logger.Info($"SpoilerAutoEnableOnLibraryAdd: the guards of user {userKey} now name {result.VersionsCovered} more version(s) of their films");
+                    _logger.Info($"[SpoilerGuard] SpoilerAutoEnableOnLibraryAdd: the guards of user {userKey} now name {result.VersionsCovered} more version(s) of their films");
                 }
 
                 if (result.Armed > 0)
                 {
                     usersWritten++;
-                    _logger.Info($"SpoilerAutoEnableOnLibraryAdd: enabled Spoiler Guard for {result.Series} new series and {result.Movies} new movie(s) for user {userKey} in one write (batch of {batch.Count} library add(s))");
+                    _logger.Info($"[SpoilerGuard] SpoilerAutoEnableOnLibraryAdd: enabled Spoiler Guard for {result.Series} new series and {result.Movies} new movie(s) for user {userKey} in one write (batch of {batch.Count} library add(s))");
                 }
             }
 
             if (usersWritten == 0 && failed.Count == 0)
             {
-                _logger.Info($"SpoilerAutoEnableOnLibraryAdd: batch of {batch.Count} library add(s) needed no writes ({candidates.Count} in scope, all already armed or not visible)");
+                _logger.Info($"[SpoilerGuard] SpoilerAutoEnableOnLibraryAdd: batch of {batch.Count} library add(s) needed no writes ({candidates.Count} in scope, all already armed or not visible)");
             }
 
             return usersWritten > 0;

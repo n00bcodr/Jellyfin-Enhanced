@@ -194,7 +194,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
             var allowed = await Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr.ArrUrlGuard.IsAllowedUrlAsync(url, ct).ConfigureAwait(false);
             if (!allowed && !string.IsNullOrWhiteSpace(url))
             {
-                logger.Error($"IsAllowedUrl rejected outbound URL: {url}");
+                logger.Error($"[ArrUrlGuard] IsAllowedUrl rejected outbound URL: {url}");
             }
             return allowed;
         }

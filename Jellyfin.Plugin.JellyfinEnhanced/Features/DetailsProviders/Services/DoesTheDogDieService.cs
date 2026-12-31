@@ -513,7 +513,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                     if (data.SchemaVersion == 1 && !kvp.Value.Found && kvp.Key.StartsWith("tv-", StringComparison.Ordinal)) continue;
                     _cache[kvp.Key] = kvp.Value;
                 }
-                _logger.Info($"[DoesTheDogDie] Loaded {_cache.Count} entries from disk");
+                _logger.Debug($"[DoesTheDogDie] Loaded {_cache.Count} entries from disk");
             }
             catch (Exception ex)
             {

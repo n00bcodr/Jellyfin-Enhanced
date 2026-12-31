@@ -89,7 +89,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
                         lastError = error;
                         // An open page asks again and again: said once a minute, with what the proxied reads meet.
                         if (OutageLog.IsNews("Seerr " + address, $"{error!.Code} {error.HttpStatus}"))
-                            logger.Warning($"Seerr requests fetch failed at {address}: code={error!.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
+                            logger.Warning($"[Seerr] Seerr requests fetch failed at {address}: code={error!.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
                     }
                     catch (Exception ex)
                     {
@@ -101,7 +101,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
                             Message = $"Failed to reach {address}: {ex.Message}",
                             UserMessage = "Can't reach Seerr right now. Please try again in a moment."
                         };
-                        if (OutageLog.IsNews("Seerr " + address, ex.Message)) logger.Warning($"Seerr requests fetch threw at {address}: {ex.Message}");
+                        if (OutageLog.IsNews("Seerr " + address, ex.Message)) logger.Warning($"[Seerr] Seerr requests fetch threw at {address}: {ex.Message}");
                     }
                 }
 

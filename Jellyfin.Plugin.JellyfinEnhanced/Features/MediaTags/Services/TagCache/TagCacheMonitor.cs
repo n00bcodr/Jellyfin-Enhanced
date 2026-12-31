@@ -76,7 +76,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 _libraryManager.ItemRemoved += OnItemRemoved;
             }
 
-            _logger.Info("[TagCacheMonitor] Event subscriptions active");
+            _logger.Debug("[TagCache] Event subscriptions active");
         }
 
         private void OnItemChanged(object? sender, ItemChangeEventArgs e)

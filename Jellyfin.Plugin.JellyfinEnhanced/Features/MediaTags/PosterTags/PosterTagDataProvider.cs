@@ -274,7 +274,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
         {
             if (!await _buildSlots.WaitAsync(BuildWait).ConfigureAwait(false))
             {
-                _logger.Debug($"Native poster tags: tag data build for {item.Id} timed out waiting for a slot.");
+                _logger.Debug($"[PosterTags] Tag data build for {item.Id} timed out waiting for a slot.");
                 return (null, string.Empty);
             }
 
@@ -299,7 +299,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Native poster tags: tag data build failed for {item.Id}: {ex.Message}");
+                _logger.Warning($"[PosterTags] Tag data build failed for {item.Id}: {ex.Message}");
                 return (null, string.Empty);
             }
             finally

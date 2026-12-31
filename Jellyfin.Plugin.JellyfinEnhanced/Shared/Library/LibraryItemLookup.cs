@@ -53,7 +53,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Library
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Looking for {providers[0]} {id} in the library threw {ex.GetType().Name}: {ex.Message}");
+                _logger.Warning($"[Library] Looking for {providers[0]} {id} in the library threw {ex.GetType().Name}: {ex.Message}");
             }
             return null;
         }

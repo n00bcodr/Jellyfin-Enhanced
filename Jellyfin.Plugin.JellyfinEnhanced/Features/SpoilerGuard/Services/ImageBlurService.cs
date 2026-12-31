@@ -121,7 +121,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             {
                 // Debug-level (suppressed in normal operation) so a malformed-image
                 // flood — a corrupt poster somewhere in the library — can't fill the log.
-                _logger.Debug($"Spoiler Guard stock-card probe failed for input ({input?.Length ?? 0} bytes): {ex.GetType().Name}: {ex.Message}. Using default dims 600x900.");
+                _logger.Debug($"[SpoilerGuard] Stock-card probe failed for input ({input?.Length ?? 0} bytes): {ex.GetType().Name}: {ex.Message}. Using default dims 600x900.");
             }
 
             byte[]? output;
@@ -137,7 +137,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             }
             catch (Exception ex)
             {
-                _logger.Error($"Spoiler Guard stock-card render failed: {ex.Message}");
+                _logger.Error($"[SpoilerGuard] Stock-card render failed: {ex.Message}");
                 return null;
             }
 
@@ -242,7 +242,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             {
                 // Debug-level since this fires for any malformed reference and we
                 // have a sane default (600x900).
-                _logger.Debug($"Spoiler Guard parent-art reference probe failed: {ex.GetType().Name}: {ex.Message}. Using default dims 600x900.");
+                _logger.Debug($"[SpoilerGuard] Parent-art reference probe failed: {ex.GetType().Name}: {ex.Message}. Using default dims 600x900.");
             }
 
             return (600, 900);
@@ -285,7 +285,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             }
             catch (Exception ex)
             {
-                _logger.Error($"Spoiler Guard parent-art resize failed: {ex.Message}");
+                _logger.Error($"[SpoilerGuard] Parent-art resize failed: {ex.Message}");
                 return null;
             }
         }
@@ -319,7 +319,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             }
             catch (Exception ex)
             {
-                _logger.Error($"Spoiler Guard failed: {ex.Message}");
+                _logger.Error($"[SpoilerGuard] Image blur failed: {ex.Message}");
                 return null;
             }
 
@@ -413,7 +413,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
         {
             if (bytes.LongLength > MaxSourceBytes || !TryReadSize(bytes, out var width, out var height)) return false;
             if ((long)width * height <= MaxSourcePixels) return true;
-            _logger.Debug($"Spoiler Guard: a {width}x{height} image is over the decode budget, so it is not decoded.");
+            _logger.Debug($"[SpoilerGuard] A {width}x{height} image is over the decode budget, so it is not decoded.");
             return false;
         }
 

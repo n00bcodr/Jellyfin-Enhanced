@@ -458,7 +458,7 @@ SELECT ?award ?awardLabel ?result ?year ?workLabel WHERE {{
                     if (data.SchemaVersion == 1 && MayNameALoser(kvp.Value)) kvp.Value.FetchedAtUnixMs = 0;
                     _cache[kvp.Key] = kvp.Value;
                 }
-                _logger.Info($"[Awards] Loaded {_cache.Count} entries from disk");
+                _logger.Debug($"[Awards] Loaded {_cache.Count} entries from disk");
             }
             catch (Exception ex)
             {
@@ -486,7 +486,7 @@ SELECT ?award ?awardLabel ?result ?year ?workLabel WHERE {{
                 }
                 File.Move(tempPath, CacheFilePath, overwrite: true);
 
-                _logger.Info($"[Awards] Saved {_cache.Count} entries to disk");
+                _logger.Debug($"[Awards] Saved {_cache.Count} entries to disk");
                 return true;
             }
             catch (Exception ex)

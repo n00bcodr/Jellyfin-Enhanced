@@ -68,13 +68,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Tasks
             var status = await mdblistService.GetAccountStatusAsync(cancellationToken).ConfigureAwait(false);
             if (status == null)
             {
-                logger.Warning("MDBList Ratings Fetch: could not reach MDBList to check account status (bad API key, or network issue). Skipping this run.");
+                logger.Warning("[MDBList] Ratings Fetch: could not reach MDBList to check account status (bad API key, or network issue). Skipping this run.");
                 progress?.Report(100);
                 return false;
             }
 
             var resetTime = DateTimeOffset.FromUnixTimeSeconds(status.RateLimitResetUnixSeconds);
-            logger.Info($"Starting MDBList Ratings Fetch task ({status.RateLimitRemaining} of {status.RateLimit} requests remaining, will stop when only {reserve} are left, resets {resetTime:u})");
+            logger.Info($"[MDBList] Starting Ratings Fetch task ({status.RateLimitRemaining} of {status.RateLimit} requests remaining, will stop when only {reserve} are left, resets {resetTime:u})");
             progress?.Report(0);
 
             var allItems = libraryManager.GetItemIds(new InternalItemsQuery
@@ -84,7 +84,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Tasks
                 Recursive = true,
             });
 
-            logger.Info($"Found {allItems.Count} movies/series in Jellyfin library");
+            logger.Info($"[MDBList] Found {allItems.Count} movies/series in Jellyfin library");
 
             var candidates = new List<(string MediaType, string TmdbId)>();
             var alreadyFreshCount = 0;
@@ -114,8 +114,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Tasks
             }
 
             logger.Info(alreadyFreshCount > 0
-                ? $"MDBList Ratings Fetch: {candidates.Count} of {allItems.Count} items need a fresh MDBList lookup ({alreadyFreshCount} already cached within TTL (7 days for a found title, 3 days for a confirmed no-match) and skipped)."
-                : $"MDBList Ratings Fetch: {candidates.Count} of {allItems.Count} items need a fresh MDBList lookup.");
+                ? $"[MDBList] Ratings Fetch: {candidates.Count} of {allItems.Count} items need a fresh MDBList lookup ({alreadyFreshCount} already cached within TTL (7 days for a found title, 3 days for a confirmed no-match) and skipped)."
+                : $"[MDBList] Ratings Fetch: {candidates.Count} of {allItems.Count} items need a fresh MDBList lookup.");
 
             begun = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var fetchedCount = 0;
@@ -147,13 +147,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Tasks
                     var batch = await mdblistService.GetMediaBatchWithinReserveAsync(mediaType, chunkIds, reserve, cancellationToken).ConfigureAwait(false);
                     if (batch.Status == MdblistReservedBatchStatus.ReserveReached)
                     {
-                        logger.Info($"MDBList Ratings Fetch: Only {batch.Remaining} requests remaining (stopping at {reserve}) after fetching {fetchedCount}/{totalCandidates} candidates. Remaining items will be picked up on the next run.");
+                        logger.Info($"[MDBList] Ratings Fetch: Only {batch.Remaining} requests remaining (stopping at {reserve}) after fetching {fetchedCount}/{totalCandidates} candidates. Remaining items will be picked up on the next run.");
                         stopped = true;
                         break;
                     }
                     if (batch.Status == MdblistReservedBatchStatus.QuotaUnknown)
                     {
-                        logger.Warning($"MDBList Ratings Fetch: account status became unavailable after fetching {fetchedCount}/{totalCandidates} candidates; stopping. Remaining items will be picked up on the next run.");
+                        logger.Warning($"[MDBList] Ratings Fetch: account status became unavailable after fetching {fetchedCount}/{totalCandidates} candidates; stopping. Remaining items will be picked up on the next run.");
                         answered = false;
                         stopped = true;
                         break;
@@ -167,14 +167,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Tasks
                         // Network hiccup or bad key. Skip this chunk rather than
                         // aborting the whole run; NeedsFetch will pick these ids
                         // up again next run.
-                        logger.Warning($"MDBList Ratings Fetch: media batch {mediaType} [{chunkNumber}] failed for {chunkIds.Count} id(s), skipping this chunk.");
+                        logger.Warning($"[MDBList] Ratings Fetch: media batch {mediaType} [{chunkNumber}] failed for {chunkIds.Count} id(s), skipping this chunk.");
                         answered = false;
                         continue;
                     }
 
                     var missing = chunkIds.Where(id => !results.ContainsKey(id)).ToArray();
                     if (missing.Length > 0) leftOut.Add((mediaType, missing, asked));
-                    logger.Info($"MDBList Ratings Fetch: media batch {mediaType} [{chunkNumber}] matched {results.Count}/{chunkIds.Count}"
+                    logger.Info($"[MDBList] Ratings Fetch: media batch {mediaType} [{chunkNumber}] matched {results.Count}/{chunkIds.Count}"
                         + (missing.Length > 0 ? $", {missing.Length} left out and looked up one by one after the last batch" : string.Empty));
 
                     fetchedCount += results.Count;
@@ -188,7 +188,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Tasks
             {
                 var (unanswered, failed, quotaUnknown) = await mdblistService.LookUpWithinReserveAsync(
                     ids.Select(id => (mediaType, id)), title => Due(title.MediaType, title.Id), reserve, asked, cancellationToken).ConfigureAwait(false);
-                if (unanswered > 0) logger.Info($"MDBList Ratings Fetch: {unanswered} of {ids.Length} single {mediaType} lookups got no answer and are asked for again later");
+                if (unanswered > 0) logger.Info($"[MDBList] Ratings Fetch: {unanswered} of {ids.Length} single {mediaType} lookups got no answer and are asked for again later");
                 if (failed) answered = false;
                 fetchedCount += ids.Length - unanswered;
                 progress?.Report((double)fetchedCount / totalCandidates * 100);
@@ -196,7 +196,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Tasks
                 if (quotaUnknown) break;
             }
 
-            logger.Info($"MDBList Ratings Fetch {(answered ? "complete" : "not complete")}: fetched {fetchedCount}/{totalCandidates} candidates.");
+            logger.Info($"[MDBList] Ratings Fetch {(answered ? "complete" : "not complete")}: fetched {fetchedCount}/{totalCandidates} candidates.");
             progress?.Report(100);
             return answered;
         }

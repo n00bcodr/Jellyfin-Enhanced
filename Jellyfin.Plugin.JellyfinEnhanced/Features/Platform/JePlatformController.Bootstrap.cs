@@ -668,7 +668,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             catch (Exception ex)
             {
                 // The client falls back to fetching js/component-scripts.json itself.
-                _logger.Error($"Bootstrap: could not read the component-script manifest: {ex.Message}");
+                _logger.Error($"[Bootstrap] Could not read the component-script manifest: {ex.Message}");
             }
 
             IReadOnlyList<BootstrapComponentGroup>? componentGroups = null;
@@ -679,7 +679,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             catch (Exception ex)
             {
                 // The client then loads the whole manifest as one group.
-                _logger.Error($"Bootstrap: could not read the component-group file: {ex.Message}");
+                _logger.Error($"[Bootstrap] Could not read the component-group file: {ex.Message}");
             }
 
             var isAdmin = IsAdminUser();
@@ -771,7 +771,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 }
                 catch (Exception ex)
                 {
-                    _logger.Warning($"Bootstrap: could not check which Spoiler Guard titles the user may see: {ex.Message}");
+                    _logger.Warning($"[Bootstrap] Could not check which Spoiler Guard titles the user may see: {ex.Message}");
                     spoilerBlurSeries = null;
                 }
             }
@@ -800,7 +800,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 }
                 catch (Exception ex)
                 {
-                    _logger.Warning($"Bootstrap: could not list active sessions: {ex.Message}");
+                    _logger.Warning($"[Bootstrap] Could not list active sessions: {ex.Message}");
                 }
             }
 
@@ -847,7 +847,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             }
             catch (Exception ex)
             {
-                _logger.Error($"Bootstrap: failed to load {fileName} for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
+                _logger.Error($"[Bootstrap] Failed to load {fileName} for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return null;
             }
         }
@@ -867,7 +867,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Bootstrap: could not enumerate installed plugins: {ex.Message}");
+                _logger.Warning($"[Bootstrap] Could not enumerate installed plugins: {ex.Message}");
                 return false;
             }
         }

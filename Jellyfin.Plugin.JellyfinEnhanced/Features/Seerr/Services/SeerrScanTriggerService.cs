@@ -53,7 +53,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 _libraryManager.ItemAdded += OnItemAdded;
                 _subscribed = true;
             }
-            _logger.Info("[SeerrScan] Subscribed to library ItemAdded events");
+            _logger.Debug("[SeerrScan] Subscribed to library ItemAdded events");
         }
 
         private void OnItemAdded(object? sender, ItemChangeEventArgs e)

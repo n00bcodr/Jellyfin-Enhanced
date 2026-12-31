@@ -113,18 +113,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Events
                 }
                 catch (InvalidDataException ex)
                 {
-                    _logger.Warning($"SpoilerAutoEnable: skipping {userId}/{seriesIdN} due to corrupt spoilerblur.json: {ex.Message}");
+                    _logger.Warning($"[SpoilerGuard] SpoilerAutoEnable: skipping {userId}/{seriesIdN} due to corrupt spoilerblur.json: {ex.Message}");
                     return Task.CompletedTask;
                 }
 
                 if (changed > 0)
                 {
-                    _logger.Info($"SpoilerAutoEnable: enabled Spoiler Guard for series '{seriesName}' ({seriesIdN}) on first-play of S1E1 by user {userId}");
+                    _logger.Info($"[SpoilerGuard] SpoilerAutoEnable: enabled Spoiler Guard for series '{seriesName}' ({seriesIdN}) on first-play of S1E1 by user {userId}");
                 }
             }
             catch (Exception ex)
             {
-                _logger.Warning($"SpoilerAutoEnable: consumer failed: {ex.Message}");
+                _logger.Warning($"[SpoilerGuard] SpoilerAutoEnable: consumer failed: {ex.Message}");
             }
 
             return Task.CompletedTask;

@@ -195,7 +195,7 @@ public sealed class ArrProgressService(ArrQueueSnapshot queue, BridgeImportReadi
     private void LogSkipped(Guid id, Exception? exception = null)
     {
         if (logger.IsEnabled(LogLevel.Debug) && _loggedItems.TryAdd(id, true))
-            logger.LogDebug(exception, "Could not resolve arr progress for item {ItemId}", id);
+            logger.LogDebug(exception, "[Arr Search] Could not resolve arr progress for item {ItemId}", id);
     }
 
     private ArrProgressQueueView Read(PluginConfiguration config, bool arrival, DateTimeOffset now, bool interest = true)

@@ -70,7 +70,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                 // Never trust Seerr or a proxy to have enforced requestedBy: drop other people's rows before anything reads them.
                 (json, var dropped) = SeerrOwnRequests.KeepOwn(json, jellyseerrUser.Id.ToString(CultureInfo.InvariantCulture));
                 if (dropped > 0)
-                    _logger.Warning($"Seerr at {sourceUrl} did not limit own request updates to one user; {dropped} requests of other users were left out.");
+                    _logger.Warning($"[Requests] Seerr at {sourceUrl} did not limit own request updates to one user; {dropped} requests of other users were left out.");
 
                 // The Requests page drops what a rating limit hides, so the count must not include it.
                 // Spoiler Guard on the Requests page only hides posters and release/air dates — never rows or statuses.
@@ -118,7 +118,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Could not work out the request status changes for {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}: {ex.Message}");
+                _logger.Warning($"[Requests] Could not work out the request status changes for {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}: {ex.Message}");
                 return unknown;
             }
         }
@@ -140,7 +140,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                 or System.Text.Json.JsonException
                 or DecoderFallbackException)
             {
-                _logger.Warning($"requests-seen.json for {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} was empty or damaged ({ex.Message}); starting from the current requests.");
+                _logger.Warning($"[Requests] requests-seen.json for {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} was empty or damaged ({ex.Message}); starting from the current requests.");
                 return (new RequestsSeen(), true);
             }
         }
@@ -158,7 +158,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Could not read hidden-content.json while counting request updates for {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}: {ex.Message}");
+                _logger.Warning($"[Requests] Could not read hidden-content.json while counting request updates for {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}: {ex.Message}");
                 return (false, null);
             }
         }
@@ -178,7 +178,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                     var (json, error) = await SeerrHttpHelper.ReadResponseAsync(response, uri, aborted).ConfigureAwait(false);
                     if (error != null || json == null)
                     {
-                        _logger.Warning($"Seerr own requests fetch failed at {address}: status={error?.HttpStatus} - {error?.Message}");
+                        _logger.Warning($"[Requests] Seerr own requests fetch failed at {address}: status={error?.HttpStatus} - {error?.Message}");
                         continue;
                     }
 
@@ -186,7 +186,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                     if (JToken.Parse(json) is JObject root && root["results"] is JArray)
                         return (json, address);
 
-                    _logger.Warning($"Seerr own requests fetch at {address} gave no results array.");
+                    _logger.Warning($"[Requests] Seerr own requests fetch at {address} gave no results array.");
                 }
                 catch (OperationCanceledException) when (aborted.IsCancellationRequested)
                 {
@@ -194,7 +194,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
                 }
                 catch (Exception ex)
                 {
-                    _logger.Warning($"Seerr own requests fetch threw at {address}: {ex.Message}");
+                    _logger.Warning($"[Requests] Seerr own requests fetch threw at {address}: {ex.Message}");
                 }
             }
 

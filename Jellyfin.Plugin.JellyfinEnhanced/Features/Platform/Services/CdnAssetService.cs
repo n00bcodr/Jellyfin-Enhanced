@@ -664,7 +664,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 progress?.Report((double)done / total * 100);
             }
 
-            _logger.Info($"[CDN] Refreshed {ok}/{total} known assets into the local cache{(stale > 0 ? $"; {stale} could not be fetched, so their older copies stay in use" : string.Empty)}.");
+            var refreshed = $"[CDN] Refreshed {ok}/{total} known assets into the local cache{(stale > 0 ? $"; {stale} could not be fetched, so their older copies stay in use" : string.Empty)}.";
+            if (ok == total) _logger.Debug(refreshed);
+            else _logger.Info(refreshed);
         }
 
         // ── Disk cache helpers ──────────────────────────────────────────────────────

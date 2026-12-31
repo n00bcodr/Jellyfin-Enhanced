@@ -118,7 +118,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 }
                 catch (Exception ex)
                 {
-                    _logger.Debug($"[Auto-Season-Request] Error checking Jellyseerr at {url}: {ex.Message}");
+                    _logger.Debug($"[Auto-Season-Request] Error checking Seerr at {url}: {ex.Message}");
                 }
             }
 
@@ -330,7 +330,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
 
             if (jellyseerrStatus.IsRequested)
             {
-                _logger.Debug($"[Auto-Season-Request] Season {nextSeasonNumber} already requested in Jellyseerr for '{series.Name}'");
+                _logger.Debug($"[Auto-Season-Request] Season {nextSeasonNumber} already requested in Seerr for '{series.Name}'");
                 return;
             }
 
@@ -464,7 +464,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                     {
                         var totalSeasons = totalSeasonsProp.GetInt32();
                         // Says nothing about the numbers: a season can be called 2025. The list below knows which there are.
-                        _logger.Info($"[Auto-Season-Request] Jellyseerr reports {totalSeasons} total seasons for TMDB ID {tmdbId}");
+                        _logger.Info($"[Auto-Season-Request] Seerr reports {totalSeasons} total seasons for TMDB ID {tmdbId}");
                     }
 
                     bool hasRequest = false;
@@ -472,7 +472,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                         mediaInfoElement.ValueKind == JsonValueKind.Object &&
                         mediaInfoElement.TryGetProperty("requests", out var requestsArray))
                     {
-                        _logger.Info($"[Auto-Season-Request] Jellyseerr reports {requestsArray.GetArrayLength()} request(s) for TMDB ID {tmdbId}");
+                        _logger.Info($"[Auto-Season-Request] Seerr reports {requestsArray.GetArrayLength()} request(s) for TMDB ID {tmdbId}");
                         long newest = 0;
                         foreach (var request in requestsArray.EnumerateArray())
                         {
@@ -521,19 +521,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                             {
                                 var status = new SeasonStatus { IsKnown = IsSeasonKnown(mediaInfoElement, seasonNumber), IsRequested = hasRequest };
 
-                                _logger.Info($"[Auto-Season-Request] Season {seasonNumber} final status from Jellyseerr: Known={status.IsKnown}, Requested={status.IsRequested}");
+                                _logger.Info($"[Auto-Season-Request] Season {seasonNumber} final status from Seerr: Known={status.IsKnown}, Requested={status.IsRequested}");
                                 return status;
                             }
                         }
                     }
                 }
 
-                _logger.Info($"[Auto-Season-Request] Season {seasonNumber} not found in Jellyseerr response");
+                _logger.Info($"[Auto-Season-Request] Season {seasonNumber} not found in Seerr response");
                 return null;
             }
             catch (Exception ex)
             {
-                _logger.Warning($"[Auto-Season-Request] Error querying Jellyseerr: {ex.Message}");
+                _logger.Warning($"[Auto-Season-Request] Error querying Seerr: {ex.Message}");
             }
 
             return null;
@@ -586,7 +586,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
             var config = JellyfinEnhanced.Instance?.Configuration;
             if (config == null || string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
             {
-                _logger.Warning("[Auto-Season-Request] Jellyseerr configuration is missing");
+                _logger.Warning("[Auto-Season-Request] Seerr configuration is missing");
                 return AutoRequestResult.NotSent;
             }
 
