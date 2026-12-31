@@ -82,6 +82,12 @@
             .jellyseerr-rating { display: flex; align-items: center; gap: .3em; color: rgba(var(--jf-palette-text-primaryChannel, 255 255 255) / .72); }
             .cardText-first > a.jellyseerr-more-info-link { padding: 0 !important; margin: 0 !important; color: inherit; text-decoration: none; }
 
+
+            .layout-tv .je-more-info-modal .jellyseerr-request-button:focus,
+            .layout-tv .je-more-info-modal .jellyseerr-split-arrow:focus,
+            .layout-tv .jellyseerr-season-modal .jellyseerr-modal-button:focus {
+                box-shadow: inset 0 0 0 3px white, inset 0 0 0 5px #111 !important;
+            }
             .jellyseerr-request-button { display: flex; justify-content: center; align-items: center; gap: 0.5em; white-space: normal; text-align: center; padding: 0.6em 1.2em; line-height: 1.2; font-size: 0.9em; transition: background .2s, border-color .2s, color .2s, transform .2s; border-radius: 8px; border: none; font-weight: 600; cursor: pointer; position: relative; z-index: 10; }
             .jellyseerr-card .jellyseerr-button-collection { white-space: nowrap; padding: 0.6em 0.9em; font-size: 0.85em; gap: 0.4em; }
             @media (max-width: 600px) { .jellyseerr-card .jellyseerr-button-collection svg { display: none; } }

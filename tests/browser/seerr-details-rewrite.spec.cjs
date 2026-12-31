@@ -101,6 +101,34 @@ test('a release date stands whole beside its icon, however long the name of its 
   }))).toEqual(['September 17, 2026', 'November 27, 2026'].map(date => `${date} in 1 line(s), beside its icon`));
 });
 
+test('TV focus follows Request into the confirmation dialog without a pointer', { tag: '@desktop-only' }, async ({ page }) => {
+  await setup(page);
+  await page.evaluate(() => {
+    document.documentElement.classList.add('layout-tv');
+    window.JellyfinEnhanced.core.ui.isTvLayout = () => true;
+  });
+  await page.locator('.discover-card').click();
+  await fastForward(page, 100);
+  const action = modal(page).locator('.jellyseerr-request-button').first();
+  await expect(action).toBeFocused();
+  await expect(action).toHaveCSS('box-shadow', /inset/);
+
+  // Open the real shared dialog without sending a request to Seerr.
+  await page.evaluate(() => window.JellyfinEnhanced.jellyseerrModal.create({
+    title: 'Movie 603', bodyHtml: '', buttonText: 'Request', onSave() {}
+  }).show());
+  await fastForward(page, 300);
+  const cancel = page.locator('.jellyseerr-modal-button-secondary');
+  const request = page.locator('.jellyseerr-modal-button-primary');
+  await expect(cancel).toBeFocused();
+  await expect(cancel).toHaveCSS('box-shadow', /inset/);
+  await expect(action).not.toHaveCSS('box-shadow', /inset/);
+  await request.focus();
+  await fastForward(page, 300);
+  await expect(request).toHaveCSS('box-shadow', /inset/);
+  await expect(cancel).not.toHaveCSS('box-shadow', /inset/);
+});
+
 // A television is no phone; its size is set here. A long overview makes the left side the longer one, a short one the facts.
 for (const [width, height, count, side, sentences] of [[1280, 720, 40, 'short', 1], [1280, 720, 12, 'long', 150], [1920, 1080, 40, 'long', 150]]) test(`Read More pressed with the remote stays in the picture at ${width}x${height}, with ${count} studios beside a ${side} overview`, { tag: '@desktop-only' }, async ({ page }) => {
   await page.setViewportSize({ width, height });
