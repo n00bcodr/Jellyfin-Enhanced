@@ -2118,6 +2118,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#having-the-warnings-ready" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Having the warnings ready
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#request-budget" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3563,14 +3574,26 @@
 <li>A picked trigger nobody has voted on for this title is not shown, because no data is not the same as "does not happen".</li>
 <li>Everything else is folded behind <strong>+ N other triggers</strong>. Click it to expand and click again to fold.</li>
 </ul>
+<h3 id="having-the-warnings-ready">Having the warnings ready<a class="headerlink" href="#having-the-warnings-ready" title="Permanent link">&para;</a></h3>
+<p>DoesTheDogDie takes several seconds to answer, so the first visit to a title waits for its warnings. The <strong>Fetch Content Warnings from DoesTheDogDie</strong> task looks up new titles before anyone opens them.</p>
+<p><strong>How to use:</strong></p>
+<ol>
+<li>Open <strong>Dashboard</strong> → <strong>Scheduled Tasks</strong> and find <strong>Fetch Content Warnings from DoesTheDogDie</strong> under <strong>Jellyfin Enhanced</strong>. It is listed while <strong>Show Content Warnings</strong> is on.</li>
+<li>Run it once, or add a trigger, for example every night. It has no trigger of its own, so it uses no requests until you do.</li>
+</ol>
+<p>The task looks up movies and shows added to Jellyfin in the last 30 days, the newest first, and skips titles whose warnings are already known. It takes at most about ten titles a minute and stops when half of the month's requests are left, so people browsing always have some. The next run goes on from there. After a server restart and at the start of a month it looks up one title to learn how many requests are left.</p>
+<p>New titles get their votes over time, so what the task found counts for one day. Whoever opens the title later than that sees it at once, and JE refreshes it in the background with one request. If there was nothing to show, the page waits for the new answer instead.</p>
+<p>Older titles are left out on purpose: a whole library can need more requests than a month has, and DoesTheDogDie's terms allow a cache for speed but not a systematic download of their data.</p>
 <h3 id="request-budget">Request budget<a class="headerlink" href="#request-budget" title="Permanent link">&para;</a></h3>
 <p>DoesTheDogDie's free tier allows 1,000 requests a month for the whole server and is for non-commercial use only. Some keys have a higher allowance; the DoesTheDogDie card on the Overview tab shows what yours reports. JE keeps requests low:</p>
 <ul>
 <li>One shared cache serves every user, and your personal trigger filter is applied in the browser, so it costs nothing.</li>
-<li>A title that has not been opened before costs two requests. After that it costs none: results are kept for 30 days, and a title DoesTheDogDie does not know is remembered for 14 days.</li>
+<li>A title that has not been opened before costs two requests, and its warnings can take several seconds. One the <strong>Fetch Content Warnings from DoesTheDogDie</strong> task looked up more than a day ago costs one, or two if DoesTheDogDie did not know it then. After that it costs none: results are kept for 30 days, and a title DoesTheDogDie does not know is remembered for 14 days.</li>
+<li>When somebody opens a title whose results are older than 30 days, they see those at once. JE refreshes them in the background with one request, for later visits; the same browser can show the older ones for up to 30 minutes more. A title that had no warnings to show, or fewer than three votes on every trigger you picked, is waited for instead.</li>
 <li>Several people opening the same new title at once share one lookup.</li>
 <li>JE reads the remaining monthly and per-minute allowance from every response, stops looking up new titles when about 100 requests remain for the month, and pauses all lookups when DoesTheDogDie reports a rate limit. Lookups start again in the next month (UTC), with another API key, or when the DoesTheDogDie card on the Overview tab measures a higher allowance (it does so once each time the settings page is opened while lookups are stopped).</li>
 <li>One account can have at most 50 titles looked up in seven days (about 600 requests a month at most), so nobody can use up the month for everyone. Titles that are already cached do not count and keep showing.</li>
+<li>The <strong>Fetch Content Warnings from DoesTheDogDie</strong> task stops when half of the month's requests are left, and counts against nobody's 50 titles.</li>
 <li>When a refresh fails, the warnings already on record stay until a later one succeeds.</li>
 <li>The topic list for the picker is refreshed about once a month.</li>
 </ul>

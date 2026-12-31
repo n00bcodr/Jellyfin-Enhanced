@@ -3317,6 +3317,7 @@
 <p class="admonition-title">Free tier limits</p>
 <p>The free API tier is for non-commercial use and allows 1,000 requests a month (some keys get more; the Overview tab shows yours) and 30 per minute for the whole server. A commercial server needs their Commercial tier. Results are cached for weeks, so usage depends mostly on how many different titles are opened.</p>
 </div>
+<p>The first visit to a title waits some seconds for its warnings. The <a href="../other-features/#having-the-warnings-ready"><strong>Fetch Content Warnings from DoesTheDogDie</strong> task</a> can have those of new titles ready.</p>
 <h2 id="hidden-content">Hidden Content<a class="headerlink" href="#hidden-content" title="Permanent link">&para;</a></h2>
 <p><a class="je-open" href="../../open-in-jellyfin/?tab=pages&amp;card=hidden-content">Pages &gt; Hidden Content</a></p>
 <p>Manage Hidden Content's server settings and personal options.</p>
@@ -3455,6 +3456,11 @@
 <td><strong>Sync Ratings from MDBList to Jellyfin</strong></td>
 <td>None</td>
 <td>MDBList master, Sync switch, and usable cached data. Writes Jellyfin's rating fields locally.</td>
+</tr>
+<tr>
+<td><strong>Fetch Content Warnings from DoesTheDogDie</strong></td>
+<td>None</td>
+<td><strong>Show Content Warnings</strong> and a DoesTheDogDie key. Looks up the warnings of movies and shows added in the last 30 days, so that the first visit does not wait for them, and stops when half of the month's requests are left. Shows as failed when DoesTheDogDie did not answer for a title; what came in is kept.</td>
 </tr>
 <tr>
 <td><strong>Refresh Translation Cache</strong></td>
