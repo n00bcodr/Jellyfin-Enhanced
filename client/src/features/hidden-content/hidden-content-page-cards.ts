@@ -14,8 +14,6 @@ import { tmdbImage } from '../../core/tmdb-image';
  */
 (function () {
     if(!installOnce(host.JellyfinEnhanced,'hidden-content-page-cards'))return;
-  "use strict";
-
   const JE = host.JellyfinEnhanced;
   const internal = registry(JE, 'hiddenContentPage');
   const seerr = seerrPeers(JE, hiddenContentContext(JE));

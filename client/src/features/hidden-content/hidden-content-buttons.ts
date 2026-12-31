@@ -13,7 +13,6 @@ import { hideCard } from './hide-card';
  */
 (function (JE: HiddenHost) {
     if(!installOnce(JE,'hidden-content-buttons'))return;
-    'use strict';
     const internal = registry(JE, 'hiddenContent');
 
     const { hiddenIdSet, getSettings, hideItem, unhideTitle, getCardSurface, getCardItemId, getCardShow, askForCardShow, onShowsLearnt, confirmAndHide } = internal;

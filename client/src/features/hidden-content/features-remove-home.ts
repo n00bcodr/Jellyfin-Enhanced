@@ -16,7 +16,6 @@ import { hideCard, putStyle } from './hide-card';
  */
 (function(JE: HiddenHost) {
     if(!installOnce(JE,'features-remove-home'))return;
-    'use strict';
     const internal = registry(JE, 'features');
     const featureCtx = hiddenContentContext(JE);
 

@@ -83,7 +83,6 @@
   // client/src/features/hidden-content/hidden-content-init.ts
   (function(JE) {
     if (!installOnce(JE, "hidden-content-init")) return;
-    "use strict";
     const internal = registry(JE, "hiddenContent");
     const {
       injectCSS,

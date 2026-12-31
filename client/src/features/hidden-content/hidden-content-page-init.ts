@@ -11,8 +11,6 @@ import { liveFeature } from '../shared/live-feature';
  */
 (function () {
     if(!installOnce(host.JellyfinEnhanced,'hidden-content-page-init'))return;
-  "use strict";
-
   const JE = host.JellyfinEnhanced;
   const internal = registry(JE, 'hiddenContentPage');
 

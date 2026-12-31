@@ -185,7 +185,6 @@
   // client/src/features/hidden-content/hidden-content-page-state.ts
   (function() {
     if (!installOnce(host.JellyfinEnhanced, "hidden-content-page-state")) return;
-    "use strict";
     const JE = host.JellyfinEnhanced;
     const internal = registry(JE, "hiddenContentPage");
     const state = {

@@ -495,7 +495,6 @@
   // client/src/features/hidden-content/hidden-content-data.ts
   (function(JE) {
     if (!installOnce(JE, "hidden-content-data")) return;
-    "use strict";
     const internal = registry(JE, "hiddenContent");
     const debouncedSave = (...args) => internal.debouncedSave(...args);
     const showUndoToast = (...args) => internal.showUndoToast(...args);

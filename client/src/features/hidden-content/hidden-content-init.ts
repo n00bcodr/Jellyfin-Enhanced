@@ -12,7 +12,6 @@ import { isNamedByGuard } from './model';
  */
 (function (JE: HiddenHost) {
     if(!installOnce(JE,'hidden-content-init'))return;
-    'use strict';
     const internal = registry(JE, 'hiddenContent');
 
     const {

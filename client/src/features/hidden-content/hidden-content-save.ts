@@ -11,7 +11,6 @@ import { host, registry, type HiddenHost } from './host';
  */
 (function (JE: HiddenHost) {
     if(!installOnce(JE,'hidden-content-save'))return;
-    'use strict';
     const internal = registry(JE, 'hiddenContent');
 
     const { getHiddenData, assertWritable, rebaseOnto, storedList, storedText } = internal;

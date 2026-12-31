@@ -485,7 +485,6 @@
   // client/src/features/hidden-content/features-remove-home.ts
   (function(JE) {
     if (!installOnce(JE, "features-remove-home")) return;
-    "use strict";
     const internal = registry(JE, "features");
     const featureCtx = hiddenContentContext(JE);
     const showNotification = (message, type = "info") => {

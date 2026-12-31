@@ -196,7 +196,6 @@
   // client/src/features/hidden-content/hidden-content-dialogs.ts
   (function(JE) {
     if (!installOnce(JE, "hidden-content-dialogs")) return;
-    "use strict";
     const internal = registry(JE, "hiddenContent");
     const { getSettings, hideItem, unhideItem } = internal;
     const UNDO_TOAST_DURATION = 8e3;

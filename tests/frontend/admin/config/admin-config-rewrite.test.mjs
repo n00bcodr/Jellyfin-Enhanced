@@ -460,7 +460,7 @@ test('Custom Tabs sync plan: adds, keeps, removes only what JE owns', async () =
   assert.equal(r.changed, false);
   assert.equal(r.ownedUpdates.find(u => u.ownedKey === e.ownedKey).value, false);
   // Not owned: never removed.
-  r = planCustomTabsSync(cfg, {});
+  planCustomTabsSync(cfg, {});
   assert.equal(cfg.Tabs.length, 2);
   // Owned and no longer wanted: removed; the master flag alone turns it off.
   r = planCustomTabsSync(cfg, { [e.parentKey]: true, [e.autoKey]: true, [e.ownedKey]: true });

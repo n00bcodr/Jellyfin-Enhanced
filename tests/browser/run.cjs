@@ -43,8 +43,9 @@ const config = require('./playwright.config.cjs');
 const HANG_GUARD = config.timeout, EXPECT_TIMEOUT = config.expect.timeout;    // only a hang gets near them, on any machine
 
 // ---------------------------------------------------------------------------------------------------- the tests
-const projects = config.projects.filter(p => !options.project.length || options.project.some(n => new RegExp(`^${n.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*')}$`, 'i').test(p.name)));
-const unknown = options.project.filter(n => !config.projects.some(p => new RegExp(`^${n.replaceAll('*', '.*')}$`, 'i').test(p.name)));
+const named = (n, p) => new RegExp(`^${n.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*')}$`, 'i').test(p.name);
+const projects = config.projects.filter(p => !options.project.length || options.project.some(n => named(n, p)));
+const unknown = options.project.filter(n => !config.projects.some(p => named(n, p)));
 if (unknown.length) { console.error(`Project(s) ${unknown.map(n => `"${n}"`).join(', ')} not found. Available projects: ${config.projects.map(p => `"${p.name}"`).join(', ')}`); process.exit(1); }
 const wanted = options.files.map(text => { const [, file, line] = text.match(/^(.*?)(?::(\d+))?(?::\d+)?$/); return { file: new RegExp(file), line: line && Number(line) }; });
 const engineOf = project => project.use.defaultBrowserType || 'chromium';

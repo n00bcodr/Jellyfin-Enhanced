@@ -13,8 +13,6 @@ import { host, registry } from './host';
  */
 (function () {
     if(!installOnce(host.JellyfinEnhanced,'hidden-content-page-render'))return;
-  "use strict";
-
   const JE = host.JellyfinEnhanced;
   const internal = registry(JE, 'hiddenContentPage');
   const hiddenList = registry(JE, 'hiddenContent');

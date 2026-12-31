@@ -12,7 +12,6 @@ import { refusalBody, saysDamaged } from '../shared/damaged-list';
  */
 (function (JE: HiddenHost) {
     if(!installOnce(JE,'hidden-content-data'))return;
-    'use strict';
     const internal = registry(JE, 'hiddenContent');
 
     // Late-bound cross-module references (defined in the later-loaded

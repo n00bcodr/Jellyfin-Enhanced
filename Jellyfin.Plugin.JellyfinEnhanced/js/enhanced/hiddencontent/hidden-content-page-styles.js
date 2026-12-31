@@ -62,7 +62,6 @@
   // client/src/features/hidden-content/hidden-content-page-styles.ts
   (function() {
     if (!installOnce(host.JellyfinEnhanced, "hidden-content-page-styles")) return;
-    "use strict";
     const JE = host.JellyfinEnhanced;
     const internal = registry(JE, "hiddenContentPage");
     const CSS_STYLES = hidden_content_page_default;

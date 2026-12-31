@@ -7,8 +7,6 @@ import hiddenContentPageCss from './hidden-content-page.css';
  */
 (function () {
     if(!installOnce(host.JellyfinEnhanced,'hidden-content-page-styles'))return;
-  "use strict";
-
   const JE = host.JellyfinEnhanced;
   const internal = registry(JE, 'hiddenContentPage');
 

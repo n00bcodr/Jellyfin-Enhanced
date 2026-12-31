@@ -110,7 +110,6 @@
   // client/src/features/hidden-content/features-remove-multiselect.ts
   (function(JE) {
     if (!installOnce(JE, "features-remove-multiselect")) return;
-    "use strict";
     const internal = registry(JE, "features");
     const {
       showNotification,

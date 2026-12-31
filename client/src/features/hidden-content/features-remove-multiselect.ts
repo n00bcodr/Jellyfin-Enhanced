@@ -11,7 +11,6 @@ import { isPressKey, pressOnce } from '../../core/ui/held-key';
  */
 (function(JE: HiddenHost) {
     if(!installOnce(JE,'features-remove-multiselect'))return;
-    'use strict';
     const internal = registry(JE, 'features');
 
     const { showNotification, REMOVE_SURFACES, buildNativeActionSheetItem,

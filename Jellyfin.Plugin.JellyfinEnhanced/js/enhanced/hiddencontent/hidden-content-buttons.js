@@ -334,7 +334,6 @@
   // client/src/features/hidden-content/hidden-content-buttons.ts
   (function(JE) {
     if (!installOnce(JE, "hidden-content-buttons")) return;
-    "use strict";
     const internal = registry(JE, "hiddenContent");
     const { hiddenIdSet, getSettings, hideItem, unhideTitle, getCardSurface, getCardItemId, getCardShow, askForCardShow, onShowsLearnt, confirmAndHide } = internal;
     const syncs = /* @__PURE__ */ new WeakMap();

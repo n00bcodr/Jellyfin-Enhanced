@@ -10,8 +10,6 @@ import { hiddenContentStandalone } from './standalone';
  */
 (function () {
     if(!installOnce(host.JellyfinEnhanced,'hidden-content-page-nav'))return;
-  "use strict";
-
   const JE = host.JellyfinEnhanced;
   const internal = registry(JE, 'hiddenContentPage');
 

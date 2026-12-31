@@ -8,7 +8,6 @@ import hiddenContentCss from './hidden-content.css';
  */
 (function (JE: HiddenHost) {
     if(!installOnce(JE,'hidden-content-styles'))return;
-    'use strict';
     const internal = registry(JE, 'hiddenContent');
 
     // ============================================================

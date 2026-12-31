@@ -15,8 +15,6 @@ import { escapeHtml } from '../../core/ui/escape-html';
  */
 (function () {
     if(!installOnce(host.JellyfinEnhanced,'hidden-content-page-admin'))return;
-  "use strict";
-
   const JE = host.JellyfinEnhanced;
   const internal = registry(JE, 'hiddenContentPage');
   const seerr = seerrPeers(JE, hiddenContentContext(JE));

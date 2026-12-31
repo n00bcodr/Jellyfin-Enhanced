@@ -505,7 +505,7 @@ test('a genre list that failed keeps its heading with a retry, one that is empty
 
 test('DISCOVERY-RECOMMENDATIONS-014: a failed slider is retried after a minute, a good one is kept', async t => {
   let answer = async () => { throw new Error('offline'); };
-  const h = setup(t, { genres: type => answer(type) });
+  const h = setup(t, { genres: () => answer() });
   const P = h.load();
   assert.equal(await P.fetchGenreSlider('movie'), null, 'a failure is not an empty list');
   assert.equal(await P.fetchGenreSlider('movie'), null);

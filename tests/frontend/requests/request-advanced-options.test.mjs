@@ -44,7 +44,7 @@ function setup(t, { status = {}, admin = false, config = {}, answers = {}, signe
     session: { getEpoch: () => 0, isCurrent: value => value === 0, onUserChange() {} },
     requestManager: { clearCacheMatching() {} },
     cdn: { url: () => 'https://cdn.test/none.png', selfhst: () => 'https://cdn.test/seerr.svg' },
-    core: { api: { fetch: (url, options) => { gets.push(url); return get(url, options); },
+    core: { api: { fetch: (url, options) => { gets.push(url); return get(url); },
       plugin: (url, options) => { calls.push([url, plain(options)]); return post(url); } },
       ui: { addTouchTapListener() {}, addDelegatedTouchTapListener() {}, isTvLayout: () => false } }
   } });

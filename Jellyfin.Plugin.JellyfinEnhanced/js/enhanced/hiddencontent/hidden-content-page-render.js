@@ -388,7 +388,6 @@
   // client/src/features/hidden-content/hidden-content-page-render.ts
   (function() {
     if (!installOnce(host.JellyfinEnhanced, "hidden-content-page-render")) return;
-    "use strict";
     const JE = host.JellyfinEnhanced;
     const internal = registry(JE, "hiddenContentPage");
     const hiddenList = registry(JE, "hiddenContent");

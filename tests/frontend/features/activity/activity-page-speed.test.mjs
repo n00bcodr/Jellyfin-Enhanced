@@ -167,7 +167,7 @@ test('Activity: what others watch is not kept in the browser', async t => {
 });
 test('Activity: what was said before a right or a setting changed does not outlast a failure', async t => {
   let answer = () => ({ items: [play('a')] });
-  const browser = keptFixture(), h = activity(t, path => answer(path), {}, browser);
+  const browser = keptFixture(), h = activity(t, () => answer(), {}, browser);
   await h.page.renderForCustomTab(h.host, false);
   browser.since = Infinity;
   answer = () => { throw Object.assign(Error('starting'), { status: 503 }); };

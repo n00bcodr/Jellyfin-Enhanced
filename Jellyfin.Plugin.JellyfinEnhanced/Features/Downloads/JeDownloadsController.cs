@@ -153,7 +153,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads
 
             var permitted = await Shared.Parental.ParentalTitleBatch.PermittedAsync(
                 _parentalFilter,
-                rows.Select(row => ((string MediaType, int TmdbId)?)TitleOf(row)),
+                rows.Select(row => TitleOf(row)),
                 callerId?.ToString(),
                 _requestUsers.Get,
                 HttpContext.RequestAborted);

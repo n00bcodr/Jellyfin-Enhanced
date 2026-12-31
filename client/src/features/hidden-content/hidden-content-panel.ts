@@ -21,7 +21,6 @@ import { asGuardedNow } from './page-model';
  */
 (function (JE: HiddenHost) {
     if(!installOnce(JE,'hidden-content-panel'))return;
-    'use strict';
     JE.core.lifecycle?.register('hidden-content-links').addListener(document, 'click', followTitleLink);
     const internal = registry(JE, 'hiddenContent');
     const seerr = seerrPeers(JE, hiddenContentContext(JE));

@@ -404,7 +404,7 @@ test("a request of another person's session does not mark anything", async t => 
     url: 'http://jellyfin.test/web/index.html#/details?id=p1',
     items: { p1: { Id: 'p1', Type: 'Person' } },
     scripts: ['jellyseerr/discovery/person-discovery.js'],
-    onPost: (body, user) => postAnswer(body, user),
+    onPost: () => postAnswer(),
     routes: {
       '/JellyfinEnhanced/person/p1': () => jsonResponse({ name: 'Ann', tmdbId: '7' }),
       [`${SEERR}/person/7/combined_credits`]: () => jsonResponse({ cast, crew: [] }),

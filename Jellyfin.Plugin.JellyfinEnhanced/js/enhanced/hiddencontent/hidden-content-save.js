@@ -141,7 +141,6 @@
   // client/src/features/hidden-content/hidden-content-save.ts
   (function(JE) {
     if (!installOnce(JE, "hidden-content-save")) return;
-    "use strict";
     const internal = registry(JE, "hiddenContent");
     const { getHiddenData, assertWritable, rebaseOnto, storedList, storedText } = internal;
     function decodeAdded(value) {

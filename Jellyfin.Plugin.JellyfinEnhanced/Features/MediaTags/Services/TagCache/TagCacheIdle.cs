@@ -551,7 +551,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                         if (!await WarmAndRepublishSourceRatingsAsync().ConfigureAwait(false)) return;
                         WarmLogos(CancellationToken.None);
                         WarmScenes(CancellationToken.None);
-                        await RepublishWhileLiveAsync(() => RefreshLogos() | RefreshScenes()).ConfigureAwait(false);
+                        await RepublishWhileLiveAsync(() =>
+                        {
+                            var logos = RefreshLogos();
+                            return RefreshScenes() || logos; // Both, whatever the first one found.
+                        }).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (_disposed)
                     {

@@ -205,7 +205,6 @@
   // client/src/features/hidden-content/hidden-content-filter.ts
   (function(JE) {
     if (!installOnce(JE, "hidden-content-filter")) return;
-    "use strict";
     const internal = registry(JE, "hiddenContent");
     const { hiddenIdSet, hiddenIdsByScope, normalizeId, getSettings, shouldFilterSurface, getHiddenData, getHiddenCount, refresh } = internal;
     const addLibraryHideButtonsSoon = () => internal.addLibraryHideButtonsSoon();

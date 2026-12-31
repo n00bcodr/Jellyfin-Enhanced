@@ -12,8 +12,6 @@ import { holdFocus } from '../shared/modal-focus';
  */
 (function () {
     if(!installOnce(host.JellyfinEnhanced,'hidden-content-page-state'))return;
-  "use strict";
-
   const JE = host.JellyfinEnhanced;
   const internal = registry(JE, 'hiddenContentPage');
 
