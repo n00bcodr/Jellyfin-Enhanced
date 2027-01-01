@@ -360,6 +360,7 @@ public class PosterBlurFilterTests
     // The address with a version (tag) changes when a guard comes; the one without stays, and so would the clear copy of a proxy that keeps pictures.
     [Theory]
     [InlineData(null,"private, no-cache")][InlineData("","private, no-cache")][InlineData("abc123","public, max-age=31536000")]
+    [InlineData("sb-0011aabb-abc123","private, no-cache")] // a version a guarded answer handed out
     public async Task An_open_image_whose_address_has_no_version_is_not_for_a_proxy_to_keep(string? tag,string cache)
     {
         using var f=new Fixture(guarded:false);var original=new FileContentResult(PosterBlurTests.Source(),"image/png");
@@ -367,6 +368,14 @@ public class PosterBlurFilterTests
         Assert.Same(original,executed.Result);Assert.Equal(cache,http.Response.Headers.CacheControl.ToString());
         // What an unchanged picture is confirmed by, without sending it again.
         Assert.Equal("yesterday",http.Response.Headers.LastModified.ToString());Assert.False(http.Items.ContainsKey(SpoilerBlurImageFilter.NoStoreHttpContextItem));
+    }
+    // The clear picture of a paused account must not be kept under the address a guarded answer gave: it is the same one after the resume.
+    [Fact]
+    public async Task A_paused_accounts_open_image_is_not_kept_under_a_guarded_version()
+    {
+        using var f=new Fixture();f.SetPrefs(new SpoilerBlurUserPrefs{Enabled=false});var original=new FileContentResult(PosterBlurTests.Source(),"image/png");
+        var(executed,http)=await f.Run(original,item:f.Episode.Id,args:new Dictionary<string,object?>{{"tag","sb-0011aabb-abc123"}});
+        Assert.Same(original,executed.Result);Assert.Equal("private, no-cache",http.Response.Headers.CacheControl.ToString());
     }
     [Theory]
     [InlineData("Logo","Image","GetItemImage")][InlineData("Primary","Items","GetItems")][InlineData("Primary","Image","OtherAction")]

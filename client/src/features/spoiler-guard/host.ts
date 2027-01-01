@@ -74,6 +74,8 @@ export interface SpoilerSurface {
     followOnPage: (titles: ReadonlySet<string>, rules: boolean) => void;
     /** The guard was switched on while this page is open. */
     showOnOpenPage: () => void;
+    /** Adds or removes the guard buttons of the open page when the account was paused or resumed. Set while the guard runs. */
+    syncPause: (() => void) | undefined;
     bustSpoilerImageUrl: (url: string, cacheBuster: string, concerned?: (itemId: string, tag: string) => boolean) => string;
     confirmDisableSpoiler: () => Promise<boolean>;
     addSpoilerBlurButton: (itemId: string, visiblePage: Element, itemType?: string, versionIds?: readonly string[]) => void;
@@ -179,6 +181,7 @@ export function spoilerHost() {
   get appendSeerrToggle() { return required("appendSeerrToggle"); }, set appendSeerrToggle(value) { registry.appendSeerrToggle = value; },
   get buildSettingsHtml() { return required("buildSettingsHtml"); }, set buildSettingsHtml(value) { registry.buildSettingsHtml = value; },
   get wireSettings() { return required("wireSettings"); }, set wireSettings(value) { registry.wireSettings = value; },
+  get syncPause() { return registry.syncPause; }, set syncPause(value) { registry.syncPause = value; },
   get paintPrefs() { return required("paintPrefs"); }, set paintPrefs(value) { registry.paintPrefs = value; },
  };
  const ApiClient = {

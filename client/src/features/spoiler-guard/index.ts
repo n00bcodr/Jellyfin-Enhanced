@@ -33,6 +33,14 @@ const { JE, internal, ctx } = spoilerHost();
                 paused = internal.getUserPrefs().Enabled === false;
                 if (open) internal.showOnOpenPage();
             });
+            // The buttons follow the pause, whether it came from another tab (live) or from this one (its own save).
+            internal.syncPause = () => {
+                const off = internal.getUserPrefs().Enabled === false;
+                if (off === paused) return;
+                paused = off;
+                if (off) document.querySelectorAll('.je-spoiler-blur-btn, .je-spoiler-pending-btn').forEach(button => button.remove());
+                else internal.showOnOpenPage();
+            };
             return change => {
                 if (change.user) {
                     internal.installWatchedRefresh();
@@ -40,12 +48,7 @@ const { JE, internal, ctx } = spoilerHost();
                 }
                 const listed = change.documents.has('spoilerGuard') || change.user;
                 if (listed) internal.takeState(change.stored.spoilerGuard);
-                const off = internal.getUserPrefs().Enabled === false;
-                if (off !== paused) {
-                    paused = off;
-                    if (off) document.querySelectorAll('.je-spoiler-blur-btn, .je-spoiler-pending-btn').forEach(button => button.remove());
-                    else internal.showOnOpenPage();
-                }
+                internal.syncPause?.();
                 // A list that was saved counts as an answer that may be different, too.
                 if (change.config.has('SpoilerAutoEnableOnFirstPlay')) internal.paintPrefs?.();
                 if (change.config.size || (change.answers && !listed)) internal.rulesChanged();

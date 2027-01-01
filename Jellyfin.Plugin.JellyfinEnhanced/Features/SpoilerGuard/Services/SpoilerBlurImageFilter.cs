@@ -655,9 +655,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
         // Jellyfin's web client puts the image's tag into the address, and that changes with a guard (SpoilerFieldStripFilter
         // marks it wherever an answer names an image that can be covered). Without it the address stays, and Jellyfin calls the
         // picture public: a proxy told to keep pictures for a set time (nginx with proxy_cache_valid) then hands the clear one to
-        // whoever guards the title. A browser asks anyway: Jellyfin sends an Age.
+        // whoever guards the title. A browser asks anyway: Jellyfin sends an Age. A version that carries Spoiler Guard's own
+        // "sb-" token was handed out with a guarded answer and comes back unchanged when the guard does: the clear picture of
+        // a paused account or a switched off title must not be kept under it, or it is shown again once the guard is on.
         private static bool HasVersion(ActionExecutingContext context)
-            => context.ActionArguments.TryGetValue("tag", out var tag) && !string.IsNullOrEmpty(tag as string);
+            => context.ActionArguments.TryGetValue("tag", out var tag) && tag is string { Length: > 0 } version
+                && ImageTagDecoration.Parse(version).CacheBust == null;
 
         // Only the browser keeps a copy, and asks whether it still holds: "not modified" for an open image, the protected one once it is guarded.
         private static void RegisterAskFirstOnStarting(Microsoft.AspNetCore.Http.HttpContext httpContext)
