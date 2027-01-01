@@ -7,7 +7,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.ArrSearch.Services.Acquire;
 /// <summary>One history-confirmed import, without upstream display data or credentials.</summary>
 internal sealed record ArrImport(
     string InstanceKey, bool Movie, long HistoryId, string ImportedPath, string? TitlePath,
-    int ProviderId, int? Season, int? Episode, int? EpisodeEnd = null);
+    int ProviderId, int? Season, int? Episode, int? EpisodeEnd = null,
+    DateTimeOffset? ImportedAt = null);
 
 /// <summary>Picks up stable imports by refreshing just their known item or the affected folder paths.</summary>
 internal sealed class JellyfinBridge(
@@ -15,6 +16,7 @@ internal sealed class JellyfinBridge(
 {
     private const int Capacity = 500;
     private static readonly TimeSpan FileVisibilityGrace = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan OldImport = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan ValidationBudget = TimeSpan.FromMinutes(2);
 
     /// <summary>When an item is read again whose first tries did not end well, counted from the end of those. After the last one Jellyfin's next scan does it.</summary>
@@ -306,7 +308,11 @@ internal sealed class JellyfinBridge(
         {
             pending.FirstMissingAt ??= now;
             if (now - pending.FirstMissingAt < FileVisibilityGrace) return false;
-            logger.Info($"[Arr Arrival] Import at {file} did not become visible. Leaving it to Jellyfin's scan.");
+            // After a start the last imports are read again, and a file replaced meanwhile is rightly gone.
+            if (import.ImportedAt is { } imported && pending.FirstMissingAt - imported > OldImport)
+                logger.Debug($"[Arr Arrival] The file of an earlier import is no longer there: {file}");
+            else
+                logger.Info($"[Arr Arrival] Import at {file} did not become visible. Leaving it to Jellyfin's scan.");
             return true;
         }
         var item = library.FindByPath(file);

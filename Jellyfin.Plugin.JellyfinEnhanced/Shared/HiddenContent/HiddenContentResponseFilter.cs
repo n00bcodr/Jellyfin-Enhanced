@@ -128,7 +128,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
         {
             if (!_warnedShapeMismatch.TryAdd(surface, true)) return;
             var actualType = result?.GetType().FullName ?? "(null)";
-            logger.Warning($"HC filter: {handlerName} for surface '{surface}' got an unexpected response shape ({actualType}); filter is no-op for this endpoint. Likely a Jellyfin upgrade changed the response type. Re-warns hourly.");
+            logger.Warning($"[HiddenContent] {handlerName} for surface '{surface}' got an unexpected response shape ({actualType}); filter is no-op for this endpoint. Likely a Jellyfin upgrade changed the response type. Re-warns hourly.");
         }
 
         private readonly UserConfigurationManager _configManager;
@@ -216,7 +216,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
             }
             catch (Exception ex)
             {
-                _logger.Error($"HC response filter handler failed for surface '{string.Join("+", surfaces)}' — entries will pass through unfiltered for this request: {ex.Message}");
+                _logger.Error($"[HiddenContent] HC response filter handler failed for surface '{string.Join("+", surfaces)}' — entries will pass through unfiltered for this request: {ex.Message}");
             }
         }
 
@@ -375,7 +375,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
                 // Dedup once per user per process so a corrupt file doesn't spam Error on every matched request.
                 if (_warnedReadFailure.TryAdd(userId, true))
                 {
-                    _logger.Error($"HC response filter: failed to read hidden-content.json for user {userId} — {(known ? "the list as last read is used" : read ? "what can still be read of it is used" : left != null ? "what can still be read of it is used, other entries will pass through unfiltered" : "entries will pass through unfiltered")} until the file is repaired: {ex.Message}");
+                    _logger.Error($"[HiddenContent] Failed to read hidden-content.json for user {userId} — {(known ? "the list as last read is used" : read ? "what can still be read of it is used" : left != null ? "what can still be read of it is used, other entries will pass through unfiltered" : "entries will pass through unfiltered")} until the file is repaired: {ex.Message}");
                 }
                 read |= known;
             }
@@ -500,7 +500,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.HiddenContent
             }
             catch (Exception ex)
             {
-                _logger.Warning($"HC filter: the show of {itemId} could not be looked up: {ex.Message}");
+                _logger.Warning($"[HiddenContent] The show of {itemId} could not be looked up: {ex.Message}");
                 return null;
             }
         }

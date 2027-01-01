@@ -77,13 +77,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                 var stored = QualityTagImageStore.Store(label, data, out var error, expected);
                 if (stored is null && error is null && expected is not null) return Conflict(DescribeQualityTagImage(label, slug, QualityTagImageStore.Current.Of(label)));
                 if (stored is null) return BadRequest(new { Error = error ?? "The image was refused." });
-                _logger.Info($"Quality tag image for {label} stored ({stored.Width}x{stored.Height})");
+                _logger.Info($"[MediaTags] Quality tag image for {label} stored ({stored.Width}x{stored.Height})");
                 LiveState.Current.EverybodyChanged();
                 return new JsonResult(DescribeQualityTagImage(label, stored.Slug, stored));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                _logger.Error($"Could not store the quality tag image for {label}: {ex.Message}");
+                _logger.Error($"[MediaTags] Could not store the quality tag image for {label}: {ex.Message}");
                 return StatusCode(500, new { Error = "The image could not be saved. Check the server log." });
             }
         }
@@ -104,14 +104,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
                 if (QualityTagImageStore.Remove(label, expected) is not { } removed) return Conflict(DescribeQualityTagImage(label, slug, QualityTagImageStore.Current.Of(label)));
                 if (removed)
                 {
-                    _logger.Info($"Quality tag image for {label} removed");
+                    _logger.Info($"[MediaTags] Quality tag image for {label} removed");
                     LiveState.Current.EverybodyChanged();
                 }
                 return NoContent();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                _logger.Error($"Could not remove the quality tag image for {label}: {ex.Message}");
+                _logger.Error($"[MediaTags] Could not remove the quality tag image for {label}: {ex.Message}");
                 return StatusCode(500, new { Error = "The image could not be removed. Check the server log." });
             }
         }

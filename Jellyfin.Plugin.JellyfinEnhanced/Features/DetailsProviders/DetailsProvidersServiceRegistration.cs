@@ -27,6 +27,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 serviceCollection.AddTransient<MdblistRatingsFetchTask>();
                 serviceCollection.AddTransient<MdblistRatingsSyncTask>();
                 serviceCollection.AddTransient<ClearTranslationCacheTask>();
+                serviceCollection.AddTransient<ContentWarningsFetchTask>();
             return serviceCollection;
         }
     }

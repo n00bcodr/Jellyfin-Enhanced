@@ -91,7 +91,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Parental filter lookup failed for {type}/{tmdbId}: {ex.Message}");
+                _logger.Warning($"[SeerrParentalFilter] Parental filter lookup failed for {type}/{tmdbId}: {ex.Message}");
                 return TitleCheck.Unchecked;
             }
         }

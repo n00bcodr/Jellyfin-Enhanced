@@ -53,7 +53,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             if (attempt.Error != null)
                 throw new InvalidOperationException($"What is leaving soon could not be read at {ServerTime(attempt.At)} ({attempt.Error}). "
                     + $"The first run after {ServerTime(attempt.Next)} asks again. The Jellyfin Enhanced log says more.");
-            _logger.Debug("[LeavingSoon] Scheduled refresh checked (it only contacts the source once the refresh interval has passed).");
             progress.Report(100);
         }
 

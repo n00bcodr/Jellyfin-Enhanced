@@ -63,7 +63,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
 
             if (string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
             {
-                _logger.Warning("Seerr configuration is missing. Cannot look up user ID.");
+                _logger.Warning("[Seerr] Seerr configuration is missing. Cannot look up user ID.");
                 return default;
             }
 
@@ -115,7 +115,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
                         // Distinct error logging by class lets admins triage
                         // (HTML response = reverse proxy, 401 = key wrong, etc.)
                         if (OutageLog.IsNews("Seerr users " + url, $"{error.Code} {error.HttpStatus}"))
-                            _logger.Warning($"Failed to fetch users from Seerr at {url}: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
+                            _logger.Warning($"[Seerr] Failed to fetch users from Seerr at {url}: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
                         continue;
                     }
 
@@ -129,12 +129,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
                     }
 
                     listed.Add(url);
-                    _logger.Info($"No matching Jellyfin User ID found in the {read} users from {url}");
+                    _logger.Info($"[Seerr] No matching Jellyfin User ID found in the {read} users from {url}");
                 }
                 catch (Exception ex)
                 {
                     if (OutageLog.IsNews("Seerr users " + url, ex.Message))
-                        _logger.Error($"Exception while trying to get Seerr user ID from {url}: {ex.Message}");
+                        _logger.Error($"[Seerr] Exception while trying to get Seerr user ID from {url}: {ex.Message}");
                 }
             }
 
@@ -149,7 +149,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
             var importUnanswered = false;
             if (allowAutoImport && config.JellyseerrAutoImportUsers && listed.Count > 0 && !SettingsChanged())
             {
-                _logger.Info($"User not found in Jellyseerr. Attempting just-in-time import for Jellyfin User ID {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}...");
+                _logger.Info($"[Seerr] User not found in Seerr. Attempting just-in-time import for Jellyfin User ID {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}...");
                 (var importedUser, importDefinite, importUnanswered) = await TryAutoImportJellyseerrUser(jellyfinUserId, urls, listed, apiKey, generation, httpClient);
                 if (importedUser != null)
                 {
@@ -172,7 +172,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
 
             // Without a list nobody knows whether there is such a user, and the reason is in the log already.
             if (listed.Count > 0)
-                _logger.Warning($"Could not find or import a matching Seerr user for Jellyfin User ID {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} after checking all URLs.");
+                _logger.Warning($"[Seerr] Could not find or import a matching Seerr user for Jellyfin User ID {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} after checking all URLs.");
             // An answer about the Seerr of earlier settings says nothing about the present one, and an import that Seerr is
             // still at, or never got, may end with an account.
             return (null, listed.Count == 0 || importUnanswered || SettingsChanged());
@@ -251,7 +251,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
                     var emailTaken = importError?.Message?.Contains("unique constraint", StringComparison.OrdinalIgnoreCase) == true;
                     if (importError != null && !emailTaken)
                     {
-                        _logger.Warning($"Failed to auto-import user to Jellyseerr at {url}: code={importError.Code} status={importError.HttpStatus} cf-ray={importError.CfRay} — {importError.Message}");
+                        _logger.Warning($"[Seerr] Failed to auto-import user to Seerr at {url}: code={importError.Code} status={importError.HttpStatus} cf-ray={importError.CfRay} — {importError.Message}");
                         // Only Seerr's own refusal says something about the user; a 5xx or a proxy's page does not.
                         unanswered |= Shared.Seerr.SeerrRequestOutcomes.ForUpstreamError(importError) != Shared.Seerr.SeerrRequestOutcome.Rejected;
                         // Behind a gateway's error or a proxy's page Seerr may still be at it.
@@ -267,19 +267,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
                         var user = importedUsers?.FirstOrDefault(u => string.Equals(u.JellyfinUserId, normalizedUserId, StringComparison.OrdinalIgnoreCase));
                         if (user != null)
                         {
-                            _logger.Info($"Auto-imported Seerr user ID {user.Id} for Jellyfin User {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}");
+                            _logger.Info($"[Seerr] Auto-imported Seerr user ID {user.Id} for Jellyfin User {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}");
                             return (user, true, false);
                         }
 
                         // Some Jellyseerr versions return an empty array even on success (user already existed
                         // but wasn't in the import response). Fall back to a full user list query to find them.
-                        _logger.Info($"Import succeeded at {url} but user not in response. Doing fresh lookup...");
+                        _logger.Info($"[Seerr] Import succeeded at {url} but user not in response. Doing fresh lookup...");
                     }
 
                     var (found, _, lookupError) = await FindInListAsync(httpClient, url, apiKey, jellyfinUserId, generation, shareInFlight: false, userLists: null);
                     if (found != null)
                     {
-                        _logger.Info($"Found Seerr user ID {found.Id} for Jellyfin User {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} via fresh lookup");
+                        _logger.Info($"[Seerr] Found Seerr user ID {found.Id} for Jellyfin User {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} via fresh lookup");
                         return (found, true, false);
                     }
 
@@ -288,14 +288,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
                         // The import went through but the list could not be read, so nothing is known about the user yet.
                         unanswered = true;
                         silent |= listed.Contains(url);
-                        _logger.Debug($"Fresh lookup at {url} failed: code={lookupError.Code} status={lookupError.HttpStatus} cf-ray={lookupError.CfRay}");
+                        _logger.Debug($"[Seerr] Fresh lookup at {url} failed: code={lookupError.Code} status={lookupError.HttpStatus} cf-ray={lookupError.CfRay}");
                         continue;
                     }
 
                     if (emailTaken)
                     {
                         // Won't resolve on retry, at no address.
-                        _logger.Warning($"Could not auto-import Jellyfin User ID {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}: an existing Jellyseerr account has a conflicting email (possibly from a previous user that was renamed or deleted). Remove the conflicting user in Jellyseerr to resolve this.");
+                        _logger.Warning($"[Seerr] Could not auto-import Jellyfin User ID {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}: an existing Seerr account has a conflicting email (possibly from a previous user that was renamed or deleted). Remove the conflicting user in Seerr to resolve this.");
                         return (null, true, false);
                     }
 
@@ -308,7 +308,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
                     // Network errors are transient — try the next URL
                     unanswered = true;
                     silent |= listed.Contains(url);
-                    _logger.Debug($"Connection error during auto-import for Jellyfin User {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} at {url}: {ex.Message}");
+                    _logger.Debug($"[Seerr] Connection error during auto-import for Jellyfin User {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} at {url}: {ex.Message}");
                 }
                 catch (Exception ex) when (ex is JsonException or InvalidOperationException)
                 {
@@ -316,14 +316,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
                     // It says nothing about the user.
                     unanswered = true;
                     silent |= listed.Contains(url);
-                    _logger.Warning($"Invalid response from Jellyseerr during auto-import for Jellyfin User {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} at {url}: {ex.Message}");
+                    _logger.Warning($"[Seerr] Invalid response from Seerr during auto-import for Jellyfin User {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} at {url}: {ex.Message}");
                 }
                 catch (Exception ex)
                 {
                     // Mostly HttpClient's timeout, a TaskCanceledException: no caller can cancel this. Try the next URL.
                     unanswered = true;
                     silent |= listed.Contains(url);
-                    _logger.Warning($"No answer from Jellyseerr during auto-import for Jellyfin User {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} at {url}: {ex.Message}");
+                    _logger.Warning($"[Seerr] No answer from Seerr during auto-import for Jellyfin User {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} at {url}: {ex.Message}");
                 }
             }
 

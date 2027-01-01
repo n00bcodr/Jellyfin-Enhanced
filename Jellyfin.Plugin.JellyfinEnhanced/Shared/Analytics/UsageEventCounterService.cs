@@ -201,7 +201,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Analytics
                 {
                     _logger.Warning($"[Analytics] Dropped {dropped} unknown/invalid persisted usage counter(s) from a previous build.");
                 }
-                _logger.Info($"[Analytics] Loaded {_counters.Count} usage counter(s) for period {_periodStart}");
+                _logger.Debug($"[Analytics] Loaded {_counters.Count} usage counter(s) for period {_periodStart}");
             }
             catch (IOException ex)
             {

@@ -79,7 +79,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental
                 // Over budget or fetch faulted -> cannot verify -> fail closed.
                 if (ex is not OperationCanceledException)
                 {
-                    _logger.Debug($"Parental filter: lookup for {mediaType}/{tmdbId} failed: {ex.Message}");
+                    _logger.Debug($"[SeerrParentalFilter] Lookup for {mediaType}/{tmdbId} failed: {ex.Message}");
                 }
 
                 return null;
@@ -106,7 +106,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental
                 catch (Exception ex)
                 {
                     // Timeouts and transport faults count as "could not verify" too.
-                    _logger.Debug($"Parental filter: lookup failed for {mediaType}/{tmdbId}: {ex.Message}");
+                    _logger.Debug($"[SeerrParentalFilter] Lookup failed for {mediaType}/{tmdbId}: {ex.Message}");
                 }
 
                 var now = DateTime.UtcNow;
@@ -313,7 +313,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental
             }
             catch (Exception ex)
             {
-                _logger.Debug($"Parental filter: could not score certification '{cert.Certification}' ({cert.Iso}): {ex.Message}");
+                _logger.Debug($"[SeerrParentalFilter] Could not score certification '{cert.Certification}' ({cert.Iso}): {ex.Message}");
                 return unrated;
             }
         }
@@ -369,7 +369,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental
                 if (tmdbFirst && !first.IsCompleted)
                 {
                     PauseTmdb();
-                    _logger.Debug($"Parental filter: TMDB is slow to answer for {mediaType}/{tmdbId}; asking Seerr too");
+                    _logger.Debug($"[SeerrParentalFilter] TMDB is slow to answer for {mediaType}/{tmdbId}; asking Seerr too");
                 }
 
                 var second = tmdbFirst ? Seerr() : Tmdb();
@@ -412,7 +412,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental
             }
             catch (Exception ex)
             {
-                _logger.Debug($"Parental filter: TMDB certification fetch failed for {mediaType}/{tmdbId}: {ex.Message}");
+                _logger.Debug($"[SeerrParentalFilter] TMDB certification fetch failed for {mediaType}/{tmdbId}: {ex.Message}");
                 return null;
             }
         }
@@ -466,7 +466,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental
                 }
                 catch (Exception ex)
                 {
-                    _logger.Debug($"Parental filter: Seerr detail fetch failed for {mediaType}/{tmdbId} at {url}: {ex.Message}");
+                    _logger.Debug($"[SeerrParentalFilter] Seerr detail fetch failed for {mediaType}/{tmdbId} at {url}: {ex.Message}");
                 }
             }
 

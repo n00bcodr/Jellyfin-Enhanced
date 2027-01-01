@@ -106,7 +106,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             }
             catch (Exception ex)
             {
-                _logger.Warning($"SpoilerNextUnwatchedService: unsubscribe on Dispose threw: {ex.Message}");
+                _logger.Warning($"[SpoilerGuard] SpoilerNextUnwatchedService: unsubscribe on Dispose threw: {ex.Message}");
             }
         }
 
@@ -134,7 +134,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 if (_computeFailureLogBudget > 0)
                 {
                     _computeFailureLogBudget--;
-                    _logger.Warning($"Spoiler Guard could not read the next episodes of {seriesIds.Count} series, so their unwatched episodes stay hidden: {ex.Message}");
+                    _logger.Warning($"[SpoilerGuard] Could not read the next episodes of {seriesIds.Count} series, so their unwatched episodes stay hidden: {ex.Message}");
                 }
 
                 return seriesIds.Distinct().ToDictionary(id => id, _ => (NextUnwatchedBoundary?)null);

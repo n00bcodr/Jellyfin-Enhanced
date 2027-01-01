@@ -88,7 +88,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
                 }
                 catch (Exception ex)
                 {
-                    logger.Warning($"Could not read the Seerr streaming region from a Seerr URL: {ex.Message}");
+                    logger.Warning($"[Seerr] Could not read the Seerr streaming region from a Seerr URL: {ex.Message}");
                     continue;
                 }
 

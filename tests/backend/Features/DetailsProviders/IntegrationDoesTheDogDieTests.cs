@@ -1,5 +1,10 @@
+using System.Security.Claims;
+using JE.Tests.Api;
+using Jellyfin.Plugin.JellyfinEnhanced.Configuration;
+using Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Models;
 using Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services;
+using Microsoft.AspNetCore.Mvc;
 
 namespace JE.Tests.Features.DetailsProviders;
 
@@ -101,7 +106,121 @@ public class IntegrationDoesTheDogDieTests
             request.RequestUri!.Query.Length > 0 ? "[{\"id\":9,\"itemTypeId\":15,\"itemTypeName\":\"Movie\"}]" : "{\"name\":\"Film\"}")));
         using var service = new DoesTheDogDieService(transport, f.Core.Paths.Object, f.Core.Logger);
         Assert.Equal("a dog dies", Assert.Single((await service.GetWarningsAsync("movie", "1", "user", default)).Topics).Name);
-        Assert.Equal(2, transport.Calls);
+        await Until.True(() => !service.NeedsFetch("movie", "1"), "the refresh ends");
+        Assert.Equal("a dog dies", Assert.Single((await service.GetWarningsAsync("movie", "1", "user", default)).Topics).Name);
+        Assert.Equal(1, transport.Calls);
+    }
+
+    // The page waits for this answer, and DoesTheDogDie takes seconds. A viewer who leaves ends no refresh.
+    [Fact]
+    public async Task WarningsPastTheirTimeAreShownAtOnceAndRefreshedForTheNextViewer()
+    {
+        using var f = WithWarningsFromLastMonth();
+        var answer = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var transport = new IntegrationTransport((_, ct) => answer.Task.WaitAsync(ct));
+        using var service = new DoesTheDogDieService(transport, f.Core.Paths.Object, f.Core.Logger);
+        using var visit = new CancellationTokenSource();
+        foreach (var viewer in new[] { "first", "second" })
+        {
+            var shown = service.GetWarningsAsync("movie", "1", viewer, visit.Token);
+            Assert.True(shown.IsCompletedSuccessfully, $"the {viewer} viewer waits for DoesTheDogDie");
+            Assert.Equal(9, Assert.Single((await shown).Topics).Yes);
+        }
+
+        Assert.Equal(1, transport.Calls);
+        await visit.CancelAsync();
+        answer.SetResult(IntegrationTransport.Response(Film("1", yes: 12)));
+        await Until.True(() => !service.NeedsFetch("movie", "1"), "the refresh ends");
+        Assert.Equal(12, Assert.Single((await service.GetWarningsAsync("movie", "1", "third", default)).Topics).Yes);
+        Assert.Equal(1, transport.Calls);
+    }
+
+    // A film opened around its release has no votes yet, or too few for the page to show one. "No warnings" is no answer a month
+    // later: the page waits for the new one, which comes without the search.
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(2, 0)]
+    [InlineData(1, 9)]
+    public async Task ATitleThatHadNoWarningsToShowLastMonthIsWaitedFor(int yes, int no)
+    {
+        using var f = WithWarningsFromLastMonth(yes, no);
+        using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response(Film("1", yes: 12))));
+        using var service = new DoesTheDogDieService(transport, f.Core.Paths.Object, f.Core.Logger);
+        Assert.Equal(12, Assert.Single((await service.GetWarningsAsync("movie", "1", "user", default)).Topics).Yes);
+        Assert.Equal(1, transport.Calls);
+    }
+
+    // Who picked triggers sees only those: "0 of your 0 triggers reported" is no answer a month later either. Topic 1 is the one
+    // that now has votes, on topic 2 enough people had voted a month ago already.
+    [Theory]
+    [InlineData("1", 0, 12)]
+    [InlineData("1", 1, 12)]
+    [InlineData("1", 3, 0)]
+    [InlineData("2", 0, 0)]
+    [InlineData("1,2", 0, 0)]
+    [InlineData("", 0, 0)]
+    public async Task AViewerWhoPickedTriggersIsWaitedForWhenNoneOfThoseHadVotesLastMonth(string picks, int votesAgainst, int yes)
+    {
+        using var f = WithWarningsFromLastMonth(0, votesAgainst, new DddTopicStat { Id = 2, Name = "there are jump scares", Yes = 7 });
+        var viewer = Guid.NewGuid();
+        f.Core.Manager.SaveUserConfiguration(viewer.ToString("N"), "ddd-triggers.json",
+            new DddSettings { Triggers = [.. picks.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse)] });
+        using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response(Film("1", yes: 12))));
+        using var service = new DoesTheDogDieService(transport, f.Core.Paths.Object, f.Core.Logger);
+        f.Plugin.Configuration.DoesTheDogDieEnabled = true;
+        var controller = (JeDetailsProvidersController)ApiAssetTests.Controller(typeof(JeDetailsProvidersController), f.Core, transport, service, f.Core.Manager);
+        controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("Jellyfin-UserId", viewer.ToString())], "test"));
+
+        var shown = Assert.IsType<DddCacheEntry>(Assert.IsType<OkObjectResult>(await controller.GetDoesTheDogDie("movie", "1", default)).Value);
+
+        Assert.Equal(yes, shown.Topics.Where(t => t.Id == 1).Sum(t => t.Yes));
+        await Until.True(() => !service.NeedsFetch("movie", "1"), "the refresh ends");
+        Assert.Equal(1, transport.Calls);
+    }
+
+    // The search takes four seconds and costs a request of the month. It is for a title whose saved id is of no use any more.
+    [Theory]
+    [InlineData(200, "1", "/items/9", 9)]
+    [InlineData(404, "1", "/items/9 /items?tmdb=1 /items/10", 10)]
+    [InlineData(200, "2", "/items/9 /items?tmdb=1 /items/10", 10)]
+    [InlineData(200, "null", "/items/9 /items?tmdb=1 /items/10", 10)]
+    [InlineData(200, "null", "/items/9 /items?tmdb=1", 9)]
+    [InlineData(410, "1", "/items/9 /items?tmdb=1 /items/10", 10)]
+    public async Task ARefreshAsksForTheSavedItemAndSearchesOnlyWhenThatIsGoneOrAnotherTitlesNow(int status, string tmdbId, string requests, int itemId)
+    {
+        using var f = WithWarningsFromLastMonth();
+        var asked = new List<string>();
+        using var transport = new IntegrationTransport((request, _) =>
+        {
+            var path = request.RequestUri!.PathAndQuery.Replace("/api/v3", string.Empty, StringComparison.Ordinal);
+            asked.Add(path);
+            return Task.FromResult(path == "/items/9" ? IntegrationTransport.Response(Film(tmdbId, yes: 12), status)
+                : IntegrationTransport.Response(path == "/items/10" ? Film("1", yes: 12) : $$"""[{"id":{{itemId}},"itemTypeId":15,"itemTypeName":"Movie"}]"""));
+        });
+        using var service = new DoesTheDogDieService(transport, f.Core.Paths.Object, f.Core.Logger);
+
+        await service.GetWarningsAsync("movie", "1", "user", default);
+        await Until.True(() => !service.NeedsFetch("movie", "1"), "the refresh ends");
+
+        Assert.Equal(requests, string.Join(' ', asked));
+        var refreshed = await service.GetWarningsAsync("movie", "1", "user", default);
+        Assert.Equal((itemId, 12), (refreshed.ItemId, Assert.Single(refreshed.Topics).Yes));
+    }
+
+    private static string Film(string tmdbId, int yes) =>
+        $$"""{"name":"Film","tmdbId":{{tmdbId}},"topicItemStats":[{"topicId":1,"topicName":"a dog dies","yesSum":{{yes}},"noSum":1}]}""";
+
+    private static ApiPluginFixture WithWarningsFromLastMonth(int yes = 9, int no = 1, params DddTopicStat[] others)
+    {
+        var f = new ApiPluginFixture();
+        f.Plugin.Configuration.DoesTheDogDieApiKey = "key";
+        Directory.CreateDirectory(f.Core.ConfigRoot);
+        File.WriteAllText(Path.Combine(f.Core.ConfigRoot, "ddd-cache.json"), System.Text.Json.JsonSerializer.Serialize(new DddCacheDiskFormat
+        {
+            SchemaVersion = 2,
+            Items = new() { ["movie-1"] = new() { Found = true, Confirmed = true, ItemId = 9, Topics = [.. yes + no == 0 ? others : [new() { Id = 1, Name = "a dog dies", Yes = yes, No = no }, .. others]], FetchedAtUnixMs = DateTimeOffset.UtcNow.AddDays(-31).ToUnixTimeMilliseconds() } },
+        }));
+        return f;
     }
 
     // Upstream #1204: the service calls a show "TV Show", so shows are told from movies by the id of their type.

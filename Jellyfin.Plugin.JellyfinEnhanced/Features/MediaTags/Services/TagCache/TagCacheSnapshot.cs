@@ -304,7 +304,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                     ReconcileLeaving();
                     // Awards already on but never fetched (enabled before this was automatic): fetch in the background.
                     QueueAwardsFirstRefresh();
-                    _logger.Info($"[TagCache] Loaded {_cache.Count} entries from disk (v{data.Version}, schema v{data.SchemaVersion})");
+                    _logger.Debug($"[TagCache] Loaded {_cache.Count} entries from disk (v{data.Version}, schema v{data.SchemaVersion})");
                 }
             }
             catch (Exception ex)
@@ -414,7 +414,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                     // Its lines name the snapshot just replaced, so they would not be read either way.
                     File.Delete(JournalPath);
                     NoteSnapshotOnDisk(cache, data.SnapshotId, 0);
-                    _logger.Info($"[TagCache] Saved {data.Items.Count} entries to disk");
+                    _logger.Debug($"[TagCache] Saved {data.Items.Count} entries to disk");
                 }
                 catch (Exception ex)
                 {

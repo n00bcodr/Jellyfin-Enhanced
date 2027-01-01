@@ -131,7 +131,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             {
                 _resolver.WarnRateLimited(
                     "parent-art:" + ex.GetType().FullName,
-                    $"Spoiler Guard: parent-art fallback failed for item {item?.Id}: {ex.Message}");
+                    $"Parent-art fallback failed for item {item?.Id}: {ex.Message}");
                 return null;
             }
         }

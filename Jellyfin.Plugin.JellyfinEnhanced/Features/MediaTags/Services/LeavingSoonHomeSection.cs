@@ -145,7 +145,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             var settings = EnsureSectionSettings(hss);
             _registered = ft ? "registered" : "ft-missing";
             _leaving.HomeRowStatus = _registered;
-            _logger.Info($"[LeavingSoon] Registered the Leaving soon home row with Home Screen Sections{(settings ? " and added its section entry" : string.Empty)}{(ft ? string.Empty : "; File Transformation is not installed, so HSS cannot draw it")}.");
+            _logger.Debug($"[LeavingSoon] Registered the Leaving soon home row with Home Screen Sections{(settings ? " and added its section entry" : string.Empty)}{(ft ? string.Empty : "; File Transformation is not installed, so HSS cannot draw it")}.");
             return true;
         }
 

@@ -179,7 +179,8 @@
         for (const card of root.querySelectorAll(cards)) if (!card.querySelector(".playedIndicator")) card.setAttribute(SHIELD, hidden);
       }
     };
-    cover('.card[data-type="Episode"], .listItem[data-type="Episode"]', `picture ${parts}`);
+    const episodePicture = config?.SpoilerKeepEpisodeThumbnails !== true && prefs.HideEpisodeThumbnails !== false;
+    cover('.card[data-type="Episode"], .listItem[data-type="Episode"]', `${episodePicture ? "picture " : ""}${parts}`);
     const seasonPicture = config?.SpoilerKeepSeasonPosters !== true && prefs.HideSeasonPosters !== false;
     cover('.card[data-type="Season"], .listItem[data-type="Season"], .season-card', `${seasonPicture ? "picture " : ""}${parts}`);
     cover(".chapterCard", hides(config?.SpoilerStripChapters, prefs.HideChapterNames) ? "picture titles" : "picture");
@@ -251,7 +252,7 @@
   internal.buildSeerrToggle = function(raw, mediaType, onClose) {
     const data = decodeSeerr(raw);
     const token = owner.lease();
-    if (JE.pluginConfig?.SpoilerBlurEnabled !== true) return null;
+    if (JE.pluginConfig?.SpoilerBlurEnabled !== true || internal.getUserPrefs().Enabled === false) return null;
     if (mediaType !== "tv" && mediaType !== "movie") return null;
     const tmdbId = data?.id;
     if (!tmdbId) return null;

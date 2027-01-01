@@ -77,7 +77,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Jellyfin Enhanced: could not tell open pages about the new settings: {ex.Message}");
+                _logger.Warning($"[LivePush] Could not tell open pages about the new settings: {ex.Message}");
             }
         }
 
@@ -122,7 +122,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             }
             catch (Exception ex)
             {
-                _logger.Debug($"Live: could not tell open pages about a change: {ex.Message}");
+                _logger.Debug($"[LivePush] Could not tell open pages about a change: {ex.Message}");
             }
         }
 
@@ -130,7 +130,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         {
             // A page this does not reach looks by itself when it is shown, moves on or connects again.
             try { await _sessions.SendMessageToUserDeviceSessions(device, SessionMessageType.KeepAlive, message, CancellationToken.None).ConfigureAwait(false); }
-            catch (Exception ex) { _logger.Debug($"Live: a device was not reached: {ex.Message}"); }
+            catch (Exception ex) { _logger.Debug($"[LivePush] A device was not reached: {ex.Message}"); }
         }
     }
 

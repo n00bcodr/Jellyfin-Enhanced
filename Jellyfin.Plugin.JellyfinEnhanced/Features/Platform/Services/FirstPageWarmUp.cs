@@ -70,7 +70,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         {
             var page = new DefaultHttpContext { RequestServices = services };
             (page.Request.Method, page.Request.Path, page.Request.Headers.AcceptEncoding) = ("GET", "/web/index.html", "gzip, br");
-            return new ScriptInjectionStartupFilter(logger).InvokeAsync(page, () =>
+            return new ScriptInjectionStartupFilter(logger) { Quiet = true }.InvokeAsync(page, () =>
             {
                 page.Response.ContentType = "text/html";
                 page.Response.Headers.ETag = "\"start\"";

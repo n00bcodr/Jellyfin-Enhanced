@@ -118,12 +118,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             {
                 // Refused, unknown host, a broken answer, or HttpClient's timeout: TMDB's failure, not this server's.
                 var reason = ex is OperationCanceledException ? "timed out" : ex.Message;
-                if (OutageLog.IsNews("TMDB", reason)) _logger.Warning($"No answer from TMDB for '{apiPath}': {reason}");
+                if (OutageLog.IsNews("TMDB", reason)) _logger.Warning($"[TMDB] No answer from TMDB for '{apiPath}': {reason}");
                 return StatusCode(502, "Failed to connect to TMDB.");
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to proxy TMDB request for '{apiPath}'. Error: {ex}");
+                _logger.Error($"[TMDB] Failed to proxy TMDB request for '{apiPath}'. Error: {ex}");
                 return StatusCode(500, "Failed to connect to TMDB.");
             }
         }
@@ -258,7 +258,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
 
             if (failures > 0)
             {
-                _logger.Warning($"Watch providers batch: {failures} of {requested.Count} lookups failed ({lastError}).");
+                _logger.Warning($"[TMDB] Watch providers batch: {failures} of {requested.Count} lookups failed ({lastError}).");
             }
 
             var body = Shared.Tmdb.WatchProvidersBatch.Serialize(regionCode, requested, results);

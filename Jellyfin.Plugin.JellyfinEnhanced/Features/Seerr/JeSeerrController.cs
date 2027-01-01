@@ -212,7 +212,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             if (IsAdminUser()) return Content(marked ? Shared.Seerr.AutoMovieChoice.Marked(json, apiKey) : json, "application/json");
             if ((unnamed == null || Shared.Seerr.SeerrServices.TryUnname(json, unnamed, apiKey, out json))
                 && Shared.Seerr.SeerrPeople.TryRedact(json, out var redacted, rules)) return Content(redacted, "application/json");
-            _logger.Warning("A Seerr answer could not be read, so it was not sent on: it may hold people's e-mail addresses, or names that are not for everybody.");
+            _logger.Warning("[Seerr] A Seerr answer could not be read, so it was not sent on: it may hold people's e-mail addresses, or names that are not for everybody.");
             return UncheckableAnswer(unreadable);
         }
 
@@ -320,7 +320,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             var (cacheClears, config) = settings ?? SeerrSettings();
             if (config == null || !config.JellyseerrEnabled || string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
             {
-                _logger.Warning("Seerr integration is not configured or enabled.");
+                _logger.Warning("[Seerr] Seerr integration is not configured or enabled.");
                 return isWrite
                     ? StatusCode(503, Shared.Seerr.SeerrProxyErrorResponse.Create("not_configured", "Seerr integration is not configured or enabled.", notSent))
                     : StatusCode(503, "Seerr integration is not configured or enabled.");
@@ -330,7 +330,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             var jellyfinUserId = UserHelper.GetCurrentUserId(User)?.ToString();
             if (string.IsNullOrEmpty(jellyfinUserId))
             {
-                _logger.Warning("Could not resolve Jellyfin user ID from the authenticated principal.");
+                _logger.Warning("[Seerr] Could not resolve Jellyfin user ID from the authenticated principal.");
                 return Forbid();
             }
 
@@ -351,7 +351,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             if (string.IsNullOrEmpty(jellyseerrUserId))
             {
                 if (!lookupFailed)
-                    _logger.Warning($"Could not find a Jellyseerr user for Jellyfin user {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}. Aborting request.");
+                    LogNoSeerrAccount($"[Seerr] Could not find a Seerr user for Jellyfin user {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}, so nothing is asked for them.", jellyfinUserId);
                 // When the lookup finds nobody because every Seerr URL
                 // is returning a Cloudflare/proxy HTML challenge, the generic
                 // "user not linked" message misleads the admin. Do one quick
@@ -591,7 +591,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                     if (isIssuePolling)
                         LogPollingRequest(userDisplay, requestUri, $"{jellyfinUserId}:{apiPath}");
                     else
-                        _logger.Info($"Proxying Seerr request for user {userDisplay} to: {requestUri}");
+                        _logger.Info($"[Seerr] Proxying Seerr request for user {userDisplay} to: {requestUri}");
                 }
 
                 // Set immediately before the write is handed to HttpClient. From then
@@ -612,7 +612,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                     {
                         using var request = Shared.Seerr.SeerrHttpHelper.BuildRequest(
                             method, requestUri, config.JellyseerrApiKey, jellyseerrUserId, content);
-                        if (content != null && attempt == 1) _logger.Debug($"Request body: {content}");
+                        if (content != null && attempt == 1) _logger.Debug($"[Seerr] Request body: {content}");
 
                         writeDispatched = isWrite;
                         using var response = await httpClient.SendAsync(request, ct);
@@ -623,7 +623,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                             && error.Code != Shared.Seerr.SeerrErrorCode.Cloudflare5xx;
                         repeated = transient && attempt > 1;
                         if (!transient || attempt == attempts) break;
-                        _logger.Debug($"Seerr returned {error!.HttpStatus} for {Shared.Seerr.SeerrHttpHelper.WithoutQuery(apiPath)}; retrying ({attempt}/{attempts - 1})");
+                        _logger.Debug($"[Seerr] Seerr returned {error!.HttpStatus} for {Shared.Seerr.SeerrHttpHelper.WithoutQuery(apiPath)}; retrying ({attempt}/{attempts - 1})");
                         await Task.Delay(TimeSpan.FromMilliseconds(400 * attempt), ct);
                     }
 
@@ -680,7 +680,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                     // Every row of every page meets the same outage, so it is said once a minute; a refusal of one path, and any
                     // write, is about what was asked.
                     if (isWrite || !IsOutage(error!) || OutageLog.IsNews("Seerr " + url, $"{error!.Code} {error.HttpStatus}"))
-                        _logger.Warning($"Seerr request failed for user {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} at {url}: code={error!.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
+                        _logger.Warning($"[Seerr] Seerr request failed for user {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)} at {url}: code={error!.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
 
                     // Map structured error → HTTP status + structured envelope.
                     // The frontend can switch on `code` to display a meaningful
@@ -725,7 +725,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 catch (Exception ex)
                 {
                     if (isWrite || OutageLog.IsNews("Seerr " + url, ex.Message))
-                        _logger.Error($"Failed to connect to Seerr URL for user {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}: {url}. Error: {ex.Message}");
+                        _logger.Error($"[Seerr] Failed to connect to Seerr URL for user {_userDisplayResolver.ResolveUserDisplay(jellyfinUserId)}: {url}. Error: {ex.Message}");
                     var message = IsAdminUser()
                         ? $"Failed to reach {url}: {ex.Message}"
                         : "Can't reach Seerr right now. Please try again in a moment.";
@@ -773,7 +773,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
         private ObjectResult SeerrWriteFailure(int status, Shared.Seerr.SeerrProxyErrorResponse body, string apiPath, string? content, string url)
         {
             var outcome = body.RequestOutcome ?? Shared.Seerr.SeerrRequestOutcome.Unknown;
-            _logger.Warning($"Seerr write {apiPath} at {url} ended with outcome={outcome.ToWireValue()} status={status}; not retried on another URL.");
+            _logger.Warning($"[Seerr] Seerr write {apiPath} at {url} ended with outcome={outcome.ToWireValue()} status={status}; not retried on another URL.");
             if (outcome == Shared.Seerr.SeerrRequestOutcome.Unknown
                 && apiPath.StartsWith("/api/v1/request", StringComparison.OrdinalIgnoreCase)
                 && content != null)
@@ -808,7 +808,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 _ =>
                 {
                     // First occurrence — log immediately
-                    _logger.Info($"Proxying Seerr request for user {userDisplay} to: {requestUri}");
+                    _logger.Info($"[Seerr] Proxying Seerr request for user {userDisplay} to: {requestUri}");
                     return (requestUri, 0, now);
                 },
                 (_, existing) =>
@@ -817,7 +817,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                     if (now - existing.LastLogged >= _pollLogInterval)
                     {
                         // Enough time has passed — emit a consolidated summary
-                        _logger.Info($"Proxying Seerr request for user {userDisplay} to: {requestUri} (repeated {newCount}x in last {_pollLogInterval.TotalMinutes:0}m)");
+                        _logger.Info($"[Seerr] Proxying Seerr request for user {userDisplay} to: {requestUri} (repeated {newCount}x in last {_pollLogInterval.TotalMinutes:0}m)");
                         return (requestUri, 0, now);
                     }
                     // Still within the quiet window — suppress

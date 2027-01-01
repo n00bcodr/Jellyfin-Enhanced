@@ -248,7 +248,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             }
             catch (Exception ex)
             {
-                _warn($"Native poster tags: could not write the poster cache file: {ex.Message}");
+                _warn($"[PosterTags] Could not write the poster cache file: {ex.Message}");
                 try { if (File.Exists(temp)) File.Delete(temp); }
                 catch (Exception) { /* best effort */ }
             }
@@ -272,7 +272,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
                 }
                 catch (Exception ex)
                 {
-                    _warn($"Native poster tags: poster cache cleanup failed: {ex.Message}");
+                    _warn($"[PosterTags] Poster cache cleanup failed: {ex.Message}");
                 }
                 finally
                 {

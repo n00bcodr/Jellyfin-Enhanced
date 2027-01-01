@@ -92,7 +92,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Leaving soon: the sizes of {shows.Length} shows could not be read: {ex.Message}");
+                _logger.Warning($"[LeavingSoon] The sizes of {shows.Length} shows could not be read: {ex.Message}");
             }
         }
 
@@ -118,7 +118,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Leaving soon: other copies of {shows.Length} shows could not be looked up: {ex.Message}");
+                _logger.Warning($"[LeavingSoon] Other copies of {shows.Length} shows could not be looked up: {ex.Message}");
             }
         }
     }

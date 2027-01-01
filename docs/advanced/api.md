@@ -1111,12 +1111,17 @@ The four dictionaries default to `{}` and use case-insensitive keys. Library key
   "HideReviews": null,
   "HideTrickplay": null,
   "HideSeasonPosters": null,
+  "HideEpisodeThumbnails": null,
+  "Enabled": null,
+  "AutoEnableOnFirstPlay": null,
   "UseAdvancedCategories": null,
   "SkipDisableConfirm": false
 }
 ```
 
-Nullable category flags inherit policy with null, and opt out of stripping with false. True never enables a category that the administrator disabled. `HideTrickplay=false` opts out of trickplay seek-preview protection (`SpoilerBlurTrickplay`). `HideSeasonPosters=false` shows unstarted season posters (`SpoilerKeepSeasonPosters` shows them to everyone). `UseAdvancedCategories=false` instead restores uniform stripping by opting out of category reveals.
+`Enabled=false` pauses protection for this account and keeps its stored titles. A null or true value allows protection when the server has Spoiler Guard enabled. `AutoEnableOnFirstPlay` defaults to the server's `SpoilerAutoEnableOnFirstPlay`. True opts in and false opts out. Pausing the account or disabling Spoiler Guard on the server prevents first-play additions regardless of this preference.
+
+Nullable category flags inherit policy with null, and opt out of stripping with false. True never enables a category that the administrator disabled. `HideTrickplay=false` opts out of trickplay seek-preview protection (`SpoilerBlurTrickplay`). `HideEpisodeThumbnails=false` reveals episode thumbnails and Seerr stills without revealing chapters or seek previews. `HideSeasonPosters=false` shows unstarted season posters (`SpoilerKeepSeasonPosters` shows them to everyone). `UseAdvancedCategories=false` instead restores uniform stripping by opting out of category reveals.
 
 POST replaces preferences rather than patching them; missing body returns `400`.
 
@@ -1534,7 +1539,7 @@ MDBList object: `{Found,Ratings,Confirmed,FetchedAtUnixMs,Ids}`. Each rating has
 
 A missing MDBList key can return such a successful placeholder; a fresh cached result can still be returned. Confirmed awards/ratings get 30-minute private browser caching; unconfirmed placeholders do not.
 
-DoesTheDogDie object: `{Found,ItemId,Name,Topics,Confirmed,FetchedAtUnixMs}`. Each topic has `{Id,Name,Yes,No}`, where `Yes` and `No` are vote counts; only topics with at least one vote are included. `ItemId` builds the title link `https://www.doesthedogdie.com/media/{ItemId}`. Cached found results last 30 days, confirmed misses 14 days, and failed lookups return `Confirmed:false` and are retried after an hour. A failed refresh of a found title keeps returning the result on record. Each account can start 50 lookups in seven days (the topic list counts as one); past that, a title not on record returns `{Found:false,Confirmed:false}`. Movie and show matches are separated by media type, because one TMDB ID can exist as both.
+DoesTheDogDie object: `{Found,ItemId,Name,Topics,Confirmed,FetchedAtUnixMs}`. Each topic has `{Id,Name,Yes,No}`, where `Yes` and `No` are vote counts; only topics with at least one vote are included. `ItemId` builds the title link `https://www.doesthedogdie.com/media/{ItemId}`. Cached found results last 30 days; an older one that has warnings to show (to a caller with picked triggers: at least three votes on one of them) is returned at once and refreshed in the background. Confirmed misses last 14 days. A result the **Fetch Content Warnings from DoesTheDogDie** task looked up has `LookedUpAhead:true` (left out otherwise) and lasts one day: opened later, it is handled like one older than 30 days. Failed lookups return `Confirmed:false` and are retried after an hour. A failed refresh of a found title keeps returning the result on record. Each account can start 50 lookups in seven days (the topic list counts as one); past that, a title not on record returns `{Found:false,Confirmed:false}`. Movie and show matches are separated by media type, because one TMDB ID can exist as both.
 
 `ddd/topics` returns `{Topics:[{Id,Name,Category,Group}],FetchedAtUnixMs}`, refreshed about monthly. If the catalogue cannot be fetched and none is cached it returns `502`. Both `ddd` routes return `503` when the feature or key is missing and `400` for an unsupported media type or non-digit ID. The upstream key never reaches the client.
 
@@ -1629,7 +1634,7 @@ Neither configuration endpoint exposes provider API keys. `TmdbEnabled` and `Mdb
     | `RecommendationsUseCustomTabs`, `RecommendationsUseNativeTab`, `ActivityFeedEnabled`, `ActivityFeedUseCustomTabs`, `ActivityFeedUseNativeTab`, `ActivityFeedShowWatched`, `ActivityFeedShowFavorited`, `ActivityFeedShowReviewed` | Boolean |
     | `ActivityFeedShowActiveStreams`, `HiddenContentEnabled`, `HiddenContentUsePluginPages`, `HiddenContentUseCustomTabs`, `HiddenContentUseNativeTab`, `HiddenContentAdmin`, `CatchUpEnabled`, `CatchUpUsePluginPages` | Boolean |
     | `CatchUpUseCustomTabs`, `CatchUpUseNativeTab`, `MaintenanceModeEnabled`, `SpoilerBlurEnabled`, `SpoilerStripSeriesOverview`, `SpoilerStripOverview`, `SpoilerStripTags` | Boolean |
-    | `SpoilerStripChapters`, `SpoilerStripTaglines`, `SpoilerStripRatings`, `SpoilerStripPremiereDate`, `SpoilerKeepSeasonPosters`, `SpoilerReplaceTitle`, `SpoilerStripCast`, `SpoilerStripReviews`, `SpoilerBlurTrickplay`, `SpoilerAdvancedMode` | Boolean |
+    | `SpoilerStripChapters`, `SpoilerStripTaglines`, `SpoilerStripRatings`, `SpoilerStripPremiereDate`, `SpoilerKeepSeasonPosters`, `SpoilerKeepEpisodeThumbnails`, `SpoilerAutoEnableOnFirstPlay`, `SpoilerAutoEnableSeries`, `SpoilerReplaceTitle`, `SpoilerStripCast`, `SpoilerStripReviews`, `SpoilerBlurTrickplay`, `SpoilerAdvancedMode` | Boolean |
     | `AwardsTagsImdb`, `AwardsTagsCertifiedFresh`, `AwardsTagsOscar`, `AwardsTagsEmmy`, `AwardsTagsLetterboxd`, `QualityHideSdr`, `RatingTagsColorByScore`, `LanguageTagsShowAudio`, `LanguageTagsShowSubtitles` | Boolean |
     | `LeavingSoonPageEnabled`, `LeavingSoonPageUsePluginPages`, `LeavingSoonPageUseCustomTabs`, `LeavingSoonPageUseNativeTab` | Boolean |
     | `ToastDuration`, `HelpPanelAutocloseDelay`, `PauseScreenDelaySeconds`, `ResolutionTagOrder`, `SourceTagOrder`, `EditionTagOrder`, `RuntimeTagOrder`, `VersionsTagOrder`, `BitrateTagOrder`, `AspectRatioTagOrder`, `FrameRateTagOrder`, `DynamicRangeTagOrder`, `SpecialFormatTagOrder`, `VideoCodecTagOrder` | Integer |

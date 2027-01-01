@@ -182,7 +182,7 @@ internal sealed class ActivityFeedBuilder(
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    logger.Warning($"Looking up reviewed titles one by one: {ex.Message}");
+                    logger.Warning($"[ActivityFeed] Looking up reviewed titles one by one: {ex.Message}");
                 }
             }
         }
@@ -232,7 +232,7 @@ internal sealed class ActivityFeedBuilder(
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    logger.Warning($"Skipping activity candidate for {candidate.Row.UserId}: {ex.Message}");
+                    logger.Warning($"[ActivityFeed] Skipping activity candidate for {candidate.Row.UserId}: {ex.Message}");
                 }
             }
 
@@ -285,7 +285,7 @@ internal sealed class ActivityFeedBuilder(
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    logger.Warning($"Skipping activity item {shownId:N}: {ex.Message}");
+                    logger.Warning($"[ActivityFeed] Skipping activity item {shownId:N}: {ex.Message}");
                 }
             }
         }
@@ -359,7 +359,7 @@ internal sealed class ActivityFeedBuilder(
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    logger.Warning($"Skipping activity item {id:N}: {ex.Message}");
+                    logger.Warning($"[ActivityFeed] Skipping activity item {id:N}: {ex.Message}");
                     return true;
                 }
             });
@@ -368,7 +368,7 @@ internal sealed class ActivityFeedBuilder(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Optional rows: on failure they stay hidden and the rest of the feed still loads.
-            logger.Warning($"Skipping favorited people, genres and studios: {ex.Message}");
+            logger.Warning($"[ActivityFeed] Skipping favorited people, genres and studios: {ex.Message}");
             return [];
         }
     }
@@ -394,7 +394,7 @@ internal sealed class ActivityFeedBuilder(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Optional rows: on failure they stay hidden and the rest of the feed still loads.
-            logger.Warning($"Skipping favorited people, genres and studios: {ex.Message}");
+            logger.Warning($"[ActivityFeed] Skipping favorited people, genres and studios: {ex.Message}");
             return [];
         }
     }
@@ -424,7 +424,7 @@ internal sealed class ActivityFeedBuilder(
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    logger.Warning($"Skipping activity item {id:N}: {ex.Message}");
+                    logger.Warning($"[ActivityFeed] Skipping activity item {id:N}: {ex.Message}");
                 }
             }
             if (owners.Count == 0) return owners;
@@ -439,7 +439,7 @@ internal sealed class ActivityFeedBuilder(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Optional rows: on failure they stay hidden and the rest of the feed still loads.
-            logger.Warning($"Skipping activity for alternate versions: {ex.Message}");
+            logger.Warning($"[ActivityFeed] Skipping activity for alternate versions: {ex.Message}");
             return [];
         }
     }

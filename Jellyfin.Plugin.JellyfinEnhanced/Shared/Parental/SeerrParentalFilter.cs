@@ -217,7 +217,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental
                 var next = Interlocked.Read(ref _nextExclusionWarning);
                 if (now >= next && Interlocked.CompareExchange(ref _nextExclusionWarning, now + 60000, next) == next)
                 {
-                    _logger.Warning($"{error} Using all Jellyfin allowed tags for Seerr.");
+                    _logger.Warning($"[SeerrParentalFilter] {error} Using all Jellyfin allowed tags for Seerr.");
                 }
             }
 
@@ -297,7 +297,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental
             catch (Exception ex)
             {
                 // Never fail open on an unexpected error for a restricted user.
-                _logger.Warning($"Parental filter failed for {Seerr.SeerrHttpHelper.WithoutQuery(apiPath)}: {ex.Message}");
+                _logger.Warning($"[SeerrParentalFilter] Parental filter failed for {Seerr.SeerrHttpHelper.WithoutQuery(apiPath)}: {ex.Message}");
                 return new Result(true, json);
             }
         }

@@ -334,7 +334,7 @@ public class PrivacyHiddenContentTests
         Directory.CreateDirectory(Path.GetDirectoryName(coldPath)!);
         File.WriteAllText(coldPath, broken);
         await Run(f, cold, "Items", "GetItems", Rows(new BaseItemDto { Id = Guid.NewGuid() }));
-        Assert.Contains("failed to read hidden-content.json", string.Concat(Directory.GetFiles(f.Core.Root, "*.log").Select(File.ReadAllText)), StringComparison.Ordinal);
+        Assert.Contains("Failed to read hidden-content.json", string.Concat(Directory.GetFiles(f.Core.Root, "*.log").Select(File.ReadAllText)), StringComparison.Ordinal);
         Assert.Equal(broken, File.ReadAllText(coldPath));
         Assert.Equal([coldPath], Directory.GetFiles(Path.GetDirectoryName(coldPath)!));
 

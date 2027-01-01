@@ -710,7 +710,7 @@ internal sealed class ArrArrivalService(ArrHttp http, ArrQueueSnapshot snapshot,
             IntN(episode?["episodeNumber"] ?? record["episodeNumber"]),
             IntN(episode?["episodeNumberEnd"] ?? record["episodeNumberEnd"]), IntN(episode?["tvdbId"]));
         var import = new ArrImport(destination.Key, destination.Movie, id, path, Str(title?["path"]),
-            Int(title?[destination.Movie ? "tmdbId" : "tvdbId"]), number.Season, number.Start, number.End);
+            Int(title?[destination.Movie ? "tmdbId" : "tvdbId"]), number.Season, number.Start, number.End, date);
         return new(import, date, Int(record[destination.Movie ? "movieId" : "seriesId"]), Str(record["downloadId"]),
             Str(data?["fileId"]), destination.Movie ? null : IntN(record["episodeId"] ?? episode?["id"]),
             destination.Movie ? [] : [number]);

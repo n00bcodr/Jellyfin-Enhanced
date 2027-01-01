@@ -36,6 +36,7 @@ public class TaskRegressionTests
             new ArrTagsSyncTask(null!, null!, f.Core.Logger),
             new AudioLanguageTagsSyncTask(null!, null!, null!, f.Core.Logger),
             new MdblistRatingsFetchTask(null!, null!, f.Core.Logger),
+            new ContentWarningsFetchTask(null!, null!, f.Core.Logger),
             new MdblistRatingsSyncTask(null!, null!, f.Core.Logger),
             new JellyseerrUserImportTask(null!, null!, f.Core.Logger),
             new JellyfinToSeerrWatchlistSyncTask(null!, null!, null!, null!, null!, null!, f.Core.Logger),
@@ -58,6 +59,7 @@ public class TaskRegressionTests
         IScheduledTask[] tasks = [new ArrTagsSyncTask(null!, null!, f.Logger),
             new AudioLanguageTagsSyncTask(null!, null!, null!, f.Logger),
             new MdblistRatingsFetchTask(null!, null!, f.Logger),
+            new ContentWarningsFetchTask(null!, null!, f.Logger),
             new MdblistRatingsSyncTask(null!, null!, f.Logger),
             new SpoilerApplyExistingTitlesTask(null!)];
         foreach (var task in tasks) Assert.Empty(task.GetDefaultTriggers());

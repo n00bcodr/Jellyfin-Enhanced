@@ -186,14 +186,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
                         MediaTagsApi.TagCache.OnRatingSourceSettingsChanged();
 
                     if (changes.Count > 0)
-                        _logger.Info($"Saved user settings for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {string.Join(", ", changes)}");
+                        _logger.Info($"[Settings] Saved user settings for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {string.Join(", ", changes)}");
                 }
 
                 return Ok(new { success = true, file = "settings.json" });
             }
             catch (Exception ex) when (ex is not UserDocumentTooLargeException)
             {
-                _logger.Error($"Failed to save user settings for user {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
+                _logger.Error($"[Settings] Failed to save user settings for user {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to save user settings." });
             }
         }
@@ -216,12 +216,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
                     if (RefuseOlder(authorizedUserId) is { } refused) return refused;
                     _userConfigurationManager.ReplaceUserConfiguration(authorizedUserId, "shortcuts.json", userConfiguration);
                 }
-                _logger.Info($"Saved user shortcuts for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to shortcuts.json");
+                _logger.Info($"[Settings] Saved user shortcuts for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to shortcuts.json");
                 return Ok(new { success = true, file = "shortcuts.json" });
             }
             catch (Exception ex) when (ex is not UserDocumentTooLargeException)
             {
-                _logger.Error($"Failed to save user shortcuts for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
+                _logger.Error($"[Settings] Failed to save user shortcuts for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to save user shortcuts." });
             }
         }
@@ -267,7 +267,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
                 }
                 catch (Exception ex)
                 {
-                    _logger.Warning($"Skipping settings.json reset for {_userDisplayResolver.ResolveUserDisplay(userId)}: {ex.Message}");
+                    _logger.Warning($"[Settings] Skipping settings.json reset for {_userDisplayResolver.ResolveUserDisplay(userId)}: {ex.Message}");
                     skippedSettings.Add(userId);
                 }
 
@@ -292,7 +292,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
                                         || ex is IOException
                                         || ex is UnauthorizedAccessException)
                 {
-                    _logger.Warning($"Skipping HC settings reset for {_userDisplayResolver.ResolveUserDisplay(userId)}: {ex.Message}");
+                    _logger.Warning($"[Settings] Skipping HC settings reset for {_userDisplayResolver.ResolveUserDisplay(userId)}: {ex.Message}");
                     skippedHc.Add(userId);
                 }
 
@@ -318,7 +318,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
                                         || ex is IOException
                                         || ex is UnauthorizedAccessException)
                 {
-                    _logger.Warning($"Skipping Spoiler Guard prefs reset for {_userDisplayResolver.ResolveUserDisplay(userId)}: {ex.Message}");
+                    _logger.Warning($"[Settings] Skipping Spoiler Guard prefs reset for {_userDisplayResolver.ResolveUserDisplay(userId)}: {ex.Message}");
                     skippedSpoilerGuard.Add(userId);
                 }
             }
@@ -326,7 +326,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
             // Every user took the admin's Logos switch and rating sources: re-check who shows them.
             MediaTagsApi.TagCache.OnLogoSettingsChanged();
             MediaTagsApi.TagCache.OnRatingSourceSettingsChanged();
-            _logger.Info($"Reset settings for {userCount}/{userIds.Length} users to plugin defaults. Skipped settings: {skippedSettings.Count}, skipped HC: {skippedHc.Count}, skipped Spoiler Guard: {skippedSpoilerGuard.Count}.");
+            _logger.Info($"[Settings] Reset settings for {userCount}/{userIds.Length} users to plugin defaults. Skipped settings: {skippedSettings.Count}, skipped HC: {skippedHc.Count}, skipped Spoiler Guard: {skippedSpoilerGuard.Count}.");
             return Ok(new
             {
                 success = true,
@@ -492,12 +492,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Settings
                                         || ex is IOException
                                         || ex is UnauthorizedAccessException)
                 {
-                    _logger.Warning($"Skipping selected settings apply for {_userDisplayResolver.ResolveUserDisplay(userId)}: {ex.Message}");
+                    _logger.Warning($"[Settings] Skipping selected settings apply for {_userDisplayResolver.ResolveUserDisplay(userId)}: {ex.Message}");
                     skipped.Add(userId);
                 }
             }
 
-            _logger.Info($"Applied {settingsMap.Count + hcMap.Count} setting(s) to {updated} user(s). Unsupported: {unsupported.Count}, skipped users: {skipped.Count}");
+            _logger.Info($"[Settings] Applied {settingsMap.Count + hcMap.Count} setting(s) to {updated} user(s). Unsupported: {unsupported.Count}, skipped users: {skipped.Count}");
             return Ok(new
             {
                 success = true,

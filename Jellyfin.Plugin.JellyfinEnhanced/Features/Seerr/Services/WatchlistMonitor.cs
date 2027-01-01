@@ -104,7 +104,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 _userDataManager.UserDataSaved += OnUserDataSaved;
                 _subscribed = true;
             }
-            _logger.Info("[Watchlist] Successfully subscribed to library ItemAdded and ItemUpdated events");
+            _logger.Debug("[Watchlist] Successfully subscribed to library ItemAdded and ItemUpdated events");
             // What a person does from now on is heard, also when what waits is taken up much later.
             var start = Clock.GetUtcNow().UtcDateTime;
             _ = Task.Run(() => WaitOn(start));
@@ -215,7 +215,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 var urls = Shared.Seerr.SeerrAddresses.Parse(config.JellyseerrUrls, Shared.Seerr.SeerrAddressSeparators.LinesAndCommas);
                 if (urls.Length == 0 || string.IsNullOrEmpty(config.JellyseerrApiKey))
                 {
-                    _logger.Warning("[Watchlist] Jellyseerr URL or API key not configured");
+                    _logger.Warning("[Watchlist] Seerr URL or API key not configured");
                     return;
                 }
 
@@ -597,7 +597,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
         // Cleanup when the plugin is disposed.
         public void Dispose()
         {
-            _logger.Info("[Watchlist] Unsubscribing from library events");
+            _logger.Debug("[Watchlist] Unsubscribing from library events");
             lock (_subscriptionLock)
             {
                 _libraryManager.ItemAdded -= OnItemAdded;

@@ -31,7 +31,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
                 if (movie.TmdbId > 0) result[movie.TmdbId] = tags;
             }
 
-            logger.Info($"Mapped tags for {result.Count} movies");
+            logger.Info($"[ArrTags] Mapped tags for {result.Count} movies");
             return result;
         }
     }

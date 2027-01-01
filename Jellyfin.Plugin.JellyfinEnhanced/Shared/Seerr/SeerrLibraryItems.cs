@@ -45,7 +45,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
             void Unchecked(Exception ex)
             {
                 if (OutageLog.IsNews("Library items of Seerr titles", ex.Message))
-                    logger.Warning($"Jellyfin could not look up the item of a Seerr title, so its link is shown unchecked: {ex.Message}");
+                    logger.Warning($"[Seerr] Jellyfin could not look up the item of a Seerr title, so its link is shown unchecked: {ex.Message}");
             }
 
             bool Opens(Guid itemId)

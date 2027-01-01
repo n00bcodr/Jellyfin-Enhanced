@@ -83,7 +83,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Persistence
                 // Unwritable config dir: keep working with a process-lifetime
                 // secret. Poster URLs then change on every restart, and the rows
                 // kept in the browser are not shown after one; nothing else.
-                _warn($"Native poster tags: could not persist the token secret ({ex.Message}); using an in-memory secret until restart.");
+                _warn($"[PosterTags] Could not persist the token secret ({ex.Message}); using an in-memory secret until restart.");
                 return RandomNumberGenerator.GetBytes(SecretLength);
             }
         }
@@ -94,7 +94,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Persistence
             if (!File.Exists(_secretPath)) return null;
             var existing = File.ReadAllBytes(_secretPath);
             if (existing.Length != SecretLength) return null;
-            OwnerOnlyFile.Tighten(_secretPath, problem => _warn($"Native poster tags: could not restrict permissions of {SecretFileName}: {problem}"));
+            OwnerOnlyFile.Tighten(_secretPath, problem => _warn($"[PosterTags] Could not restrict permissions of {SecretFileName}: {problem}"));
             return existing;
         }
 

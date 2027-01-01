@@ -412,7 +412,7 @@
 
   // client/src/core/api/scheduler.ts
   function createScheduler(config, now, recordWait) {
-    let activeLow = 0;
+    let activeLow = 0, ownSlot = false;
     const active = [];
     const normal = [], low = [], stale = [];
     const queues = [normal, low, stale];
@@ -420,10 +420,11 @@
       const beside = active.filter(Boolean);
       return active.length < config.maxConcurrent || (service ? beside.length === config.maxConcurrent && beside.every((other) => other === beside[0] && other !== service) : beside.length === active.length);
     };
-    const next = (queue) => {
-      const index = queue.findIndex((entry) => room(entry.options.outside));
+    const take = (queue, wanted) => {
+      const index = queue.findIndex(wanted);
       return index < 0 ? void 0 : queue.splice(index, 1)[0];
     };
+    const next = (queue) => take(queue, (entry) => room(entry.options.outside));
     const occupy = (lane, options) => {
       active.push(options.outside);
       if (lane === "low") activeLow++;
@@ -486,6 +487,14 @@
     }
     async function run(fn, options = {}) {
       if (options.signal?.aborted) throw abortError();
+      if (options.outside === "ddd" && !ownSlot) {
+        ownSlot = true;
+        try {
+          return await fn();
+        } finally {
+          ownSlot = false;
+        }
+      }
       let lane = options.priority === "low" ? "low" : "normal";
       if (active.length < config.maxConcurrent && normal.length === 0 && (lane === "normal" || low.length === 0 && activeLow < cap())) occupy(lane, options);
       else {
@@ -506,12 +515,12 @@
       if (options.priority !== "low") return;
       options.priority = "normal";
       for (const queue of [low, stale]) {
-        const index = queue.findIndex((entry2) => entry2.options === options);
-        if (index < 0) continue;
-        const entry = queue.splice(index, 1)[0];
-        if (entry) normal.push(entry);
-        drain();
-        return;
+        const entry = take(queue, (waiting) => waiting.options === options);
+        if (entry) {
+          normal.push(entry);
+          drain();
+          return;
+        }
       }
     }
     return {

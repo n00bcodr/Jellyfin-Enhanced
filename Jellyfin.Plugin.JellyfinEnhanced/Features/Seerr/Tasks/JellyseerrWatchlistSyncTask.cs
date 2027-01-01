@@ -117,19 +117,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
             if (string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
             {
-                _logger.Warning("[Seerr→Jellyfin Watchlist Sync] Jellyseerr URL or API key not configured.");
+                _logger.Warning("[Seerr→Jellyfin Watchlist Sync] Seerr URL or API key not configured.");
                 progress?.Report(100);
                 return null;
             }
 
-            _logger.Info("[Seerr→Jellyfin Watchlist Sync] Starting Jellyseerr watchlist sync task...");
+            _logger.Debug("[Seerr→Jellyfin Watchlist Sync] Starting Seerr watchlist sync task...");
             progress?.Report(0);
 
             var urls = Shared.Seerr.SeerrAddresses.Parse(config.JellyseerrUrls, Shared.Seerr.SeerrAddressSeparators.Lines);
 
             if (urls.Length == 0)
             {
-                _logger.Warning("[Seerr→Jellyfin Watchlist Sync] No valid Jellyseerr URL found.");
+                _logger.Warning("[Seerr→Jellyfin Watchlist Sync] No valid Seerr URL found.");
                 progress?.Report(100);
                 return null;
             }
@@ -155,7 +155,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
             if (jellyseerrUrl == null || jellyseerrUserMap == null)
             {
-                _logger.Warning($"[Seerr→Jellyfin Watchlist Sync] Unable to load the Jellyseerr user list from any of {urls.Length} configured URL(s); nothing synced.");
+                _logger.Warning($"[Seerr→Jellyfin Watchlist Sync] Unable to load the Seerr user list from any of {urls.Length} configured URL(s); nothing synced.");
                 progress?.Report(100);
                 return new SyncSummary(0, 0, 0, SeerrUnreachable: true);
             }
@@ -171,9 +171,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             var skippedBlocked = allUsers.Count - jellyfinUsers.Count;
             if (skippedBlocked > 0)
             {
-                _logger.Info($"[Seerr→Jellyfin Watchlist Sync] Skipping {skippedBlocked} blocked user(s) per JellyseerrImportBlockedUsers");
+                _logger.Debug($"[Seerr→Jellyfin Watchlist Sync] Skipping {skippedBlocked} blocked user(s) per JellyseerrImportBlockedUsers");
             }
-            _logger.Info($"[Seerr→Jellyfin Watchlist Sync] Found {jellyfinUsers.Count} Jellyfin users (of {allUsers.Count} total)");
+            _logger.Debug($"[Seerr→Jellyfin Watchlist Sync] Found {jellyfinUsers.Count} Jellyfin users (of {allUsers.Count} total)");
 
             var totalUsers = jellyfinUsers.Count;
             var processedUsers = 0;
@@ -189,10 +189,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
                 try
                 {
-                    _logger.Info($"=================================================================================================================================");
-                    _logger.Info($"=================================================================================================================================");
 
-                    _logger.Info($"[Seerr→Jellyfin Watchlist Sync] Processing user: {jellyfinUser.Username}");
+                    _logger.Debug($"[Seerr→Jellyfin Watchlist Sync] Processing user: {jellyfinUser.Username}");
 
                     var normalizedUserId = NormalizeUserId(jellyfinUser.Id.ToString());
                     jellyseerrUserMap.TryGetValue(normalizedUserId, out var account);
@@ -208,7 +206,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
                     if (account == null)
                     {
-                        _logger.Warning($"[Seerr→Jellyfin Watchlist Sync] No Jellyseerr account linked for user: {jellyfinUser.Username}");
+                        _logger.Warning($"[Seerr→Jellyfin Watchlist Sync] No Seerr account linked for user: {jellyfinUser.Username}");
                         processedUsers++;
                         continue;
                     }
@@ -253,19 +251,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                         var parts = new List<string>();
                         if (watchlistItems.Count > 0) parts.Add($"{watchlistItems.Count} watchlist items");
                         if (requestItems.Count > 0) parts.Add($"{requestItems.Count} requests");
-                        _logger.Info($"[Seerr→Jellyfin Watchlist Sync] Found {string.Join(", ", parts)} for user: {jellyfinUser.Username}");
+                        _logger.Debug($"[Seerr→Jellyfin Watchlist Sync] Found {string.Join(", ", parts)} for user: {jellyfinUser.Username}");
                     }
                     else
                     {
-                        _logger.Info($"[Seerr→Jellyfin Watchlist Sync] No items found for user: {jellyfinUser.Username}");
+                        _logger.Debug($"[Seerr→Jellyfin Watchlist Sync] No items found for user: {jellyfinUser.Username}");
                     }
 
                     var combinedItems = watchlistItems.Concat(requestItems).ToList();
 
                     // Process each item
                     var itemsAdded = 0;
-                    var alreadyProcessedItems = new List<string>();
-                    var alreadyInWatchlistItems = new List<string>();
+                    var alreadyProcessed = 0;
+                    var alreadyInWatchlist = 0;
                     var notInLibraryItems = new List<string>();
                     var processedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     foreach (var item in combinedItems)
@@ -289,10 +287,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                                 totalItemsAdded++;
                                 break;
                             case WatchlistItemResult.AlreadyProcessed:
-                                alreadyProcessedItems.Add(itemInfo);
+                                alreadyProcessed++;
                                 break;
                             case WatchlistItemResult.AlreadyInWatchlist:
-                                alreadyInWatchlistItems.Add(itemInfo);
+                                alreadyInWatchlist++;
                                 break;
                             case WatchlistItemResult.NotInLibrary:
                                 notInLibraryItems.Add(itemInfo);
@@ -306,20 +304,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                     if (failed) failedUsers++;
 
                     // Log consolidated results
-                    if (alreadyProcessedItems.Count > 0)
-                    {
-                        _logger.Debug($"[Seerr→Jellyfin Watchlist Sync] Items already processed for user {jellyfinUser.Username}: {string.Join(", ", alreadyProcessedItems)}");
-                    }
-                    if (alreadyInWatchlistItems.Count > 0)
-                    {
-                        _logger.Debug($"[Seerr→Jellyfin Watchlist Sync] Items already in watchlist for user {jellyfinUser.Username}: {string.Join(", ", alreadyInWatchlistItems)}");
-                    }
                     if (notInLibraryItems.Count > 0)
                     {
                         _logger.Debug($"[Seerr→Jellyfin Watchlist Sync] Items not in library for user {jellyfinUser.Username} (will be auto-added by WatchlistMonitor): {string.Join(", ", notInLibraryItems)}");
                     }
 
-                    _logger.Info($"[Seerr→Jellyfin Watchlist Sync] User {jellyfinUser.Username}: Added {itemsAdded} items to watchlist, {alreadyProcessedItems.Count} already processed, {alreadyInWatchlistItems.Count} already in watchlist, {notInLibraryItems.Count} not in library");
+                    _logger.Debug($"[Seerr→Jellyfin Watchlist Sync] User {jellyfinUser.Username}: Added {itemsAdded} items to watchlist, {alreadyProcessed} already processed, {alreadyInWatchlist} already in watchlist, {notInLibraryItems.Count} not in library");
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -336,9 +326,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 progress?.Report(currentProgress);
             }
 
-            _logger.Info($"=================================================================================================================================");
-            _logger.Info($"=================================================================================================================================");
-            _logger.Info($"[Seerr→Jellyfin Watchlist Sync] Completed. Added {totalItemsAdded} total items across {processedUsers} users");
+            _logger.Info($"[Seerr→Jellyfin Watchlist Sync] Completed. Added {totalItemsAdded} total items across {processedUsers} users{(failedUsers > 0 ? $", {failedUsers} not read completely" : string.Empty)}");
             progress?.Report(100);
             return new SyncSummary(totalItemsProcessed, totalItemsAdded, failedUsers);
         }
@@ -356,14 +344,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 var (links, error) = await Shared.Seerr.SeerrLinkedUsers.ReadAllAsync(httpClient, jellyseerrUrl, apiKey, cancellationToken);
                 if (error != null)
                 {
-                    _logger.Warning($"[Seerr→Jellyfin Watchlist Sync] Failed to get users from Jellyseerr at {jellyseerrUrl}: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
+                    _logger.Warning($"[Seerr→Jellyfin Watchlist Sync] Failed to get users from Seerr at {jellyseerrUrl}: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
                 }
 
                 return links;
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
-                _logger.Error($"[Seerr→Jellyfin Watchlist Sync] Error getting Jellyseerr user map from {jellyseerrUrl}: {ex.Message}");
+                _logger.Error($"[Seerr→Jellyfin Watchlist Sync] Error getting Seerr user map from {jellyseerrUrl}: {ex.Message}");
                 return null;
             }
         }
@@ -413,7 +401,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
-                _logger.Error($"[Seerr→Jellyfin Watchlist Sync] Error getting Jellyseerr requests: {ex.Message}");
+                _logger.Error($"[Seerr→Jellyfin Watchlist Sync] Error getting Seerr requests: {ex.Message}");
             }
 
             return null;

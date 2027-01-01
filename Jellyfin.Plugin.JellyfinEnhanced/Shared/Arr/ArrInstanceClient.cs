@@ -39,7 +39,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
             {
                 var key = "sonarr:" + (config.SonarrInstances ?? "");
                 if (_loggedCorruptArrConfig.TryAdd(key, true))
-                    _logger.Error("SonarrInstances config is corrupt JSON — instance list is effectively empty. "
+                    _logger.Error("[Arr] SonarrInstances config is corrupt JSON — instance list is effectively empty. "
                         + "Endpoints will return no Sonarr data until the admin opens the config page and resets it. "
                         + DescribeCorruptValue(config.SonarrInstances));
             }
@@ -47,7 +47,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
             {
                 var key = "radarr:" + (config.RadarrInstances ?? "");
                 if (_loggedCorruptArrConfig.TryAdd(key, true))
-                    _logger.Error("RadarrInstances config is corrupt JSON — instance list is effectively empty. "
+                    _logger.Error("[Arr] RadarrInstances config is corrupt JSON — instance list is effectively empty. "
                         + "Endpoints will return no Radarr data until the admin opens the config page and resets it. "
                         + DescribeCorruptValue(config.RadarrInstances));
             }
@@ -113,13 +113,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
         {
             // A proxy says with these that there is no answer from the instance behind it.
             var service = IsInstanceWide(error) || error is "HTTP 502" or "HTTP 503" or "HTTP 504" ? Outage(instance) : Outage(instance, contextLabel);
-            if (OutageLog.IsNews(service, error, OutageLog.Reminder)) _logger.Error(line);
+            if (OutageLog.IsNews(service, error, OutageLog.Reminder)) _logger.Error($"[Arr] {line}");
         }
 
         private void Answered(ArrInstance instance, string contextLabel)
         {
-            if (OutageLog.IsOver(Outage(instance))) _logger.Info($"{instance.Name} answers again");
-            if (OutageLog.IsOver(Outage(instance, contextLabel))) _logger.Info($"{WithoutId(contextLabel)} from {instance.Name} can be read again");
+            if (OutageLog.IsOver(Outage(instance))) _logger.Info($"[Arr] {instance.Name} answers again");
+            if (OutageLog.IsOver(Outage(instance, contextLabel))) _logger.Info($"[Arr] {WithoutId(contextLabel)} from {instance.Name} can be read again");
         }
 
         private static string Outage(ArrInstance instance) => "Arr " + instance.Url;

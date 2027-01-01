@@ -91,7 +91,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
             }
 
             _journalBytes += line.Length;
-            _logger.Info($"[TagCache] Saved {change.Items.Count + removed.Count} changed entries to disk");
+            _logger.Debug($"[TagCache] Saved {change.Items.Count + removed.Count} changed entries to disk");
             return true;
         }
 
@@ -165,7 +165,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 applied++;
             }
 
-            if (applied > 0) _logger.Info($"[TagCache] Read {applied} later saves with {changes.Take(applied).Sum(change => change!.Items.Count)} entries");
+            if (applied > 0) _logger.Debug($"[TagCache] Read {applied} later saves with {changes.Take(applied).Sum(change => change!.Items.Count)} entries");
             if (applied == changes.Count && from == bytes.Length) return bytes.Length;
             _logger.Warning("[TagCache] The saved changes could not all be read; the next refresh finds what is missing.");
             return null;

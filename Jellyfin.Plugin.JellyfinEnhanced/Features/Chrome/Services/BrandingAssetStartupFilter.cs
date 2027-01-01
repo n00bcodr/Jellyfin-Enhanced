@@ -160,7 +160,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome.Services
 
                             if (Interlocked.Exchange(ref _loggedOnce, 1) == 0)
                             {
-                                _logger.Info("Jellyfin Enhanced: serving custom branding via request-time middleware (IStartupFilter).");
+                                _logger.Info("[Branding] Serving custom branding via request-time middleware (IStartupFilter).");
                             }
 
                             // HEAD: headers only, no body.
@@ -180,7 +180,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome.Services
                 foreach (var name in new[] { "Content-Length", "ETag", "Last-Modified", "Content-Security-Policy" }) context.Response.Headers.Remove(name);
 
                 // Never break asset serving — fall through to the stock asset below.
-                _logger.Warning($"Branding middleware error (serving stock asset): {ex.Message}");
+                _logger.Warning($"[Branding] Branding middleware error (serving stock asset): {ex.Message}");
             }
 
             // No custom image (or an error): let jellyfin-web serve the stock asset.

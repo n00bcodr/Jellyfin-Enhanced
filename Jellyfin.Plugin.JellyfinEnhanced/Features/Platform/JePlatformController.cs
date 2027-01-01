@@ -230,7 +230,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             var avatarPath = Shared.Seerr.SeerrAvatarPath.Of(asked.StartsWith('/') ? asked : $"/{asked}");
             if (avatarPath == null)
             {
-                _logger.Warning("ProxyAvatar: refused a path that is not one of Seerr's pictures");
+                _logger.Warning("[Avatar] ProxyAvatar: refused a path that is not one of Seerr's pictures");
                 return BadRequest("Invalid avatar path");
             }
 
@@ -292,14 +292,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 };
                 if (!allowedAvatarTypes.Contains(contentType))
                 {
-                    _logger.Debug($"ProxyAvatar rejected unsafe content-type: {contentType}");
+                    _logger.Debug($"[Avatar] ProxyAvatar rejected unsafe content-type: {contentType}");
                     return NotFound();
                 }
 
                 var content = await Features.Platform.Services.CdnAssetService.ReadCappedAsync(response, MaxAvatarBytes, limit.Token);
                 if (content == null)
                 {
-                    _logger.Debug($"ProxyAvatar rejected an avatar over {MaxAvatarBytes} bytes");
+                    _logger.Debug($"[Avatar] ProxyAvatar rejected an avatar over {MaxAvatarBytes} bytes");
                     return NotFound();
                 }
 
@@ -338,7 +338,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             }
             catch (Exception ex)
             {
-                _logger.Warning($"ProxyAvatar exception: {ex.Message}");
+                _logger.Warning($"[Avatar] ProxyAvatar exception: {ex.Message}");
                 return StatusCode(ex is OperationCanceledException ? 504 : 502);
             }
         }
@@ -370,7 +370,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
 
             if (stream == null)
             {
-                _logger.Warning($"Failed to get resource {view.EmbeddedResourcePath}");
+                _logger.Warning($"[Assets] Failed to get resource {view.EmbeddedResourcePath}");
                 return NotFound();
             }
 

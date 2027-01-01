@@ -17,7 +17,7 @@ const owner = own(JE, 'seerr-toggle', false);
     internal.buildSeerrToggle = function(raw, mediaType, onClose) {
         const data = decodeSeerr(raw);
         const token = owner.lease();
-        if (JE.pluginConfig?.SpoilerBlurEnabled !== true) return null;
+        if (JE.pluginConfig?.SpoilerBlurEnabled !== true || internal.getUserPrefs().Enabled === false) return null;
         if (mediaType !== 'tv' && mediaType !== 'movie') return null;
         const tmdbId = data?.id;
         if (!tmdbId) return null;

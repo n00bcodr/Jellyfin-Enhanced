@@ -72,7 +72,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Activity.Services
             }
             catch (Exception ex)
             {
-                _logger.Warning($"ActivityFavoriteMonitor: unsubscribe on Dispose threw: {ex.Message}");
+                _logger.Warning($"[ActivityFeed] ActivityFavoriteMonitor: unsubscribe on Dispose threw: {ex.Message}");
             }
         }
     }

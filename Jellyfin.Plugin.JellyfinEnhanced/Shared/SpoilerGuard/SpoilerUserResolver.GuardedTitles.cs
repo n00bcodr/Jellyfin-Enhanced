@@ -117,7 +117,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             }
             catch (Exception ex)
             {
-                WarnRateLimited("series-of:" + ex.GetType().FullName, $"Spoiler Guard: could not look up which series {itemId} belongs to, so it counts as guarded. {ex.Message}");
+                WarnRateLimited("series-of:" + ex.GetType().FullName, $"Could not look up which series {itemId} belongs to, so it counts as guarded. {ex.Message}");
                 return true;
             }
         }
@@ -173,7 +173,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             }
             catch (Exception ex)
             {
-                WarnRateLimited("movie-version-played:" + ex.GetType().FullName, $"Spoiler Guard: could not tell whether another version of movie {movieId} was watched, so it counts as unwatched. {ex.Message}");
+                WarnRateLimited("movie-version-played:" + ex.GetType().FullName, $"Could not tell whether another version of movie {movieId} was watched, so it counts as unwatched. {ex.Message}");
             }
 
             return false;

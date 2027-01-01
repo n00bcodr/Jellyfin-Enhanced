@@ -129,7 +129,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 }
                 catch (Exception ex)
                 {
-                    _logger.Warning($"Skipping review key={kvp.Key} due to filter error: {ex.Message}");
+                    _logger.Warning($"[Reviews] Skipping review key={kvp.Key} due to filter error: {ex.Message}");
                 }
             }
 
@@ -242,7 +242,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 var now = DateTime.UtcNow.ToString("o");
                 var previousRating = _userConfigurationManager.UpsertReview(
                     userIdN, mediaType, tmdbId, normalizedContent, payload.Rating, now, payload.MadeFrom);
-                _logger.Info($"Saved review for {mediaType}:{tmdbId} by user {_userDisplayResolver.ResolveUserDisplay(userIdN)}.");
+                _logger.Info($"[Reviews] Saved review for {mediaType}:{tmdbId} by user {_userDisplayResolver.ResolveUserDisplay(userIdN)}.");
                 MirrorReviewRatingToUserData(userIdN, mediaType, tmdbId, previousRating, payload.Rating);
                 return Ok(new { success = true, updatedAt = now });
             }
@@ -256,7 +256,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to save review for user {_userDisplayResolver.ResolveUserDisplay(userIdN)}: {ex.Message}");
+                _logger.Error($"[Reviews] Failed to save review for user {_userDisplayResolver.ResolveUserDisplay(userIdN)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to save review." });
             }
         }
@@ -297,7 +297,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 var now = DateTime.UtcNow.ToString("o");
                 var previousRating = _userConfigurationManager.UpsertReview(
                     userIdN, mediaType, tmdbId, normalizedContent, payload.Rating, now, payload.MadeFrom);
-                _logger.Info($"Admin saved review for {mediaType}:{tmdbId} on behalf of {_userDisplayResolver.ResolveUserDisplay(userIdN)}.");
+                _logger.Info($"[Reviews] Admin saved review for {mediaType}:{tmdbId} on behalf of {_userDisplayResolver.ResolveUserDisplay(userIdN)}.");
                 MirrorReviewRatingToUserData(userIdN, mediaType, tmdbId, previousRating, payload.Rating);
                 return Ok(new { success = true, updatedAt = now });
             }
@@ -311,7 +311,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             }
             catch (Exception ex)
             {
-                _logger.Error($"Admin failed to save review for user {_userDisplayResolver.ResolveUserDisplay(userIdN)}: {ex.Message}");
+                _logger.Error($"[Reviews] Admin failed to save review for user {_userDisplayResolver.ResolveUserDisplay(userIdN)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to save review." });
             }
         }
@@ -338,7 +338,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             {
                 if (_userConfigurationManager.DeleteReview(userIdN, mediaType, tmdbId, out var removedRating, DeletionMadeFrom))
                 {
-                    _logger.Info($"Deleted review for {mediaType}:{tmdbId} by user {_userDisplayResolver.ResolveUserDisplay(userIdN)}.");
+                    _logger.Info($"[Reviews] Deleted review for {mediaType}:{tmdbId} by user {_userDisplayResolver.ResolveUserDisplay(userIdN)}.");
                     MirrorReviewRatingToUserData(userIdN, mediaType, tmdbId, removedRating, null);
                 }
                 return Ok(new { success = true });
@@ -349,7 +349,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to delete review for user {_userDisplayResolver.ResolveUserDisplay(userIdN)}: {ex.Message}");
+                _logger.Error($"[Reviews] Failed to delete review for user {_userDisplayResolver.ResolveUserDisplay(userIdN)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to delete review." });
             }
         }
@@ -563,7 +563,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             }
             catch (Exception ex)
             {
-                _logger.Error($"Admin failed to list reviews: {ex.Message}");
+                _logger.Error($"[Reviews] Admin failed to list reviews: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to list reviews." });
             }
         }
@@ -590,7 +590,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 var removed = _userConfigurationManager.DeleteReview(userIdN, mediaType, tmdbId, out var removedRating, DeletionMadeFrom);
                 if (removed)
                 {
-                    _logger.Info($"Admin deleted review for {mediaType}:{tmdbId} by user {_userDisplayResolver.ResolveUserDisplay(userIdN)}.");
+                    _logger.Info($"[Reviews] Admin deleted review for {mediaType}:{tmdbId} by user {_userDisplayResolver.ResolveUserDisplay(userIdN)}.");
                     MirrorReviewRatingToUserData(userIdN, mediaType, tmdbId, removedRating, null);
                     return Ok(new { success = true, removed = true });
                 }
@@ -607,7 +607,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             }
             catch (Exception ex)
             {
-                _logger.Error($"Admin failed to delete review for {mediaType}:{tmdbId} user {_userDisplayResolver.ResolveUserDisplay(userIdN)}: {ex.Message}");
+                _logger.Error($"[Reviews] Admin failed to delete review for {mediaType}:{tmdbId} user {_userDisplayResolver.ResolveUserDisplay(userIdN)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to delete review." });
             }
         }

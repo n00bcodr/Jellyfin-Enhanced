@@ -148,7 +148,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                 catch (Exception ex) when (ex is JsonException or InvalidDataException)
                 {
                     // Not checked, so not sent: the TMDB route answers it, or says why not.
-                    _logger.Warning($"Left TMDB's '{apiPath}' out of an item page: {ex.Message}");
+                    _logger.Warning($"[TMDB] Left TMDB's '{apiPath}' out of an item page: {ex.Message}");
                 }
             }
         }

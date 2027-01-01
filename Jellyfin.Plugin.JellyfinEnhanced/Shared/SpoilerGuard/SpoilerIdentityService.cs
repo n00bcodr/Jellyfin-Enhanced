@@ -234,7 +234,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                     foreach (var m in collided)
                     {
                         map.Remove(m);
-                        _logger.Warning($"Spoiler Guard identity: two users share marker {m}; both excluded from tag-based identity (falling back to IP matching for them).");
+                        _logger.Warning($"[SpoilerGuard] Identity: two users share marker {m}; both excluded from tag-based identity (falling back to IP matching for them).");
                     }
 
                     _markerMap = map;
@@ -245,7 +245,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 {
                     // Keep serving the previous map (possibly stale) rather
                     // than failing resolution outright.
-                    _logger.Warning($"Spoiler Guard identity: user enumeration failed while building the marker map: {ex.Message}");
+                    _logger.Warning($"[SpoilerGuard] Identity: user enumeration failed while building the marker map: {ex.Message}");
                     _mapBuiltAt = DateTime.UtcNow; // throttle retry storms
                     return _markerMap;
                 }

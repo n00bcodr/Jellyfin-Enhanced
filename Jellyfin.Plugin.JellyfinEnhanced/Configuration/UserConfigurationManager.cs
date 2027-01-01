@@ -35,7 +35,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             // hit different folders, so per-user settings appeared to "drift" — see
             // PR #573 thread. Idempotent; cheap when there's nothing to migrate.
             try { MigrateCaseVariantUserDirs(); }
-            catch (Exception ex) { _logger.Error($"Per-user dir case-variant migration failed: {ex}"); }
+            catch (Exception ex) { _logger.Error($"[UserData] Per-user dir case-variant migration failed: {ex}"); }
         }
 
         /// <summary>
@@ -359,7 +359,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                 if (IsUserFolder(Path.GetFileName(folder))) OwnerOnlyFile.TightenAll(folder, "*", message => problem ??= message);
             }
 
-            if (problem != null) _logger.Warning($"Some of the files in {_configBaseDir} can be read by other accounts of this machine, and that could not be changed: {problem}");
+            if (problem != null) _logger.Warning($"[UserData] Some of the files in {_configBaseDir} can be read by other accounts of this machine, and that could not be changed: {problem}");
         }
 
         // A user's folder, or one that was put aside as folders of the same user were joined ("<id>.migrated-…").
@@ -375,12 +375,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
             {
                 // Not the name of a user or of a document.
-                _logger.Warning($"Error checking existence for '{fileName}' of user '{userId}': {ex.Message}");
+                _logger.Warning($"[UserData] Error checking existence for '{fileName}' of user '{userId}': {ex.Message}");
                 return false;
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Cannot tell whether user '{userId}' has '{fileName}': {ex.Message}");
+                _logger.Warning($"[UserData] Cannot tell whether user '{userId}' has '{fileName}': {ex.Message}");
                 return true;
             }
         }
@@ -512,14 +512,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                     var json = _files.ReadText(configPath);
                     if (string.IsNullOrWhiteSpace(json))
                     {
-                        _logger.Warning($"Configuration file '{fileName}' for user '{userId}' is empty. Returning default.");
+                        _logger.Warning($"[UserData] Configuration file '{fileName}' for user '{userId}' is empty. Returning default.");
                         return new T();
                     }
 
                     var settings = ParseStored<T>(json);
                     if (settings == null)
                     {
-                        _logger.Warning($"Deserialization of {fileName} resulted in null. Returning default.");
+                        _logger.Warning($"[UserData] Deserialization of {fileName} resulted in null. Returning default.");
                         return new T();
                     }
 
@@ -527,7 +527,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                 }
                 catch (Exception ex)
                 {
-                    _logger.Error($"Error deserializing '{fileName}' for user '{userId}': {ex.Message}. Returning default configuration.");
+                    _logger.Error($"[UserData] Error deserializing '{fileName}' for user '{userId}': {ex.Message}. Returning default configuration.");
                     return new T();
                 }
             }
@@ -596,7 +596,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                 {
                     // Not reading says nothing about the content (a lock, a dropped share):
                     // leave the file where it is and fail.
-                    _logger.Error($"Failed to read '{fileName}' for user '{userId}': {ex.Message}");
+                    _logger.Error($"[UserData] Failed to read '{fileName}' for user '{userId}': {ex.Message}");
                     throw;
                 }
 
@@ -610,7 +610,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                 catch (Exception ex)
                 {
                     var stays = StaysWhenDamagedAttribute.Marks(typeof(T));
-                    if (!stays || IsNewDamage(configPath)) _logger.Error($"Failed to parse '{fileName}' for user '{userId}'{(stays ? ", which is left as it is" : string.Empty)}: {ex.Message}");
+                    if (!stays || IsNewDamage(configPath)) _logger.Error($"[UserData] Failed to parse '{fileName}' for user '{userId}'{(stays ? ", which is left as it is" : string.Empty)}: {ex.Message}");
                     if (quarantineCorrupt && !stays) BackupCorruptFile(configPath);
                     throw;
                 }
@@ -751,7 +751,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                 }
                 catch (Exception ex)
                 {
-                    _logger.Error($"Failed to save user configuration for user '{userId}' to file '{fileName}'. Exception: {ex.Message}");
+                    _logger.Error($"[UserData] Failed to save user configuration for user '{userId}' to file '{fileName}'. Exception: {ex.Message}");
                     throw;
                 }
             }
@@ -779,7 +779,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                 }
                 catch (Exception ex)
                 {
-                    _logger.Warning($"User configuration save hook failed for '{fileName}': {ex.Message}");
+                    _logger.Warning($"[UserData] User configuration save hook failed for '{fileName}': {ex.Message}");
                 }
             }
         }
@@ -792,7 +792,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Reviews change hook failed: {ex.Message}");
+                _logger.Warning($"[UserData] Reviews change hook failed: {ex.Message}");
             }
         }
 
@@ -814,7 +814,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             catch (Exception ex)
             {
                 // Cannot even resolve/stat the file: treat as present but unreadable.
-                _logger.Warning($"Could not read '{fileName}' for user '{userId}': {ex.Message}");
+                _logger.Warning($"[UserData] Could not read '{fileName}' for user '{userId}': {ex.Message}");
                 return string.Empty;
             }
 
@@ -825,7 +825,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Could not read '{fileName}' for user '{userId}': {ex.Message}");
+                _logger.Warning($"[UserData] Could not read '{fileName}' for user '{userId}': {ex.Message}");
                 return string.Empty;
             }
         }
@@ -847,12 +847,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                     + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
                 _files.Replace(filePath, () => File.Move(filePath, backupPath));
                 DropOldCopies(filePath, backupPath);
-                _logger.Warning($"{Path.GetFileName(filePath)} of user {Path.GetFileName(Path.GetDirectoryName(filePath))} is damaged and was put aside. It is kept as {backupPath}; until it is repaired and put back, this user starts without what is in it.");
+                _logger.Warning($"[UserData] {Path.GetFileName(filePath)} of user {Path.GetFileName(Path.GetDirectoryName(filePath))} is damaged and was put aside. It is kept as {backupPath}; until it is repaired and put back, this user starts without what is in it.");
             }
             catch (Exception ex)
             {
                 // Never delete a file that could not be moved aside: its content may still be recoverable by hand.
-                _logger.Error($"Failed to quarantine corrupt config '{filePath}': {ex.Message}");
+                _logger.Error($"[UserData] Failed to quarantine corrupt config '{filePath}': {ex.Message}");
             }
         }
 
@@ -922,7 +922,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                         Directory.Move(srcDir, dstDir);
                         listed.Add(stripped);
                         renamed++;
-                        _logger.Info($"Migrated user dir '{srcName}' -> '{stripped}'");
+                        _logger.Info($"[UserData] Migrated user dir '{srcName}' -> '{stripped}'");
                         continue;
                     }
 
@@ -940,7 +940,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                         Directory.Move(tmp, dstDir);
                         listed.Add(stripped);
                         renamed++;
-                        _logger.Info($"Case-only rename on case-insensitive FS: '{srcName}' -> '{stripped}'");
+                        _logger.Info($"[UserData] Case-only rename on case-insensitive FS: '{srcName}' -> '{stripped}'");
                         continue;
                     }
 
@@ -978,20 +978,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                                     throw;
                                 }
 
-                                _logger.Info($"Merged '{fileName}' from '{srcName}' (newer) into '{stripped}'");
+                                _logger.Info($"[UserData] Merged '{fileName}' from '{srcName}' (newer) into '{stripped}'");
                             }
                             else
                             {
                                 // Source data is dropped from the canonical dir but
                                 // preserved under '{srcName}.migrated-{ts}'. Warning
                                 // severity so the admin can spot it in logs.
-                                _logger.Warning($"Kept '{fileName}' from canonical '{stripped}' (newer than '{srcName}'); source-side copy preserved in '.migrated-' sibling");
+                                _logger.Warning($"[UserData] Kept '{fileName}' from canonical '{stripped}' (newer than '{srcName}'); source-side copy preserved in '.migrated-' sibling");
                             }
                         }
                         catch (Exception fileEx)
                         {
                             whole = false;
-                            _logger.Error($"Failed to migrate file '{fileName}' in '{srcName}': {fileEx.Message}");
+                            _logger.Error($"[UserData] Failed to migrate file '{fileName}' in '{srcName}': {fileEx.Message}");
                         }
                     }
 
@@ -999,7 +999,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                     if (!whole)
                     {
                         failed++;
-                        _logger.Error($"Failed to migrate user dir '{srcName}': not every file could be copied. It stays as it is, and the next start tries again.");
+                        _logger.Error($"[UserData] Failed to migrate user dir '{srcName}': not every file could be copied. It stays as it is, and the next start tries again.");
                         continue;
                     }
 
@@ -1007,12 +1007,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                     var migratedName = Path.Combine(_configBaseDir, ownName + ".migrated-" + MigrationSuffix());
                     Directory.Move(srcDir, migratedName);
                     migrated++;
-                    _logger.Info($"Merged user dir '{srcName}' into canonical '{stripped}', source preserved at '{Path.GetFileName(migratedName)}'");
+                    _logger.Info($"[UserData] Merged user dir '{srcName}' into canonical '{stripped}', source preserved at '{Path.GetFileName(migratedName)}'");
                 }
                 catch (Exception ex)
                 {
                     failed++;
-                    _logger.Error($"Failed to migrate user dir '{srcName}': {ex}");
+                    _logger.Error($"[UserData] Failed to migrate user dir '{srcName}': {ex}");
                 }
             }
 
@@ -1020,11 +1020,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             {
                 if (failed > 0)
                 {
-                    _logger.Warning($"User-dir case migration done with errors: {renamed} renamed, {migrated} merged, {failed} failed (source dirs left intact).");
+                    _logger.Warning($"[UserData] User-dir case migration done with errors: {renamed} renamed, {migrated} merged, {failed} failed (source dirs left intact).");
                 }
                 else
                 {
-                    _logger.Info($"User-dir case migration done: {renamed} renamed, {migrated} merged.");
+                    _logger.Info($"[UserData] User-dir case migration done: {renamed} renamed, {migrated} merged.");
                 }
             }
         }
@@ -1120,7 +1120,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to get all user IDs: {ex.Message}");
+                _logger.Error($"[UserData] Failed to get all user IDs: {ex.Message}");
                 userIds = Array.Empty<string>();
                 return false;
             }
@@ -1155,7 +1155,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             catch (Exception ex)
             {
                 // Not known to be corrupt, so no copy: a retry may read it.
-                _logger.Error($"Failed to read shared reviews.json: {ex.Message}");
+                _logger.Error($"[UserData] Failed to read shared reviews.json: {ex.Message}");
                 throw;
             }
 
@@ -1175,7 +1175,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             }
             catch (Exception ex)
             {
-                _logger.Error($"Shared reviews.json is damaged and is left as it is: {ex.Message}");
+                _logger.Error($"[UserData] Shared reviews.json is damaged and is left as it is: {ex.Message}");
                 BackupCorruptFileUnlocked(filePath);
                 throw;
             }
@@ -1206,7 +1206,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Could not check '{Path.GetFileName(filePath)}' for damaged text: {ex.Message}");
+                _logger.Warning($"[UserData] Could not check '{Path.GetFileName(filePath)}' for damaged text: {ex.Message}");
             }
 
             return true;
@@ -1243,13 +1243,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
                 var backupPath = filePath + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", System.Globalization.CultureInfo.InvariantCulture);
                 if (File.Exists(backupPath)) backupPath += "-" + Guid.NewGuid().ToString("N")[..8];
                 WriteUserDocument(backupPath, content);
-                _logger.Warning($"Damaged {Path.GetFileName(filePath)} backed up to {backupPath}");
+                _logger.Warning($"[UserData] Damaged {Path.GetFileName(filePath)} backed up to {backupPath}");
                 DropOldCopies(filePath, backupPath);
                 return true;
             }
             catch (Exception backupEx)
             {
-                _logger.Error($"Failed to back up damaged {Path.GetFileName(filePath)}: {backupEx.Message}");
+                _logger.Error($"[UserData] Failed to back up damaged {Path.GetFileName(filePath)}: {backupEx.Message}");
                 return false;
             }
         }
@@ -1268,7 +1268,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                _logger.Warning($"Could not delete the oldest copies of the damaged {Path.GetFileName(filePath)}: {ex.Message}");
+                _logger.Warning($"[UserData] Could not delete the oldest copies of the damaged {Path.GetFileName(filePath)}: {ex.Message}");
             }
         }
 
@@ -1288,7 +1288,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to save shared reviews.json: {ex.Message}");
+                _logger.Error($"[UserData] Failed to save shared reviews.json: {ex.Message}");
                 throw;
             }
         }
@@ -1451,7 +1451,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to read shared activity.json: {ex.Message}");
+                _logger.Error($"[UserData] Failed to read shared activity.json: {ex.Message}");
                 // Keep the original file intact for recovery. A failed read
                 // must never turn the next event into a destructive reset.
                 if (throwOnCorruption) throw;
@@ -1498,7 +1498,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to save shared activity.json: {ex.Message}");
+                _logger.Error($"[UserData] Failed to save shared activity.json: {ex.Message}");
                 throw;
             }
         }
@@ -1609,7 +1609,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             }
             catch (Exception ex)
             {
-                _logger.Error($"Error recording processed watchlist item {mediaType}:{tmdbId} for user {userId}: {ex.Message}");
+                _logger.Error($"[UserData] Error recording processed watchlist item {mediaType}:{tmdbId} for user {userId}: {ex.Message}");
                 return false;
             }
         }
@@ -1637,7 +1637,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
             }
             catch (Exception ex)
             {
-                _logger.Error($"Error recording which titles wait for the watchlist of user {userId}: {ex.Message}");
+                _logger.Error($"[UserData] Error recording which titles wait for the watchlist of user {userId}: {ex.Message}");
             }
         }
 
@@ -1670,12 +1670,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
 
                 if (removed > 0)
                 {
-                    _logger.Info($"Cleaned up {removed} old processed watchlist items for user {userId}");
+                    _logger.Info($"[UserData] Cleaned up {removed} old processed watchlist items for user {userId}");
                 }
             }
             catch (Exception ex)
             {
-                _logger.Error($"Error cleaning up processed watchlist items for user {userId}: {ex.Message}");
+                _logger.Error($"[UserData] Error cleaning up processed watchlist items for user {userId}: {ex.Message}");
             }
         }
     }

@@ -123,7 +123,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                 if (start.Work is not { IsFaulted: false } work) return start.Work = WorkAsync();
                 if (!byTask || !work.IsCompleted) return work;
                 if (!lateTrigger) return start.Work = WorkAsync();
-                _logger.Info("Jellyfin Enhanced Startup: the work of this start is done already. The next run does all of it again.");
+                _logger.Info("[Start] The work of this start is done already. The next run does all of it again.");
                 return work;
             }
         }
@@ -131,16 +131,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
         private Task WorkAsync() =>
             OwnThread.Run(() =>
             {
-                _logger.Info("Jellyfin Enhanced Startup Task run successfully.");
+                _logger.Debug("[Start] Startup task started.");
                 var isStale = _hostCompatibility.IsStale;
                 if (_hostCompatibility.IsHostUnsupported)
                 {
                     // Loud on purpose: an unsupported server is a common cause of "random feature X throws" reports.
-                    _logger.Error($"UNSUPPORTED JELLYFIN VERSION: {_hostCompatibility.GetCompatibilityMessage(isStale, includeReleasesLink: true)}");
+                    _logger.Error($"[Start] UNSUPPORTED JELLYFIN VERSION: {_hostCompatibility.GetCompatibilityMessage(isStale, includeReleasesLink: true)}");
                 }
                 else if (isStale)
                 {
-                    _logger.Warning($"STALE PLUGIN BUILD: {_hostCompatibility.GetCompatibilityMessage(isStale)}");
+                    _logger.Warning($"[Start] STALE PLUGIN BUILD: {_hostCompatibility.GetCompatibilityMessage(isStale)}");
                 }
                 EnsureScriptInjected();
                 // Restarts a feature task's schedule when its feature is switched on (only
@@ -192,7 +192,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
                     }
                     catch (System.Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
-                        _logger.Warning($"Could not look through the rights of the plugin's files: {ex.Message}");
+                        _logger.Warning($"[Start] Could not look through the rights of the plugin's files: {ex.Message}");
                     }
                 });
 
@@ -256,7 +256,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
                 _tagCacheService.EndStartupLoad();
 
-                _logger.Info("Jellyfin Enhanced Startup Task completed successfully.");
+                _logger.Info("[Start] Startup task completed successfully.");
 
                 // Fire-and-forget: sends now if a report is due, instead of waiting
                 // for AnalyticsReportTask's daily trigger. No-ops safely otherwise. Not on
@@ -276,12 +276,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Services
 
             if (config != null && config.DisableScriptInjectionMiddleware)
             {
-                _logger.Info("Script injection middleware is disabled; using the legacy on-disk index.html fallback.");
+                _logger.Info("[ClientScript] Script injection middleware is disabled; using the legacy on-disk index.html fallback.");
                 JellyfinEnhanced.Instance?.InjectScript();
                 return;
             }
 
-            _logger.Info("Client script will be injected at request time by the injection middleware.");
+            _logger.Debug("[ClientScript] Client script will be injected at request time by the injection middleware.");
         }
 
 

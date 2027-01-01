@@ -153,7 +153,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                _logger.Error($"Failed to fetch AniList reviews. Error: {ex.Message}");
+                _logger.Error($"[AniList] Failed to fetch AniList reviews. Error: {ex.Message}");
                 return StatusCode(502, "Failed to fetch AniList reviews.");
             }
         }
@@ -181,7 +181,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                _logger.Error($"Failed to read translation languages. Error: {ex.Message}");
+                _logger.Error($"[Translation] Failed to read translation languages. Error: {ex.Message}");
                 return StatusCode(502, "Failed to reach the translation service.");
             }
         }
@@ -246,7 +246,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                     Response.Headers["Retry-After"] = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 }
 
-                _logger.Warning($"Translation service returned {(int)ex.StatusCode!} for a review. {ex.Message}");
+                _logger.Warning($"[Translation] Translation service returned {(int)ex.StatusCode!} for a review. {ex.Message}");
                 return StatusCode(rateLimited ? 429 : 502, new
                 {
                     error = true,
@@ -257,7 +257,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                _logger.Error($"Failed to translate a review. Error: {ex.Message}");
+                _logger.Error($"[Translation] Failed to translate a review. Error: {ex.Message}");
                 return StatusCode(502, "Failed to translate the review.");
             }
         }
@@ -307,7 +307,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to fetch awards for {mediaType}:{tmdbId}. Error: {ex.Message}");
+                _logger.Error($"[Awards] Failed to fetch awards for {mediaType}:{tmdbId}. Error: {ex.Message}");
                 return StatusCode(500, "Failed to fetch awards.");
             }
         }
@@ -370,7 +370,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to fetch MDBList ratings for {mediaType}:{tmdbId}. Error: {ex.Message}");
+                _logger.Error($"[MDBList] Failed to fetch MDBList ratings for {mediaType}:{tmdbId}. Error: {ex.Message}");
                 return StatusCode(500, "Failed to fetch MDBList ratings.");
             }
         }
@@ -398,7 +398,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             var user = callerId?.ToString("N") ?? string.Empty;
             try
             {
-                var result = await _doesTheDogDieService.GetWarningsAsync(mediaType, tmdbId, user, cancellationToken).ConfigureAwait(false);
+                // Picks that cannot be read count as none, as on the page.
+                var result = await _doesTheDogDieService.GetWarningsAsync(mediaType, tmdbId, user, cancellationToken,
+                    callerId is null ? null : () => _userConfigurationManager.GetUserConfiguration<DddSettings>(user, "ddd-triggers.json").Triggers).ConfigureAwait(false);
                 if (result.Confirmed) SetExternalDataCacheHeaders();
                 return Ok(result);
             }
@@ -408,7 +410,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to fetch DoesTheDogDie data for {mediaType}:{tmdbId}. Error: {ex.Message}");
+                _logger.Error($"[DoesTheDogDie] Failed to fetch DoesTheDogDie data for {mediaType}:{tmdbId}. Error: {ex.Message}");
                 return StatusCode(500, "Failed to fetch DoesTheDogDie data.");
             }
         }
@@ -437,7 +439,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to read DoesTheDogDie usage. Error: {ex.Message}");
+                _logger.Error($"[DoesTheDogDie] Failed to read DoesTheDogDie usage. Error: {ex.Message}");
                 return StatusCode(502, "Could not reach DoesTheDogDie.");
             }
         }
@@ -463,7 +465,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to fetch DoesTheDogDie topics. Error: {ex.Message}");
+                _logger.Error($"[DoesTheDogDie] Failed to fetch DoesTheDogDie topics. Error: {ex.Message}");
                 return StatusCode(500, "Failed to fetch DoesTheDogDie topics.");
             }
         }
@@ -516,7 +518,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             }
             catch (Exception ex) when (ex is not UserDocumentTooLargeException)
             {
-                _logger.Error($"Failed to save user DoesTheDogDie settings for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
+                _logger.Error($"[DoesTheDogDie] Failed to save user DoesTheDogDie settings for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to save user DoesTheDogDie settings." });
             }
         }
@@ -579,7 +581,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to read user elsewhere settings for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
+                _logger.Error($"[Elsewhere] Failed to read user elsewhere settings for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return StatusCode(500, new { message = "Elsewhere settings could not be read. The stored document has been preserved." });
             }
         }
@@ -612,12 +614,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders
                     }
                 }
 
-                _logger.Info($"Saved user elsewhere settings for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to elsewhere.json");
+                _logger.Info($"[Elsewhere] Saved user elsewhere settings for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to elsewhere.json");
                 return Ok(new { success = true, file = "elsewhere.json" });
             }
             catch (Exception ex) when (ex is not UserDocumentTooLargeException)
             {
-                _logger.Error($"Failed to save user elsewhere settings for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
+                _logger.Error($"[Elsewhere] Failed to save user elsewhere settings for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to save user elsewhere settings." });
             }
         }

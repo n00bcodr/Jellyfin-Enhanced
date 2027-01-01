@@ -123,7 +123,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             {
                 _resolver.WarnRateLimited(
                     "identitycookie:" + ex.GetType().FullName,
-                    $"Spoiler Guard identity cookie: could not be issued — this browser's images fall back to IP resolution. {ex.Message}");
+                    $"Identity cookie: could not be issued — this browser's images fall back to IP resolution. {ex.Message}");
             }
         }
 
@@ -153,7 +153,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                 {
                     _resolver.WarnRateLimited(
                         "postertags-session:" + ex.GetType().FullName,
-                        $"Native poster tags: could not prepare tag stamping — posters for this response stay original. {ex.Message}");
+                        $"Could not prepare tag stamping — posters for this response stay original. {ex.Message}");
                 }
             }
 
@@ -167,7 +167,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             {
                 _resolver.WarnRateLimited(
                     "identitytag-apply:" + ex.GetType().FullName,
-                    $"Spoiler Guard identity tags: stamping failed — response served unstamped (image identity falls back to single-user/cookie/IP resolution). {ex.Message}");
+                    $"Identity tags: stamping failed — response served unstamped (image identity falls back to single-user/cookie/IP resolution). {ex.Message}");
             }
         }
 
@@ -254,7 +254,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             {
                 _resolver.WarnRateLimited(
                     "postertags-stamp:" + ex.GetType().FullName,
-                    $"Native poster tags: stamping an item failed — its posters stay original. {ex.Message}");
+                    $"Stamping an item failed — its posters stay original. {ex.Message}");
             }
         }
 

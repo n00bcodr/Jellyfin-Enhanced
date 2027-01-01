@@ -150,7 +150,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads.Services
                 }
 
                 if (_callerGone.IsCancellationRequested) break; // nobody waits for the reason
-                _logger.Warning($"Reading Seerr request {requestId} failed: {Describe(lastError)}");
+                _logger.Warning($"[Requests] Reading Seerr request {requestId} failed: {Describe(lastError)}");
                 if (SeerrRequestOutcomes.ForUpstreamError(lastError) == SeerrRequestOutcome.Rejected) break;
             }
 
@@ -219,7 +219,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Downloads.Services
                     failure = new Failure(NoAnswer(uri, ex), SeerrRequestOutcomes.IsProvablyUnsent(ex) ? SeerrRequestOutcome.NotSent : SeerrRequestOutcome.Unknown);
                 }
 
-                if (failure != null) _logger.Warning($"Seerr {method} {uri[address.Length..]} failed: {Describe(failure.Error)}");
+                if (failure != null) _logger.Warning($"[Requests] Seerr {method} {uri[address.Length..]} failed: {Describe(failure.Error)}");
                 if (failure?.Outcome == SeerrRequestOutcome.NotSent) continue;
                 _writing = true;
                 break;

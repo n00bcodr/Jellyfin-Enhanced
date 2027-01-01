@@ -377,7 +377,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to save a Media Tags preset for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
+                _logger.Error($"[MediaTags] Failed to save a Media Tags preset for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return StatusCode(500, new { error = "save" });
             }
 
@@ -404,7 +404,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to delete a Media Tags preset for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
+                _logger.Error($"[MediaTags] Failed to delete a Media Tags preset for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return StatusCode(500, new { error = "save" });
             }
 
@@ -539,7 +539,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags
             }
             catch (Exception ex) when (!HttpContext.RequestAborted.IsCancellationRequested)
             {
-                _logger.Warning($"Native poster tags preview failed for {itemId}: {ex.Message}");
+                _logger.Warning($"[PosterTags] Native poster tags preview failed for {itemId}: {ex.Message}");
                 return StatusCode(500, new { message = "Preview failed: " + ex.Message });
             }
         }

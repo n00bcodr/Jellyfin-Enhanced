@@ -20,6 +20,7 @@ public class TaskVisibilityTests
         (typeof(JellyseerrUserImportTask), (c, on) => { c.JellyseerrEnabled = on; c.JellyseerrAutoImportUsers = on; }),
         (typeof(MdblistRatingsFetchTask), (c, on) => { c.MdblistRatingsEnabled = on; c.MdblistRatingsFetchEnabled = on; }),
         (typeof(MdblistRatingsSyncTask), (c, on) => { c.MdblistRatingsEnabled = on; c.MdblistRatingsAutoSyncEnabled = on; }),
+        (typeof(ContentWarningsFetchTask), (c, on) => c.DoesTheDogDieEnabled = on),
         (typeof(RefreshAwardTagsTask), (c, on) => c.AwardsTagsEnabled = on),
         (typeof(RefreshLeavingSoonTagsTask), (c, on) => c.LeavingSoonCollections = on ? "Leaving Soon" : string.Empty),
         (typeof(BuildTagCacheTask), (c, on) => c.TagCacheServerMode = on),

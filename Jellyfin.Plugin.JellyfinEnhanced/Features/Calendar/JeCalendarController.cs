@@ -142,7 +142,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
             var requestedRange = (endDate - startDate).TotalDays;
             if (requestedRange > maxCalendarRangeDays)
             {
-                _logger.Info($"Calendar range capped from {(int)requestedRange} days to {maxCalendarRangeDays} days.");
+                _logger.Info($"[Calendar] Calendar range capped from {(int)requestedRange} days to {maxCalendarRangeDays} days.");
                 endDate = startDate.AddDays(maxCalendarRangeDays);
             }
 
@@ -861,7 +861,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Failed to get calendar user data: {ex.Message}");
+                _logger.Warning($"[Calendar] Failed to get calendar user data: {ex.Message}");
             }
 
             return results;

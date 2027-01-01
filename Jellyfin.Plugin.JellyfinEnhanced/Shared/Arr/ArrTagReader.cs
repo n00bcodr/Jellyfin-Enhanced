@@ -42,17 +42,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
             // cannot be pointed at metadata targets via instance URL.
             if (!await ArrUrlGuard.IsAllowedUrlAsync(url, ct).ConfigureAwait(false))
             {
-                logger.Error($"Refusing to fetch {service} tags — {ArrUrlGuard.Rejected}: {url}");
+                logger.Error($"[ArrTags] Refusing to fetch {service} tags — {ArrUrlGuard.Rejected}: {url}");
                 return null;
             }
 
             try
             {
-                logger.Info($"Fetching {service} tags from {url}");
+                logger.Info($"[ArrTags] Fetching {service} tags from {url}");
                 if (await ListAsync<ArrTag>(service, url, apiKey, "tag", ct).ConfigureAwait(false) is not { } tags) return null;
                 var labels = tags.ToDictionary(tag => tag.Id, tag => tag.Label);
                 if (await ListAsync<TItem>(service, url, apiKey, listPath, ct).ConfigureAwait(false) is not { } items) return null;
-                logger.Info($"Found {tags.Count} tags and {items.Count} titles in {service}");
+                logger.Info($"[ArrTags] Found {tags.Count} tags and {items.Count} titles in {service}");
                 return items
                     .Select(item => (Item: item, Tags: tagIds(item).Where(labels.ContainsKey).Select(id => labels[id]).ToList()))
                     .Where(entry => entry.Tags.Count > 0)
@@ -65,19 +65,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
             }
             catch (HttpRequestException ex)
             {
-                logger.Error($"Network error fetching {service} tags: {ex.Message}");
+                logger.Error($"[ArrTags] Network error fetching {service} tags: {ex.Message}");
             }
             catch (TaskCanceledException ex)
             {
-                logger.Error($"Timeout fetching {service} tags: {ex.Message}");
+                logger.Error($"[ArrTags] Timeout fetching {service} tags: {ex.Message}");
             }
             catch (JsonException ex)
             {
-                logger.Error($"Invalid JSON from {service} while fetching tags: {ex.Message}");
+                logger.Error($"[ArrTags] Invalid JSON from {service} while fetching tags: {ex.Message}");
             }
             catch (Exception ex)
             {
-                logger.Error($"Unexpected error fetching {service} tags: {ex.Message}");
+                logger.Error($"[ArrTags] Unexpected error fetching {service} tags: {ex.Message}");
             }
 
             return null;
@@ -99,7 +99,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
                 ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                logger.Error($"Failed to fetch the {path} list of {service}. Status: {response.StatusCode}");
+                logger.Error($"[ArrTags] Failed to fetch the {path} list of {service}. Status: {response.StatusCode}");
                 return null;
             }
 

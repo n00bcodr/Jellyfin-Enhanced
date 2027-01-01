@@ -135,7 +135,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent.Events
                 }
                 catch (InvalidDataException ex)
                 {
-                    _logger.Warning($"CW: skipping playback drop for user {userId} due to corrupt hidden-content.json: {ex.Message}");
+                    _logger.Warning($"[ContinueWatching] Skipping playback drop for user {userId} due to corrupt hidden-content.json: {ex.Message}");
                     return Task.CompletedTask;
                 }
 
@@ -144,7 +144,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent.Events
                     // The response filter caches each user's hidden content for 30s; drop it so the
                     // resumed item is back in Continue Watching on the next request, as after any other write.
                     HiddenContentResponseFilter.InvalidateUser(userId.ToString("N"));
-                    _logger.Info($"CW: dropped/demoted {changed} hidden-content entr{(changed == 1 ? "y" : "ies")} for user {userId} on resume of item {item.Id}");
+                    _logger.Info($"[ContinueWatching] Dropped/demoted {changed} hidden-content entr{(changed == 1 ? "y" : "ies")} for user {userId} on resume of item {item.Id}");
                     // Attribute to RCW specifically (not HC) so this counter answers
                     // "did Remove Continue Watching actually remove something for a real
                     // user", not just "is the shared HC/RCW removal path being reached".
@@ -156,7 +156,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent.Events
             }
             catch (Exception ex)
             {
-                _logger.Warning($"CW: playback-start consumer failed: {ex.Message}");
+                _logger.Warning($"[ContinueWatching] Playback-start consumer failed: {ex.Message}");
             }
 
             return Task.CompletedTask;
@@ -214,7 +214,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent.Events
                     return [.. users.Select(user => new KeptFile(user)), .. kept.SelectMany(things => things.IsEverybodys ? [new KeptFile(Guid.Empty, things)] : users.Select(user => new KeptFile(user, things)))];
                 },
                 due => due.Where(file => !(file.Key.Things is { } things ? Follow(things, file.Key.User, file.Value) : PruneOrphans(file.Key.User, file.Value))).Select(file => file.Key).ToList(),
-                ex => logger.Warning($"CW: orphan-prune background task failed: {ex.Message}"),
+                ex => logger.Warning($"[ContinueWatching] Orphan-prune background task failed: {ex.Message}"),
                 () => TryAgainAfter,
                 work => _ = Task.Run(work),
                 () => _files!.Standing());
@@ -279,7 +279,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent.Events
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Replaced files: {things.Name}{(things.IsEverybodys ? string.Empty : $" of user {user}")} could not be moved to the new ones: {ex.Message}");
+                _logger.Warning($"[ContinueWatching] Replaced files: {things.Name}{(things.IsEverybodys ? string.Empty : $" of user {user}")} could not be moved to the new ones: {ex.Message}");
                 // Neither a damaged file nor one that is full takes them the next time.
                 return UserConfigurationManager.IsDamage(ex) || ex is UserDocumentTooLargeException;
             }
@@ -322,12 +322,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.HiddenContent.Events
             catch (InvalidDataException ex)
             {
                 // Nothing is saved over a damaged list. An entry of a title that is gone hides nothing.
-                _logger.Warning($"CW: skipping orphan-prune for user {userId} due to corrupt hidden-content.json: {ex.Message}");
+                _logger.Warning($"[ContinueWatching] Skipping orphan-prune for user {userId} due to corrupt hidden-content.json: {ex.Message}");
                 return true;
             }
             catch (Exception ex)
             {
-                _logger.Warning($"CW: orphan-prune failed for user {userId}: {ex.Message}");
+                _logger.Warning($"[ContinueWatching] Orphan-prune failed for user {userId}: {ex.Message}");
                 // A damaged file reads no better the next time.
                 return UserConfigurationManager.IsDamage(ex);
             }
