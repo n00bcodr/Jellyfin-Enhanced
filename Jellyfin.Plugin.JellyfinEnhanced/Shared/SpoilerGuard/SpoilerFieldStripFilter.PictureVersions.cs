@@ -26,8 +26,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         /// <param name="cfg">The settings.</param>
         /// <param name="watched">Whether what names it is watched, as far as the answer says.</param>
         /// <returns>The token.</returns>
-        internal static string PictureToken(Guid owner, PluginConfiguration? cfg, bool watched)
-            => ShortHash($"{TokenInputs(owner, cfg, watched, 0)}|{cfg?.SpoilerKeepSeasonPosters == true}|{cfg?.SpoilerKeepEpisodeThumbnails == true}");
+        internal static string PictureToken(Guid owner, PluginConfiguration? cfg, bool watched, bool episodeThumbnailVisible = false)
+            => ShortHash($"{TokenInputs(owner, cfg, watched, 0)}|{cfg?.SpoilerKeepSeasonPosters == true}|{episodeThumbnailVisible || cfg?.SpoilerKeepEpisodeThumbnails == true}");
 
         // What decides whether a title's pictures are covered, and how.
         private static string TokenInputs(Guid owner, PluginConfiguration? cfg, bool watched, long playbackPositionTicks)
@@ -48,11 +48,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         }
 
         // A hint names the title's own poster, and a thumb and a backdrop of the title, its season or its series.
-        private static void MarkHintPictures(SearchHint hint, BaseItem item, PluginConfiguration cfg, bool watched)
+        private static void MarkHintPictures(SearchHint hint, BaseItem item, PluginConfiguration cfg, bool watched, bool episodeThumbnailVisible = false)
         {
             var season = item is Episode episode && !SpoilerUserResolver.SeasonAlwaysShows(episode.ParentIndexNumber) ? episode.SeasonId : Guid.Empty;
             string? Marked(Guid owner, string? tag)
-                => string.IsNullOrEmpty(tag) || owner == Guid.Empty || (owner != item.Id && owner != season) ? tag : WithMark(tag, PictureToken(owner, cfg, watched));
+                => string.IsNullOrEmpty(tag) || owner == Guid.Empty || (owner != item.Id && owner != season) ? tag
+                    : WithMark(tag, PictureToken(owner, cfg, watched, episodeThumbnailVisible && item is Episode && owner == item.Id));
             static Guid IdOf(string? owner) => Guid.TryParse(owner, out var id) ? id : Guid.Empty;
 
             hint.PrimaryImageTag = Marked(item.Id, hint.PrimaryImageTag);
@@ -61,12 +62,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         }
 
         // GET /Items/{id}/Images of a guarded title.
-        private static void MarkListedPictures(IEnumerable<ImageInfo> pictures, object? itemId, PluginConfiguration cfg)
+        private static void MarkListedPictures(IEnumerable<ImageInfo> pictures, object? itemId, PluginConfiguration cfg, bool episodeThumbnailVisible)
         {
             if (!Guid.TryParse(itemId?.ToString(), out var owner)) return;
             foreach (var picture in pictures)
             {
-                if (!string.IsNullOrEmpty(picture?.ImageTag)) picture.ImageTag = WithMark(picture.ImageTag, PictureToken(owner, cfg, watched: false));
+                if (!string.IsNullOrEmpty(picture?.ImageTag)) picture.ImageTag = WithMark(picture.ImageTag, PictureToken(owner, cfg, watched: false, episodeThumbnailVisible));
             }
         }
     }

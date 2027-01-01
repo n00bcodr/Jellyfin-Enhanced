@@ -373,6 +373,12 @@
       set wireSettings(value) {
         registry.wireSettings = value;
       },
+      get syncPause() {
+        return registry.syncPause;
+      },
+      set syncPause(value) {
+        registry.syncPause = value;
+      },
       get paintPrefs() {
         return required("paintPrefs");
       },

@@ -451,7 +451,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             {
                 try
                 {
-                    var state = _spoilerResolver.LoadUserState(userId);
+                    // The saved list, paused or not: a paused account keeps its guards, and a replaced file must not lose them.
+                    var state = _spoilerResolver.StoredState(userId);
                     // Of a file that cannot be read it is not known what it guards.
                     if (state.Arriving is not ArrivingTitles.Reader { Unknown: true } && !changes.Exists(change => EntryOf(state, change.Gone.Key) != null || (change is { Wrong: true, By: { } wrong } && EntryOf(state, wrong.Key) != null))) continue;
                     if (_userManager.GetUserById(userId) is not { } user) continue;

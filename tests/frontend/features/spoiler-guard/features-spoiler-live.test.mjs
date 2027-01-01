@@ -416,3 +416,32 @@ test('the switches of the open settings follow what another tab stores, but not 
     await elsewhere({ HideCast: null });
     assert.deepEqual(shown(), [false, true, false]);
 });
+
+test('pausing one account hides its guard button and resuming restores the same list', async t => {
+    const h = await open(t, { series: ['aa'] });
+    const Series = { aa: {} };
+    await h.elsewhere({ Series, Prefs: { Enabled: false } });
+    assert.equal(h.guard.hasAnyState(), false);
+    assert.equal(h.button(), null);
+    await h.elsewhere({ Series, Prefs: { Enabled: null } });
+    assert.equal(h.guard.isEnabledFor('aa'), true);
+    assert.equal(h.button()?.getAttribute('aria-pressed'), 'true');
+});
+
+test('pausing and resuming in the same tab changes the list and the button this tab holds before the save answers', async t => {
+    const h = await open(t, { series: ['aa'] });
+    const Series = { aa: {} };
+    // A button on the page to start from.
+    await h.elsewhere({ Series, Prefs: { Enabled: false } });
+    await h.elsewhere({ Series, Prefs: { Enabled: null } });
+    assert.equal(h.button()?.getAttribute('aria-pressed'), 'true');
+    h.server.state = state({ Series, Prefs: { Enabled: false } });
+    await h.guard.setUserPrefs({ Enabled: false });
+    assert.equal(h.guard.isEnabledFor('aa'), false, 'paused, without waiting for another update');
+    assert.equal(h.button(), null, 'the button goes with it');
+    h.server.state = state({ Series, Prefs: { Enabled: null } });
+    await h.guard.setUserPrefs({ Enabled: null });
+    assert.equal(h.guard.isEnabledFor('aa'), true, 'resumed, the saved list is back');
+    await settle(); // the button is added once the item of the page is read
+    assert.equal(h.button()?.getAttribute('aria-pressed'), 'true', 'and so does the button');
+});

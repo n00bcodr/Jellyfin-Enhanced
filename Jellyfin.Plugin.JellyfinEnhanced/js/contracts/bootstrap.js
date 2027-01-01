@@ -125,6 +125,26 @@
       "SpoilerBlurUserPrefs": {
         "type": "object",
         "properties": {
+          "AutoEnableOnFirstPlay": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "Enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "HideAirDate": {
             "anyOf": [
               {
@@ -156,6 +176,16 @@
             ]
           },
           "HideEpisodeDescriptions": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "HideEpisodeThumbnails": {
             "anyOf": [
               {
                 "type": "boolean"
@@ -260,10 +290,13 @@
           }
         },
         "required": [
+          "AutoEnableOnFirstPlay",
+          "Enabled",
           "HideAirDate",
           "HideCast",
           "HideChapterNames",
           "HideEpisodeDescriptions",
+          "HideEpisodeThumbnails",
           "HideRatings",
           "HideReviews",
           "HideSeasonPosters",
@@ -2302,6 +2335,12 @@
           "SpoilerAdvancedMode": {
             "type": "boolean"
           },
+          "SpoilerAutoEnableOnFirstPlay": {
+            "type": "boolean"
+          },
+          "SpoilerAutoEnableSeries": {
+            "type": "boolean"
+          },
           "SpoilerBlurEnabled": {
             "type": "boolean"
           },
@@ -2309,6 +2348,9 @@
             "type": "integer"
           },
           "SpoilerBlurTrickplay": {
+            "type": "boolean"
+          },
+          "SpoilerKeepEpisodeThumbnails": {
             "type": "boolean"
           },
           "SpoilerKeepSeasonPosters": {
@@ -2848,9 +2890,12 @@
           "SpecialFormatTagOrder",
           "SplashScreenImageUrl",
           "SpoilerAdvancedMode",
+          "SpoilerAutoEnableOnFirstPlay",
+          "SpoilerAutoEnableSeries",
           "SpoilerBlurEnabled",
           "SpoilerBlurIntensity",
           "SpoilerBlurTrickplay",
+          "SpoilerKeepEpisodeThumbnails",
           "SpoilerKeepSeasonPosters",
           "SpoilerReplaceTitle",
           "SpoilerStripCast",

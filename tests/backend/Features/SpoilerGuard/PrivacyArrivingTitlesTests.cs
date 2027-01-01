@@ -544,6 +544,39 @@ public class PrivacyArrivingTitlesTests
         Assert.Empty(server.Saved(server.Alice).Movies);
     }
 
+    // A paused account keeps its saved list, and a file replaced meanwhile carries the guard over like it does for anyone else.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AFilmWhoseFileIsReplacedWhileTheAccountIsPausedIsGuardedOnResume(bool addedFirst)
+    {
+        using var server = new Server();
+        server.WritePromised();
+        var tmdb = Server.NewTmdb();
+        var old = server.Film("/films/Film (2020)/Film WEBDL-1080p.mkv", tmdb);
+        server.Guard(server.Alice, old);
+        server.Change(server.Alice, state => state.Prefs = new SpoilerBlurUserPrefs { Enabled = false });
+        var better = new Movie { Path = "/films/Film (2020)/Film Bluray-2160p.mkv" };
+        void Arrive()
+        {
+            server.Save(better);
+            better.ProviderIds["Tmdb"] = tmdb;
+            server.Report(better);
+        }
+
+        if (addedFirst) Arrive();
+        server.Remove(old);
+        if (!addedFirst) Arrive();
+        server.WritePromised();
+        server.ReadIn(better, tmdb);
+        server.WritePromised();
+
+        Assert.False(server.Guards(server.Alice, better), "paused, nothing is guarded");
+        Assert.Equal(new[] { old, better }.Select(film => film.Id.ToString("N")), server.Saved(server.Alice).Movies.Keys);
+        server.Change(server.Alice, state => state.Prefs = new SpoilerBlurUserPrefs { Enabled = null });
+        Assert.True(server.Guards(server.Alice, better), "resumed");
+    }
+
     // The same film in two libraries, each with a file of its own, and both replaced in one night. Bob guards one of them, and
     // which of the new ones is that one nobody can know.
     [Fact]

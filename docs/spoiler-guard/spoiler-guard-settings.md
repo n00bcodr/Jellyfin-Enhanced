@@ -1,6 +1,6 @@
 # Spoiler Guard Settings
 
-Set server-wide policy under [**Display** → **Spoiler Guard**](../open-in-jellyfin.md?tab=display&card=spoiler-guard). Users can relax individual metadata policies, season posters and seek previews in [Per-user overrides](#per-user-overrides). Title toggles, supported clients and collection inheritance are in [Spoiler Guard features](spoiler-guard-features.md).
+Set server-wide policy under [**Display** → **Spoiler Guard**](../open-in-jellyfin.md?tab=display&card=spoiler-guard). Users can relax individual metadata policies, episode thumbnails, season posters and seek previews in [Per-user overrides](#per-user-overrides). Title toggles, supported clients and collection inheritance are in [Spoiler Guard features](spoiler-guard-features.md).
 
 !!! note "A title must be protected"
 
@@ -92,7 +92,7 @@ Automatic modes add titles to users' protection lists, reducing the need to togg
 
 | Setting | Default | What it does |
 |---|---|---|
-| **Auto-enable Spoiler Guard on first play of a new show** | Off | Protects the session user's series on qualifying S1E1 playback. |
+| **Auto-enable Spoiler Guard on first play of a new show** | Off | Sets the first-play default for accounts without a personal choice. |
 | **Auto-enable Spoiler Guard on Seerr request** | Off | Records pending protection after qualifying successful requests through JE. |
 | **Auto-enable Spoiler Guard when new titles are added to the library** | Off | Queues newly created shows and movies for bulk per-user additions. |
 
@@ -100,7 +100,7 @@ Automatic modes add titles to users' protection lists, reducing the need to togg
 
 ### Auto-enable on first play of a new show
 
-This protects a new show when you start S1E1 and currently have no played episode in that series. Later episodes and movies never trigger it, regardless of **Movies** scope.
+Users can change this default in their own Spoiler Guard settings. The server must still have Spoiler Guard on and include the show in its scope. This protects a new show when you start S1E1 and currently have no played episode in that series. Later episodes and movies never trigger it, regardless of **Movies** scope.
 
 ??? note "First-play eligibility"
 
@@ -309,7 +309,9 @@ You can reveal selected information for your own account while keeping the rest 
 
 1. Open **Enhanced Panel** from the sidebar, or **Jellyfin Enhanced** from the user menu.
 2. Select **Spoiler Guard**.
-3. Under **Show me this even with Spoiler Guard on**, uncheck a category to relax it. Checked categories inherit admin protection.
+3. Turn off **Use Spoiler Guard for my account** to pause protection without removing saved titles. Turn it back on to resume. While paused, first play adds no titles. Seerr requests, new library titles and apply-existing runs still add to your saved list, so those titles are protected when you resume.
+4. Choose **Protect new shows on first play** to override the server default. The row is hidden while the server's **TV shows** scope for auto-enable is off. Choosing the current default again restores inheritance. For example, leave first play off on the server and turn it on only in the account that wants it.
+5. Under **Show me this even with Spoiler Guard on**, uncheck a category to relax it. Checked categories inherit admin protection.
 
 Changes save immediately. Only admin-enabled categories appear; **Advanced per-category reveals** appears only when advanced mode is on. The inherited defaults below appear checked when their rows are available.
 
@@ -327,6 +329,7 @@ Changes save immediately. Only admin-enabled categories appear; **Advanced per-c
 | **Taglines** | Inherit | Uncheck to retain eligible taglines. |
 | **Tags** | Inherit | Uncheck to retain story tags and overlays governed by tags policy. |
 | **Reviews** | Inherit | Uncheck to permit the JE Reviews panel when otherwise available. |
+| **Episode thumbnails** | Inherit | Uncheck to see episode pictures, including Seerr stills. Chapter images and seek previews keep their own rules. |
 | **Season posters** | Inherit | Uncheck to see the posters of seasons you have not started yet. Appears only while **Keep season posters visible** is off. |
 | **Seek previews** | Inherit | Uncheck to see trickplay thumbnails while seeking through an unwatched episode or movie. Appears only while **Hide trickplay seek previews** is on. |
 | **Advanced per-category reveals** | Inherit | Uncheck to disable category metadata reveals and the next-episode image exception. |
@@ -338,9 +341,9 @@ Changes save immediately. Only admin-enabled categories appear; **Advanced per-c
 
 ??? note "Preference storage and limits"
 
-    Users cannot enable a protection category the admin disabled. **Season posters** and **Seek previews** are the only image policies with a per-user override; other image replacement follows admin policy. On a shared address where JE cannot tell which signed-in user fetched an image, a picture is covered when it would be for one of them: who unchecked it does not count, and of the others the one who has seen the least decides. Jellyfin gives seek previews only to signed-in apps, so for them that concerns only an app that uses an API key. If initial state loading fails, preference controls are disabled to avoid overwriting unknown state.
+    Users cannot enable a protection category the admin disabled. **Episode thumbnails**, **Season posters** and **Seek previews** are the image policies with a per-user override; other image replacement follows admin policy. On a shared address where JE cannot tell which signed-in user fetched an image, a picture is covered when it would be for one of them: who unchecked it does not count, and of the others the one who has seen the least decides. Jellyfin gives seek previews only to signed-in apps, so for them that concerns only an app that uses an API key. If initial state loading fails, preference controls are disabled to avoid overwriting unknown state.
 
-    Checking a category saves `null` (inherit); unchecking saves `false`. The inherited defaults are nullable. **Don't ask me to confirm when turning Spoiler Guard off** defaults to `false`. These preferences live in `UserSpoilerBlur.Prefs` within `spoilerblur.json`.
+    For image and metadata categories, checking a category saves `null` (inherit); unchecking saves `false`. The inherited defaults are nullable. **Don't ask me to confirm when turning Spoiler Guard off** defaults to `false`. These preferences live in `UserSpoilerBlur.Prefs` within `spoilerblur.json`.
 
     The dialog's **Don't ask again for 15 minutes** is a separate per-account, per-browser local-storage snooze. Unchecking the permanent preference restores confirmation subject to any active snooze.
 
@@ -490,6 +493,9 @@ JE logs Spoiler Guard activity so you can investigate automatic protection or st
     | **Current season: keep titles hidden** | `SpoilerCurrentSeasonStripTitle` |
     | **Current season: keep descriptions hidden** | `SpoilerCurrentSeasonStripOverview` |
     | **Current season: keep ratings hidden** | `SpoilerCurrentSeasonStripRatings` |
+    | **Use Spoiler Guard for my account** | `Enabled` |
+    | **Protect new shows on first play** | `AutoEnableOnFirstPlay` |
+    | **Episode thumbnails** | `HideEpisodeThumbnails` |
     | **TV show descriptions** | `HideSeriesDescriptions` |
     | **Episode descriptions** | `HideEpisodeDescriptions` |
     | **Episode titles** | `ReplaceEpisodeTitles` |
