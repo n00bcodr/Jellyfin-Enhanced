@@ -124,24 +124,17 @@
     return unpressable(part);
   }
   function holdPlace(page, selector, build, insert, opening = true, seen = false) {
-    const nothing = (part) => {
-      if (part.style.visibility !== "hidden" || part.dataset.unpainted) part.remove();
-    };
     const shown = page.querySelector(selector);
     if (shown) return () => {
-      nothing(shown);
+      shown.remove();
     };
     if (!opening) return () => {
     };
     const place = seen ? unpressable(build()) : asRoom(build());
     place.toggleAttribute("inert", seen);
-    place.dataset.unpainted = "true";
     insert(place);
-    requestAnimationFrame(() => {
-      delete place.dataset.unpainted;
-    });
     return () => {
-      nothing(place);
+      place.remove();
     };
   }
 

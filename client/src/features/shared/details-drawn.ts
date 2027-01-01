@@ -109,19 +109,15 @@ export function asRoom<T extends HTMLElement>(part: T): T {
 /**
  * Keeps room for a part while an outside service is asked about it, so that nothing below moves when the answer comes:
  * `build` makes the part without its answer, which stays unseen. Nothing to do when the page already has the part, or has
- * been open without it (`opening`). Returns what to call when there turns out to be nothing to show; once the room has been
- * painted it stays, empty. With `seen` the part is shown while it waits, and leaves when there is nothing.
+ * been open without it (`opening`). Returns what to call when there turns out to be nothing to show: the part leaves, and no
+ * blank space stays. With `seen` the part is shown while it waits.
  */
 export function holdPlace(page: Element, selector: string, build: () => HTMLElement, insert: (part: HTMLElement) => void, opening = true, seen = false): () => void {
-    // Room that has been on the screen stays: only what somebody sees, or nobody saw yet, is taken away.
-    const nothing = (part: HTMLElement) => { if (part.style.visibility !== 'hidden' || part.dataset.unpainted) part.remove(); };
     const shown = page.querySelector<HTMLElement>(selector);
-    if (shown) return () => { nothing(shown); };
+    if (shown) return () => { shown.remove(); };
     if (!opening) return () => {};
     const place = seen ? unpressable(build()) : asRoom(build());
     place.toggleAttribute('inert', seen);
-    place.dataset.unpainted = 'true';
     insert(place);
-    requestAnimationFrame(() => { delete place.dataset.unpainted; });
-    return () => { nothing(place); };
+    return () => { place.remove(); };
 }
