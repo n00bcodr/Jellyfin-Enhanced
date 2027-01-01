@@ -792,7 +792,7 @@
     "language_tags_partial_tooltip": "not on all episodes",
     "panel_settings_ui_native_poster_tags_desc": "Draw your tags into poster images for native apps such as Android TV that can't show them otherwise, using your tag choices, Status badges, Corners or Bands layout, and group order. Caption, Summary and Minimal use Corners. Web clients keep the usual overlays. Reopen the library or restart the TV app to see a change.",
     "toast_native_poster_tags_saved": "{{icon:tag}} Native poster preference saved. Reopen the library or restart your TV app to refresh its posters.",
-    "panel_settings_ui_native_poster_tags": "Show Tags in Native Clients (Experimental)",
+    "panel_settings_ui_native_poster_tags": "Show Tags in Native Clients",
     "catchup_title": "Catch Up",
     "catchup_tab_movies": "Movies",
     "catchup_tab_shows": "Shows",
@@ -2033,5 +2033,11 @@
     "bookmark_changed_elsewhere": "Bookmarks changed in another tab or on the server at the same moment. Try again.",
     "requests_eta": "ETA: {time}",
     "jellyseerr_eta": "Estimated {time}",
-    "jellyseerr_eta_soon": "Estimated soon"
+    "jellyseerr_eta_soon": "Estimated soon",
+    "panel_settings_spoiler_guard_override_episode_thumbnails_desc": "Uncheck to see pictures of unwatched episodes. Chapter images and seek previews have separate rules.",
+    "panel_settings_spoiler_guard_first_play_desc": "Guard a show when you start its first episode and have not watched any episodes yet.",
+    "panel_settings_spoiler_guard_first_play": "Protect new shows on first play",
+    "panel_settings_spoiler_guard_override_episode_thumbnails": "Episode thumbnails",
+    "panel_settings_spoiler_guard_enabled": "Use Spoiler Guard for my account",
+    "panel_settings_spoiler_guard_enabled_desc": "Turn off to pause protection without losing your list."
 }
