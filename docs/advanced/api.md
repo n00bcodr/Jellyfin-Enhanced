@@ -1111,12 +1111,17 @@ The four dictionaries default to `{}` and use case-insensitive keys. Library key
   "HideReviews": null,
   "HideTrickplay": null,
   "HideSeasonPosters": null,
+  "HideEpisodeThumbnails": null,
+  "Enabled": null,
+  "AutoEnableOnFirstPlay": null,
   "UseAdvancedCategories": null,
   "SkipDisableConfirm": false
 }
 ```
 
-Nullable category flags inherit policy with null, and opt out of stripping with false. True never enables a category that the administrator disabled. `HideTrickplay=false` opts out of trickplay seek-preview protection (`SpoilerBlurTrickplay`). `HideSeasonPosters=false` shows unstarted season posters (`SpoilerKeepSeasonPosters` shows them to everyone). `UseAdvancedCategories=false` instead restores uniform stripping by opting out of category reveals.
+`Enabled=false` pauses protection for this account and keeps its stored titles. A null or true value allows protection when the server has Spoiler Guard enabled. `AutoEnableOnFirstPlay` defaults to the server's `SpoilerAutoEnableOnFirstPlay`. True opts in and false opts out. Pausing the account or disabling Spoiler Guard on the server prevents first-play additions regardless of this preference.
+
+Nullable category flags inherit policy with null, and opt out of stripping with false. True never enables a category that the administrator disabled. `HideTrickplay=false` opts out of trickplay seek-preview protection (`SpoilerBlurTrickplay`). `HideEpisodeThumbnails=false` reveals episode thumbnails and Seerr stills without revealing chapters or seek previews. `HideSeasonPosters=false` shows unstarted season posters (`SpoilerKeepSeasonPosters` shows them to everyone). `UseAdvancedCategories=false` instead restores uniform stripping by opting out of category reveals.
 
 POST replaces preferences rather than patching them; missing body returns `400`.
 
@@ -1629,7 +1634,7 @@ Neither configuration endpoint exposes provider API keys. `TmdbEnabled` and `Mdb
     | `RecommendationsUseCustomTabs`, `RecommendationsUseNativeTab`, `ActivityFeedEnabled`, `ActivityFeedUseCustomTabs`, `ActivityFeedUseNativeTab`, `ActivityFeedShowWatched`, `ActivityFeedShowFavorited`, `ActivityFeedShowReviewed` | Boolean |
     | `ActivityFeedShowActiveStreams`, `HiddenContentEnabled`, `HiddenContentUsePluginPages`, `HiddenContentUseCustomTabs`, `HiddenContentUseNativeTab`, `HiddenContentAdmin`, `CatchUpEnabled`, `CatchUpUsePluginPages` | Boolean |
     | `CatchUpUseCustomTabs`, `CatchUpUseNativeTab`, `MaintenanceModeEnabled`, `SpoilerBlurEnabled`, `SpoilerStripSeriesOverview`, `SpoilerStripOverview`, `SpoilerStripTags` | Boolean |
-    | `SpoilerStripChapters`, `SpoilerStripTaglines`, `SpoilerStripRatings`, `SpoilerStripPremiereDate`, `SpoilerKeepSeasonPosters`, `SpoilerReplaceTitle`, `SpoilerStripCast`, `SpoilerStripReviews`, `SpoilerBlurTrickplay`, `SpoilerAdvancedMode` | Boolean |
+    | `SpoilerStripChapters`, `SpoilerStripTaglines`, `SpoilerStripRatings`, `SpoilerStripPremiereDate`, `SpoilerKeepSeasonPosters`, `SpoilerKeepEpisodeThumbnails`, `SpoilerAutoEnableOnFirstPlay`, `SpoilerReplaceTitle`, `SpoilerStripCast`, `SpoilerStripReviews`, `SpoilerBlurTrickplay`, `SpoilerAdvancedMode` | Boolean |
     | `AwardsTagsImdb`, `AwardsTagsCertifiedFresh`, `AwardsTagsOscar`, `AwardsTagsEmmy`, `AwardsTagsLetterboxd`, `QualityHideSdr`, `RatingTagsColorByScore`, `LanguageTagsShowAudio`, `LanguageTagsShowSubtitles` | Boolean |
     | `LeavingSoonPageEnabled`, `LeavingSoonPageUsePluginPages`, `LeavingSoonPageUseCustomTabs`, `LeavingSoonPageUseNativeTab` | Boolean |
     | `ToastDuration`, `HelpPanelAutocloseDelay`, `PauseScreenDelaySeconds`, `ResolutionTagOrder`, `SourceTagOrder`, `EditionTagOrder`, `RuntimeTagOrder`, `VersionsTagOrder`, `BitrateTagOrder`, `AspectRatioTagOrder`, `FrameRateTagOrder`, `DynamicRangeTagOrder`, `SpecialFormatTagOrder`, `VideoCodecTagOrder` | Integer |
