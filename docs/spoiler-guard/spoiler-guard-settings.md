@@ -309,8 +309,8 @@ You can reveal selected information for your own account while keeping the rest 
 
 1. Open **Enhanced Panel** from the sidebar, or **Jellyfin Enhanced** from the user menu.
 2. Select **Spoiler Guard**.
-3. Turn off **Use Spoiler Guard for my account** to pause protection without removing saved titles. Turn it back on to resume. While paused, first play adds no titles.
-4. Choose **Protect new shows on first play** to override the server default. Choosing the current default again restores inheritance. For example, leave first play off on the server and turn it on only in the account that wants it.
+3. Turn off **Use Spoiler Guard for my account** to pause protection without removing saved titles. Turn it back on to resume. While paused, first play adds no titles. Seerr requests, new library titles and apply-existing runs still add to your saved list, so those titles are protected when you resume.
+4. Choose **Protect new shows on first play** to override the server default. The row is hidden while the server's **TV shows** scope for auto-enable is off. Choosing the current default again restores inheritance. For example, leave first play off on the server and turn it on only in the account that wants it.
 5. Under **Show me this even with Spoiler Guard on**, uncheck a category to relax it. Checked categories inherit admin protection.
 
 Changes save immediately. Only admin-enabled categories appear; **Advanced per-category reveals** appears only when advanced mode is on. The inherited defaults below appear checked when their rows are available.

@@ -31,6 +31,20 @@ public class PrivacyAutoEnableTests
         return (T)constructor.Invoke(constructor.GetParameters().Select(p => services.First(p.ParameterType.IsInstanceOfType)).ToArray());
     }
 
+    // Only first play has a personal choice. The other automatic modes write to a paused account too, so what it guards is complete on resume.
+    [Fact]
+    public void BulkArmingAddsToThePausedListAndKeepsThePause()
+    {
+        using var f = new JE.Tests.CoreFixture(); var user = Guid.NewGuid().ToString("N");
+        var candidate = new SpoilerAutoEnableArmer.Candidate { Id = Guid.NewGuid(), IdN = Guid.NewGuid().ToString("N"), IsSeries = true, Name = "New show" };
+        f.Manager.SaveUserConfiguration(user, SpoilerBlurImageFilter.SpoilerBlurFileName, new UserSpoilerBlur { Prefs = new() { Enabled = false } });
+        var result = SpoilerAutoEnableArmer.ArmForUser(f.Manager, user, [candidate], _ => SpoilerAutoEnableArmer.SkipReason.None, false, "new");
+        Assert.Equal(1, result.Armed);
+        var saved = f.Manager.GetUserConfiguration<UserSpoilerBlur>(user, SpoilerBlurImageFilter.SpoilerBlurFileName)!;
+        Assert.Contains(candidate.IdN, saved.Series.Keys);
+        Assert.False(saved.Prefs!.Enabled);
+    }
+
     [Fact]
     public void BulkArmingCountsSkipsPreservesExistingAndDryRunDoesNotPersist()
     {

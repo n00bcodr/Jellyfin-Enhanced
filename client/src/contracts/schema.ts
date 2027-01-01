@@ -2335,6 +2335,9 @@ export const bootstrapSchema = {
         "SpoilerAutoEnableOnFirstPlay": {
           "type": "boolean"
         },
+        "SpoilerAutoEnableSeries": {
+          "type": "boolean"
+        },
         "SpoilerBlurEnabled": {
           "type": "boolean"
         },
@@ -2885,6 +2888,7 @@ export const bootstrapSchema = {
         "SplashScreenImageUrl",
         "SpoilerAdvancedMode",
         "SpoilerAutoEnableOnFirstPlay",
+        "SpoilerAutoEnableSeries",
         "SpoilerBlurEnabled",
         "SpoilerBlurIntensity",
         "SpoilerBlurTrickplay",

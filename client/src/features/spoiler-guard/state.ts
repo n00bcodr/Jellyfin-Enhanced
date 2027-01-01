@@ -496,6 +496,8 @@ const owner = own(JE, 'state', false);
             const response = decodeMutation(await request('/spoiler-blur/user-prefs', { method: 'POST', body: prefs, skipRetry: true, ...madeFrom && { headers: { 'X-JE-Live': madeFrom } } }));
             if (!requestToken.current()) return {};
             userPrefs = Object.assign({}, response.prefs || prefs);
+            // Pausing empties what this tab holds and resuming needs the saved list back; the live update may be a minute away.
+            if ((before.Enabled === false) !== (userPrefs.Enabled === false)) await readAgain();
             return response.prefs || userPrefs;
         }).catch(function(err) {
             if (requestToken.current()) console.error(`${logPrefix} setUserPrefs failed:`, err);

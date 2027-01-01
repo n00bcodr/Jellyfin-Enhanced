@@ -158,6 +158,8 @@ test('an account can pause the guard, show episode pictures and opt into first p
     assert.equal(saved.at(-1)[key], value);
   }
   assert.ok(!settingsTab(t, { SpoilerKeepEpisodeThumbnails: true }).ids.includes('sbPrefHideEpisodeThumbnails'));
+  assert.ok(!settingsTab(t, { SpoilerAutoEnableSeries: false }).ids.includes('sbPrefAutoEnableOnFirstPlay'), 'first play only protects shows');
+  assert.ok(settingsTab(t, { SpoilerAutoEnableSeries: true }).ids.includes('sbPrefAutoEnableOnFirstPlay'));
 });
 
 test('spoiler settings season-posters row sits after Tags, shows only while the admin hides season posters, and saves the opt-out (upstream 5d008a24)', async t => {

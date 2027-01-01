@@ -668,6 +668,7 @@
       const response = decodeMutation(await request("/spoiler-blur/user-prefs", { method: "POST", body: prefs, skipRetry: true, ...madeFrom && { headers: { "X-JE-Live": madeFrom } } }));
       if (!requestToken.current()) return {};
       userPrefs = Object.assign({}, response.prefs || prefs);
+      if (before.Enabled === false !== (userPrefs.Enabled === false)) await readAgain();
       return response.prefs || userPrefs;
     }).catch(function(err) {
       if (requestToken.current()) console.error(`${logPrefix} setUserPrefs failed:`, err);

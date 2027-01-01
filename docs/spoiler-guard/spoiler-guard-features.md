@@ -321,7 +321,9 @@ The [per-user settings table](spoiler-guard-settings.md#per-user-overrides) cove
 
 ??? note "Override limits"
 
-    Metadata opt-outs do not directly turn off image replacement. Images retain their admin policy, played/progress rules, and exemptions. **Season posters** and **Seek previews** are the exceptions: unchecking them shows unstarted season posters, and trickplay thumbnails while you seek through protected unwatched items.
+    Metadata opt-outs do not directly turn off image replacement. Images retain their admin policy, played/progress rules, and exemptions. **Episode thumbnails**, **Season posters** and **Seek previews** are the exceptions: unchecking them shows episode pictures (including Seerr stills), unstarted season posters, and trickplay thumbnails while you seek through protected unwatched items. Chapter images, screenshots and seek previews keep their own rules when you show episode thumbnails.
+
+    **Use Spoiler Guard for my account** pauses protection for you and keeps your saved titles. While you are paused, first play adds nothing, but the other automatic modes (Seerr requests, new library titles and apply-existing) still add titles to your saved list, so those are protected when you resume. If a file is replaced while you are paused, your guard moves to the new file as usual.
 
     **Advanced per-category reveals** works in the other direction: unchecking it restores uniform metadata protection and disables the next-episode image exception for your account.
 
@@ -387,7 +389,7 @@ Your stored lists and preferences belong to your account. Spoiler Guard changes 
     4. Session-validated browser cookie.
     5. Session users matching the request IP.
 
-    No candidates means no per-user protection. Ambiguous metadata identity passes through. For ambiguous images, the filter covers what any of the candidates guards. When several of them guard the item, the one who has seen the least of it decides: the picture stays covered until each of them has watched that far. Those who unchecked **Season posters** or **Seek previews** do not count for that kind of picture, so it is covered exactly when one of the candidates would see it covered. Ambiguity does not guarantee replacement. Identity markers select presentation policy and are not credentials.
+    No candidates means no per-user protection. Ambiguous metadata identity passes through. For ambiguous images, the filter covers what any of the candidates guards. When several of them guard the item, the one who has seen the least of it decides: the picture stays covered until each of them has watched that far. Those who unchecked **Episode thumbnails**, **Season posters** or **Seek previews** do not count for that kind of picture, so it is covered exactly when one of the candidates would see it covered. Ambiguity does not guarantee replacement. Identity markers select presentation policy and are not credentials.
 
 ## Troubleshooting
 

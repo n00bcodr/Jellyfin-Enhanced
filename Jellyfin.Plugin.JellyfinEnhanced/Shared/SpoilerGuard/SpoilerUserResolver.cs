@@ -627,7 +627,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         private static UserSpoilerBlur ForProtection(UserSpoilerBlur state)
             => state.Prefs?.Enabled == false ? new UserSpoilerBlur { Prefs = state.Prefs } : state;
 
-        private UserSpoilerBlur StoredState(Guid userId)
+        /// <summary>The saved state as it is, whether the account is paused or not.</summary>
+        /// <param name="userId">The user.</param>
+        /// <returns>The state, with the saved list a paused view leaves out.</returns>
+        /// <remarks>For work that keeps the saved list up to date, such as moving a guard to a replacement file.</remarks>
+        internal UserSpoilerBlur StoredState(Guid userId)
         {
             // 2. F7 cross-request cache — skips the disk read + parse when a
             //    recent copy exists. Dropped by every save.

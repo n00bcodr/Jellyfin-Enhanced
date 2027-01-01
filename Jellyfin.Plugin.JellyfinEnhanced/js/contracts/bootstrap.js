@@ -2338,6 +2338,9 @@
           "SpoilerAutoEnableOnFirstPlay": {
             "type": "boolean"
           },
+          "SpoilerAutoEnableSeries": {
+            "type": "boolean"
+          },
           "SpoilerBlurEnabled": {
             "type": "boolean"
           },
@@ -2888,6 +2891,7 @@
           "SplashScreenImageUrl",
           "SpoilerAdvancedMode",
           "SpoilerAutoEnableOnFirstPlay",
+          "SpoilerAutoEnableSeries",
           "SpoilerBlurEnabled",
           "SpoilerBlurIntensity",
           "SpoilerBlurTrickplay",

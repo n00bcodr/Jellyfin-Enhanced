@@ -47,8 +47,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
     // were already in the library are covered on demand by the admin's
     // "apply to existing titles" run (SpoilerExistingTitlesApplier), which
     // shares scope, audience and write path via SpoilerAutoEnableArmer.
-    // There is no per-user opt-out beyond that — like the first-play mode,
-    // this applies to every user on the instance. Disabled accounts are included on purpose:
+    // There is no per-user opt-out beyond that: this applies to every user on
+    // the instance. Only first play has a personal choice (AutoEnableOnFirstPlay),
+    // and a paused account (Prefs.Enabled == false) is armed here as well, so
+    // its list is complete when it resumes. Disabled accounts are included on purpose:
     // maintenance mode's "disable accounts" action disables every non-admin
     // user for exactly the window in which an admin tends to import new
     // media, and skipping them would leave those titles unguarded for good

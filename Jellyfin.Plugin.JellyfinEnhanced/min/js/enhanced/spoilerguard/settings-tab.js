@@ -66,7 +66,7 @@
                 <h3 class="je-pane-title">${s.icon(s.IconName.BLUR_ON)} ${b(s.t("panel_settings_spoiler_guard"))}</h3>
                 <div style="padding:0 16px 16px 16px;">
                     ${r("sbPrefEnabled","Enabled","panel_settings_spoiler_guard_enabled","panel_settings_spoiler_guard_enabled_desc",!0)}
-                    ${r("sbPrefAutoEnableOnFirstPlay","AutoEnableOnFirstPlay","panel_settings_spoiler_guard_first_play","panel_settings_spoiler_guard_first_play_desc",!0)}
+                    ${r("sbPrefAutoEnableOnFirstPlay","AutoEnableOnFirstPlay","panel_settings_spoiler_guard_first_play","panel_settings_spoiler_guard_first_play_desc",s.pluginConfig.SpoilerAutoEnableSeries!==!1)}
                     <div style="font-weight:500;font-size:13px;color:rgba(255,255,255,0.7);margin-bottom:8px;padding-left:4px;">${b(s.t("panel_settings_spoiler_guard_overrides_section"))}</div>
                     ${r("sbPrefHideSeriesOverview","HideSeriesDescriptions","panel_settings_spoiler_guard_override_series_overview","panel_settings_spoiler_guard_override_series_overview_desc",n.seriesOverview)}
                     ${r("sbPrefHideOverview","HideEpisodeDescriptions","panel_settings_spoiler_guard_override_overview","panel_settings_spoiler_guard_override_overview_desc",n.overview)}

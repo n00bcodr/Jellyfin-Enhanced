@@ -87,7 +87,7 @@ export interface SpoilerSurface {
 export interface SpoilerHost {
  internals?: { spoilerGuard?: Partial<SpoilerSurface> };
  session?: Session;
- pluginConfig?: { SpoilerBlurEnabled?: boolean; SpoilerStripReviews?: boolean; SpoilerKeepSeasonPosters?: boolean; SpoilerKeepEpisodeThumbnails?: boolean; SpoilerAutoEnableOnFirstPlay?: boolean; SpoilerStripSeriesOverview?: boolean; SpoilerStripOverview?: boolean; SpoilerStripTags?: boolean; SpoilerStripChapters?: boolean; SpoilerStripTaglines?: boolean; SpoilerStripRatings?: boolean; SpoilerStripPremiereDate?: boolean; SpoilerReplaceTitle?: boolean; SpoilerStripCast?: boolean; SpoilerBlurTrickplay?: boolean; SpoilerAdvancedMode?: boolean };
+ pluginConfig?: { SpoilerBlurEnabled?: boolean; SpoilerStripReviews?: boolean; SpoilerKeepSeasonPosters?: boolean; SpoilerKeepEpisodeThumbnails?: boolean; SpoilerAutoEnableOnFirstPlay?: boolean; SpoilerAutoEnableSeries?: boolean; SpoilerStripSeriesOverview?: boolean; SpoilerStripOverview?: boolean; SpoilerStripTags?: boolean; SpoilerStripChapters?: boolean; SpoilerStripTaglines?: boolean; SpoilerStripRatings?: boolean; SpoilerStripPremiereDate?: boolean; SpoilerReplaceTitle?: boolean; SpoilerStripCast?: boolean; SpoilerBlurTrickplay?: boolean; SpoilerAdvancedMode?: boolean };
  core: { answerFirst?: AnswerFirst; lifecycle?: Lifecycle; api: { plugin(path: string, options?: RequestOptions): Promise<unknown>; manager?: { clearCacheMatching(pattern: string): void } }; ui: { injectCss(id: string, css: string): void } & FocusUi };
  takePrefetched?(key: 'SpoilerBlurSeries'): unknown;
  live?: Live;

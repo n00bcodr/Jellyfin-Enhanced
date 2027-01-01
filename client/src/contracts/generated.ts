@@ -375,6 +375,7 @@ export interface BootstrapPublicConfig {
   "SplashScreenImageUrl": string;
   "SpoilerAdvancedMode": boolean;
   "SpoilerAutoEnableOnFirstPlay": boolean;
+  "SpoilerAutoEnableSeries": boolean;
   "SpoilerBlurEnabled": boolean;
   "SpoilerBlurIntensity": number;
   "SpoilerBlurTrickplay": boolean;

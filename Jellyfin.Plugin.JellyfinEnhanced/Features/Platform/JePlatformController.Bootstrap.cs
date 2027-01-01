@@ -589,6 +589,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 SpoilerKeepSeasonPosters = config.SpoilerKeepSeasonPosters,
                 SpoilerKeepEpisodeThumbnails = config.SpoilerKeepEpisodeThumbnails,
                 SpoilerAutoEnableOnFirstPlay = config.SpoilerAutoEnableOnFirstPlay,
+                // First play only ever protects a series, so the per-user first-play row hides when series are off.
+                SpoilerAutoEnableSeries = config.SpoilerAutoEnableSeries,
                 // Advanced category reveals: clients only need the master flag
                 // (to gate the per-user opt-out row in the settings panel);
                 // the six per-category strip toggles are server-only strip
