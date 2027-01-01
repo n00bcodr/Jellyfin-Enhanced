@@ -35,7 +35,7 @@ export function createFitMeasure(s: LayoutState, JE: LayoutHost, deps: LayoutFns
     // another container: the indicator offset depends on the measured height
     // of the containers above it (indicatorGapsToMeasure).
     function holdsGroups(slotEl: Element) {
-        return childrenOf(slotEl).some((c) => !!((c).dataset.jeGroup));
+        return childrenOf(slotEl).some((c) => !!c.dataset.jeGroup || c.classList.contains('je-award-large'));
     }
 
     function moreChipOf(slotEl: HTMLElement) {
@@ -108,7 +108,7 @@ export function createFitMeasure(s: LayoutState, JE: LayoutHost, deps: LayoutFns
 
     function scheduleFit(ctrl: CardController) {
         deps.watchGlyphs();
-        if (s.fitting || !(s.FIT_LAYOUTS.has(ctrl.layout || '') || centreSlots(ctrl).length || cornerLanguageGroups(ctrl).length || indicatorGapsToMeasure(ctrl) || needsShape(ctrl) || needsRadius(ctrl)))
+        if (s.fitting || !(s.FIT_LAYOUTS.has(ctrl.layout || '') || centreSlots(ctrl).length || cornerLanguageGroups(ctrl).length || indicatorGapsToMeasure(ctrl) || needsShape(ctrl) || needsRadius(ctrl) || largeBox(ctrl)))
             return;
         deps.watchFonts();
         s.pendingFit.add(ctrl);
@@ -194,8 +194,33 @@ export function createFitMeasure(s: LayoutState, JE: LayoutHost, deps: LayoutFns
         return (edge && rules.hasOwn(EDGE_SPACINGS, edge) ? EDGE_SPACINGS[edge] : EDGE_SPACINGS.default) ?? 6;
     }
 
+    /** The card's large award images (large-awards.ts), if it has any. */
+    function largeBox(ctrl: CardController) {
+        return ctrl.layout === 'corners' ? ctrl.host.querySelector<HTMLElement>(':scope > .je-tag-slot > .je-award-large') : null;
+    }
+
+    /** How far large award images at the bottom move up to leave Jellyfin's progress bar free. */
+    function measureAwardLift(ctrl: CardController) {
+        const box = largeBox(ctrl);
+        const slot = box?.parentElement;
+        if (!box || !slot?.dataset.jeSlot?.startsWith('b')) return null;
+        const bar = ctrl.host.parentElement?.querySelector('.itemProgressBar, .cardProgressBar, .cardProgress')?.getBoundingClientRect();
+        return { box, lift: bar?.height ? Math.max(0, ctrl.host.getBoundingClientRect().bottom - bar.top) : 0 };
+    }
+
+    /** The tags after large award images in their corner, and whether each one is past the card's edge. */
+    function measureCrowded(ctrl: CardController) {
+        const slot = largeBox(ctrl)?.parentElement;
+        if (!slot) return [];
+        const host = ctrl.host.getBoundingClientRect();
+        return slotChips(slot).map((chip) => {
+            const b = chip.getBoundingClientRect();
+            return { chip, beyond: b.height > 0 && (b.top < host.top - 1 || b.bottom > host.bottom + 1) };
+        });
+    }
+
     function needsRadius(ctrl: CardController) {
-        return ctrl.host.dataset.jeEdge === 'flush' && !ctrl.host.style.getPropertyValue('--je-card-radius');
+        return (ctrl.host.dataset.jeEdge === 'flush' || !!largeBox(ctrl)) && !ctrl.host.style.getPropertyValue('--je-card-radius');
     }
 
     function cardRadiusOf(ctrl: CardController) {
@@ -272,6 +297,12 @@ export function createFitMeasure(s: LayoutState, JE: LayoutHost, deps: LayoutFns
             // keeping a full rating value or a readable overflow chip beside them.
             const languages = shown.map(measureCornerLanguages);
             languages.forEach(deps.applyChipRows);
+            const lifts = shown.map(measureAwardLift);
+            for (const lift of lifts) {
+                if (!lift) continue;
+                lift.box.toggleAttribute('data-je-lifted', lift.lift > 0);
+                lift.box.style.setProperty('--je-award-lift', `${lift.lift}px`);
+            }
             // Read every occupied corner before writing centre-anchor budgets.
             const anchors = shown.map(measureAnchors);
             shown.forEach((_ctrl, i) => applyAnchors(anchors[i] || []));
@@ -282,6 +313,9 @@ export function createFitMeasure(s: LayoutState, JE: LayoutHost, deps: LayoutFns
                 return plan;
             });
             shown.forEach((ctrl, i) => plans[i] && deps.applyFit(ctrl, plans[i]));
+            // Tags that large award images leave no room on the card are not drawn (their place stays, so this repeats the same).
+            const crowded = shown.flatMap(measureCrowded);
+            for (const { chip, beyond } of crowded) chip.toggleAttribute('data-je-beyond', beyond);
             // Fitted with an image's empty box: fitted again when the image is there.
             for (const ctrl of shown)
                 deps.awaitImages(ctrl);
@@ -317,11 +351,12 @@ export function createFitMeasure(s: LayoutState, JE: LayoutHost, deps: LayoutFns
         const edge = edgeOf(ctrl);
         const host = ctrl.host.getBoundingClientRect();
         const boxes: Record<string, DOMRect[]> = {};
+        // (Large award images take no room from the centre tags, which are drawn over them.)
         for (const el of childrenOf(ctrl.host)) {
             const slot = (el).dataset.jeSlot;
             if (!['tl', 'tr', 'bl', 'br'].includes(slot || ''))
                 continue;
-            boxes[slot || ''] = childrenOf(el).filter((g) => (g).dataset.jeGroup).map((g) => g.getBoundingClientRect());
+            boxes[slot || ''] = childrenOf(el).filter((g) => !!g.dataset.jeGroup).map((g) => g.getBoundingClientRect());
         }
         const width = (slots: string[]) => Math.max(edge, ...slots.flatMap((s) => (boxes[s] || []).map((b) => s.endsWith('l') ? b.right - host.left + gap : host.right - b.left + gap)));
         const height = (slots: string[]) => Math.max(edge, ...slots.flatMap((s) => (boxes[s] || []).map((b) => s.startsWith('t') ? b.bottom - host.top + gap : host.bottom - b.top + gap)));

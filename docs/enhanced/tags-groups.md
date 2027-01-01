@@ -141,6 +141,21 @@ Awards adds **IMDb Top 250**, **Rotten Tomatoes Certified Fresh**, **Oscar Winne
 | **IMDb Top 250 MDBList id or owner/slug** | `aramil89/imdb-top-250` | An MDBList list (not an IMDb link), numeric list IDs are accepted too |
 | **Letterboxd Top 250 MDBList id or owner/slug** | `abdulwahabaa/letterboxd-top-250` | Configurable community list; only ranks 1–250 qualify |
 | **Refresh interval (hours)** | 24 | Fact/list freshness, clamped to 1–168 hours; adjust the scheduled task trigger too for a shorter cadence |
+| **Images, sizes and order** | | Opens **Look and feel → Tag images → Awards** (see below) |
+
+#### Order, and larger award images
+
+**Look and feel → [Tag images](tags-server.md#tag-images) → Awards** lists the five awards: each has its image, the image's size and its place in the order. The arrows move an award up or down for every user, on web and native posters: the first one sits nearest to the corner, and when a poster has no room for every award (or a user's **Show up to** limit is reached) the last ones are left out. The order is Oscar, Emmy, IMDb Top 250, Letterboxd Top 250, Certified Fresh until you change it, and it counts for awards without an image too.
+
+**Size** is a percentage of the poster's width (of the height on landscape cards), set with the slider or typed: 0% keeps the image as tall as the tags beside it, and 10% to 50% makes it larger. It can be set once the award has an image. A larger image sits right in the corner the viewer's Awards tags are in, against the edges of the poster, which suits ribbons and round or square badges alike, and the other tags in that corner move out of its way. An award without an image always keeps its tag.
+
+**When a title has several awards** decides how the larger images share the poster:
+
+- **Stacked**: every award image is large, one above the other.
+- **Side by side**: award images are large, next to each other, as many as the poster is wide. They can reach under the tags in the opposite corner.
+- **Only the first**: the first award of the list that has an image and a size is large; the title's other awards stay small text tags, and the large one does not count toward **Show up to**.
+
+Images that no longer fit (the width side by side, nine tenths of the height when stacked) go back to tag size. At the top right, a large image starts below Jellyfin's watched mark or episode count. Side by side from the top left, the images stop short of that mark, and at the bottom they stay above the progress bar. Tags of the same corner that no longer fit on the poster are left out, so a smaller size suits a corner that holds many tags. Larger images are drawn in the **Corners** layout when Awards is in one of the four corners; list rows, the other positions and the other layouts keep tag size.
 
 The default [IMDb](https://mdblist.com/lists/aramil89/imdb-top-250) and [Letterboxd](https://mdblist.com/lists/abdulwahabaa/letterboxd-top-250) lists are maintained by MDBList users. Their availability, order and accuracy can change; a displayed rank is the configured list's rank. Replace the id/slug with a preferred maintained list as needed. An invalid or unavailable list fails independently; it does not become an empty successful chart.
 

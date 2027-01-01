@@ -78,6 +78,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
         {
             ["TagStyleOverrides"] = TagStyleSet.MaxDocumentLength,
             ["TagTextOverrides"] = TagTextRules.MaxDocumentLength,
+            ["AwardsTagImageSizes"] = AwardImageSettings.MaxSizesLength,
             ["NativePosterTagsWebClientNames"] = 4096,
             ["TagCacheExcludedLibraryIds"] = 8192,
             ["LanguageTagsPriority"] = 256,
@@ -130,6 +131,24 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags
                     normalized = region;
                     if (region != null && (region.Length == 0 || WatchProvidersBatch.IsValidRegion(region))) return true;
                     error = "must be empty or a valid two-letter region";
+                    return false;
+                case "AwardsTagImageSizes":
+                    normalized = AwardImageSettings.NormalizeSizes(value as string);
+                    return AwardImageSettings.TryValidateSizes(value as string, out error);
+                case "AwardsTagImageArrangement":
+                    return OneOf(value as string, AwardImageSettings.NormalizeArrangement, AwardImageSettings.Arrangements, out normalized, out error);
+                case "AwardsTagsOrder":
+                    var awards = (string[]?)value;
+                    if (awards == null || awards.Length == 0)
+                    {
+                        // No order: the stored configuration reads a cleared order back as an empty list.
+                        normalized = null;
+                        return true;
+                    }
+
+                    normalized = AwardImageSettings.NormalizeOrder(awards);
+                    if (awards.Distinct(StringComparer.Ordinal).Count() == awards.Length && awards.All(id => AwardImageSettings.DefaultOrder.Contains(id))) return true;
+                    error = $"must name distinct awards of {string.Join(", ", AwardImageSettings.DefaultOrder)}";
                     return false;
                 case "AwardsTagsRefreshHours":
                     return InRange((int)value!, 1, 168, out error);

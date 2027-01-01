@@ -1132,7 +1132,7 @@
       const row = find(root, `.je-ta-grow[data-group="${group}"]`);
       if (!row) {
         let anchor = find(root, `[data-je-anchor="${group}"]`);
-        if (anchor && opts.focus) {
+        if (anchor && opts.focus && anchor.dispatchEvent(new CustomEvent("je-goto", { bubbles: true, cancelable: true }))) {
           const opener = find(anchor, '[data-act="open"][aria-expanded="false"]');
           if (opener) {
             opener.click();

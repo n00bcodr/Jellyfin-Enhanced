@@ -1,7 +1,8 @@
 /**
  * @file Media Tags admin tab, Groups › Awards: the award sources, the MDBList
  * chart lists and refresh cadence, and what the group needs (the MDBList key,
- * and when the Refresh Awards Tags task last ran).
+ * and when the Refresh Awards Tags task last ran). Images, sizes and order are
+ * with the other tag images (tag-images.ts).
  */
 /*! Lexical index of this module's declarations, in the order Shared/MediaTags/MediaTagsPageFields.cs (the field
  *  patch's allowlist), Features/Admin/Services/WhatsNewService.cs and scripts/generate_config_flag_groups.py read them
@@ -57,7 +58,8 @@ installSection((A) => {
         ],
         // What the group depends on, and whether it has been fetched yet (nothing shows until the first refresh has run).
         render(ctx, body) {
-            body.innerHTML = `<h4 class="je-ta-sub">${ctx.tx('What it needs')}</h4>
+            body.innerHTML = `<div class="je-ta-actions"><button type="button" class="je-ta-button" data-je-goto="colours:tag-images-awards">${ctx.tx('Images, sizes and order')}<span class="material-icons" aria-hidden="true">arrow_forward</span></button></div>
+                <h4 class="je-ta-sub">${ctx.tx('What it needs')}</h4>
                 <div class="je-ta-card" style="margin:0" data-awards-needs>
                     <div class="je-ta-card-head"><span class="je-ta-state" data-awards-key></span></div>
                     <p class="je-ta-hint">${ctx.tx('IMDb Top 250, Letterboxd Top 250 and Certified Fresh come from MDBList and need its API key. Oscar and Emmy wins come from Wikidata and need no key.')}</p>

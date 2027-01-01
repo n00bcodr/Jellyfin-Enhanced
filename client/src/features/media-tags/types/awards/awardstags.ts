@@ -1,7 +1,7 @@
 import type { TagRuntimeBridge } from '../../host';
 import { isRecord, type JsonRecord } from '../../pipeline/dto';
 import type { TagCtx, TagSpec } from '../../pipeline/contract';
-import { CAPTION_KEYS, CSS, LABELS, LOGOS, LOGO_FILES, NAMES, type AwardId } from './awards-data';
+import { awardOrder, CAPTION_KEYS, CSS, LABELS, LOGOS, LOGO_FILES, NAMES, type AwardId } from './awards-data';
 
 const IDS: AwardId[] = ['imdbTop250', 'certifiedFresh', 'oscar', 'emmy', 'letterboxdTop250'];
 export interface AwardsTags {
@@ -33,7 +33,8 @@ export function createAwardsTags(JE: TagRuntimeBridge) {
         push('oscar', admin.AwardsTagsOscar !== false && read(facts, 'oscarWinner') === true, undefined, read(facts, 'oscarYear'));
         push('emmy', admin.AwardsTagsEmmy !== false && read(facts, 'emmyWinner') === true, undefined, read(facts, 'emmyYear'));
         push('letterboxdTop250', admin.AwardsTagsLetterboxd !== false && letterboxd != null, letterboxd);
-        return out;
+        const order = awardOrder(admin.AwardsTagsOrder);
+        return out.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
     }
     /** Build an escaped text chip around trusted, bundled decorative logo artwork. */
     function chip(fact: AwardFact): HTMLElement {

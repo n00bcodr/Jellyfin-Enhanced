@@ -107,7 +107,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
     /// One chart/certification/winner chip, with a stable bundled logo id. <paramref name="Image"/> is the key of the
     /// administrator's image drawn instead of the logo and text.
     /// </summary>
-    public sealed record AwardTag(string Id, string Text, string? Image = null) : PosterTag;
+    public sealed record AwardTag(string Id, string Text, string? Image = null) : PosterTag
+    {
+        /// <summary>The size of an image drawn large in the group's corner while there is room, in percent of the card's shorter side; 0 keeps it with the tags.</summary>
+        public int Large { get; init; }
+    }
+
     /// <summary>One localized status chip, styled with the web vocabulary's stable label key.</summary>
     public sealed record StatusTag(string Key, string Text, string StyleKey) : PosterTag;
 
@@ -156,6 +161,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
         /// (6 by default, 3 tight, 0 flush; see <c>TagLayoutRules.EdgeSpacings</c>).
         /// </summary>
         public float EdgeInset { get; init; } = 6f;
+
+        /// <summary>Whether several large award images stand side by side instead of one above the other.</summary>
+        public bool AwardImageRow { get; init; }
 
         /// <summary>Known progress-bar height in logical CSS pixels; zero when the image caller has no overlay geometry.</summary>
         public float ProgressBarHeight { get; init; }

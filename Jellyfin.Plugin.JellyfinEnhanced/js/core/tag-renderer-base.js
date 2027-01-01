@@ -179,9 +179,27 @@
     quality: { setting: "QualityTagImages", route: "quality-tag-image" },
     awards: { setting: "AwardsTagImages", route: "awards-tag-image" }
   };
+  function awardImageSizes(doc) {
+    if (typeof doc !== "string" || !doc) return {};
+    let parsed;
+    try {
+      parsed = JSON.parse(doc);
+    } catch {
+      return {};
+    }
+    if (!isRecord(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).flatMap(([id, value]) => typeof value === "number" && value > 0 ? [[id, Math.min(50, Math.max(10, value))]] : []));
+  }
   function createTagImages(plugin, url) {
     return {
       any: (group) => isRecord(plugin()?.[SOURCES[group].setting]),
+      largeAwards() {
+        const config = plugin();
+        const sizes = awardImageSizes(config?.AwardsTagImageSizes);
+        if (!Object.keys(sizes).length || !isRecord(config?.AwardsTagImages)) return null;
+        const chosen = config?.AwardsTagImageArrangement;
+        return { sizes, arrangement: chosen === "row" || chosen === "single" ? chosen : "stack" };
+      },
       of(group, label) {
         const { setting, route } = SOURCES[group];
         const map = plugin()?.[setting];

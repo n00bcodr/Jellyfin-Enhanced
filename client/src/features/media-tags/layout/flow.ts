@@ -81,6 +81,7 @@ export function createFlow(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
      *     layers to paint over it);
      *   - a status tag with the live backdrop filter (`data-je-blur` on the host, the status-tag painter): a
      *     filtered tag is a layer too;
+     *   - a large award image, which reaches past its slot to the card's corner;
      *   - genre names custom CSS shows inline (genreNamesFloat);
      *   - a context that is not a library card or list row (the previews style their sample hosts themselves);
      *   - a page whose CSS turns flow off (flowAllowedByPage).
@@ -102,7 +103,7 @@ export function createFlow(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
         for (const child of host.children) {
             if (!child.classList.contains('je-tag-slot') || !(child instanceof HTMLElement)) continue;
             if (s.CENTRE_SLOTS.has(child.dataset.jeSlot || '')) return false;
-            if (child.querySelector('.language-flag-partial')) return false;
+            if (child.querySelector('.language-flag-partial, .je-award-large')) return false;
             if (blur && child.querySelector('.status-tag')) return false;
             if (!names && child.querySelector('.genre-tag')) names = true;
         }

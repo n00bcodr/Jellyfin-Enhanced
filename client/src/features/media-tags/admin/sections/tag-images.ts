@@ -4,7 +4,7 @@
  * upload a PNG or WebP to show it instead of that tag's own chip, for every
  * user, on the web and in native posters. An empty slot keeps the chip. Uploads
  * go straight to the server (POST/DELETE
- * JellyfinEnhanced/{quality,awards}-tag-images/{slug}, administrator only); nothing here is a configuration field. Replacing or
+ * JellyfinEnhanced/{quality,awards}-tag-images/{slug}, administrator only). Replacing or
  * removing an image can be undone from the bar at the bottom. The tags are
  * grouped by the category the server gives them (resolution, dynamic range,
  * video codec ...), then the awards, each group closed until it is opened or a search finds
@@ -12,10 +12,15 @@
  * common tags, the awards and those with an image show. The filter always searches every tag. An empty slot shows the tag's chip
  * as the editor above has it: its colours, its text, and dimmed when it is hidden for everyone. Upstream ships it as sections/quality-images.js;
  * here colours.ts installs it, so it loads with the Colours tab's own module.
+ * The awards are a list instead of tiles: each has its image, the image's size and its place in the order, and below
+ * it stands how several share a poster (AwardsTagImageSizes, AwardsTagsOrder, AwardsTagImageArrangement).
  */
-import type { TagImageGroup } from '../../pipeline/tag-images';
+import { awardImageSizes, type TagImageGroup } from '../../pipeline/tag-images';
 import { createTagHidden, type TagHidden } from '../../pipeline/tag-hidden';
 import { createTagText, type TagText } from '../../pipeline/tag-text';
+import { awardOrder, DEFAULT_ORDER } from '../../types/awards/awards-data';
+import { all, allAs, closest, find, focus, isDisabled } from '../dom';
+import { numberRows } from '../fields';
 import { apiClient } from '../host';
 import type { Colours } from '../tag-styles-model';
 import type { AdminTagsApi, PageContext } from '../types';
@@ -48,6 +53,22 @@ const COMMON = new Set([
     'Director\'s Cut', 'Extended',
 ]);
 
+/** Where the Groups tab's link goes: the awards, or the whole list while they are not drawn. */
+const AWARDS_ANCHOR = 'tag-images-awards';
+
+/** An award image's size, in percent of the poster's width (Configuration/AwardImageSettings.cs); 0: as tall as the tags. */
+const SIZE = { min: 10, max: 50 } as const;
+
+/** A size the server takes: a whole percent in the range; less than half the smallest goes back to the tags' size. */
+const sizeOf = (value: number): number => (value >= SIZE.min / 2 ? Math.min(SIZE.max, Math.max(SIZE.min, Math.round(value))) : 0);
+
+/** The three ways several award images share a poster: a small picture of each says what it does. */
+const ARRANGEMENTS = [
+    { id: 'stack', name: 'Stacked', says: 'Every award image is large, one above the other.' },
+    { id: 'row', name: 'Side by side', says: 'Award images are large, next to each other, as many as the poster is wide. They can reach under the tags in the opposite corner.' },
+    { id: 'single', name: 'Only the first', says: 'The first award of the list that has an image and a size is large. The others stay small text tags.' },
+] as const;
+
 /** One tag as GET quality-tag-images or awards-tag-images lists it. */
 interface Slot {
     /** The tag group it belongs to, and its place on this page: two groups may use the same slug. */
@@ -78,7 +99,9 @@ interface State {
     /** The groups that were open before every tag was asked for. */
     openedBefore: Set<string>;
     /** Where the focus was when the list was drawn anew (no slug: on the group's line); it goes back there once it can. */
-    focus: { group: string; slug: string; remove: boolean } | null;
+    focus: { group: string; slug: string; remove: boolean; control: string } | null;
+    /** The Groups tab's link asked for the awards: they come into view once they are drawn. */
+    goTo: boolean;
     hidden: TagHidden;
     texts: TagText;
 }
@@ -115,7 +138,7 @@ const states = new WeakMap<PageContext, State>();
 function stateOf(ctx: PageContext): State {
     let state = states.get(ctx);
     if (!state) states.set(ctx, state = {
-        labels: null, failed: false, filter: '', maxFileBytes: null, busy: new Set(), showAll: false, opened: new Set(), openedBefore: new Set(), focus: null,
+        labels: null, failed: false, filter: '', maxFileBytes: null, busy: new Set(), showAll: false, opened: new Set(), openedBefore: new Set(), focus: null, goTo: false,
         hidden: createTagHidden(() => ctx.config), texts: createTagText(() => ctx.config),
     });
     return state;
@@ -264,9 +287,9 @@ export function installTagImages(coloursOf: (group: TagImageGroup, label: string
         }
 
         /** One slot: the preview, the tag's name, its size and the Upload / Replace / Remove buttons. */
-        function tileOf(ctx: PageContext, entry: Slot, busy: boolean): HTMLElement {
+        function tileOf(ctx: PageContext, entry: Slot, busy: boolean, tag: 'div' | 'li' = 'div'): HTMLElement {
             const doc = ctx.root.ownerDocument;
-            const tile = doc.createElement('div');
+            const tile = doc.createElement(tag);
             tile.className = 'je-qti-slot';
             tile.dataset.slug = entry.id;
             tile.toggleAttribute('data-has-image', !!entry.Version);
@@ -329,6 +352,98 @@ export function installTagImages(coloursOf: (group: TagImageGroup, label: string
             return tile;
         }
 
+        /** One award: its image as on the other tags' tiles, then the image's size and the arrows that move it. */
+        function awardRow(ctx: PageContext, entry: Slot, busy: boolean, movable: boolean): HTMLElement {
+            const row = tileOf(ctx, entry, busy, 'li');
+            row.classList.add('je-qti-award');
+            row.dataset.award = entry.Label;
+            const attrs = `max="${SIZE.max}" step="1" aria-label="${ctx.esc(A.fmt('{name} image size (%)', { name: entry.Name }))}"${entry.Version ? '' : ' disabled'}`;
+            const move = (step: number, words: string, icon: string): string => `<button type="button" class="je-ta-icon-btn" data-move="${step}" aria-label="${ctx.esc(A.fmt(words, { name: entry.Name }))}"><span class="material-icons" aria-hidden="true">${icon}</span></button>`;
+            row.insertAdjacentHTML('afterbegin', '<span class="je-ta-rank" aria-hidden="true"></span>');
+            row.insertAdjacentHTML('beforeend', `<div class="je-qti-award-size"><span aria-hidden="true">${ctx.tx('Size')}</span><input type="range" min="0" ${attrs} data-size="range"><span class="je-qti-percent"><input type="number" inputmode="numeric" min="0" ${attrs} data-size="number"><span aria-hidden="true">%</span></span><span class="je-ta-hint" data-size-says></span></div>`
+                + (movable ? `<span class="je-qti-moves">${move(-1, 'Move {name} up', 'arrow_upward')}${move(1, 'Move {name} down', 'arrow_downward')}</span>` : ''));
+            return row;
+        }
+
+        /** Put a size into an award's slider and number (not the one in use), and say what it comes to. */
+        function showSize(row: Element, size: number, used?: Element | null): void {
+            for (const input of allAs(row, 'input[data-size]', HTMLInputElement)) if (input !== used) input.value = String(size);
+            const says = find(row, '[data-size-says]');
+            if (says) says.textContent = !row.hasAttribute('data-has-image') ? A.fmt('Upload an image to set its size') : size ? A.fmt('{size}% of the poster\'s width', { size }) : A.fmt('As tall as the tags');
+        }
+
+        /** The awards as the configuration has them: each image's size, and how several share a poster. */
+        function syncAwards(ctx: PageContext): void {
+            const section = find(ctx.root, '[data-section="tag-images"]');
+            if (!section) return;
+            const sizes = awardImageSizes(ctx.config.AwardsTagImageSizes);
+            for (const row of all(section, '[data-award]')) showSize(row, sizes[row.dataset.award ?? ''] ?? 0, row.contains(ctx.root.ownerDocument.activeElement) ? ctx.root.ownerDocument.activeElement : null);
+            const chosen = ARRANGEMENTS.find((a) => a.id === ctx.config.AwardsTagImageArrangement) ?? ARRANGEMENTS[0];
+            allAs(section, 'input[name="jeTaAwardArrangement"]', HTMLInputElement).forEach((r) => { r.checked = r.value === chosen.id; });
+            const says = find(section, '#awardsTagImageArrangementDesc');
+            const large = stateOf(ctx).labels?.some((l) => l.group === 'awards' && l.Version && sizes[l.Label]);
+            if (says) says.textContent = A.fmt(chosen.says) + (large ? '' : ` ${A.fmt('Takes effect once an award above has an image and a size.')}`);
+        }
+
+        /** Store one award's size; the awards at the tags' size are left out. */
+        function setSize(ctx: PageContext, award: string, size: number): void {
+            const sizes: Record<string, number> = { ...awardImageSizes(ctx.config.AwardsTagImageSizes), [award]: size };
+            const chosen = DEFAULT_ORDER.filter((id) => sizes[id]);
+            ctx.set('AwardsTagImageSizes', chosen.length ? JSON.stringify(Object.fromEntries(chosen.map((id) => [id, sizes[id]]))) : null);
+        }
+
+        /** The awards: one list with every image, size and place in the order, then how several share a poster. A search shows only the awards it found. */
+        function awardsPanel(ctx: PageContext, entries: readonly Slot[], searching: boolean): HTMLElement[] {
+            const doc = ctx.root.ownerDocument;
+            const order: readonly string[] = awardOrder(ctx.config.AwardsTagsOrder);
+            const busy = stateOf(ctx).busy;
+            const panel = doc.createElement('div');
+            panel.className = 'je-qti-awards';
+            panel.innerHTML = `<p class="je-ta-hint">${ctx.tx('The first award is nearest to the corner. When a poster has no room for every award, the last ones are left out. The order counts for awards without an image too.')}</p>
+                <div id="awardsTagImageSizes" data-je-setting-id="awardsTagImageSizes"><ol class="je-qti-award-list" id="awardsTagsOrder" data-je-setting-id="awardsTagsOrder" aria-label="${ctx.tx('Which award comes first')}"></ol></div>
+                <p class="je-ta-hint">${ctx.tx('0% keeps an image as tall as the tags. From {min}% to {max}% it sits right in the corner your awards are in, and the tags there move out of its way. Lists, and the layouts other than Corners, keep it as tall as the tags.', SIZE)}</p>
+                <h4 class="je-ta-sub" id="awardsTagImageArrangementLabel">${ctx.tx('When a title has several awards')}</h4>
+                <div class="je-ta-tiles je-ta-tiles--three" role="radiogroup" id="awardsTagImageArrangement" data-je-setting-id="awardsTagImageArrangement" aria-labelledby="awardsTagImageArrangementLabel" aria-describedby="awardsTagImageArrangementDesc">${ARRANGEMENTS.map(({ id, name }) => `
+                    <label class="je-ta-tile"><input type="radio" name="jeTaAwardArrangement" value="${id}"><span class="je-ta-award-art" data-arrangement="${id}" aria-hidden="true"><i></i><i></i></span><span class="je-ta-tile-name">${ctx.tx(name)}</span></label>`).join('')}</div>
+                <p class="je-ta-hint" id="awardsTagImageArrangementDesc" aria-live="polite"></p>`;
+            const list = find(panel, '#awardsTagsOrder');
+            if (!list) return [];
+            list.append(...[...entries].sort((a, b) => order.indexOf(a.Label) - order.indexOf(b.Label)).map((entry) => awardRow(ctx, entry, busy.has(entry.id), !searching)));
+            if (searching) { list.classList.add('je-qti-award-list--found'); return [list]; }
+            numberRows(list);
+            return [panel];
+        }
+
+        /** The award controls' edits, for every list drawn into the card. */
+        function bindAwards(ctx: PageContext, body: HTMLElement): void {
+            const edit = (e: Event): void => {
+                const input = e.target;
+                const row = input instanceof HTMLInputElement && input.dataset.size ? input.closest<HTMLElement>('[data-award]') : null;
+                if (!(input instanceof HTMLInputElement) || !row) return;
+                const size = sizeOf(input.valueAsNumber);
+                // A drag or typing waits for the field to be left; the slider and the number move together meanwhile.
+                const done = e.type === 'change';
+                showSize(row, size, done ? null : input);
+                if (done) setSize(ctx, row.dataset.award ?? '', size);
+            };
+            body.addEventListener('input', edit);
+            body.addEventListener('change', edit);
+            body.addEventListener('change', (e) => {
+                if (e.target instanceof HTMLInputElement && e.target.name === 'jeTaAwardArrangement') ctx.set('AwardsTagImageArrangement', e.target.value);
+            });
+            body.addEventListener('click', (e) => {
+                const button = closest(e, '[data-move]');
+                const row = button?.closest('[data-award]');
+                const list = row?.parentElement;
+                if (!button || !row || !list || isDisabled(button)) return;
+                if (button.dataset.move === '-1') row.previousElementSibling?.before(row);
+                else row.nextElementSibling?.after(row);
+                numberRows(list);
+                ctx.set('AwardsTagsOrder', all(list, '[data-award]').map((li) => li.dataset.award || ''));
+                focus(isDisabled(button) ? row.querySelector('[data-move]:not([disabled])') : button);
+            });
+        }
+
         /** The labels of each category, in the order their chips stack (editions alphabetically). */
         function groupsOf(labels: readonly Slot[]): Array<{ key: string; name: string; labels: Slot[] }> {
             return GROUPS.map(([key, name]) => ({
@@ -346,7 +461,7 @@ export function installTagImages(coloursOf: (group: TagImageGroup, label: string
          */
         function draw(ctx: PageContext): void {
             const section = ctx.root.querySelector('[data-section="tag-images"]');
-            const body = section?.querySelector('[data-qti-grid]');
+            const body = find(section, '[data-qti-grid]');
             if (!section || !body) return;
             const doc = ctx.root.ownerDocument;
             const state = stateOf(ctx);
@@ -354,6 +469,7 @@ export function installTagImages(coloursOf: (group: TagImageGroup, label: string
             const more = section.querySelector<HTMLButtonElement>('[data-qti-all]');
             if (!state.labels) {
                 body.replaceChildren();
+                body.dataset.jeAnchor = AWARDS_ANCHOR;
                 if (more) more.hidden = true;
                 if (status) status.textContent = A.fmt(state.failed ? 'The tags could not be loaded. Reload the page to try again.' : 'Loading…');
                 return;
@@ -380,7 +496,11 @@ export function installTagImages(coloursOf: (group: TagImageGroup, label: string
             const pressed = doc.activeElement;
             const slot = pressed?.closest<HTMLElement>('.je-qti-slot');
             const within = pressed?.closest<HTMLElement>('.je-qti-group')?.dataset.qtiGroup;
-            if (within) state.focus = { group: within, slug: slot?.dataset.slug ?? '', remove: !!slot && pressed !== slot.querySelector('button') };
+            if (within && pressed instanceof HTMLElement) {
+                const { move, size } = pressed.dataset;
+                const control = move ? `[data-move="${move}"]` : size ? `[data-size="${size}"]` : pressed instanceof HTMLInputElement && pressed.type === 'radio' ? `[value="${pressed.value}"]` : '';
+                state.focus = { group: within, slug: slot?.dataset.slug ?? '', remove: !control && !!slot && pressed !== slot.querySelector('button'), control };
+            }
             // The administrator has gone on to something else.
             else if (pressed && pressed !== doc.body) state.focus = null;
             body.replaceChildren(...groupsOf(shown).map((group) => {
@@ -411,15 +531,33 @@ export function installTagImages(coloursOf: (group: TagImageGroup, label: string
                     + (withImage ? A.fmt(', {used} with an image', { used: withImage }) : '')
                     + (group.labels.length < all.length ? A.fmt(', {shown} shown', { shown: group.labels.length }) : '');
                 summary.append(icon, title, counted);
+                if (group.key === 'awards') {
+                    details.dataset.jeAnchor = AWARDS_ANCHOR;
+                    details.append(summary, ...awardsPanel(ctx, group.labels, !!filter));
+                    return details;
+                }
                 const grid = doc.createElement('div');
                 grid.className = 'je-qti-slots';
                 grid.append(...group.labels.map((entry) => tileOf(ctx, entry, state.busy.has(entry.id))));
                 details.append(summary, grid);
                 return details;
             }));
+            if (shown.some((l) => l.group === 'awards')) delete body.dataset.jeAnchor;
+            else body.dataset.jeAnchor = AWARDS_ANCHOR;
+            syncAwards(ctx);
+            if (state.goTo) {
+                state.goTo = false;
+                state.focus = null;
+                const awards = find(body, '[data-qti-group="awards"]');
+                awards?.scrollIntoView?.({ block: 'start' });
+                find(awards, 'summary')?.focus({ preventScroll: true });
+                return;
+            }
             if (!state.focus) return;
-            const { group, slug, remove: dropped } = state.focus;
-            const buttons = body.querySelectorAll<HTMLButtonElement>(`.je-qti-slot[data-slug="${slug}"] button`);
+            const { group, slug, remove: dropped, control } = state.focus;
+            const held = control ? body.querySelector<HTMLInputElement | HTMLButtonElement>(`${slug ? `.je-qti-slot[data-slug="${slug}"] ` : `[data-qti-group="${group}"] `}${control}:not([disabled])`) : null;
+            if (held) { held.focus({ preventScroll: true }); state.focus = null; return; }
+            const buttons = body.querySelectorAll<HTMLButtonElement>(`.je-qti-slot[data-slug="${slug}"] .je-qti-actions button`);
             const button = (dropped && buttons[1]) || buttons[0];
             if (button?.disabled) return;
             // A rare tag leaves the short list with its image, and an unknown group with its last tag.
@@ -434,9 +572,14 @@ export function installTagImages(coloursOf: (group: TagImageGroup, label: string
             order: 20,
             title: 'Tag images',
             hint: 'Show your own image instead of a quality or awards tag, for every user, on the web and in native posters. Tags without an image stay as they are.',
+            fields: [
+                { id: 'awardsTagsOrder', key: 'AwardsTagsOrder', type: 'custom', label: 'Which award comes first' },
+                { id: 'awardsTagImageSizes', key: 'AwardsTagImageSizes', type: 'custom', label: 'Size of each award image' },
+                { id: 'awardsTagImageArrangement', key: 'AwardsTagImageArrangement', type: 'custom', label: 'When a title has several awards' },
+            ],
             render(ctx, body) {
                 const state = stateOf(ctx);
-                body.innerHTML = `<p class="je-ta-hint">${ctx.tx('PNG or WebP, up to 1 MB and 1024 × 512 pixels. Images are drawn as tall as the tag they replace and at most five times as wide. Hidden tags stay hidden.')}</p>
+                body.innerHTML = `<p class="je-ta-hint">${ctx.tx('PNG or WebP, up to 1 MB and 1024 × 512 pixels. Images are drawn as tall as the tag they replace and at most five times as wide. Hidden tags stay hidden. Award images can be larger: Awards below has their size and order.')}</p>
                     <div class="je-qti-toolbar">
                         <input type="search" class="je-qti-filter" data-qti-filter placeholder="${ctx.tx('Find a tag')}" aria-label="${ctx.tx('Find a tag')}">
                         <span class="je-ta-hint je-qti-status" data-qti-status role="status"></span>
@@ -458,6 +601,15 @@ export function installTagImages(coloursOf: (group: TagImageGroup, label: string
                     state.opened = state.showAll ? new Set(GROUP_KEYS) : state.openedBefore;
                     draw(ctx);
                 });
+                bindAwards(ctx, body);
+                body.addEventListener('je-goto', (e) => {
+                    e.preventDefault();
+                    state.filter = '';
+                    if (filter) filter.value = '';
+                    state.opened.add('awards');
+                    state.goTo = true;
+                    draw(ctx);
+                });
                 ctx.root.addEventListener('je-tag-colours', () => { if (ctx.isCurrent()) repaint(ctx); }, { signal: ctx.signal });
                 draw(ctx);
                 Promise.all(TAG_GROUPS.map((group) => apiClient().ajax({ type: 'GET', url: apiClient().getUrl(SOURCES[group].api), dataType: 'json' }))).then((lists) => {
@@ -477,7 +629,9 @@ export function installTagImages(coloursOf: (group: TagImageGroup, label: string
                     draw(ctx);
                 });
             },
-            refresh: repaint,
+            // Edited elsewhere (an import, an undo, another administrator).
+            load: (ctx) => draw(ctx),
+            refresh(ctx) { repaint(ctx); syncAwards(ctx); },
         });
     });
 }

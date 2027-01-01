@@ -220,3 +220,9 @@ test('the Awards row says that its switch is for everyone; the other groups\' ar
     assert.match(h.$('#tagStyleHideRow').textContent, new RegExp(`To turn the whole group off for ${whom}, see Groups`));
   }
 });
+
+test('Groups › Awards: the images, sizes and order are a link away, under Look and feel', async t => {
+  const h = setup(t, { sections: ['group-awards'] });
+  assert.equal(h.$('#awardsTagsOrder'), null);
+  assert.equal(h.$('.je-ta-grow[data-group="awards"] [data-je-goto="colours:tag-images-awards"]').textContent.startsWith('Images, sizes and order'), true);
+});

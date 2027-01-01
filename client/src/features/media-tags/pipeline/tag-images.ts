@@ -23,7 +23,29 @@ export type TagImageGroup = keyof typeof SOURCES;
 /** Whether chips of this group take an image. */
 export const takesImages = (group: string): group is TagImageGroup => group === 'quality' || group === 'awards';
 
+/** How award images are drawn when they are larger than the tags (Configuration/AwardImageSettings.cs). */
+export interface LargeAwards {
+    /** Percent of the card's shorter side, for each award drawn larger than the tags. */
+    sizes: Readonly<Record<string, number>>;
+    /** Every image one above the other or side by side, or only the first one with the other awards as text. */
+    arrangement: 'stack' | 'row' | 'single';
+}
+
+/**
+ * The sizes a stored AwardsTagImageSizes document ({"oscar":40}) gives, without the awards that stay as small as the
+ * tags. An unreadable document gives none.
+ */
+export function awardImageSizes(doc: unknown): Record<string, number> {
+    if (typeof doc !== 'string' || !doc) return {};
+    let parsed: unknown;
+    try { parsed = JSON.parse(doc); } catch { return {}; }
+    if (!isRecord(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).flatMap(([id, value]) => (typeof value === 'number' && value > 0 ? [[id, Math.min(50, Math.max(10, value))]] : [])));
+}
+
 export interface TagImages {
+    /** How large award images are drawn, or null while they are as tall as the tags or there are none. */
+    largeAwards(): LargeAwards | null;
     /** Whether the administrator uploaded any image for this group. */
     any(group: TagImageGroup): boolean;
     /** The image for a group's chips of this Tag Styles label, or null to keep their own content. */
@@ -38,6 +60,13 @@ export function createTagImages(plugin: () => JsonRecord | undefined,
     url: () => ((path: string, query: Record<string, string>) => string) | null): TagImages {
     return {
         any: (group) => isRecord(plugin()?.[SOURCES[group].setting]),
+        largeAwards() {
+            const config = plugin();
+            const sizes = awardImageSizes(config?.AwardsTagImageSizes);
+            if (!Object.keys(sizes).length || !isRecord(config?.AwardsTagImages)) return null;
+            const chosen = config?.AwardsTagImageArrangement;
+            return { sizes, arrangement: chosen === 'row' || chosen === 'single' ? chosen : 'stack' };
+        },
         of(group, label) {
             const { setting, route } = SOURCES[group];
             const map = plugin()?.[setting];

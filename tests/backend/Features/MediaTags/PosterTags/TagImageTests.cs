@@ -24,7 +24,7 @@ namespace JE.Tests.Features.MediaTags;
 [Collection("Plugin singleton")]
 public class TagImageTests
 {
-    private static byte[] Encoded(int width, int height, SKColor color, SKEncodedImageFormat format)
+    internal static byte[] Encoded(int width, int height, SKColor color, SKEncodedImageFormat format)
     {
         using var bitmap = new SKBitmap(width, height);
         bitmap.Erase(color);
@@ -44,7 +44,7 @@ public class TagImageTests
     /// <summary>Runs <paramref name="body"/> with the store on an empty temporary folder, restoring it afterwards.</summary>
     private static void WithStore(Action<string> body) => WithStore(TagImageStore.Quality, body);
 
-    private static void WithStore(TagImageStore store, Action<string> body)
+    internal static void WithStore(TagImageStore store, Action<string> body)
     {
         var dir = Path.Combine(Path.GetTempPath(), "je-qti-" + Guid.NewGuid().ToString("N"));
         var previous = store.DirectoryProvider;

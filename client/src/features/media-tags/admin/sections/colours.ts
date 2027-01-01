@@ -20,6 +20,9 @@ registerSection({
 registerSection({
     tab: 'colours',
     title: 'Tag images',
+        { id: 'awardsTagsOrder', key: 'AwardsTagsOrder', type: 'custom', label: 'Which award comes first' },
+        { id: 'awardsTagImageSizes', key: 'AwardsTagImageSizes', type: 'custom', label: 'Size of each award image' },
+        { id: 'awardsTagImageArrangement', key: 'AwardsTagImageArrangement', type: 'custom', label: 'When a title has several awards' },
 */
 import { find, findAs } from '../dom';
 import { word } from '../format';

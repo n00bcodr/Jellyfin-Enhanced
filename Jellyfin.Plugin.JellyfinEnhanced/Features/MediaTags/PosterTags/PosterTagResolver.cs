@@ -154,9 +154,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
                 if (settings.Hidden.Any(TagStyleKeys.Awards)) tags.RemoveAll(t => t is AwardTag award && settings.Hidden.Hides(TagStyleKeys.Awards, award.Id));
                 // Tag text (#1063): the administrator's text replaces the caption.
                 if (settings.Texts.Any(TagStyleKeys.Awards)) tags = tags.ConvertAll(t => t is AwardTag award && settings.Texts.Of(TagStyleKeys.Awards, award.Id) is { } text ? award with { Text = text } : t);
+                // The administrator's order (awardstags.ts resolve): every id is in it.
+                tags.Sort((a, b) => IndexOf(settings.AwardsOrder, ((AwardTag)a).Id).CompareTo(IndexOf(settings.AwardsOrder, ((AwardTag)b).Id)));
                 // Award images: the administrator's image is drawn instead of the logo and caption.
                 if (settings.AwardsImages.Any) tags = tags.ConvertAll(t => t is AwardTag award && settings.AwardsImages.Of(award.Id) is { } image ? award with { Image = image.Key } : t);
-                if (tags.Count > 0) groups.Add(Group(PosterTagGroup.Awards, settings, tags));
+                if (tags.Count > 0) groups.Add(ResolveAwards(tags, settings));
             }
             if (groups.Count == 0) return null;
 
@@ -167,7 +169,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
                 groups.Sort((a, b) => IndexOf(order, a.Group).CompareTo(IndexOf(order, b.Group)));
             }
 
-            return new PosterTagLayout(groups, HasTopRightOffset(groups, settings, context), landscape, settings.Styles, settings.Bands) { TagScale = settings.TagScale, TagGap = settings.TagGap, KindLooks = settings.KindLooks, EdgeInset = settings.Bands ? 6f : settings.EdgeInset };
+            return new PosterTagLayout(groups, HasTopRightOffset(groups, settings, context), landscape, settings.Styles, settings.Bands) { TagScale = settings.TagScale, TagGap = settings.TagGap, KindLooks = settings.KindLooks, EdgeInset = settings.Bands ? 6f : settings.EdgeInset, AwardImageRow = settings.AwardImageArrangement == AwardImageSettings.Row };
         }
 
         /// <summary>The genres whose label (their icon's genre, else Other) is not hidden; the list itself when none is.</summary>
@@ -201,6 +203,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             if (!ShowsPlayedIndicator(context)) return false;
             // Flush is an exact zero policy value, not a near-zero distance.
             if (settings.Bands || (settings.EdgeInset.Equals(0f) && groups.Any(g => g.Corner == PosterTagCorner.TopCenter))) return true;
+            // Large award images side by side from the top left stop short of the mark.
+            if (settings.AwardImageArrangement == AwardImageSettings.Row
+                && groups.Any(g => g.Corner == PosterTagCorner.TopLeft && g.Tags.Any(t => t is AwardTag { Large: > 0 }))) return true;
             foreach (var group in groups)
             {
                 if (string.Equals(settings.PositionOf(group.Group), "top-right", StringComparison.Ordinal)) return true;
@@ -249,7 +254,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
         /// applyDensityAndCap: the first N chips stay, 0 keeps all). Genre and language apply
         /// their caps while resolving, where the cap also decides which chips are checked.
         /// </summary>
-        private static PosterTagGroupLayout Group<T>(PosterTagGroup group, PosterTagSettings settings, List<T> tags)
+        /// <param name="group">The group.</param>
+        /// <param name="settings">The viewer's settings.</param>
+        /// <param name="tags">Its tags, in order.</param>
+        /// <param name="beyond">How many tags the cap leaves uncounted.</param>
+        private static PosterTagGroupLayout Group<T>(PosterTagGroup group, PosterTagSettings settings, List<T> tags, int beyond = 0)
             where T : PosterTag
         {
             List<PosterTag> list = tags is List<PosterTag> same ? same : tags.ConvertAll(t => (PosterTag)t);
@@ -292,6 +301,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             }
 
             var cap = settings.CapOf(group);
+            if (cap > 0) cap += beyond;
             if (cap > 0 && list.Count > cap) list.RemoveRange(cap, list.Count - cap);
             return new PosterTagGroupLayout(group, PosterTagSettings.CornerOf(settings.PositionOf(group)), list);
         }
@@ -330,11 +340,34 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             return text == label ? null : text;
         }
 
-        private static int IndexOf(IReadOnlyList<PosterTagGroup> order, PosterTagGroup group)
+        /// <summary>
+        /// The Awards group, its large images marked (layout/large-awards.ts markLargeAwards): in a corner of the Corners
+        /// layout every award with an image and a size, or only the first such one with the others back to text. That one leads the
+        /// group and does not use up its limit.
+        /// </summary>
+        private static PosterTagGroupLayout ResolveAwards(List<PosterTag> tags, PosterTagSettings settings)
+        {
+            var corner = PosterTagSettings.CornerOf(settings.PositionOf(PosterTagGroup.Awards));
+            var large = !settings.Bands
+                && corner is PosterTagCorner.TopLeft or PosterTagCorner.TopRight or PosterTagCorner.BottomLeft or PosterTagCorner.BottomRight
+                ? tags.FindIndex(t => SizeOf(t) > 0) : -1;
+            if (large < 0) return Group(PosterTagGroup.Awards, settings, tags);
+            if (settings.AwardImageArrangement != AwardImageSettings.Single)
+                return Group(PosterTagGroup.Awards, settings, tags.ConvertAll(t => t is AwardTag award ? award with { Large = SizeOf(t) } : t));
+            var first = (AwardTag)tags[large] with { Large = SizeOf(tags[large]) };
+            tags.RemoveAt(large);
+            tags = tags.ConvertAll(t => t is AwardTag award ? award with { Image = null } : t);
+            tags.Insert(0, first);
+            return Group(PosterTagGroup.Awards, settings, tags, 1);
+
+            int SizeOf(PosterTag tag) => tag is AwardTag { Image: not null } award ? settings.AwardImageSizes.GetValueOrDefault(award.Id) : 0;
+        }
+
+        private static int IndexOf<T>(IReadOnlyList<T> order, T group)
         {
             for (var i = 0; i < order.Count; i++)
             {
-                if (order[i] == group) return i;
+                if (EqualityComparer<T>.Default.Equals(order[i], group)) return i;
             }
 
             return order.Count;

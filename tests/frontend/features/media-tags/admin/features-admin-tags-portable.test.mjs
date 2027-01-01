@@ -13,7 +13,7 @@ import { advance } from '../../../helpers/runtime/clock.mjs';
 /** The configuration the page reads (the fields the sections need). */
 const BASE = {
   QualityTagsEnabled: true, GenreTagsEnabled: false, LanguageTagsEnabled: false, RatingTagsEnabled: true, AgeRatingTagsEnabled: false, StatusTagsEnabled: true, PeopleTagsEnabled: false,
-  AwardsTagsEnabled: false, AwardsTagsPosition: 'top-left', AwardsTagsImdbList: 'owner/imdb', AwardsTagsLetterboxdList: 'owner/letterboxd', AwardsTagsRefreshHours: 24,
+  AwardsTagsEnabled: false, AwardsTagsPosition: 'top-left', AwardsTagsImdbList: 'owner/imdb', AwardsTagsLetterboxdList: 'owner/letterboxd', AwardsTagsRefreshHours: 24, AwardsTagImageSizes: null, AwardsTagImageArrangement: 'stack',
   LogoTagsEnabled: false, LogoTagsPosition: 'bottom-left', LogoTagsMovieMode: 'provider', LogoTagsSeriesMode: 'network', LogoTagsRegion: '', LogoTagsMaxLogos: 1,
   CustomTagsEnabled: false, CustomTagsPosition: 'top-left', CustomTagRules: [],
   QualityTagsPosition: 'top-left', GenreTagsPosition: 'top-right', LanguageTagsPosition: 'bottom-left', RatingTagsPosition: 'bottom-right', AgeRatingTagsPosition: 'bottom-right', StatusTagsPosition: 'top-right',

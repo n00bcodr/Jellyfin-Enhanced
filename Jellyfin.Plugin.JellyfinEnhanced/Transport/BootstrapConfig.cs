@@ -116,6 +116,9 @@ public sealed class BootstrapPublicConfig
     public required bool AwardsTagsOscar { get; init; }
     public required bool AwardsTagsEmmy { get; init; }
     public required bool AwardsTagsLetterboxd { get; init; }
+    public required string? AwardsTagImageSizes { get; init; }
+    public required string AwardsTagImageArrangement { get; init; }
+    public required string[] AwardsTagsOrder { get; init; }
     public required bool CustomTagsEnabled { get; init; }
     public required bool PeopleTagsEnabled { get; init; }
     public required bool DisableAllShortcuts { get; init; }

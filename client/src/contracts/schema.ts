@@ -1576,6 +1576,19 @@ export const bootstrapSchema = {
         "AutoSkipRecap": {
           "type": "boolean"
         },
+        "AwardsTagImageArrangement": {
+          "type": "string"
+        },
+        "AwardsTagImageSizes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "AwardsTagImages": {
           "anyOf": [
             {
@@ -1603,6 +1616,12 @@ export const bootstrapSchema = {
         },
         "AwardsTagsLetterboxd": {
           "type": "boolean"
+        },
+        "AwardsTagsOrder": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "AwardsTagsOscar": {
           "type": "boolean"
@@ -2659,12 +2678,15 @@ export const bootstrapSchema = {
         "AutoSkipOutro",
         "AutoSkipPreview",
         "AutoSkipRecap",
+        "AwardsTagImageArrangement",
+        "AwardsTagImageSizes",
         "AwardsTagImages",
         "AwardsTagsCertifiedFresh",
         "AwardsTagsEmmy",
         "AwardsTagsEnabled",
         "AwardsTagsImdb",
         "AwardsTagsLetterboxd",
+        "AwardsTagsOrder",
         "AwardsTagsOscar",
         "AwardsTagsPosition",
         "BitrateTagOrder",

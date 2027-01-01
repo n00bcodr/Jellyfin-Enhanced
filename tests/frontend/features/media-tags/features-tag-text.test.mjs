@@ -85,7 +85,7 @@ test('an award in the administrator\'s words says them in its tooltip, to a scre
   const h = setup(t, { settings: { awardsTagsEnabled: true, tagGroupCaps: { awards: 0 } }, ...texts });
   h.JE.pluginConfig.AwardsTagsEnabled = true; h.JE.initializeAwardsTags(); h.render('awards', facts);
   const said = h.shown('.awards-tag').map(chip => [chip.textContent, chip.title, chip.getAttribute('aria-label')]);
-  assert.deepEqual(said, [['Top 250', ...Array(2).fill('IMDb Top 250 \u00b7 Rank #12')], ['Academy Award', ...Array(2).fill('Academy Award \u00b7 2024')]]);
+  assert.deepEqual(said, [['Academy Award', ...Array(2).fill('Academy Award \u00b7 2024')], ['Top 250', ...Array(2).fill('IMDb Top 250 \u00b7 Rank #12')]]);
   const pill = setup(t, { settings: summary('awards', 'awardsTagsEnabled'), ...texts });
   pill.JE.pluginConfig.AwardsTagsEnabled = true; pill.JE.initializeAwardsTags(); pill.render('awards', { ...facts, Awards: { OscarWinner: true, OscarYear: 2024 } });
   assert.equal(pill.host.querySelector('.je-tag-pill').getAttribute('aria-label'), 'Academy Award \u00b7 2024');

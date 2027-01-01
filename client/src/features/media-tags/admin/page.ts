@@ -590,8 +590,8 @@ export function createPage(deps: PageDeps, root: HTMLElement, initial: Config, o
         if (!row) {
             // Not a group: a section marked data-je-anchor (e.g. layout:apply, layout:placement-quality).
             let anchor = find(root, `[data-je-anchor="${group}"]`);
-            if (anchor && opts.focus) {
-                // A collapsed placement row opens first (it is drawn again when it does).
+            if (anchor && opts.focus && anchor.dispatchEvent(new CustomEvent('je-goto', { bubbles: true, cancelable: true }))) {
+                // (A section that has to open or load first goes there itself.) A collapsed placement row opens first (it is drawn again when it does).
                 const opener = find(anchor, '[data-act="open"][aria-expanded="false"]');
                 if (opener) { opener.click(); anchor = find(root, `[data-je-anchor="${group}"]`) || anchor; }
                 anchor.scrollIntoView?.({ block: 'start' });

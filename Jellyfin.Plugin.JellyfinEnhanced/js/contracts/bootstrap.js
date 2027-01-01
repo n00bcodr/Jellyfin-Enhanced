@@ -1579,6 +1579,19 @@
           "AutoSkipRecap": {
             "type": "boolean"
           },
+          "AwardsTagImageArrangement": {
+            "type": "string"
+          },
+          "AwardsTagImageSizes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "AwardsTagImages": {
             "anyOf": [
               {
@@ -1606,6 +1619,12 @@
           },
           "AwardsTagsLetterboxd": {
             "type": "boolean"
+          },
+          "AwardsTagsOrder": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "AwardsTagsOscar": {
             "type": "boolean"
@@ -2662,12 +2681,15 @@
           "AutoSkipOutro",
           "AutoSkipPreview",
           "AutoSkipRecap",
+          "AwardsTagImageArrangement",
+          "AwardsTagImageSizes",
           "AwardsTagImages",
           "AwardsTagsCertifiedFresh",
           "AwardsTagsEmmy",
           "AwardsTagsEnabled",
           "AwardsTagsImdb",
           "AwardsTagsLetterboxd",
+          "AwardsTagsOrder",
           "AwardsTagsOscar",
           "AwardsTagsPosition",
           "BitrateTagOrder",

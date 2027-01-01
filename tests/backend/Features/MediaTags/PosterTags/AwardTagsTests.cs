@@ -56,9 +56,9 @@ public class AwardTagsTests
         var entry = new TagCacheEntry { Type = "Movie", Awards = new() { ImdbRank = 12, CertifiedFresh = true, OscarWinner = true, EmmyWinner = true, LetterboxdRank = 24 } };
         PosterTagSettings Settings(string? locale) => PosterTagSettings.FromUserSettings(new() { AwardsTagsEnabled = true, TagLayoutSettingsVersion = 1, TagGroupCaps = new() { Awards = 0 }, NativePosterDateLocale = locale }, new PluginConfiguration { AwardsTagsEnabled = true });
         string[] Captions(PosterTagSettings settings) => Assert.Single(PosterTagResolver.Resolve(entry, settings, new("Movie", false, null, null, null), false)!.Groups).Tags.Cast<AwardTag>().Select(t => t.Text).ToArray();
-        Assert.Equal(new[] { "Top 250", "Certified Fresh", "Oscar Winner", "Emmy Winner", "Top 250" }, Captions(Settings(null)));
+        Assert.Equal(new[] { "Oscar Winner", "Emmy Winner", "Top 250", "Top 250", "Certified Fresh" }, Captions(Settings(null)));
         var german = Settings("de-DE");
-        var keys = new[] { "awards_tags_label_imdbTop250", "awards_tags_label_certifiedFresh", "awards_tags_oscar", "awards_tags_emmy", "awards_tags_label_imdbTop250" };
+        var keys = new[] { "awards_tags_oscar", "awards_tags_emmy", "awards_tags_label_imdbTop250", "awards_tags_label_imdbTop250", "awards_tags_label_certifiedFresh" };
         Assert.Equal(keys.Select(key => StatusRules.Text(key, german.StatusCulture)), Captions(german));
         Assert.Equal(Settings(null).Digest, Settings("en-GB").Digest); // English posters keep their tokens
         Assert.NotEqual(Settings(null).Digest, german.Digest);
@@ -75,7 +75,7 @@ public class AwardTagsTests
         var layout = PosterTagResolver.Resolve(entry, settings, new("Movie", false, null, null, null), false)!;
         var group = Assert.Single(layout.Groups);
         Assert.Equal(PosterTagCorner.BottomCenter, group.Corner);
-        Assert.Equal(new[] { "imdbTop250", "certifiedFresh", "oscar", "emmy", "letterboxdTop250" }, group.Tags.Cast<AwardTag>().Select(t => t.Id));
+        Assert.Equal(new[] { "oscar", "emmy", "imdbTop250", "letterboxdTop250", "certifiedFresh" }, group.Tags.Cast<AwardTag>().Select(t => t.Id));
         using var assets = PosterTagAssets.Load();
         using var renderer = new PosterTagRenderer();
         using var bitmap = new SkiaSharp.SKBitmap(360, 540); bitmap.Erase(SkiaSharp.SKColors.Gray);

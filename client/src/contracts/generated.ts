@@ -133,12 +133,15 @@ export interface BootstrapPublicConfig {
   "AutoSkipOutro": boolean;
   "AutoSkipPreview": boolean;
   "AutoSkipRecap": boolean;
+  "AwardsTagImageArrangement": string;
+  "AwardsTagImageSizes": string | null;
   "AwardsTagImages": Record<string, BootstrapTagImage> | null;
   "AwardsTagsCertifiedFresh": boolean;
   "AwardsTagsEmmy": boolean;
   "AwardsTagsEnabled": boolean;
   "AwardsTagsImdb": boolean;
   "AwardsTagsLetterboxd": boolean;
+  "AwardsTagsOrder": Array<string>;
   "AwardsTagsOscar": boolean;
   "AwardsTagsPosition": string;
   "BitrateTagOrder": number;

@@ -2,6 +2,9 @@
 "use strict";
 (() => {
   // client/src/features/media-tags/admin/dom.ts
+  function isDisabled(el) {
+    return el instanceof HTMLButtonElement || el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement ? el.disabled : false;
+  }
   function find(scope, selector) {
     const el = scope?.querySelector(selector);
     return el instanceof HTMLElement ? el : null;
@@ -9,6 +12,20 @@
   function findAs(scope, selector, type) {
     const el = scope?.querySelector(selector);
     return el instanceof type ? el : null;
+  }
+  function all(scope, selector) {
+    return scope ? Array.from(scope.querySelectorAll(selector)).filter((el) => el instanceof HTMLElement) : [];
+  }
+  function allAs(scope, selector, type) {
+    return scope ? Array.from(scope.querySelectorAll(selector)).filter((el) => el instanceof type) : [];
+  }
+  function closest(event, selector) {
+    const target = event.target;
+    const el = target instanceof Element ? target.closest(selector) : null;
+    return el instanceof HTMLElement ? el : null;
+  }
+  function focus(el, options) {
+    if (el instanceof HTMLElement) el.focus(options);
   }
 
   // client/src/features/media-tags/admin/format.ts
@@ -56,6 +73,19 @@
   }
   function own(table, key) {
     return hasOwn(table, key) ? table[key] : void 0;
+  }
+
+  // client/src/features/media-tags/pipeline/tag-images.ts
+  function awardImageSizes(doc) {
+    if (typeof doc !== "string" || !doc) return {};
+    let parsed;
+    try {
+      parsed = JSON.parse(doc);
+    } catch {
+      return {};
+    }
+    if (!isRecord(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).flatMap(([id, value]) => typeof value === "number" && value > 0 ? [[id, Math.min(50, Math.max(10, value))]] : []));
   }
 
   // client/src/features/media-tags/pipeline/tag-hidden.ts
@@ -112,6 +142,83 @@
     };
   }
 
+  // client/src/features/media-tags/layout/tag-image-css.ts
+  var tagImageCss = (chip, height) => `
+                .${chip}.je-quality-image-box {
+                    display: block;
+                    writing-mode: vertical-lr;
+                    box-sizing: border-box;
+                    min-width: 0;
+                }
+                .${chip}.je-quality-image-box .je-quality-image { display: none; }
+                .${chip}.je-quality-image-box .je-quality-image-text {
+                    display: block;
+                    writing-mode: horizontal-tb;
+                    width: 0;
+                    overflow: hidden;
+                    white-space: nowrap;
+                    color: transparent;
+                }
+                .${chip}.je-quality-image-chip:not(.je-quality-image-box) {
+                    display: block;
+                    line-height: 0;
+                }
+                .${chip}:not(.je-quality-image-box) .je-quality-image {
+                    display: block;
+                    height: calc(${height});
+                    width: auto;
+                    max-width: calc(5 * (${height}));
+                    object-fit: contain;
+                }
+                .${chip}:not(.je-quality-image-box) .je-quality-image-text {
+                    position: absolute;
+                    width: 1px;
+                    height: 1px;
+                    overflow: hidden;
+                    clip-path: inset(50%);
+                    white-space: nowrap;
+                }
+`;
+
+  // client/src/features/media-tags/types/awards/awards-data.ts
+  var DEFAULT_ORDER = ["oscar", "emmy", "imdbTop250", "letterboxdTop250", "certifiedFresh"];
+  function awardOrder(chosen) {
+    const known = Array.isArray(chosen) ? chosen.flatMap((id) => DEFAULT_ORDER.filter((own2) => own2 === id)) : [];
+    return [.../* @__PURE__ */ new Set([...known, ...DEFAULT_ORDER])];
+  }
+  var CSS = `
+        .awards-overlay-container { display:flex; flex-direction:column; gap:calc(4px * var(--je-tag-scale, 1) * var(--je-tag-gap, 1)); pointer-events:none; max-width:100%; }
+        /* Only chip anchors intercept hover; empty poster space still reaches Jellyfin. */
+        .je-tag-host:has(.awards-overlay-container) { z-index:2; }
+        /* A large award image stays under the buttons Jellyfin shows on a hovered card, whatever its other tags ask for (flags, a status tag at the edge). */
+        .je-tag-host:has(.je-award-large) { z-index:0 !important; }
+        .awards-link { display:inline-flex; color:inherit; text-decoration:none; pointer-events:auto; }
+        .je-tag-pill[href] { pointer-events:auto; text-decoration:none; }
+        .awards-tag { display:inline-flex; align-items:center; gap:calc(4px * var(--je-tag-scale, 1)); padding:calc(4px * var(--je-tag-scale, 1)) calc(8px * var(--je-tag-scale, 1)); background:rgba(15,15,15,.85); color:#fff; border-radius:4px; font-size:calc(13px * var(--je-tag-scale, 1)); font-weight:700; line-height:1; white-space:nowrap; box-shadow:0 2px 4px rgba(0,0,0,.3); }
+        .awards-tag-logo { display:inline-flex; width:calc(14px * var(--je-tag-scale, 1)); height:calc(14px * var(--je-tag-scale, 1)); flex:0 0 calc(14px * var(--je-tag-scale, 1)); }
+        .awards-tag-logo svg, .awards-tag-logo img { width:100%; height:100%; display:block; object-fit:contain; }
+        @supports (container-type:inline-size) { html:not(.layout-mobile) .je-tag-host .awards-tag { font-size:calc(clamp(9px,6.8cqw,13px) * var(--je-tag-scale, 1)); padding:calc(clamp(2px,2cqw,4px) * var(--je-tag-scale, 1)) calc(clamp(4px,4.5cqw,8px) * var(--je-tag-scale, 1)); } }
+        .layout-mobile .awards-tag { font-size:calc(11px * var(--je-tag-scale, 1)); padding:calc(2px * var(--je-tag-scale, 1)) calc(6px * var(--je-tag-scale, 1)); }
+        @media(max-width:480px) { .awards-tag { font-size:calc(11px * var(--je-tag-scale, 1)); padding:calc(2px * var(--je-tag-scale, 1)) calc(4px * var(--je-tag-scale, 1)); } }
+        ${tagImageCss("awards-tag", "var(--je-award-image-height, 22px * var(--je-tag-scale, 1))")}
+        .layout-mobile .awards-tag { --je-award-image-height:18px * var(--je-tag-scale, 1); }
+        @media(max-width:480px) { .awards-tag { --je-award-image-height:18px * var(--je-tag-scale, 1); } }
+        /* Chromium measures a link around a stretched image chip as wider than the card, so the chip would not fit. */
+        .awards-link > .awards-tag.je-quality-image-box { align-self:flex-start; }
+        /* A text chip is as tall as its logo, not its words. */
+        .awards-tag.je-quality-image-box .je-quality-image-text { height:calc(14px * var(--je-tag-scale, 1)); line-height:calc(14px * var(--je-tag-scale, 1)); }
+    `;
+
+  // client/src/features/media-tags/admin/fields.ts
+  function numberRows(list) {
+    Array.from(list.children).forEach((row, i) => {
+      const rank = row.querySelector(".je-ta-rank");
+      if (rank) rank.textContent = String(i + 1);
+      row.querySelector('[data-move="-1"]')?.toggleAttribute("disabled", i === 0);
+      row.querySelector('[data-move="1"]')?.toggleAttribute("disabled", i === list.children.length - 1);
+    });
+  }
+
   // client/src/features/media-tags/admin/sections/tag-images.ts
   var SOURCES = {
     quality: { api: "JellyfinEnhanced/quality-tag-images", image: "JellyfinEnhanced/quality-tag-image", setting: "QualityTagImages" },
@@ -160,6 +267,14 @@
     "Director's Cut",
     "Extended"
   ]);
+  var AWARDS_ANCHOR = "tag-images-awards";
+  var SIZE = { min: 10, max: 50 };
+  var sizeOf = (value) => value >= SIZE.min / 2 ? Math.min(SIZE.max, Math.max(SIZE.min, Math.round(value))) : 0;
+  var ARRANGEMENTS = [
+    { id: "stack", name: "Stacked", says: "Every award image is large, one above the other." },
+    { id: "row", name: "Side by side", says: "Award images are large, next to each other, as many as the poster is wide. They can reach under the tags in the opposite corner." },
+    { id: "single", name: "Only the first", says: "The first award of the list that has an image and a size is large. The others stay small text tags." }
+  ];
   var isObject = (value) => !!value && typeof value === "object" && !Array.isArray(value);
   var text = (value) => typeof value === "string" && value ? value : null;
   var count = (value) => typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -194,6 +309,7 @@
       opened: /* @__PURE__ */ new Set(),
       openedBefore: /* @__PURE__ */ new Set(),
       focus: null,
+      goTo: false,
       hidden: createTagHidden(() => ctx.config),
       texts: createTagText(() => ctx.config)
     });
@@ -310,9 +426,9 @@
           if (slot) paintChip(ctx, chip, slot);
         }
       }
-      function tileOf(ctx, entry, busy) {
+      function tileOf(ctx, entry, busy, tag = "div") {
         const doc = ctx.root.ownerDocument;
-        const tile = doc.createElement("div");
+        const tile = doc.createElement(tag);
         tile.className = "je-qti-slot";
         tile.dataset.slug = entry.id;
         tile.toggleAttribute("data-has-image", !!entry.Version);
@@ -375,6 +491,89 @@
         tile.append(preview, name, size, actions, input);
         return tile;
       }
+      function awardRow(ctx, entry, busy, movable) {
+        const row = tileOf(ctx, entry, busy, "li");
+        row.classList.add("je-qti-award");
+        row.dataset.award = entry.Label;
+        const attrs = `max="${SIZE.max}" step="1" aria-label="${ctx.esc(A.fmt("{name} image size (%)", { name: entry.Name }))}"${entry.Version ? "" : " disabled"}`;
+        const move = (step, words, icon) => `<button type="button" class="je-ta-icon-btn" data-move="${step}" aria-label="${ctx.esc(A.fmt(words, { name: entry.Name }))}"><span class="material-icons" aria-hidden="true">${icon}</span></button>`;
+        row.insertAdjacentHTML("afterbegin", '<span class="je-ta-rank" aria-hidden="true"></span>');
+        row.insertAdjacentHTML("beforeend", `<div class="je-qti-award-size"><span aria-hidden="true">${ctx.tx("Size")}</span><input type="range" min="0" ${attrs} data-size="range"><span class="je-qti-percent"><input type="number" inputmode="numeric" min="0" ${attrs} data-size="number"><span aria-hidden="true">%</span></span><span class="je-ta-hint" data-size-says></span></div>` + (movable ? `<span class="je-qti-moves">${move(-1, "Move {name} up", "arrow_upward")}${move(1, "Move {name} down", "arrow_downward")}</span>` : ""));
+        return row;
+      }
+      function showSize(row, size, used) {
+        for (const input of allAs(row, "input[data-size]", HTMLInputElement)) if (input !== used) input.value = String(size);
+        const says = find(row, "[data-size-says]");
+        if (says) says.textContent = !row.hasAttribute("data-has-image") ? A.fmt("Upload an image to set its size") : size ? A.fmt("{size}% of the poster's width", { size }) : A.fmt("As tall as the tags");
+      }
+      function syncAwards(ctx) {
+        const section = find(ctx.root, '[data-section="tag-images"]');
+        if (!section) return;
+        const sizes = awardImageSizes(ctx.config.AwardsTagImageSizes);
+        for (const row of all(section, "[data-award]")) showSize(row, sizes[row.dataset.award ?? ""] ?? 0, row.contains(ctx.root.ownerDocument.activeElement) ? ctx.root.ownerDocument.activeElement : null);
+        const chosen = ARRANGEMENTS.find((a) => a.id === ctx.config.AwardsTagImageArrangement) ?? ARRANGEMENTS[0];
+        allAs(section, 'input[name="jeTaAwardArrangement"]', HTMLInputElement).forEach((r) => {
+          r.checked = r.value === chosen.id;
+        });
+        const says = find(section, "#awardsTagImageArrangementDesc");
+        const large = stateOf(ctx).labels?.some((l) => l.group === "awards" && l.Version && sizes[l.Label]);
+        if (says) says.textContent = A.fmt(chosen.says) + (large ? "" : ` ${A.fmt("Takes effect once an award above has an image and a size.")}`);
+      }
+      function setSize(ctx, award, size) {
+        const sizes = { ...awardImageSizes(ctx.config.AwardsTagImageSizes), [award]: size };
+        const chosen = DEFAULT_ORDER.filter((id) => sizes[id]);
+        ctx.set("AwardsTagImageSizes", chosen.length ? JSON.stringify(Object.fromEntries(chosen.map((id) => [id, sizes[id]]))) : null);
+      }
+      function awardsPanel(ctx, entries, searching) {
+        const doc = ctx.root.ownerDocument;
+        const order = awardOrder(ctx.config.AwardsTagsOrder);
+        const busy = stateOf(ctx).busy;
+        const panel = doc.createElement("div");
+        panel.className = "je-qti-awards";
+        panel.innerHTML = `<p class="je-ta-hint">${ctx.tx("The first award is nearest to the corner. When a poster has no room for every award, the last ones are left out. The order counts for awards without an image too.")}</p>
+                <div id="awardsTagImageSizes" data-je-setting-id="awardsTagImageSizes"><ol class="je-qti-award-list" id="awardsTagsOrder" data-je-setting-id="awardsTagsOrder" aria-label="${ctx.tx("Which award comes first")}"></ol></div>
+                <p class="je-ta-hint">${ctx.tx("0% keeps an image as tall as the tags. From {min}% to {max}% it sits right in the corner your awards are in, and the tags there move out of its way. Lists, and the layouts other than Corners, keep it as tall as the tags.", SIZE)}</p>
+                <h4 class="je-ta-sub" id="awardsTagImageArrangementLabel">${ctx.tx("When a title has several awards")}</h4>
+                <div class="je-ta-tiles je-ta-tiles--three" role="radiogroup" id="awardsTagImageArrangement" data-je-setting-id="awardsTagImageArrangement" aria-labelledby="awardsTagImageArrangementLabel" aria-describedby="awardsTagImageArrangementDesc">${ARRANGEMENTS.map(({ id, name }) => `
+                    <label class="je-ta-tile"><input type="radio" name="jeTaAwardArrangement" value="${id}"><span class="je-ta-award-art" data-arrangement="${id}" aria-hidden="true"><i></i><i></i></span><span class="je-ta-tile-name">${ctx.tx(name)}</span></label>`).join("")}</div>
+                <p class="je-ta-hint" id="awardsTagImageArrangementDesc" aria-live="polite"></p>`;
+        const list = find(panel, "#awardsTagsOrder");
+        if (!list) return [];
+        list.append(...[...entries].sort((a, b) => order.indexOf(a.Label) - order.indexOf(b.Label)).map((entry) => awardRow(ctx, entry, busy.has(entry.id), !searching)));
+        if (searching) {
+          list.classList.add("je-qti-award-list--found");
+          return [list];
+        }
+        numberRows(list);
+        return [panel];
+      }
+      function bindAwards(ctx, body) {
+        const edit = (e) => {
+          const input = e.target;
+          const row = input instanceof HTMLInputElement && input.dataset.size ? input.closest("[data-award]") : null;
+          if (!(input instanceof HTMLInputElement) || !row) return;
+          const size = sizeOf(input.valueAsNumber);
+          const done = e.type === "change";
+          showSize(row, size, done ? null : input);
+          if (done) setSize(ctx, row.dataset.award ?? "", size);
+        };
+        body.addEventListener("input", edit);
+        body.addEventListener("change", edit);
+        body.addEventListener("change", (e) => {
+          if (e.target instanceof HTMLInputElement && e.target.name === "jeTaAwardArrangement") ctx.set("AwardsTagImageArrangement", e.target.value);
+        });
+        body.addEventListener("click", (e) => {
+          const button = closest(e, "[data-move]");
+          const row = button?.closest("[data-award]");
+          const list = row?.parentElement;
+          if (!button || !row || !list || isDisabled(button)) return;
+          if (button.dataset.move === "-1") row.previousElementSibling?.before(row);
+          else row.nextElementSibling?.after(row);
+          numberRows(list);
+          ctx.set("AwardsTagsOrder", all(list, "[data-award]").map((li) => li.dataset.award || ""));
+          focus(isDisabled(button) ? row.querySelector("[data-move]:not([disabled])") : button);
+        });
+      }
       function groupsOf(labels) {
         return GROUPS.map(([key, name]) => ({
           key,
@@ -384,7 +583,7 @@
       }
       function draw(ctx) {
         const section = ctx.root.querySelector('[data-section="tag-images"]');
-        const body = section?.querySelector("[data-qti-grid]");
+        const body = find(section, "[data-qti-grid]");
         if (!section || !body) return;
         const doc = ctx.root.ownerDocument;
         const state = stateOf(ctx);
@@ -392,6 +591,7 @@
         const more = section.querySelector("[data-qti-all]");
         if (!state.labels) {
           body.replaceChildren();
+          body.dataset.jeAnchor = AWARDS_ANCHOR;
           if (more) more.hidden = true;
           if (status) status.textContent = A.fmt(state.failed ? "The tags could not be loaded. Reload the page to try again." : "Loading…");
           return;
@@ -413,11 +613,14 @@
         const pressed = doc.activeElement;
         const slot = pressed?.closest(".je-qti-slot");
         const within = pressed?.closest(".je-qti-group")?.dataset.qtiGroup;
-        if (within) state.focus = { group: within, slug: slot?.dataset.slug ?? "", remove: !!slot && pressed !== slot.querySelector("button") };
-        else if (pressed && pressed !== doc.body) state.focus = null;
+        if (within && pressed instanceof HTMLElement) {
+          const { move, size } = pressed.dataset;
+          const control2 = move ? `[data-move="${move}"]` : size ? `[data-size="${size}"]` : pressed instanceof HTMLInputElement && pressed.type === "radio" ? `[value="${pressed.value}"]` : "";
+          state.focus = { group: within, slug: slot?.dataset.slug ?? "", remove: !control2 && !!slot && pressed !== slot.querySelector("button"), control: control2 };
+        } else if (pressed && pressed !== doc.body) state.focus = null;
         body.replaceChildren(...groupsOf(shown).map((group2) => {
-          const all = labels.filter((l) => groupOf(l) === group2.key);
-          const withImage = all.filter((l) => l.Version).length;
+          const all2 = labels.filter((l) => groupOf(l) === group2.key);
+          const withImage = all2.filter((l) => l.Version).length;
           const details = doc.createElement("details");
           details.className = "je-qti-group";
           details.dataset.qtiGroup = group2.key;
@@ -438,17 +641,39 @@
           title.textContent = A.fmt(group2.name);
           const counted = doc.createElement("span");
           counted.className = "je-qti-group-count";
-          counted.textContent = A.fmt("{count} {count|tag|tags}", { count: all.length }) + (withImage ? A.fmt(", {used} with an image", { used: withImage }) : "") + (group2.labels.length < all.length ? A.fmt(", {shown} shown", { shown: group2.labels.length }) : "");
+          counted.textContent = A.fmt("{count} {count|tag|tags}", { count: all2.length }) + (withImage ? A.fmt(", {used} with an image", { used: withImage }) : "") + (group2.labels.length < all2.length ? A.fmt(", {shown} shown", { shown: group2.labels.length }) : "");
           summary.append(icon, title, counted);
+          if (group2.key === "awards") {
+            details.dataset.jeAnchor = AWARDS_ANCHOR;
+            details.append(summary, ...awardsPanel(ctx, group2.labels, !!filter));
+            return details;
+          }
           const grid = doc.createElement("div");
           grid.className = "je-qti-slots";
           grid.append(...group2.labels.map((entry) => tileOf(ctx, entry, state.busy.has(entry.id))));
           details.append(summary, grid);
           return details;
         }));
+        if (shown.some((l) => l.group === "awards")) delete body.dataset.jeAnchor;
+        else body.dataset.jeAnchor = AWARDS_ANCHOR;
+        syncAwards(ctx);
+        if (state.goTo) {
+          state.goTo = false;
+          state.focus = null;
+          const awards = find(body, '[data-qti-group="awards"]');
+          awards?.scrollIntoView?.({ block: "start" });
+          find(awards, "summary")?.focus({ preventScroll: true });
+          return;
+        }
         if (!state.focus) return;
-        const { group, slug, remove: dropped } = state.focus;
-        const buttons = body.querySelectorAll(`.je-qti-slot[data-slug="${slug}"] button`);
+        const { group, slug, remove: dropped, control } = state.focus;
+        const held = control ? body.querySelector(`${slug ? `.je-qti-slot[data-slug="${slug}"] ` : `[data-qti-group="${group}"] `}${control}:not([disabled])`) : null;
+        if (held) {
+          held.focus({ preventScroll: true });
+          state.focus = null;
+          return;
+        }
+        const buttons = body.querySelectorAll(`.je-qti-slot[data-slug="${slug}"] .je-qti-actions button`);
         const button = dropped && buttons[1] || buttons[0];
         if (button?.disabled) return;
         const place = button ?? body.querySelector(`[data-qti-group="${group}"] summary`) ?? more;
@@ -461,9 +686,14 @@
         order: 20,
         title: "Tag images",
         hint: "Show your own image instead of a quality or awards tag, for every user, on the web and in native posters. Tags without an image stay as they are.",
+        fields: [
+          { id: "awardsTagsOrder", key: "AwardsTagsOrder", type: "custom", label: "Which award comes first" },
+          { id: "awardsTagImageSizes", key: "AwardsTagImageSizes", type: "custom", label: "Size of each award image" },
+          { id: "awardsTagImageArrangement", key: "AwardsTagImageArrangement", type: "custom", label: "When a title has several awards" }
+        ],
         render(ctx, body) {
           const state = stateOf(ctx);
-          body.innerHTML = `<p class="je-ta-hint">${ctx.tx("PNG or WebP, up to 1 MB and 1024 × 512 pixels. Images are drawn as tall as the tag they replace and at most five times as wide. Hidden tags stay hidden.")}</p>
+          body.innerHTML = `<p class="je-ta-hint">${ctx.tx("PNG or WebP, up to 1 MB and 1024 × 512 pixels. Images are drawn as tall as the tag they replace and at most five times as wide. Hidden tags stay hidden. Award images can be larger: Awards below has their size and order.")}</p>
                     <div class="je-qti-toolbar">
                         <input type="search" class="je-qti-filter" data-qti-filter placeholder="${ctx.tx("Find a tag")}" aria-label="${ctx.tx("Find a tag")}">
                         <span class="je-ta-hint je-qti-status" data-qti-status role="status"></span>
@@ -482,6 +712,15 @@
             state.showAll = !state.showAll;
             if (state.showAll) state.openedBefore = state.opened;
             state.opened = state.showAll ? new Set(GROUP_KEYS) : state.openedBefore;
+            draw(ctx);
+          });
+          bindAwards(ctx, body);
+          body.addEventListener("je-goto", (e) => {
+            e.preventDefault();
+            state.filter = "";
+            if (filter) filter.value = "";
+            state.opened.add("awards");
+            state.goTo = true;
             draw(ctx);
           });
           ctx.root.addEventListener("je-tag-colours", () => {
@@ -505,7 +744,12 @@
             draw(ctx);
           });
         },
-        refresh: repaint
+        // Edited elsewhere (an import, an undo, another administrator).
+        load: (ctx) => draw(ctx),
+        refresh(ctx) {
+          repaint(ctx);
+          syncAwards(ctx);
+        }
       });
     });
   }
@@ -525,6 +769,9 @@
   registerSection({
       tab: 'colours',
       title: 'Tag images',
+          { id: 'awardsTagsOrder', key: 'AwardsTagsOrder', type: 'custom', label: 'Which award comes first' },
+          { id: 'awardsTagImageSizes', key: 'AwardsTagImageSizes', type: 'custom', label: 'Size of each award image' },
+          { id: 'awardsTagImageArrangement', key: 'AwardsTagImageArrangement', type: 'custom', label: 'When a title has several awards' },
   */
   var RENDERERS = ["quality", "genre", "rating", "agerating", "status", "language", "awards", "logos", "custom"];
   var TEXT_RENDERERS = ["quality", "genre", "status", "awards"];

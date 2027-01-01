@@ -400,6 +400,38 @@
                     top: ${clearOfIndicator("var(--je-edge)")};
                 }
             }
+            /* Large award images (layout/large-awards.ts): first in their corner's slot and as wide as the card, so that
+               their sizes are shares of it, and right against its edges whatever inset the tags keep. */
+            .je-award-large {
+                display: flex; flex-direction: column; flex-shrink: 0;
+                box-sizing: border-box; overflow: hidden; pointer-events: none;
+                width: calc(100% + 2 * var(--je-edge, 6px));
+                margin: 0 calc(0px - var(--je-edge, 6px));
+                gap: calc(4px * var(--je-tag-scale, 1) * var(--je-tag-gap, 1));
+            }
+            .je-award-large[data-je-arrangement="row"] { flex-direction: row; }
+            /* Under the tags of the other corners, which stay readable where it reaches them (native posters alike). */
+            .je-tag-slot:has(> .je-award-large) { z-index: -1; }
+            .je-tag-slot[data-je-slot="tl"] > .je-award-large { margin-top: calc(0px - var(--je-edge, 6px)); border-top-left-radius: var(--je-card-radius, 0px); align-items: flex-start; }
+            .je-tag-slot[data-je-slot="tr"] > .je-award-large { margin-top: calc(0px - var(--je-edge, 6px)); border-top-right-radius: var(--je-card-radius, 0px); align-items: flex-end; }
+            .je-tag-slot[data-je-slot="bl"] > .je-award-large { margin-bottom: calc(var(--je-award-lift, 0px) - var(--je-edge, 6px)); border-bottom-left-radius: var(--je-card-radius, 0px); align-items: flex-start; flex-direction: column-reverse; }
+            .je-tag-slot[data-je-slot="br"] > .je-award-large { margin-bottom: calc(var(--je-award-lift, 0px) - var(--je-edge, 6px)); border-bottom-right-radius: var(--je-card-radius, 0px); align-items: flex-end; flex-direction: column-reverse; }
+            .je-tag-slot[data-je-slot="tr"] > .je-award-large[data-je-arrangement="row"] { flex-direction: row-reverse; align-items: flex-start; }
+            .je-tag-slot[data-je-slot="bl"] > .je-award-large[data-je-arrangement="row"] { flex-direction: row; align-items: flex-end; }
+            .je-tag-slot[data-je-slot="br"] > .je-award-large[data-je-arrangement="row"] { flex-direction: row-reverse; }
+            .je-tag-slot > .je-award-large[data-je-lifted] { border-radius: 0; }
+            .je-tag-slot > [data-je-group] > [data-je-beyond] { visibility: hidden; }
+            .je-award-large-item { display: block; min-width: 0; }
+            .je-award-large-item > img { display: block; width: 100%; height: auto; }
+            /* An image that would not load: the award's own chip, where the tags begin. */
+            .awards-tag.je-award-large-own { margin: var(--je-edge, 6px); }
+            /* Below the count or watched mark there is no edge to touch. */
+            ${INDICATORS}[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"] > .je-award-large,
+            .cardIndicators ~ .je-tag-host[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"] > .je-award-large { margin-top: 0; border-radius: 0; }
+            ${NO_HAS} {
+                ${ANY_CARD}[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"] > .je-award-large,
+                .cardIndicators ~ .je-tag-host[data-je-indicator-gap] > .je-tag-slot[data-je-slot="tr"] > .je-award-large { margin-top: 0; border-radius: 0; }
+            }
             ${buildFlushStyles()}
             ${FLUSH}[data-je-slot="tc"] { top: var(--je-anchor-top, 0px); align-items: flex-start; overflow: visible; }
             /* A flush status chip rides above the count and watched badges. */

@@ -50,6 +50,10 @@
       "category": "Assets"
     },
     {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/AwardImageSettings.cs",
+      "category": "Configuration"
+    },
+    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/CustomTagRuleSet.cs",
       "category": "Configuration"
     },
@@ -6766,6 +6770,30 @@
     },
     {
       "class": "PluginConfiguration",
+      "name": "AwardsTagImageSizes",
+      "type": "string?",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "AwardsTagImageArrangement",
+      "type": "string",
+      "initializer": "\"stack\"",
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
+      "name": "AwardsTagsOrder",
+      "type": "string[]?",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/PluginConfiguration.cs"
+    },
+    {
+      "class": "PluginConfiguration",
       "name": "PeopleTagsEnabled",
       "type": "bool",
       "initializer": null,
@@ -13062,9 +13090,9 @@
   ],
   "counts": {
     "build_targets": 1,
-    "files": 801,
+    "files": 802,
     "routes": 260,
-    "configuration_properties": 842,
+    "configuration_properties": 845,
     "storage_references": 121,
     "scheduled_tasks": 18,
     "locales": 33

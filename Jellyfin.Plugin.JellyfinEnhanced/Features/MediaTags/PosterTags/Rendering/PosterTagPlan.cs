@@ -90,6 +90,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
 
         internal void AppendItem(PlannedItem item) => Items = Items.Append(item).ToArray();
 
+        /// <summary>The large award images: right in the corner, nearer to it than every other group, one above the other or side by side.</summary>
+        public bool Large { get; init; }
+
+        public bool Row { get; init; }
+
         public bool IsTop => Corner is PosterTagCorner.TopLeft or PosterTagCorner.TopRight;
 
         public bool IsLeft => Corner is PosterTagCorner.TopLeft or PosterTagCorner.BottomLeft;
@@ -188,8 +193,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
             float scale = imageWidth / css.CardWidth;
             float cardHeight = imageHeight / scale;
             var groups = new List<PlannedGroup>();
-            foreach (var g in layout.Groups)
+            foreach (var group in layout.Groups)
             {
+                var g = group;
+                if (!layout.Bands && g.Group == PosterTagGroup.Awards
+                    && PlanLargeAwards(g, css, cardHeight, layout) is { } large)
+                {
+                    // First: nearest to its corner, and painted under every tag.
+                    groups.Insert(0, large);
+                    g = g with { Tags = g.Tags.Except(large.Items.Select(i => i.Tag)).ToArray() };
+                }
+
                 var planned = PlanGroup(g, css, cardHeight, layout.Styles ?? TagStyleSet.Empty, layout.EdgeInset, layout.KindLooks);
                 if (planned is not null)
                 {
@@ -202,10 +216,41 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
                 var (bandGroups, bands) = PlaceBands(groups, css, cardHeight, layout.TopRightOffset, layout.EdgeInset);
                 return new PosterTagPlan(imageWidth, imageHeight, css, bandGroups, bands);
             }
-            Place(groups, css, cardHeight, layout.TopRightOffset, layout.EdgeInset);
+            Place(groups, css, cardHeight, layout.TopRightOffset, layout.EdgeInset, layout.ProgressBarHeight);
             PlaceCentres(groups, css, cardHeight, layout.EdgeInset, layout.ProgressBarHeight);
             if (IsExactlyZero(layout.EdgeInset)) ApplyFlushEdges(groups, css.CardWidth, cardHeight - Math.Clamp(layout.ProgressBarHeight, 0, cardHeight));
             return new PosterTagPlan(imageWidth, imageHeight, css, groups);
+        }
+
+        /// <summary>
+        /// The award images drawn large (layout/large-awards.ts): each fits a square of its award's share of the card's
+        /// shorter side. Those that no longer fit the card's width (side by side) or nine tenths of its height (one above
+        /// the other) stay out and are drawn with the tags.
+        /// </summary>
+        private PlannedGroup? PlanLargeAwards(PosterTagGroupLayout group, PosterTagCss css, float cardHeight, PosterTagLayout layout)
+        {
+            bool row = layout.AwardImageRow;
+            // (Side by side from the top left: short of the played mark or count at the top right, large-awards.ts BESIDE_MARK.)
+            float room = row ? css.CardWidth * (layout.TopRightOffset && group.Corner == PosterTagCorner.TopLeft ? 0.75f : 1f) : 0.9f * cardHeight;
+            float opacity = layout.KindLooks is not null && layout.KindLooks.TryGetValue(PosterTagSettings.KindOf(group.Tags[0], group.Group), out var look) ? look.Opacity / 100f : 1f;
+            float gap = css.StackGap;
+            float used = 0f;
+            var items = new List<PlannedItem>();
+            foreach (var tag in group.Tags)
+            {
+                if (tag is not AwardTag { Large: > 0 and var percent, Image: { } key } || _assets.GetTagImage(key) is not { } image) continue;
+                float side = Math.Min(css.CardWidth, cardHeight) * percent / 100f;
+                float fit = Math.Min(side / image.Width, side / image.Height);
+                float width = Math.Max(1f, PosterTagCss.Lu(image.Width * fit));
+                float height = Math.Max(1f, PosterTagCss.Lu(image.Height * fit));
+                float next = used + (items.Count > 0 ? gap : 0f) + (row ? width : height);
+                if (next > room + 0.01f) break;
+                used = next;
+                items.Add(new PlannedItem(PosterTagTileKind.TagImage, tag, key, string.Empty, width, height) { Css = css, Opacity = opacity });
+            }
+
+            if (items.Count == 0) return null;
+            return new PlannedGroup(group.Group, group.Corner, row ? used : items.Max(i => i.Width), row ? items.Max(i => i.Height) : used, gap, false, items) { Large = true, Row = row };
         }
 
         private PlannedGroup? PlanGroup(PosterTagGroupLayout group, PosterTagCss css, float cardHeight, TagStyleSet styles, float inset, IReadOnlyDictionary<string, TagKindLookValue>? kindLooks)
@@ -470,14 +515,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
             return new PlannedItem(PosterTagTileKind.Status, tag, text, tag.StyleKey + "\n" + colors.Encode(), width, height) { TextLayout = layout };
         }
 
-        private static void Place(List<PlannedGroup> groups, PosterTagCss css, float cardHeight, bool topRightOffset, float inset)
+        private static void Place(List<PlannedGroup> groups, PosterTagCss css, float cardHeight, bool topRightOffset, float inset, float progressHeight)
         {
+            var crowded = groups.Where(g => g.Large).Select(g => g.Corner).ToHashSet();
             var boundary = new Dictionary<PosterTagCorner, float>();
             foreach (var g in groups.Where(g => !IsCentre(g.Corner)))
             {
-                g.X = g.IsLeft ? inset : css.CardWidth - inset - g.Width;
-                float top = inset + (topRightOffset && g.Corner == PosterTagCorner.TopRight ? css.IndicatorOffset : 0f);
-                g.Y = g.IsTop ? top : cardHeight - inset - g.Height;
+                // Large award images touch the card's edges, except below the played or count mark.
+                bool below = topRightOffset && g.Corner == PosterTagCorner.TopRight;
+                float side = g.Large ? 0f : inset;
+                g.X = g.IsLeft ? side : css.CardWidth - side - g.Width;
+                float top = below ? inset + css.IndicatorOffset : side;
+                g.Y = g.IsTop ? top : cardHeight - side - g.Height - (g.Large ? Math.Clamp(progressHeight, 0, cardHeight) : 0f);
                 g.NaturalY = g.Y;
 
                 // applyCornerStacking (tag-renderer-base.js): each later container in a corner moves away from it just
@@ -495,14 +544,36 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
 
                 boundary[g.Corner] = g.IsTop ? g.Y + g.Height : g.Y;
 
+                if (g.Large)
+                {
+                    PlaceLarge(g);
+                    continue;
+                }
+
                 // Flex column from the container's top; items align to the corner's side (flex-start / flex-end).
                 float y = g.Y;
                 foreach (var item in g.Items)
                 {
                     item.X = g.IsLeft ? g.X : g.X + g.Width - item.Width;
                     item.Y = y;
+                    // What large award images leave no room on the card is not drawn.
+                    if (crowded.Contains(g.Corner) && (item.Y < -1f || item.Y + item.Height > cardHeight + 1f)) item.Hidden = true;
                     y += item.Height + g.Gap;
                 }
+            }
+        }
+
+        /// <summary>The large award images inside their box, the first one in the corner itself.</summary>
+        private static void PlaceLarge(PlannedGroup g)
+        {
+            float offset = 0f;
+            foreach (var item in g.Items)
+            {
+                float across = g.Row ? offset : 0f;
+                float down = g.Row ? 0f : offset;
+                item.X = g.IsLeft ? g.X + across : g.X + g.Width - across - item.Width;
+                item.Y = g.IsTop ? g.Y + down : g.Y + g.Height - down - item.Height;
+                offset += (g.Row ? item.Width : item.Height) + g.Gap;
             }
         }
 
@@ -526,7 +597,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
                 var corner = anchor.Key;
                 bool vertical = corner is PosterTagCorner.CenterLeft or PosterTagCorner.CenterRight;
                 bool right = corner == PosterTagCorner.CenterRight;
-                var neighbours = groups.Where(g => !IsCentre(g.Corner) && (vertical
+                // (Large award images take no room from the centre tags, which are painted over them.)
+                var neighbours = groups.Where(g => !IsCentre(g.Corner) && !g.Large && (vertical
                     ? g.IsLeft == !right
                     : corner == PosterTagCorner.TopCenter ? g.IsTop : corner == PosterTagCorner.BottomCenter && !g.IsTop)).ToList();
                 float reserve = neighbours.Select(g => vertical

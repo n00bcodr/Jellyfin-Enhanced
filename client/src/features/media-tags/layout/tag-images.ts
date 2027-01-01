@@ -42,11 +42,13 @@ const LABEL_OF: Readonly<Record<TagImageGroup, (chip: HTMLElement) => string | u
  * @param group - The group of the display copy.
  * @param node - A group display copy.
  * @param images - The lookup, when its entry has loaded.
+ * @param keeps - Chips that keep their own content.
  */
-export function applyTagImages(group: TagImageGroup, node: HTMLElement, images: TagImages | undefined): void {
+export function applyTagImages(group: TagImageGroup, node: HTMLElement, images: TagImages | undefined, keeps?: (chip: HTMLElement) => boolean): void {
     if (!images?.any(group)) return;
     const boxed = imageBox();
     for (const chip of childrenOf(node)) {
+        if (keeps?.(chip)) continue;
         const image = images.of(group, LABEL_OF[group](chip));
         if (!image) continue;
         const text = chip.textContent || '';
