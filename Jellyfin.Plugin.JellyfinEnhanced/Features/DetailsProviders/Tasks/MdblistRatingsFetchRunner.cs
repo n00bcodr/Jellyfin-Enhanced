@@ -74,7 +74,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Tasks
             }
 
             var resetTime = DateTimeOffset.FromUnixTimeSeconds(status.RateLimitResetUnixSeconds);
-            logger.Info($"[MDBList] Starting Ratings Fetch task ({status.RateLimitRemaining} of {status.RateLimit} requests remaining, will stop when only {reserve} are left, resets {resetTime:u})");
             progress?.Report(0);
 
             var allItems = libraryManager.GetItemIds(new InternalItemsQuery
@@ -83,8 +82,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Tasks
                 IsVirtualItem = false,
                 Recursive = true,
             });
-
-            logger.Info($"[MDBList] Found {allItems.Count} movies/series in Jellyfin library");
 
             var candidates = new List<(string MediaType, string TmdbId)>();
             var alreadyFreshCount = 0;
@@ -113,9 +110,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Tasks
                 candidates.Add((mediaType, tmdbId));
             }
 
-            logger.Info(alreadyFreshCount > 0
-                ? $"[MDBList] Ratings Fetch: {candidates.Count} of {allItems.Count} items need a fresh MDBList lookup ({alreadyFreshCount} already cached within TTL (7 days for a found title, 3 days for a confirmed no-match) and skipped)."
-                : $"[MDBList] Ratings Fetch: {candidates.Count} of {allItems.Count} items need a fresh MDBList lookup.");
+            if (candidates.Count == 0)
+            {
+                logger.Info($"[MDBList] Ratings Fetch: nothing to fetch, the ratings of all {alreadyFreshCount} movies and series with a TMDB id are up to date.");
+                progress?.Report(100);
+                return true;
+            }
+
+            logger.Info($"[MDBList] Ratings Fetch: {candidates.Count} of {allItems.Count} movies and series need a lookup, {alreadyFreshCount} are up to date ({status.RateLimitRemaining} of {status.RateLimit} requests remaining, will stop when only {reserve} are left, resets {resetTime:u}).");
 
             begun = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var fetchedCount = 0;

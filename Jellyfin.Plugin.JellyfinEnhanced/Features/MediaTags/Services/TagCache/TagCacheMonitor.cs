@@ -14,6 +14,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         private readonly TagCacheService _tagCacheService;
         private readonly Logger _logger;
         private volatile bool _disposed;
+        // Only for the log: the handlers are attached anew each time (see EnsureSubscribed).
+        private bool _subscribed;
 
         // Serializes subscribe/unsubscribe against each other and against
         // Dispose: without it, an EnsureSubscribed that passed the disposed
@@ -59,6 +61,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
         /// </summary>
         public void EnsureSubscribed()
         {
+            bool first;
             lock (_subscriptionLock)
             {
                 // A queued re-enable transition can land during teardown;
@@ -74,9 +77,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 _libraryManager.ItemAdded += OnItemChanged;
                 _libraryManager.ItemUpdated += OnItemChanged;
                 _libraryManager.ItemRemoved += OnItemRemoved;
+                first = !_subscribed;
+                _subscribed = true;
             }
 
-            _logger.Debug("[TagCache] Event subscriptions active");
+            if (first) _logger.Debug("[TagCache] Event subscriptions active");
         }
 
         private void OnItemChanged(object? sender, ItemChangeEventArgs e)

@@ -209,6 +209,37 @@ public class NativeStatusRefreshTests
     }
 
     [Fact]
+    public async Task Series_without_a_schedule_are_logged_together_once_a_minute_at_most()
+    {
+        using var plugin = new ApiPluginFixture();
+        var clock = new Clock();
+        using var transport = new IntegrationTransport((_, _) => Task.FromResult(IntegrationTransport.Response("{\"status\":\"Ended\"}")));
+        using var cache = new TmdbResponseCache(transport, clock);
+        var trending = new StatusTagsTrendingService(transport, cache, plugin.Core.Logger, clock);
+        var series = new StatusTagsSeriesService(cache, plugin.Core.Logger, clock, 4, 1000, TimeSpan.FromSeconds(10));
+        using var worker = new NativeStatusRefreshService(trending, series, plugin.Core.Logger, clock);
+        var config = new PluginConfiguration { NativePosterTagsEnabled = true, StatusTagsEnabled = true, StatusTagsTrending = false, TMDB_API_KEY = "fixture" };
+        string[] Lines() => Directory.GetFiles(plugin.Core.Paths.Object.LogDirectoryPath, "JellyfinEnhanced_*.log").SelectMany(File.ReadAllLines)
+            .Where(line => line.Contains("The air dates of", StringComparison.Ordinal)).ToArray();
+        async Task Draw(params string[] ids)
+        {
+            foreach (var id in ids) worker.GetSeries(config, id);
+            await worker.RefreshAsync(config, default);
+        }
+
+        await Draw("1", "2");
+        await Draw("3");
+        await Draw("4");
+        Assert.Contains("air dates of 2 series", Assert.Single(Lines()), StringComparison.Ordinal);
+
+        clock.Now = clock.Now.AddMinutes(1);
+        await Draw();
+        await Draw();
+        Assert.Equal(2, Lines().Length);
+        Assert.Contains("air dates of 2 series", Lines()[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Queued_schedules_refresh_in_parallel_batches_under_the_series_limit()
     {
         using var env = new IntegrationEnvironment();
