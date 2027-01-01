@@ -2033,5 +2033,11 @@
     "bookmark_changed_elsewhere": "Yer imleri aynı anda başka bir sekmede veya sunucuda değiştirildi. Tekrar deneyin.",
     "requests_eta": "Tahmini: {time}",
     "jellyseerr_eta": "Tahmini: {time}",
-    "jellyseerr_eta_soon": "Yakında bekleniyor"
+    "jellyseerr_eta_soon": "Yakında bekleniyor",
+    "panel_settings_spoiler_guard_override_episode_thumbnails_desc": "İzlenmemiş bölümlerin resimlerini görmek için işareti kaldırın. Bölüm görselleri ve ileri sarma önizlemeleri ayrı kurallara tabidir.",
+    "panel_settings_spoiler_guard_first_play_desc": "Bir dizinin ilk bölümünü başlattığınızda ve henüz hiçbir bölümünü izlemediyseniz o diziyi koruyun.",
+    "panel_settings_spoiler_guard_first_play": "Yeni dizileri ilk oynatmada koru",
+    "panel_settings_spoiler_guard_override_episode_thumbnails": "Bölüm küçük resimleri",
+    "panel_settings_spoiler_guard_enabled": "Hesabım için Spoiler Koruması kullan",
+    "panel_settings_spoiler_guard_enabled_desc": "Listenizi kaybetmeden korumayı duraklatmak için kapatın."
 }

@@ -4,7 +4,7 @@ import { bridge, currentUserId } from './host';
 import type { AwardsBridge } from './host';
 import { detailsLease, hashItemId, lookupDetailsItem, removeFirst } from './page';
 import { lookupSeriesIds } from './series-ids';
-import { holdPlace, onDetailsDrawn, visibleDetailPage } from '../shared/details-drawn';
+import { onDetailsDrawn, visibleDetailPage } from '../shared/details-drawn';
 import type { Undo } from '../../core/live';
 import { liveFeature } from '../shared/live-feature';
 import { pathSegment } from './links';
@@ -143,7 +143,7 @@ function startAwards(undo: Undo): () => void {
         console.error(`${logPrefix} Could not find a suitable anchor to insert the awards banner. contextPage:`, contextPage);
     }
 
-    async function processPage(visiblePage: Element, opening = false): Promise<void> {
+    async function processPage(visiblePage: Element): Promise<void> {
         try {
             const itemId = hashItemId();
             const userId = currentUserId();
@@ -160,19 +160,18 @@ function startAwards(undo: Undo): () => void {
                 if (lease.current()) removeAwardsSection(visiblePage);
                 return;
             }
-            const insert = (banner: HTMLElement) => insertBanner(visiblePage, banner);
-            const none = holdPlace(visiblePage, '.je-awards-section', () => buildAwardsSection({ found: true, wins: 1, nominations: 0, awards: [] }), insert, opening);
+            // No room is kept meanwhile: most titles have no awards, and what the server knows is here before the first paint.
             const awardsData = await fetchAwards(target.tmdbId, target.mediaType);
             if (!lease.current()) return;
-            if (awardsData?.found && (awardsData.wins || awardsData.nominations)) insert(buildAwardsSection(awardsData));
-            else none();
+            if (awardsData?.found && (awardsData.wins || awardsData.nominations)) insertBanner(visiblePage, buildAwardsSection(awardsData));
+            else removeAwardsSection(visiblePage);
         } catch (error) {
             console.error(`${logPrefix} Error processing page:`, error);
         }
     }
 
     injectCss();
-    undo(onDetailsDrawn(JE.helpers, (page, opening) => { void processPage(page, opening); }));
+    undo(onDetailsDrawn(JE.helpers, page => { void processPage(page); }));
     undo(() => {
         stopped = true;
         document.querySelectorAll('.je-awards-section').forEach(section => { section.remove(); });
