@@ -96,7 +96,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 return;
             }
 
-            _logger.Info("[Jellyfin→Seerr Watchlist Sync] Starting sync task...");
+            _logger.Debug("[Jellyfin→Seerr Watchlist Sync] Starting sync task...");
             progress?.Report(0);
 
             var urls = Shared.Seerr.SeerrAddresses.Parse(config.JellyseerrUrls, Shared.Seerr.SeerrAddressSeparators.Lines);
@@ -135,9 +135,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
             var skippedBlocked = allUsers.Count - jellyfinUsers.Count;
             if (skippedBlocked > 0)
-                _logger.Info($"[Jellyfin→Seerr Watchlist Sync] Skipping {skippedBlocked} blocked user(s)");
+                _logger.Debug($"[Jellyfin→Seerr Watchlist Sync] Skipping {skippedBlocked} blocked user(s)");
 
-            _logger.Info($"[Jellyfin→Seerr Watchlist Sync] Found {jellyfinUsers.Count} Jellyfin users");
+            _logger.Debug($"[Jellyfin→Seerr Watchlist Sync] Found {jellyfinUsers.Count} Jellyfin users");
 
             // Every linked user's Jellyfin watchlist, from one read of the movies and series with TMDB IDs
             var watchlists = Features.Seerr.Services.LibraryWatchlists.Read(
@@ -159,7 +159,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
                 try
                 {
-                    _logger.Info($"[Jellyfin→Seerr Watchlist Sync] Processing user: {jellyfinUser.Username}");
+                    _logger.Debug($"[Jellyfin→Seerr Watchlist Sync] Processing user: {jellyfinUser.Username}");
 
                     var normalizedUserId = NormalizeUserId(jellyfinUser.Id.ToString());
                     if (!jellyseerrUserMap.TryGetValue(normalizedUserId, out var account))
@@ -179,7 +179,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                         continue;
                     }
 
-                    _logger.Info($"[Jellyfin→Seerr Watchlist Sync] User {jellyfinUser.Username}: {jellyfinWatchlist.Count} items in Jellyfin watchlist");
+                    _logger.Debug($"[Jellyfin→Seerr Watchlist Sync] User {jellyfinUser.Username}: {jellyfinWatchlist.Count} items in Jellyfin watchlist");
 
                     if (jellyfinWatchlist.Count == 0)
                     {
@@ -275,7 +275,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                     }
 
                     NoteOnBothLists(config, jellyfinUser.Id, account, jellyfinWatchlist.Select(item => item.Key).Where(key => seerrWatchlistKeys.Contains(key) && !unsure.Contains(key)));
-                    _logger.Info($"[Jellyfin→Seerr Watchlist Sync] User {jellyfinUser.Username}: Added {itemsAdded}, already present {itemsAlreadyPresent}, skipped {itemsSkipped}");
+                    _logger.Debug($"[Jellyfin→Seerr Watchlist Sync] User {jellyfinUser.Username}: Added {itemsAdded}, already present {itemsAlreadyPresent}, skipped {itemsSkipped}");
                     if (unanswered) failedUsers++;
                 }
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -288,7 +288,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 progress?.Report((double)processedUsers / totalUsers * 100);
             }
 
-            _logger.Info($"[Jellyfin→Seerr Watchlist Sync] Completed. Added {totalItemsAdded} total items across {processedUsers} users");
+            _logger.Info($"[Jellyfin→Seerr Watchlist Sync] Completed. Added {totalItemsAdded} total items across {processedUsers} users{(failedUsers > 0 ? $", {failedUsers} not synced completely" : string.Empty)}");
             progress?.Report(100);
             SeerrTaskException.ThrowIfUsersFailed(failedUsers);
         }

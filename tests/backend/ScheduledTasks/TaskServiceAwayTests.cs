@@ -157,6 +157,12 @@ public sealed class TaskServiceAwayTests : IDisposable
         Assert.Contains("Ratings Fetch not complete: fetched 151/301", Log());
         Assert.Null(await Ratings());
         Assert.Contains("Ratings Fetch complete: fetched 150/150", Log());
+
+        // Nothing left to ask for: one line says so.
+        var before = Log().Split('\n').Length;
+        Assert.Null(await Ratings());
+        Assert.Equal(before + 1, Log().Split('\n').Length);
+        Assert.Contains("nothing to fetch, the ratings of all 301 movies", Log());
     }
 
     private string Log() => string.Concat(Directory.GetFiles(_plugin.Core.Paths.Object.LogDirectoryPath, "JellyfinEnhanced_*.log").Select(File.ReadAllText));

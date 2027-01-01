@@ -124,6 +124,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                 var failures = 0;
                 var needed = 0;
                 var unanswered = 0;
+                var asked = 0;
+                var failed = 0;
                 foreach (var title in candidates)
                 {
                     token.ThrowIfCancellationRequested();
@@ -162,6 +164,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                         if (awards is { Confirmed: true }) facts = MergeWinners(facts, awards, config);
                         if (asks || !answered) needed++;
                         if (!answered) unanswered++;
+                        if (asks && !stopped)
+                        {
+                            asked++;
+                            if (!answered) failed++;
+                        }
+
                         if (asks && answered) failures = 0;
                         else if (asks && !stopped && ++failures == FailuresToStopAt) _logger.Warning($"[AwardTags] Wikidata did not answer {failures} times in a row; the other titles are asked for at the next refresh.");
                     }
@@ -170,6 +178,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                     progress?.Report(++done * 100d / candidates.Length);
                 }
                 DropUnused(candidates, config);
+                if (asked > 0) _logger.Info($"[AwardTags] Refreshed {due} titles. Wikidata was asked for {asked} of them" + (failed > 0 ? $" and did not answer for {failed}, which are asked for again at the next refresh." : "."));
                 progress?.Report(100);
                 // A title or two that a busy Wikidata left out are no outage. What was on record says nothing about it.
                 if (due > 0) _wikidataUnread = failures >= FailuresToStopAt || unanswered * 2 > needed;

@@ -58,6 +58,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         private static readonly TimeSpan RetryTtl = TimeSpan.FromHours(1);
         // After a failure that is not about one title: with awards tags on, the whole library is asked one title after the other.
         private static readonly TimeSpan FailurePause = TimeSpan.FromMinutes(1);
+        /// <summary>So many failed queries in a row are an outage; one now and then is a busy Wikidata, and no warning.</summary>
+        internal const int FailuresToReportAt = 3;
         // Longest pause a Retry-After can ask for, whatever it says.
         private static readonly TimeSpan MaxPause = TimeSpan.FromHours(1);
         // Queries are a second apart, which a page waits for; a longer wait is a pause Wikidata asked for.
@@ -72,7 +74,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         private readonly SemaphoreSlim _upstreamGate = new(1, 1);
         // Both belong to whoever holds the gate.
         private DateTimeOffset _nextQuery;
-        private bool _failing;
+        private int _failures;
         private readonly IApplicationPaths _applicationPaths;
         private readonly Logger _logger;
 
@@ -218,8 +220,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
 
                 var entry = ParseResults(doc, now, isPerson);
-                if (_failing) _logger.Info("[Awards] Wikidata answers again.");
-                _failing = false;
+                if (_failures >= FailuresToReportAt) _logger.Info("[Awards] Wikidata answers again.");
+                _failures = 0;
                 return entry;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
@@ -242,9 +244,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
         /// <summary>One warning for an outage, however many titles it meets.</summary>
         private void ReportFailure(string what)
         {
-            if (_failing) _logger.Debug($"[Awards] {what}");
-            else _logger.Warning($"[Awards] {what}. Further failures are not reported until Wikidata answers again.");
-            _failing = true;
+            if (++_failures == FailuresToReportAt) _logger.Warning($"[Awards] Wikidata failed {FailuresToReportAt} times in a row, last: {what.TrimEnd('.')}. Further failures are not reported until it answers again.");
+            else _logger.Debug($"[Awards] {what}");
         }
 
         /// <summary>

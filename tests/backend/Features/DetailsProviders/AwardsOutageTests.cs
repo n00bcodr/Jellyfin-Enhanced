@@ -156,6 +156,10 @@ public class AwardsOutageTests
         lab.Clock.Advance(TimeSpan.FromMinutes(1));
         await lab.Clock.Waiting();
         Assert.Equal(2, lab.Calls);
+        Assert.Equal(0, lab.Logged("[WARN]")); // not an outage yet
+        lab.Clock.Advance(TimeSpan.FromMinutes(1));
+        await lab.Clock.Waiting();
+        Assert.Equal(3, lab.Calls);
         Assert.Equal(1, lab.Logged("[WARN]"));
 
         // Back again: the rest is looked up at the usual pace.
@@ -171,6 +175,25 @@ public class AwardsOutageTests
         Assert.Equal(5, lab.Calls);
         Assert.True(lab.Tags.GetCached("movie", "5", config)!.OscarWinner);
         Assert.Equal((1, 1), (lab.Logged("[WARN]"), lab.Logged("[INFO] [Awards] Wikidata answers again")));
+        Assert.Equal(1, lab.Logged("[INFO] [AwardTags] Refreshed 5 titles. Wikidata was asked for 5 of them and did not answer for 3,"));
+    }
+
+    [Fact]
+    public async Task AFailureNowAndThenIsNoWarning()
+    {
+        using var lab = new Lab();
+        var config = new PluginConfiguration { AwardsTagsEnabled = true, AwardsTagsOscar = true };
+        void Answer() => lab.Status = lab.Calls % 3 == 2 ? 200 : 502; // two in a row fail, the third is answered
+        Answer();
+        var refresh = lab.Tags.RefreshAsync(Enumerable.Range(1, 9).Select(id => ("movie", $"{id}")), config, null, default);
+        while (await Task.WhenAny(refresh, lab.Clock.Waiting()) != refresh)
+        {
+            Answer();
+            lab.Clock.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        await refresh;
+        Assert.Equal((0, 0, 6), (lab.Logged("[WARN]"), lab.Logged("answers again"), lab.Logged("[DEBUG] [Awards] Wikidata query failed (502)")));
     }
 
     [Theory]
