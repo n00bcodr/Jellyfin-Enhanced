@@ -311,6 +311,33 @@ public class PosterBlurFilterTests
         var original=new FileContentResult(PosterBlurTests.Source(),"image/png");var(executed,http)=await f.Run(original,type,item:f.Episode.Id);
         Assert.Equal(replaced,!ReferenceEquals(original,executed.Result));if(type!="Chapter")Private(http); // chapter images are cached briefly for scrubbing
     }
+    [Theory]
+    [InlineData("Primary", false)]
+    [InlineData("Thumb", false)]
+    [InlineData("Screenshot", true)]
+    [InlineData("Chapter", true)]
+    public async Task Personal_episode_picture_choice_does_not_reveal_other_images(string type, bool protectedImage)
+    {
+        using var f = new Fixture();
+        f.SetPrefs(new SpoilerBlurUserPrefs { HideEpisodeThumbnails = false });
+        var original = new FileContentResult(PosterBlurTests.Source(), "image/png");
+        var (executed, _) = await f.Run(original, type, item: f.Episode.Id);
+        Assert.Equal(protectedImage, !ReferenceEquals(original, executed.Result));
+    }
+
+    [Fact]
+    public async Task Pausing_then_resuming_preserves_the_guarded_series()
+    {
+        using var f = new Fixture();
+        foreach (var enabled in new[] { false, true })
+        {
+            f.SetPrefs(new SpoilerBlurUserPrefs { Enabled = enabled });
+            var original = new FileContentResult(PosterBlurTests.Source(), "image/png");
+            var (executed, _) = await f.Run(original, "Primary", item: f.Episode.Id);
+            Assert.Equal(enabled, !ReferenceEquals(original, executed.Result));
+        }
+    }
+
     // Advanced mode may show the picture of the next unwatched episode, and only that one, unless the viewer opted out.
     [Theory]
     [InlineData(true,false,null,false)][InlineData(false,false,null,true)][InlineData(true,true,null,true)][InlineData(true,false,false,true)]

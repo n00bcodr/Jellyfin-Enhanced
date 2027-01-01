@@ -191,7 +191,8 @@
         for (const card of root.querySelectorAll(cards)) if (!card.querySelector(".playedIndicator")) card.setAttribute(SHIELD, hidden);
       }
     };
-    cover2('.card[data-type="Episode"], .listItem[data-type="Episode"]', `picture ${parts}`);
+    const episodePicture = config?.SpoilerKeepEpisodeThumbnails !== true && prefs.HideEpisodeThumbnails !== false;
+    cover2('.card[data-type="Episode"], .listItem[data-type="Episode"]', `${episodePicture ? "picture " : ""}${parts}`);
     const seasonPicture = config?.SpoilerKeepSeasonPosters !== true && prefs.HideSeasonPosters !== false;
     cover2('.card[data-type="Season"], .listItem[data-type="Season"], .season-card', `${seasonPicture ? "picture " : ""}${parts}`);
     cover2(".chapterCard", hides(config?.SpoilerStripChapters, prefs.HideChapterNames) ? "picture titles" : "picture");
@@ -365,6 +366,10 @@
         () => visiblePage.isConnected && !visiblePage.classList.contains("hide") && window.location.hash === startHash,
         () => internal.addSpoilerBlurButton(itemId, visiblePage, itemType, versions)
       );
+      return;
+    }
+    if (internal.getUserPrefs().Enabled === false) {
+      visiblePage.querySelector(".je-spoiler-blur-btn")?.remove();
       return;
     }
     const kind = internal.kindOf(itemType);

@@ -621,6 +621,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         /// <param name="userId">The user.</param>
         /// <returns>The state, read again after a save.</returns>
         public UserSpoilerBlur LoadUserState(Guid userId)
+            => ForProtection(StoredState(userId));
+
+        // Do not attach arriving titles to a paused view. The saved list stays available to the settings API.
+        private static UserSpoilerBlur ForProtection(UserSpoilerBlur state)
+            => state.Prefs?.Enabled == false ? new UserSpoilerBlur { Prefs = state.Prefs } : state;
+
+        private UserSpoilerBlur StoredState(Guid userId)
         {
             // 2. F7 cross-request cache — skips the disk read + parse when a
             //    recent copy exists. Dropped by every save.
@@ -638,6 +645,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
         /// <returns>The same state.</returns>
         internal UserSpoilerBlur WithArriving(UserSpoilerBlur state, Guid userId)
         {
+            if (state.Prefs?.Enabled == false) return ForProtection(state);
             state.Arriving ??= new ArrivingTitles.Reader(Arriving, state, userId, 0, unknown: false);
             return state;
         }

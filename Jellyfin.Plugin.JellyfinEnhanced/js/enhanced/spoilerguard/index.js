@@ -95,6 +95,7 @@
     answers: true,
     config: [
       "SpoilerBlurEnabled",
+      "SpoilerAutoEnableOnFirstPlay",
       "SpoilerBlurMode",
       "SpoilerBlurIntensity",
       "SpoilerBlurArtwork",
@@ -126,7 +127,11 @@
       }
       internal3.markSeekPreviews();
       const read = internal3.startState(open);
-      if (open) void read.then(internal3.showOnOpenPage);
+      let paused = false;
+      void read.then(() => {
+        paused = internal3.getUserPrefs().Enabled === false;
+        if (open) internal3.showOnOpenPage();
+      });
       return (change) => {
         if (change.user) {
           internal3.installWatchedRefresh();
@@ -134,6 +139,13 @@
         }
         const listed = change.documents.has("spoilerGuard") || change.user;
         if (listed) internal3.takeState(change.stored.spoilerGuard);
+        const off = internal3.getUserPrefs().Enabled === false;
+        if (off !== paused) {
+          paused = off;
+          if (off) document.querySelectorAll(".je-spoiler-blur-btn, .je-spoiler-pending-btn").forEach((button) => button.remove());
+          else internal3.showOnOpenPage();
+        }
+        if (change.config.has("SpoilerAutoEnableOnFirstPlay")) internal3.paintPrefs?.();
         if (change.config.size || change.answers && !listed) internal3.rulesChanged();
       };
     }

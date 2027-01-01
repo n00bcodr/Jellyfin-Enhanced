@@ -11479,6 +11479,30 @@
     },
     {
       "class": "SpoilerBlurUserPrefs",
+      "name": "Enabled",
+      "type": "bool?",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "SpoilerBlurUserPrefs",
+      "name": "AutoEnableOnFirstPlay",
+      "type": "bool?",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "SpoilerBlurUserPrefs",
+      "name": "HideEpisodeThumbnails",
+      "type": "bool?",
+      "initializer": null,
+      "constructor_assignment": null,
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Configuration/UserConfiguration.cs"
+    },
+    {
+      "class": "SpoilerBlurUserPrefs",
       "name": "HideSeriesDescriptions",
       "type": "bool?",
       "initializer": null,
@@ -13001,7 +13025,7 @@
     "build_targets": 1,
     "files": 801,
     "routes": 256,
-    "configuration_properties": 839,
+    "configuration_properties": 842,
     "storage_references": 121,
     "scheduled_tasks": 18,
     "locales": 33

@@ -11,7 +11,7 @@ const { JE, internal, ctx } = spoilerHost();
      */
     const init = liveFeature(JE, {
         name: 'spoiler-guard', first: true, documents: ['spoilerGuard'], answers: true,
-        config: ['SpoilerBlurEnabled', 'SpoilerBlurMode', 'SpoilerBlurIntensity', 'SpoilerBlurArtwork', 'SpoilerBlurTrickplay', 'SpoilerKeep*', 'SpoilerStrip*',
+        config: ['SpoilerBlurEnabled', 'SpoilerAutoEnableOnFirstPlay', 'SpoilerBlurMode', 'SpoilerBlurIntensity', 'SpoilerBlurArtwork', 'SpoilerBlurTrickplay', 'SpoilerKeep*', 'SpoilerStrip*',
             'SpoilerReplaceTitle', 'SpoilerOverviewPlaceholder', 'SpoilerAdvancedMode', 'SpoilerCurrentSeason*', 'SpoilerNextEpisode*'],
         enabled: () => JE.pluginConfig?.SpoilerBlurEnabled === true,
         start(undo) {
@@ -28,7 +28,11 @@ const { JE, internal, ctx } = spoilerHost();
             catch (e) { console.warn(`${logPrefix} watched-state integration failed:`, e); }
             internal.markSeekPreviews();
             const read = internal.startState(open);
-            if (open) void read.then(internal.showOnOpenPage);
+            let paused = false;
+            void read.then(() => {
+                paused = internal.getUserPrefs().Enabled === false;
+                if (open) internal.showOnOpenPage();
+            });
             return change => {
                 if (change.user) {
                     internal.installWatchedRefresh();
@@ -36,7 +40,14 @@ const { JE, internal, ctx } = spoilerHost();
                 }
                 const listed = change.documents.has('spoilerGuard') || change.user;
                 if (listed) internal.takeState(change.stored.spoilerGuard);
+                const off = internal.getUserPrefs().Enabled === false;
+                if (off !== paused) {
+                    paused = off;
+                    if (off) document.querySelectorAll('.je-spoiler-blur-btn, .je-spoiler-pending-btn').forEach(button => button.remove());
+                    else internal.showOnOpenPage();
+                }
                 // A list that was saved counts as an answer that may be different, too.
+                if (change.config.has('SpoilerAutoEnableOnFirstPlay')) internal.paintPrefs?.();
                 if (change.config.size || (change.answers && !listed)) internal.rulesChanged();
             };
         }

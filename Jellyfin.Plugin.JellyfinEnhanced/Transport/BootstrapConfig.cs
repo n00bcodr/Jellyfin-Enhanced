@@ -346,6 +346,8 @@ public sealed class BootstrapPublicConfig
     public required bool SpoilerStripReviews { get; init; }
     public required bool SpoilerBlurTrickplay { get; init; }
     public required bool SpoilerKeepSeasonPosters { get; init; }
+    public required bool SpoilerKeepEpisodeThumbnails { get; init; }
+    public required bool SpoilerAutoEnableOnFirstPlay { get; init; }
     public required bool SpoilerAdvancedMode { get; init; }
 }
 

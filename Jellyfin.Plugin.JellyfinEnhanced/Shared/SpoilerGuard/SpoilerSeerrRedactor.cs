@@ -355,7 +355,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                         $"Could not look up item {itemId}, so its picture counts as guarded: {ex.Message}");
                 }
 
-                return SpoilerFieldStripFilter.WithMark(version, SpoilerFieldStripFilter.PictureToken(itemId, _scope.Config, watched: false));
+                return SpoilerFieldStripFilter.WithMark(version, SpoilerFieldStripFilter.PictureToken(itemId, _scope.Config, watched: false,
+                    episodeThumbnailVisible: _scope.State.Prefs?.HideEpisodeThumbnails == false));
             }
 
             /// <summary>
@@ -1000,7 +1001,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 Poster: !isSeries && !cfg.SpoilerKeepMoviePosters,
                 Backdrop: !isSeries && cfg.SpoilerBlurArtwork,
                 SeasonPoster: SpoilerFieldStripFilter.ShouldStrip(!cfg.SpoilerKeepSeasonPosters, prefs?.HideSeasonPosters),
-                EpisodeStill: !cfg.SpoilerKeepEpisodeThumbnails,
+                EpisodeStill: SpoilerFieldStripFilter.ShouldStrip(!cfg.SpoilerKeepEpisodeThumbnails, prefs?.HideEpisodeThumbnails),
                 Reviews: SpoilerFieldStripFilter.ShouldStrip(cfg.SpoilerStripReviews, prefs?.HideReviews),
                 Placeholder: SpoilerFieldStripFilter.SanitizePlaceholder(cfg.SpoilerOverviewPlaceholder));
         }

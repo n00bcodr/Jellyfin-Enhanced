@@ -73,7 +73,10 @@ public class PrivacyAutoEnableTests
     [InlineData(1, 2, false, true, false)]
     [InlineData(2, 1, false, true, false)]
     [InlineData(1, 1, false, false, false)]
-    public async Task FirstPlayConsumerOnlyArmsUnseenS1E1(int season, int episodeNumber, bool previouslyWatched, bool enabled, bool expected)
+    [InlineData(1, 1, false, false, true, true)]
+    [InlineData(1, 1, false, true, false, false)]
+    [InlineData(1, 1, false, true, false, true, false)]
+    public async Task FirstPlayConsumerOnlyArmsUnseenS1E1(int season, int episodeNumber, bool previouslyWatched, bool enabled, bool expected, bool? firstPlay = null, bool? guard = null)
     {
         using var f = new JE.Tests.ApiPluginFixture(); f.Plugin.Configuration.SpoilerBlurEnabled = true; f.Plugin.Configuration.SpoilerAutoEnableOnFirstPlay = enabled;
         var user = new User("test", "default", "default") { Id = Guid.NewGuid() }; var series = new Series { Id = Guid.NewGuid(), Name = "Series" };
@@ -83,6 +86,9 @@ public class PrivacyAutoEnableTests
             Assert.True(query.IsPlayed); Assert.Equal(series.Id, query.ParentId);
             return previouslyWatched ? new BaseItem[] { episode } : Array.Empty<BaseItem>(); });
         var users = new Mock<IUserManager>(); users.Setup(x => x.GetUserById(user.Id)).Returns(user);
+        if (firstPlay.HasValue)
+            f.Core.Manager.SaveUserConfiguration(user.Id.ToString("N"), SpoilerBlurImageFilter.SpoilerBlurFileName,
+                new UserSpoilerBlur { Prefs = new() { Enabled = guard, AutoEnableOnFirstPlay = firstPlay } });
         var consumer = new SpoilerAutoEnableOnFirstPlayConsumer(f.Core.Manager, library.Object, users.Object, SeriesProgressFake.Service(library.Object, users.Object, Mock.Of<IUserDataManager>(), f.Core.Logger), f.Core.Logger);
         var args = new PlaybackStartEventArgs { Item = episode, Session = new SessionInfo(Mock.Of<ISessionManager>(), NullLogger.Instance) { UserId = user.Id } };
         await consumer.OnEvent(args); await consumer.OnEvent(args);

@@ -146,6 +146,20 @@ test('spoiler settings seek-preview row reflects and saves the per-user opt-out'
   assert.deepEqual(saved, [{ HideTrickplay: null, HideReviews: null }]);
 });
 
+test('an account can pause the guard, show episode pictures and opt into first play independently', async t => {
+  const { h, ctx, saved } = settingsTab(t, { SpoilerAutoEnableOnFirstPlay: false });
+  h.JE.internals.spoilerGuard.wireSettings(ctx);
+  await new Promise(resolve => setImmediate(resolve));
+  for (const [key, initial, value] of [['AutoEnableOnFirstPlay', false, true], ['HideEpisodeThumbnails', true, false], ['Enabled', true, false]]) {
+    const box = h.document.getElementById('sbPref' + key);
+    assert.equal(box.checked, initial);
+    box.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(saved.at(-1)[key], value);
+  }
+  assert.ok(!settingsTab(t, { SpoilerKeepEpisodeThumbnails: true }).ids.includes('sbPrefHideEpisodeThumbnails'));
+});
+
 test('spoiler settings season-posters row sits after Tags, shows only while the admin hides season posters, and saves the opt-out (upstream 5d008a24)', async t => {
   const { ids } = settingsTab(t, {});
   assert.equal(ids.indexOf('sbPrefHideSeasonPosters'), ids.indexOf('sbPrefHideTags') + 1);

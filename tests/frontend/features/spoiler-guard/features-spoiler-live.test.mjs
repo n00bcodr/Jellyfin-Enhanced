@@ -416,3 +416,14 @@ test('the switches of the open settings follow what another tab stores, but not 
     await elsewhere({ HideCast: null });
     assert.deepEqual(shown(), [false, true, false]);
 });
+
+test('pausing one account hides its guard button and resuming restores the same list', async t => {
+    const h = await open(t, { series: ['aa'] });
+    const Series = { aa: {} };
+    await h.elsewhere({ Series, Prefs: { Enabled: false } });
+    assert.equal(h.guard.hasAnyState(), false);
+    assert.equal(h.button(), null);
+    await h.elsewhere({ Series, Prefs: { Enabled: null } });
+    assert.equal(h.guard.isEnabledFor('aa'), true);
+    assert.equal(h.button()?.getAttribute('aria-pressed'), 'true');
+});

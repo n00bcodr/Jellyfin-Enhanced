@@ -16,11 +16,15 @@ const owner = own(JE, 'settings-tab', false);
     JE.session?.onUserChange('spoilerguard-wanted-prefs', () => { wanted = {}; });
     const saves = own(JE, 'settings-saves', false);
 
+    function defaultFor(key: string): boolean {
+        return key === 'AutoEnableOnFirstPlay' ? JE.pluginConfig?.SpoilerAutoEnableOnFirstPlay === true : key !== 'SkipDisableConfirm';
+    }
+
     function paint(box: HTMLInputElement) {
         const key = box.dataset.pref;
         if (!key) return;
         const value = { ...internal.getUserPrefs(), ...wanted }[key];
-        box.checked = key === 'SkipDisableConfirm' ? !!value : value !== false;
+        box.checked = value ?? defaultFor(key);
     }
 
     internal.paintPrefs = () => { document.querySelectorAll<HTMLInputElement>('input[id^="sbPref"][data-pref]').forEach(paint); };
@@ -29,7 +33,7 @@ const owner = own(JE, 'settings-tab', false);
     function save(box: HTMLInputElement) {
         const key = box.dataset.pref;
         if (!key) return;
-        const value = key === 'SkipDisableConfirm' ? box.checked : (box.checked ? null : false);
+        const value = key !== 'SkipDisableConfirm' && box.checked === defaultFor(key) ? null : box.checked;
         const token = saves.lease(), answers = answerFirst(JE);
         answers.press({
             key: 'spoiler-prefs',
@@ -88,11 +92,10 @@ const owner = own(JE, 'settings-tab', false);
             // the uniform full strip instead of the admin's reveals.
             advanced: JE.pluginConfig.SpoilerAdvancedMode === true,
         };
-        const checked = (value: boolean | null | undefined) => value === false ? '' : 'checked';
         const row = (id: string, pref: string, label: string, description: string, gate: boolean) => gate ? `
             <div style="margin-bottom:8px;padding:12px;background:${ctx.presetBoxBackground};border-radius:6px;border-left:3px solid rgba(255,255,255,0.15);">
                 <label style="display:flex;align-items:center;gap:12px;cursor:pointer;">
-                    <input type="checkbox" id="${id}" ${checked(prefs[pref])} data-pref="${pref}" style="width:16px;height:16px;accent-color:${ctx.toggleAccentColor};cursor:pointer;">
+                    <input type="checkbox" id="${id}" ${(prefs[pref] ?? defaultFor(pref)) ? 'checked' : ''} data-pref="${pref}" style="width:16px;height:16px;accent-color:${ctx.toggleAccentColor};cursor:pointer;">
                     <div><div style="font-weight:500;font-size:13px;">${escapeHtml(JE.t(label))}</div><div style="font-size:11px;color:rgba(255,255,255,0.5);margin-top:1px;">${escapeHtml(JE.t(description))}</div></div>
                 </label>
             </div>` : '';
@@ -101,6 +104,8 @@ const owner = own(JE, 'settings-tab', false);
             <section class="je-pane" data-pane="spoiler-guard">
                 <h3 class="je-pane-title">${JE.icon(JE.IconName.BLUR_ON)} ${escapeHtml(JE.t('panel_settings_spoiler_guard'))}</h3>
                 <div style="padding:0 16px 16px 16px;">
+                    ${row('sbPrefEnabled', 'Enabled', 'panel_settings_spoiler_guard_enabled', 'panel_settings_spoiler_guard_enabled_desc', true)}
+                    ${row('sbPrefAutoEnableOnFirstPlay', 'AutoEnableOnFirstPlay', 'panel_settings_spoiler_guard_first_play', 'panel_settings_spoiler_guard_first_play_desc', true)}
                     <div style="font-weight:500;font-size:13px;color:rgba(255,255,255,0.7);margin-bottom:8px;padding-left:4px;">${escapeHtml(JE.t('panel_settings_spoiler_guard_overrides_section'))}</div>
                     ${row('sbPrefHideSeriesOverview', 'HideSeriesDescriptions', 'panel_settings_spoiler_guard_override_series_overview', 'panel_settings_spoiler_guard_override_series_overview_desc', adminOn.seriesOverview)}
                     ${row('sbPrefHideOverview', 'HideEpisodeDescriptions', 'panel_settings_spoiler_guard_override_overview', 'panel_settings_spoiler_guard_override_overview_desc', adminOn.overview)}
@@ -110,6 +115,7 @@ const owner = own(JE, 'settings-tab', false);
                     ${row('sbPrefHideRatings', 'HideRatings', 'panel_settings_spoiler_guard_override_ratings', 'panel_settings_spoiler_guard_override_ratings_desc', adminOn.ratings)}
                     ${row('sbPrefHideAirDate', 'HideAirDate', 'panel_settings_spoiler_guard_override_air_date', 'panel_settings_spoiler_guard_override_air_date_desc', adminOn.premiereDate)}
                     ${row('sbPrefHideTaglines', 'HideTaglines', 'panel_settings_spoiler_guard_override_taglines', 'panel_settings_spoiler_guard_override_taglines_desc', adminOn.taglines)}
+                    ${row('sbPrefHideEpisodeThumbnails', 'HideEpisodeThumbnails', 'panel_settings_spoiler_guard_override_episode_thumbnails', 'panel_settings_spoiler_guard_override_episode_thumbnails_desc', JE.pluginConfig.SpoilerKeepEpisodeThumbnails !== true)}
                     ${row('sbPrefHideTags', 'HideTags', 'panel_settings_spoiler_guard_override_tags', 'panel_settings_spoiler_guard_override_tags_desc', adminOn.tags)}
                     ${row('sbPrefHideSeasonPosters', 'HideSeasonPosters', 'panel_settings_spoiler_guard_override_season_posters', 'panel_settings_spoiler_guard_override_season_posters_desc', adminOn.seasonPosters)}
                     ${row('sbPrefHideReviews', 'HideReviews', 'panel_settings_spoiler_guard_override_reviews', 'panel_settings_spoiler_guard_override_reviews_desc', adminOn.reviews)}

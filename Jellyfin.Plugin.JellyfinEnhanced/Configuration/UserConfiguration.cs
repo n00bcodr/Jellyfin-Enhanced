@@ -308,6 +308,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
     // never enables a strip the admin disabled — the admin cap still wins.
     public class SpoilerBlurUserPrefs
     {
+        // Pausing protection leaves the account's title list intact.
+        public bool? Enabled { get; set; }
+        public bool? AutoEnableOnFirstPlay { get; set; }
+        public bool? HideEpisodeThumbnails { get; set; }
+
+        internal bool ProtectOnFirstPlay(bool serverDefault)
+            => Enabled != false && (AutoEnableOnFirstPlay ?? serverDefault);
+
         public bool? HideSeriesDescriptions { get; set; }
         public bool? HideEpisodeDescriptions { get; set; }
         public bool? HideTags { get; set; }

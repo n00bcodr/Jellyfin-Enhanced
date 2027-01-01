@@ -153,6 +153,10 @@ const owner = own(JE, 'detail-button', true);
                 () => internal.addSpoilerBlurButton(itemId, visiblePage, itemType, versions));
             return;
         }
+        if (internal.getUserPrefs().Enabled === false) {
+            visiblePage.querySelector('.je-spoiler-blur-btn')?.remove();
+            return;
+        }
         const kind = internal.kindOf(itemType);
         if (kind === 'movie' && versionIds?.length) internal.noteMovieVersions([itemId, ...versionIds]);
         const container = ['.detailButtons', '.itemActionsBottom', '.mainDetailButtons', '.detailButtonsContainer']

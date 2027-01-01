@@ -122,6 +122,26 @@ export const bootstrapSchema = {
     "SpoilerBlurUserPrefs": {
       "type": "object",
       "properties": {
+        "AutoEnableOnFirstPlay": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "HideAirDate": {
           "anyOf": [
             {
@@ -153,6 +173,16 @@ export const bootstrapSchema = {
           ]
         },
         "HideEpisodeDescriptions": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "HideEpisodeThumbnails": {
           "anyOf": [
             {
               "type": "boolean"
@@ -257,10 +287,13 @@ export const bootstrapSchema = {
         }
       },
       "required": [
+        "AutoEnableOnFirstPlay",
+        "Enabled",
         "HideAirDate",
         "HideCast",
         "HideChapterNames",
         "HideEpisodeDescriptions",
+        "HideEpisodeThumbnails",
         "HideRatings",
         "HideReviews",
         "HideSeasonPosters",
@@ -2299,6 +2332,9 @@ export const bootstrapSchema = {
         "SpoilerAdvancedMode": {
           "type": "boolean"
         },
+        "SpoilerAutoEnableOnFirstPlay": {
+          "type": "boolean"
+        },
         "SpoilerBlurEnabled": {
           "type": "boolean"
         },
@@ -2306,6 +2342,9 @@ export const bootstrapSchema = {
           "type": "integer"
         },
         "SpoilerBlurTrickplay": {
+          "type": "boolean"
+        },
+        "SpoilerKeepEpisodeThumbnails": {
           "type": "boolean"
         },
         "SpoilerKeepSeasonPosters": {
@@ -2845,9 +2884,11 @@ export const bootstrapSchema = {
         "SpecialFormatTagOrder",
         "SplashScreenImageUrl",
         "SpoilerAdvancedMode",
+        "SpoilerAutoEnableOnFirstPlay",
         "SpoilerBlurEnabled",
         "SpoilerBlurIntensity",
         "SpoilerBlurTrickplay",
+        "SpoilerKeepEpisodeThumbnails",
         "SpoilerKeepSeasonPosters",
         "SpoilerReplaceTitle",
         "SpoilerStripCast",

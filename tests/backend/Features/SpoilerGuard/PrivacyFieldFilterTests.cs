@@ -666,8 +666,13 @@ public class PrivacyFieldFilterTests
         }
 
         var (hidden, watched) = (LibraryEpisode(f, viewer, played: false), LibraryEpisode(f, viewer, played: true));
-        Assert.NotEqual("0a", await Version(hidden));
+        var protectedVersion = await Version(hidden);
+        Assert.NotEqual("0a", protectedVersion);
         Assert.Equal("0a", await Version(watched));
+        f.Save(new UserSpoilerBlur { Series = { [f.Series.ToString("N")] = new() }, Prefs = new() { HideEpisodeThumbnails = false } });
+        var visibleVersion = await Version(hidden);
+        Assert.NotEqual(protectedVersion, visibleVersion);
+        Assert.NotEqual("0a", visibleVersion);
         f.Save(new UserSpoilerBlur { Movies = { [Guid.NewGuid().ToString("N")] = new() } });
         Assert.Equal("0a", await Version(hidden));
     }

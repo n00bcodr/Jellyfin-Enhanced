@@ -587,6 +587,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 // Gates the per-user "Seek previews" opt-out row.
                 SpoilerBlurTrickplay = config.SpoilerBlurTrickplay,
                 SpoilerKeepSeasonPosters = config.SpoilerKeepSeasonPosters,
+                SpoilerKeepEpisodeThumbnails = config.SpoilerKeepEpisodeThumbnails,
+                SpoilerAutoEnableOnFirstPlay = config.SpoilerAutoEnableOnFirstPlay,
                 // Advanced category reveals: clients only need the master flag
                 // (to gate the per-user opt-out row in the settings panel);
                 // the six per-category strip toggles are server-only strip

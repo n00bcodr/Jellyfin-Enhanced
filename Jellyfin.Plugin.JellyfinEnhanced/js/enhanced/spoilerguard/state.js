@@ -353,11 +353,13 @@
     enabledMovies.clear();
     enabledCollections.clear();
     enabledPendingTmdb.clear();
-    Object.keys(value.Series || {}).forEach((key) => enabledSeries.add(normalizeId(key)));
-    Object.keys(value.Movies || {}).forEach((key) => enabledMovies.add(normalizeId(key)));
-    Object.keys(value.Collections || {}).forEach((key) => enabledCollections.add(normalizeId(key)));
-    Object.keys(value.PendingTmdb || {}).forEach((key) => enabledPendingTmdb.add(String(key).toLowerCase()));
     userPrefs = value.Prefs || {};
+    if (userPrefs.Enabled !== false) {
+      Object.keys(value.Series || {}).forEach((key) => enabledSeries.add(normalizeId(key)));
+      Object.keys(value.Movies || {}).forEach((key) => enabledMovies.add(normalizeId(key)));
+      Object.keys(value.Collections || {}).forEach((key) => enabledCollections.add(normalizeId(key)));
+      Object.keys(value.PendingTmdb || {}).forEach((key) => enabledPendingTmdb.add(String(key).toLowerCase()));
+    }
     reading = false;
     loaded = true;
     loadOk = true;
