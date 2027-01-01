@@ -172,13 +172,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome
                     catch (UnauthorizedAccessException) { }
                 }
 
-                _logger.Info($"Successfully uploaded branding image: {normalizedFileName} ({uploadedFile.Length} bytes) to {brandingDir}");
+                _logger.Info($"[Branding] Successfully uploaded branding image: {normalizedFileName} ({uploadedFile.Length} bytes) to {brandingDir}");
                 LiveState.Current.EverybodyChanged();
                 return Ok("File uploaded successfully");
             }
             catch (UnauthorizedAccessException ex)
             {
-                _logger.Error($"Permission denied when uploading branding image: {ex.Message}");
+                _logger.Error($"[Branding] Permission denied when uploading branding image: {ex.Message}");
                 return StatusCode(403, "Permission denied when uploading branding image.");
             }
             catch (InvalidDataException)
@@ -188,7 +188,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome
             }
             catch (Exception ex) when (ex is not Microsoft.AspNetCore.Http.BadHttpRequestException && !HttpContext.RequestAborted.IsCancellationRequested)
             {
-                _logger.Error($"Error uploading branding image: {ex.Message}");
+                _logger.Error($"[Branding] Error uploading branding image: {ex.Message}");
                 return StatusCode(500, "An error occurred while uploading the branding image.");
             }
         }
@@ -298,18 +298,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome
                     return NotFound("File not found");
 
                 System.IO.File.Delete(filePath);
-                _logger.Info($"Deleted branding image: {normalizedFileName} from {brandingDir}");
+                _logger.Info($"[Branding] Deleted branding image: {normalizedFileName} from {brandingDir}");
                 LiveState.Current.EverybodyChanged();
                 return Ok("File deleted successfully");
             }
             catch (UnauthorizedAccessException ex)
             {
-                _logger.Error($"Permission denied when deleting branding image: {ex.Message}");
+                _logger.Error($"[Branding] Permission denied when deleting branding image: {ex.Message}");
                 return StatusCode(403, "Permission denied when deleting branding image.");
             }
             catch (Exception ex)
             {
-                _logger.Error($"Error deleting branding image: {ex.Message}");
+                _logger.Error($"[Branding] Error deleting branding image: {ex.Message}");
                 return StatusCode(500, "An error occurred while deleting the branding image.");
             }
         }
@@ -335,7 +335,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to get active sessions: {ex.Message}");
+                _logger.Error($"[ActiveStreams] Failed to get active sessions: {ex.Message}");
                 return StatusCode(500, "Failed to retrieve sessions.");
             }
         }
@@ -397,7 +397,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Chrome
                 }
                 catch (Exception ex)
                 {
-                    _logger.Warning($"Broadcast: failed to send to session {session.Id} ({session.UserName}): {ex.Message}");
+                    _logger.Warning($"[ActiveStreams] Broadcast: failed to send to session {session.Id} ({session.UserName}): {ex.Message}");
                     errors.Add($"{session.UserName}: {ex.Message}");
                     skipped++;
                 }

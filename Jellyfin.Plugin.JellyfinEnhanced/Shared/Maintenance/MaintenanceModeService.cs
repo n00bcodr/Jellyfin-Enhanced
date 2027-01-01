@@ -506,7 +506,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Maintenance
                 throw;
             }
 
-            _logger.Info($"[Maintenance Mode] Enabled. Source={source}, Action={action}, " +
+            _logger.Info($"[Maintenance] Enabled. Source={source}, Action={action}, " +
                 $"AccountsDisabled={accountDisabled.Count}, RemoteDisabled={remoteDisabled.Count}" +
                 (newState.EndsAt.HasValue ? $", EndsAt={newState.EndsAt.Value:u}" : string.Empty));
         }
@@ -691,7 +691,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Maintenance
                 }
 
                 await RestoreUsersAsync(state, failOpen: true).ConfigureAwait(false);
-                _logger.Info($"[Maintenance Mode] Disabled (was {state.Source}).");
+                _logger.Info($"[Maintenance] Disabled (was {state.Source}).");
             }
             finally
             {

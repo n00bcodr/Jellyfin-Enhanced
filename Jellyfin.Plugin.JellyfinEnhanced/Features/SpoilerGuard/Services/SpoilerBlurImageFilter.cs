@@ -368,7 +368,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                             // future Jellyfin API change is observable.
                             _resolver.WarnRateLimited(
                                 "image-chapter-lookup:" + ex.GetType().FullName,
-                                $"Spoiler Guard: chapter lookup failed for movie {movie.Id} idx {chapterIdx}: {ex.Message}");
+                                $"Chapter lookup failed for movie {movie.Id} idx {chapterIdx}: {ex.Message}");
                         }
                     }
                 }
@@ -525,7 +525,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             }
             catch (Exception ex)
             {
-                _logger.Error($"Spoiler Guard post-processing failed for episode {itemId} ({imageType}, {spoilerMode}): {ex.Message}");
+                _logger.Error($"[SpoilerGuard] Post-processing failed for episode {itemId} ({imageType}, {spoilerMode}): {ex.Message}");
 
                 // Fail CLOSED in BOTH modes. An exception thrown before
                 // ReplaceWith*Async assigned executed.Result (e.g. ExtractBytesAsync
@@ -545,7 +545,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                     }
                     catch (Exception fallbackEx)
                     {
-                        _logger.Error($"Spoiler Guard: fail-closed fallback assignment failed for {itemId}: {fallbackEx.Message}");
+                        _logger.Error($"[SpoilerGuard] Fail-closed fallback assignment failed for {itemId}: {fallbackEx.Message}");
                     }
                 }
             }
@@ -558,7 +558,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                 if (!ReferenceEquals(originalResult, executed.Result) && originalResult is FileStreamResult streamResult)
                 {
                     try { await streamResult.FileStream.DisposeAsync().ConfigureAwait(false); }
-                    catch (Exception ex) { _logger.Warning($"Spoiler Guard source stream cleanup failed: {ex.Message}"); }
+                    catch (Exception ex) { _logger.Warning($"[SpoilerGuard] Source stream cleanup failed: {ex.Message}"); }
                 }
             }
         }
@@ -589,7 +589,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                     // spam logs on every image fetch.
                     _resolver.WarnRateLimited(
                         "no-store-already-started",
-                        "Spoiler Guard: ApplyNoStoreToResponse called after Response.HasStarted=true; cache headers NOT applied. Cache-scrub may not have taken effect for this code path. (For watched-pass-through, use RegisterNoStoreOnStarting BEFORE awaiting next() instead.)");
+                        "ApplyNoStoreToResponse called after Response.HasStarted=true; cache headers NOT applied. Cache-scrub may not have taken effect for this code path. (For watched-pass-through, use RegisterNoStoreOnStarting BEFORE awaiting next() instead.)");
                     return;
                 }
                 ApplyNoStoreHeadersDirect(httpContext);
@@ -599,7 +599,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                 // Don't silently swallow; surface so operators can
                 // diagnose when the cache headers aren't actually
                 // being applied.
-                _logger.Warning($"ApplyNoStoreToResponse failed: {ex.Message}");
+                _logger.Warning($"[SpoilerGuard] ApplyNoStoreToResponse failed: {ex.Message}");
             }
         }
 
@@ -619,13 +619,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                 httpContext.Response.OnStarting(() =>
                 {
                     try { ApplyNoStoreHeadersDirect(httpContext, imageType); }
-                    catch (Exception ex) { _logger.Warning($"OnStarting no-store override failed: {ex.Message}"); }
+                    catch (Exception ex) { _logger.Warning($"[SpoilerGuard] OnStarting no-store override failed: {ex.Message}"); }
                     return Task.CompletedTask;
                 });
             }
             catch (Exception ex)
             {
-                _logger.Warning($"RegisterNoStoreOnStarting failed: {ex.Message}");
+                _logger.Warning($"[SpoilerGuard] RegisterNoStoreOnStarting failed: {ex.Message}");
             }
         }
 
@@ -655,9 +655,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
         // Jellyfin's web client puts the image's tag into the address, and that changes with a guard (SpoilerFieldStripFilter
         // marks it wherever an answer names an image that can be covered). Without it the address stays, and Jellyfin calls the
         // picture public: a proxy told to keep pictures for a set time (nginx with proxy_cache_valid) then hands the clear one to
-        // whoever guards the title. A browser asks anyway: Jellyfin sends an Age.
+        // whoever guards the title. A browser asks anyway: Jellyfin sends an Age. A version that carries Spoiler Guard's own
+        // "sb-" token was handed out with a guarded answer and comes back unchanged when the guard does: the clear picture of
+        // a paused account or a switched off title must not be kept under it, or it is shown again once the guard is on.
         private static bool HasVersion(ActionExecutingContext context)
-            => context.ActionArguments.TryGetValue("tag", out var tag) && !string.IsNullOrEmpty(tag as string);
+            => context.ActionArguments.TryGetValue("tag", out var tag) && tag is string { Length: > 0 } version
+                && ImageTagDecoration.Parse(version).CacheBust == null;
 
         // Only the browser keeps a copy, and asks whether it still holds: "not modified" for an open image, the protected one once it is guarded.
         private static void RegisterAskFirstOnStarting(Microsoft.AspNetCore.Http.HttpContext httpContext)
@@ -775,7 +778,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             {
                 _resolver.WarnRateLimited(
                     "image-trickplay-lookup:" + ex.GetType().FullName,
-                    $"Spoiler Guard: trickplay lookup failed for {itemId}: {ex.Message}");
+                    $"Trickplay lookup failed for {itemId}: {ex.Message}");
                 return false;
             }
         }
@@ -805,13 +808,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                 && _nextUnwatched.CategoryFor(config, state, userId, episode.SeriesId, episode.Id, episode.ParentIndexNumber, episode.IndexNumber) == SpoilerEpisodeCategory.NextEpisode ? 1 : 0;
         }
 
-        // The two kinds of pictures people may uncover for themselves (null and true follow the administrator): seek previews,
-        // and the posters of the seasons that are covered at all.
+        // A personal reveal applies only to its own image types. Null and true follow the administrator.
         private static bool ShowsByChoice(SpoilerBlurUserPrefs? prefs, BaseItem item, bool isExtra, bool isTrickplay, string imageType)
             => isTrickplay
                 ? prefs?.HideTrickplay == false
-                : prefs?.HideSeasonPosters == false && item is Season season && !isExtra && !SpoilerUserResolver.SeasonAlwaysShows(season.IndexNumber)
-                    && string.Equals(imageType, "Primary", StringComparison.OrdinalIgnoreCase);
+                : item is Episode && !isExtra
+                    ? prefs?.HideEpisodeThumbnails == false && (string.Equals(imageType, "Primary", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(imageType, "Thumb", StringComparison.OrdinalIgnoreCase))
+                    : prefs?.HideSeasonPosters == false && item is Season season && !isExtra && !SpoilerUserResolver.SeasonAlwaysShows(season.IndexNumber)
+                        && string.Equals(imageType, "Primary", StringComparison.OrdinalIgnoreCase);
 
         // Fail CLOSED (assume not watched → BLUR) when Jellyfin cannot say, e.g. while a burst of season images
         // overwhelms its database. A failed answer is not kept, so the next request asks again.
@@ -1010,7 +1015,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             {
                 _resolver.WarnRateLimited(
                     "image-unreadable",
-                    $"Spoiler Guard: a protected image could not be read (its file is empty or missing, or another plugin answered: {executed.Result!.GetType().Name}), so a placeholder is served in its place.");
+                    $"A protected image could not be read (its file is empty or missing, or another plugin answered: {executed.Result!.GetType().Name}), so a placeholder is served in its place.");
                 executed.Result = new FileContentResult(_blurService.HardcodedFallbackJpeg, "image/jpeg");
             }
             else
@@ -1026,7 +1031,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
         {
             _resolver.WarnRateLimited(
                 "image-too-large",
-                $"Spoiler Guard: a protected image is larger than {ImageBlurService.MaxSourceBytes / (1024 * 1024)} MiB, so a placeholder is served in its place.");
+                $"A protected image is larger than {ImageBlurService.MaxSourceBytes / (1024 * 1024)} MiB, so a placeholder is served in its place.");
             executed.Result = new FileContentResult(_blurService.HardcodedFallbackJpeg, "image/jpeg");
             ApplyNoStoreToResponse(executed.HttpContext);
         }
@@ -1047,7 +1052,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
         {
             var key = result?.GetType().FullName ?? "(null)";
             if (!_warnedShape.TryAdd(key, true)) return;
-            _logger.Warning($"Spoiler Guard: image action produced an unrecognized result type ({key}); blur is no-op for this shape. Re-warns hourly. Likely a Jellyfin upgrade changed the image controller's return type.");
+            _logger.Warning($"[SpoilerGuard] Image action produced an unrecognized result type ({key}); blur is no-op for this shape. Re-warns hourly. Likely a Jellyfin upgrade changed the image controller's return type.");
         }
     }
 }

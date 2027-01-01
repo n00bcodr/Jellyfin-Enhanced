@@ -75,7 +75,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
                 }
                 catch (Exception ex) when (!aborted.IsCancellationRequested)
                 {
-                    logger.Warning($"Could not read the pending request count from Seerr at {address}: {ex.Message}");
+                    logger.Warning($"[Seerr] Could not read the pending request count from Seerr at {address}: {ex.Message}");
                 }
             }
 
@@ -90,7 +90,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
             var (json, error) = await SeerrHttpHelper.ReadResponseAsync(response, uri, aborted).ConfigureAwait(false);
             if (error != null || json == null)
             {
-                logger.Warning($"Seerr gave no pending request count at {address}: code={error?.Code} status={error?.HttpStatus} — {error?.Message}");
+                logger.Warning($"[Seerr] Seerr gave no pending request count at {address}: code={error?.Code} status={error?.HttpStatus} — {error?.Message}");
                 return null;
             }
 
@@ -102,7 +102,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Seerr
                 return count;
             }
 
-            logger.Warning($"Seerr's request counts at {address} name no number of pending requests.");
+            logger.Warning($"[Seerr] Seerr's request counts at {address} name no number of pending requests.");
             return null;
         }
     }

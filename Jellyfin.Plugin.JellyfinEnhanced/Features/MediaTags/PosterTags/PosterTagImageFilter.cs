@@ -167,7 +167,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             }
             catch (Exception ex)
             {
-                WarnRateLimited("plan:" + ex.GetType().FullName, $"Native poster tags: could not evaluate an image request ({ex.Message}); serving the original.");
+                WarnRateLimited("plan:" + ex.GetType().FullName, $"Could not evaluate an image request ({ex.Message}); serving the original.");
             }
 
             if (plan == null)
@@ -200,7 +200,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             }
             catch (Exception ex) when (!http.RequestAborted.IsCancellationRequested)
             {
-                WarnRateLimited("post:" + ex.GetType().FullName, $"Native poster tags: drawing failed for {plan.Item.Id} ({ex.Message}); serving the original uncached.");
+                WarnRateLimited("post:" + ex.GetType().FullName, $"Drawing failed for {plan.Item.Id} ({ex.Message}); serving the original uncached.");
                 ApplyNoStore(http);
             }
             catch (Exception)
@@ -582,7 +582,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
 
         private void WarnRateLimited(string key, string message)
         {
-            if (Warned.TryAdd(key, true)) _logger.Warning(message);
+            if (Warned.TryAdd(key, true)) _logger.Warning($"[PosterTags] {message}");
         }
     }
 }

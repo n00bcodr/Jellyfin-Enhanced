@@ -464,7 +464,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             ActionExecutingContext context)
         {
             if (!RouteParentIsSpoilerEpisode(context, userState, userId, users, out _)) return;
-            MarkListedPictures(imgs, context.HttpContext.Request.RouteValues["itemId"], cfg);
+            MarkListedPictures(imgs, context.HttpContext.Request.RouteValues["itemId"], cfg, userState.Prefs?.HideEpisodeThumbnails == false);
             // Auxiliary "scrub title-bearing fields" path — only relevant when the
             // title is replaced for this user. Mirror the same admin-cap +
             // user-opt-out semantics as ApplyStripping.
@@ -689,7 +689,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             // playback-position-affects-image (chapter rail belongs to the
             // movie path), so pass 0.
             var reveal = played ? CategoryReveal.None : ResolveCategoryReveal(item, userState, cfg, userId, movieScope);
-            MutateImageTagsForCacheBust(item, cfg, played, playbackPositionTicks: 0, nextEpisodeVisible: reveal.Image);
+            MutateImageTagsForCacheBust(item, cfg, played, playbackPositionTicks: 0, nextEpisodeVisible: reveal.Image,
+                episodeThumbnailVisible: userState.Prefs?.HideEpisodeThumbnails == false);
             if (played) return;
 
             StripSeasonName(item, userState, cfg, userId, movieScope);
@@ -864,7 +865,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 if (item is not (MediaBrowser.Controller.Entities.TV.Episode or MediaBrowser.Controller.Entities.Movies.Movie)) continue;
                 if (!_resolver.IsGuarded(userState, item, movieScope)) continue;
                 var played = ResolvePlayedServerSide(users, userId, hint.Id, item);
-                MarkHintPictures(hint, item, cfg, played);
+                MarkHintPictures(hint, item, cfg, played, userState.Prefs?.HideEpisodeThumbnails == false);
                 if (played) continue;
 
                 // A movie hint's Name is NOT rewritten (MatchedTerm is still
@@ -926,7 +927,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             bool watched,
             long playbackPositionTicks,
             bool seasonPosterVisible = false,
-            bool nextEpisodeVisible = false)
+            bool nextEpisodeVisible = false,
+            bool episodeThumbnailVisible = false)
         {
             if (item == null) return;
             MarkInheritedPictures(item, cfg, watched);
@@ -945,7 +947,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             // the API ends up with the SAME URL as one that doesn't.
             var inputs = TokenInputs(item.Id, cfg, watched, playbackPositionTicks);
             if (seasonPosterVisible) inputs += "|ksp";
-            if (cfg?.SpoilerKeepEpisodeThumbnails == true && item.Type == Jellyfin.Data.Enums.BaseItemKind.Episode) inputs += "|ket";
+            if ((episodeThumbnailVisible || cfg?.SpoilerKeepEpisodeThumbnails == true) && item.Type == Jellyfin.Data.Enums.BaseItemKind.Episode) inputs += "|ket";
             if (nextEpisodeVisible) inputs += "|nep";
             var token = ShortHash(inputs);
 

@@ -340,7 +340,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                         var (content, error) = await Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(response, requestUrl);
                         if (error != null)
                         {
-                            _logger.Debug($"[Auto-Movie-Request] Jellyseerr collection fetch failed: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay}");
+                            _logger.Debug($"[Auto-Movie-Request] Seerr collection fetch failed: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay}");
                             answered |= IsAnswer(error);
                             continue;
                         }
@@ -427,14 +427,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                     }
                     catch (Exception ex)
                     {
-                        _logger.Debug($"[Auto-Movie-Request] Error checking Jellyseerr at {url}: {ex.Message}");
+                        _logger.Debug($"[Auto-Movie-Request] Error checking Seerr at {url}: {ex.Message}");
                         continue;
                     }
                 }
             }
             catch (Exception ex)
             {
-                _logger.Warning($"[Auto-Movie-Request] Error querying Jellyseerr collection: {ex.Message}");
+                _logger.Warning($"[Auto-Movie-Request] Error querying Seerr collection: {ex.Message}");
             }
 
             return (null, answered);
@@ -508,7 +508,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                         }
                     }
 
-                    _logger.Debug($"[Auto-Movie-Request] No request records found for TMDB {tmdbId} in Jellyseerr");
+                    _logger.Debug($"[Auto-Movie-Request] No request records found for TMDB {tmdbId} in Seerr");
                     return (null, true);
                 }
                 catch (HttpRequestException ex)
@@ -686,13 +686,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
 
             if (is4kById == null)
             {
-                _logger.Warning($"[Auto-Movie-Request] Could not read the Radarr server list from Jellyseerr; whether custom server {serverId} is a 4K server is not known");
+                _logger.Warning($"[Auto-Movie-Request] Could not read the Radarr server list from Seerr; whether custom server {serverId} is a 4K server is not known");
                 return null;
             }
 
             if (!is4kById.TryGetValue(serverId, out var isServer4k))
             {
-                _logger.Warning($"[Auto-Movie-Request] Custom Radarr server {serverId} was not found in Jellyseerr; requesting it as a non-4K request");
+                _logger.Warning($"[Auto-Movie-Request] Custom Radarr server {serverId} was not found in Seerr; requesting it as a non-4K request");
                 return false;
             }
 
@@ -720,7 +720,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
         {
             if (string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
             {
-                _logger.Warning("[Auto-Movie-Request] Jellyseerr configuration is missing");
+                _logger.Warning("[Auto-Movie-Request] Seerr configuration is missing");
                 return AutoRequestResult.NotSent;
             }
 

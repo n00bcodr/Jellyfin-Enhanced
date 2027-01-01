@@ -366,7 +366,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.Services
                     }
                 }
 
-                _logger.Info($"[MatroskaLanguageCache] Loaded {_files.Count} cached Matroska headers");
+                _logger.Debug($"[MatroskaLanguageCache] Loaded {_files.Count} cached Matroska headers");
             }
             catch (Exception ex)
             {

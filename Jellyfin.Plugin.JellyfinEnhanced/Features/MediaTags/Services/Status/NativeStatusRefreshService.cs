@@ -30,6 +30,10 @@ public sealed class NativeStatusRefreshService : BackgroundService
     // What the schedules came from: a save of anything else keeps them, and the badges on the posters with them.
     private string? _source;
     private bool _trendingMissLogged;
+    private static readonly TimeSpan MissesLoggedEvery = TimeSpan.FromMinutes(1);
+    // Series posters asked for that had no schedule yet: counted, and written by the worker once a minute at most.
+    private int _seriesMissed;
+    private DateTimeOffset _seriesMissesLogged = DateTimeOffset.MinValue;
 
     public NativeStatusRefreshService(IServiceProvider services, Logger logger)
         : this(new Lazy<StatusTagsTrendingService>(services.GetRequiredService<StatusTagsTrendingService>), new Lazy<StatusTagsSeriesService>(services.GetRequiredService<StatusTagsSeriesService>), logger, TimeProvider.System) { }
@@ -54,6 +58,7 @@ public sealed class NativeStatusRefreshService : BackgroundService
         _source = source;
         _snapshots.Clear();
         _trendingMissLogged = false;
+        _seriesMissed = 0;
     }
 
     private void RequestRefresh()
@@ -90,7 +95,7 @@ public sealed class NativeStatusRefreshService : BackgroundService
             {
                 if (_snapshots.Count >= MaxSeries) _snapshots.Remove(_snapshots.Keys.First());
                 _snapshots[tmdbId] = (null, DateTimeOffset.MinValue);
-                _logger.Debug("[StatusTags] Native series snapshot cold/stale; omitting schedule badges and queueing background refresh.");
+                _seriesMissed++;
             }
             RequestRefresh();
             return null;
@@ -111,6 +116,21 @@ public sealed class NativeStatusRefreshService : BackgroundService
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
     }
 
+    private void LogSeriesMisses()
+    {
+        int missed;
+        lock (_lock)
+        {
+            var now = _clock.GetUtcNow();
+            if (_seriesMissed == 0 || now - _seriesMissesLogged < MissesLoggedEvery) return;
+            missed = _seriesMissed;
+            _seriesMissed = 0;
+            _seriesMissesLogged = now;
+        }
+
+        _logger.Debug($"[StatusTags] The air dates of {missed} series were not known yet when their posters were drawn. They are looked up in the background, and the posters show them the next time they are loaded.");
+    }
+
     /// <summary>Only the worker performs remote work. Shared TMDB responses and flights remain authoritative.</summary>
     internal async Task RefreshAsync(PluginConfiguration config, CancellationToken cancellationToken)
     {
@@ -123,6 +143,7 @@ public sealed class NativeStatusRefreshService : BackgroundService
             pending = _snapshots.Where(p => p.Value.Until <= _clock.GetUtcNow()).Select(p => p.Key).ToArray();
         }
         if (!config.NativePosterTagsEnabled || !config.StatusTagsEnabled) return;
+        LogSeriesMisses();
         try
         {
             await _trending.Value.GetNativeAsync(config, cancellationToken, workerLifetime: cancellationToken).ConfigureAwait(false);

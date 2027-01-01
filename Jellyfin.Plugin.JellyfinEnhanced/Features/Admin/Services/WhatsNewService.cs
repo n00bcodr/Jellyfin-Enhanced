@@ -169,9 +169,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Admin.Services
                     return;
                 }
 
-                if (newIds.Count > 0)
+                // Said when it changes, not at every start until somebody dismisses it.
+                var known = GetState();
+                if (known?.PluginVersion == currentVersion && newIds.ToHashSet(StringComparer.Ordinal).SetEquals(known.NewSettings.Keys))
                 {
-                    _logger.Info($"[WhatsNew] {newIds.Count} new setting(s) pending in {currentVersion} (vs. last-acknowledged baseline {baseline.PluginVersion}): {string.Join(", ", newIds)}");
+                    _logger.Debug($"[WhatsNew] {newIds.Count} new setting(s) still not dismissed.");
+                }
+                else if (newIds.Count > 0)
+                {
+                    _logger.Info($"[WhatsNew] {newIds.Count} new setting(s) since the list was last dismissed (in {baseline.PluginVersion}): {string.Join(", ", newIds)}");
                 }
                 else
                 {

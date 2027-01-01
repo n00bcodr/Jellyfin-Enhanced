@@ -353,11 +353,13 @@
     enabledMovies.clear();
     enabledCollections.clear();
     enabledPendingTmdb.clear();
-    Object.keys(value.Series || {}).forEach((key) => enabledSeries.add(normalizeId(key)));
-    Object.keys(value.Movies || {}).forEach((key) => enabledMovies.add(normalizeId(key)));
-    Object.keys(value.Collections || {}).forEach((key) => enabledCollections.add(normalizeId(key)));
-    Object.keys(value.PendingTmdb || {}).forEach((key) => enabledPendingTmdb.add(String(key).toLowerCase()));
     userPrefs = value.Prefs || {};
+    if (userPrefs.Enabled !== false) {
+      Object.keys(value.Series || {}).forEach((key) => enabledSeries.add(normalizeId(key)));
+      Object.keys(value.Movies || {}).forEach((key) => enabledMovies.add(normalizeId(key)));
+      Object.keys(value.Collections || {}).forEach((key) => enabledCollections.add(normalizeId(key)));
+      Object.keys(value.PendingTmdb || {}).forEach((key) => enabledPendingTmdb.add(String(key).toLowerCase()));
+    }
     reading = false;
     loaded = true;
     loadOk = true;
@@ -666,6 +668,10 @@
       const response = decodeMutation(await request("/spoiler-blur/user-prefs", { method: "POST", body: prefs, skipRetry: true, ...madeFrom && { headers: { "X-JE-Live": madeFrom } } }));
       if (!requestToken.current()) return {};
       userPrefs = Object.assign({}, response.prefs || prefs);
+      if (before.Enabled === false !== (userPrefs.Enabled === false)) {
+        await readAgain();
+        internal.syncPause?.();
+      }
       return response.prefs || userPrefs;
     }).catch(function(err) {
       if (requestToken.current()) console.error(`${logPrefix} setUserPrefs failed:`, err);

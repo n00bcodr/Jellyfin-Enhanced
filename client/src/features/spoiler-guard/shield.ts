@@ -37,7 +37,8 @@ export function shield(root: Element, JE: SpoilerHost, prefs: Prefs, kind: strin
     const cover = (cards: string, hidden: string): void => {
         if (hidden) for (const card of root.querySelectorAll(cards)) if (!card.querySelector('.playedIndicator')) card.setAttribute(SHIELD, hidden);
     };
-    cover('.card[data-type="Episode"], .listItem[data-type="Episode"]', `picture ${parts}`);
+    const episodePicture = config?.SpoilerKeepEpisodeThumbnails !== true && prefs.HideEpisodeThumbnails !== false;
+    cover('.card[data-type="Episode"], .listItem[data-type="Episode"]', `${episodePicture ? 'picture ' : ''}${parts}`);
     const seasonPicture = config?.SpoilerKeepSeasonPosters !== true && prefs.HideSeasonPosters !== false;
     cover('.card[data-type="Season"], .listItem[data-type="Season"], .season-card', `${seasonPicture ? 'picture ' : ''}${parts}`);
     cover('.chapterCard', hides(config?.SpoilerStripChapters, prefs.HideChapterNames) ? 'picture titles' : 'picture');

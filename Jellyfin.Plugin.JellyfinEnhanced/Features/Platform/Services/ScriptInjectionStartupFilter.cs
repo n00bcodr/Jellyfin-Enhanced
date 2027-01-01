@@ -88,6 +88,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
         private int _loggedOnce;
         private int _loggedOverflow;
 
+        /// <summary>For the page JE asks itself for at the start: only one somebody opened is worth the line.</summary>
+        internal bool Quiet { init => _loggedOnce = value ? 1 : 0; }
+
         public ScriptInjectionStartupFilter(Logger logger)
         {
             _logger = logger;
@@ -172,7 +175,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
             catch (Exception ex)
             {
                 // Nothing has been changed yet, so the host serves its own untouched shell.
-                _logger.Warning($"Script injection middleware error (serving original HTML): {ex.Message}");
+                _logger.Warning($"[ClientScript] Script injection middleware error (serving original HTML): {ex.Message}");
                 await nextMw().ConfigureAwait(false);
                 return;
             }
@@ -220,7 +223,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 // Too large to rewrite: it already streamed through unchanged.
                 if (Interlocked.Exchange(ref _loggedOverflow, 1) == 0)
                 {
-                    _logger.Warning($"Script injection middleware: {path} is larger than {MaxCaptureBytes} bytes; served it as it is.");
+                    _logger.Warning($"[ClientScript] Script injection middleware: {path} is larger than {MaxCaptureBytes} bytes; served it as it is.");
                 }
 
                 return;
@@ -252,7 +255,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                 catch (Exception ex)
                 {
                     // Never break the web app: serve the original response as the host made it.
-                    _logger.Warning($"Script injection middleware error (serving the original of {path}): {ex.Message}");
+                    _logger.Warning($"[ClientScript] Script injection middleware error (serving the original of {path}): {ex.Message}");
                 }
             }
 
@@ -304,7 +307,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
 
                 if (Interlocked.Exchange(ref _loggedOnce, 1) == 0)
                 {
-                    _logger.Info("Jellyfin Enhanced: injected the client script via request-time middleware (IStartupFilter).");
+                    _logger.Info("[ClientScript] Injected the client script via request-time middleware (IStartupFilter).");
                 }
             }
 

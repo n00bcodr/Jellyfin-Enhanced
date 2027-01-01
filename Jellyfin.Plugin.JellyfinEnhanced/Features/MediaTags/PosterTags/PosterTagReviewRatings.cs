@@ -98,7 +98,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
                     // One unusable record skips only itself.
-                    _logger.Debug($"Native poster tags: skipping review for {key}: {ex.Message}");
+                    _logger.Debug($"[PosterTags] Skipping review for {key}: {ex.Message}");
                 }
             }
 
@@ -173,7 +173,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Native poster tags: could not index reviews: {ex.Message}");
+                _logger.Warning($"[PosterTags] Could not index reviews: {ex.Message}");
                 return new Index(null, DateTime.UtcNow, generation);
             }
 

@@ -233,7 +233,7 @@ public sealed partial class JeArrSearchController : JeControllerBase
         }
         catch (Exception ex)
         {
-            _logger.Warning($"Could not read the name of user {id:N} for an audit line: {ex.Message}");
+            _logger.Warning($"[Arr Search] Could not read the name of user {id:N} for an audit line: {ex.Message}");
         }
 
         return $"user {id:N}";

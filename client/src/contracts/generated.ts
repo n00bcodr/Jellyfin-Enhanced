@@ -374,9 +374,12 @@ export interface BootstrapPublicConfig {
   "SpecialFormatTagOrder": number;
   "SplashScreenImageUrl": string;
   "SpoilerAdvancedMode": boolean;
+  "SpoilerAutoEnableOnFirstPlay": boolean;
+  "SpoilerAutoEnableSeries": boolean;
   "SpoilerBlurEnabled": boolean;
   "SpoilerBlurIntensity": number;
   "SpoilerBlurTrickplay": boolean;
+  "SpoilerKeepEpisodeThumbnails": boolean;
   "SpoilerKeepSeasonPosters": boolean;
   "SpoilerReplaceTitle": boolean;
   "SpoilerStripCast": boolean;
@@ -847,10 +850,13 @@ export interface SpoilerBlurSeriesEntry {
 }
 
 export interface SpoilerBlurUserPrefs {
+  "AutoEnableOnFirstPlay": boolean | null;
+  "Enabled": boolean | null;
   "HideAirDate": boolean | null;
   "HideCast": boolean | null;
   "HideChapterNames": boolean | null;
   "HideEpisodeDescriptions": boolean | null;
+  "HideEpisodeThumbnails": boolean | null;
   "HideRatings": boolean | null;
   "HideReviews": boolean | null;
   "HideSeasonPosters": boolean | null;

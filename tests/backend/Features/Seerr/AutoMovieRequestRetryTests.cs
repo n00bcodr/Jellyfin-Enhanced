@@ -247,6 +247,24 @@ public sealed class AutoMovieRequestRetryTests : IDisposable
         Assert.Equal(requested, requests);
     }
 
+    // A film longer than an hour was started once. Played again later on, it is a new start.
+    [Theory]
+    [InlineData("OnStart")]
+    [InlineData("OnMinutesWatched")]
+    [InlineData("Both")]
+    public async Task AFilmIsCheckedOnceHoweverLongItPlays(string trigger)
+    {
+        plugin.Plugin.Configuration.AutoMovieRequestTriggerType = trigger;
+        plugin.Plugin.Configuration.AutoMovieRequestMinutesWatched = 1;
+        await Report();
+        await PlaysOn(TimeSpan.FromHours(2.5), minute: 60);
+        Assert.Single(tmdb);
+
+        clock.Advance(TimeSpan.FromMinutes(61));
+        await Report();
+        Assert.Equal(2, tmdb.Count);
+    }
+
     // Somebody with a parental limit: a film whose age rating nobody told is not requested, but not given up for an hour either.
     [Fact]
     public async Task AFilmWhoseAgeRatingWasNotAnsweredIsAskedForAgain()

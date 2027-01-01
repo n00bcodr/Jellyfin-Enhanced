@@ -80,12 +80,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
             if (!IsFeatureEnabled(config))
             {
-                _logger.Info("MDBList Ratings Sync is disabled in plugin configuration.");
+                _logger.Info("[MDBList] Ratings Sync is disabled in plugin configuration.");
                 progress?.Report(100);
                 return;
             }
 
-            _logger.Info("Starting MDBList Ratings Sync task");
+            _logger.Info("[MDBList] Starting Ratings Sync task");
             progress?.Report(0);
 
             var allItems = _libraryManager.GetItemIds(new InternalItemsQuery
@@ -95,7 +95,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 Recursive = true,
             });
 
-            _logger.Info($"Found {allItems.Count} movies/series in Jellyfin library");
+            _logger.Info($"[MDBList] Found {allItems.Count} movies/series in Jellyfin library");
 
             var overwrite = config.MdblistRatingsOverwriteExisting;
 
@@ -120,12 +120,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 candidates.Add((item.Id, mediaType, tmdbId, item.CommunityRating, item.CriticRating));
             }
 
-            _logger.Info($"MDBList Ratings Sync: {candidates.Count} of {allItems.Count} items are candidates for a rating sync.");
+            _logger.Info($"[MDBList] Ratings Sync: {candidates.Count} of {allItems.Count} items are candidates for a rating sync.");
 
             var updatedCount = 0;
             var checkedCount = 0;
             var noCacheCount = 0;
             var noSourceDataCount = 0;
+            var unchangedCount = 0;
             var totalCandidates = candidates.Count;
 
             foreach (var candidate in candidates)
@@ -176,6 +177,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                         await title.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
                         updatedCount++;
                     }
+                    else if (Wanted(candidate.CommunityRating, candidate.CriticRating) is { Community: not null, Critic: not null })
+                    {
+                        unchangedCount++;
+                    }
                     else
                     {
                         // Cached, but MDBList simply doesn't have the specific
@@ -190,7 +195,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 }
             }
 
-            _logger.Info($"MDBList Ratings Sync complete: checked {checkedCount} candidates, updated {updatedCount} Jellyfin ratings ({noCacheCount} not yet fetched, {noSourceDataCount} cached but missing the needed source).");
+            _logger.Info($"[MDBList] Ratings Sync complete: checked {checkedCount} candidates, updated {updatedCount} Jellyfin ratings ({unchangedCount} already up to date, {noSourceDataCount} with a rating MDBList does not have, {noCacheCount} not fetched yet or unknown to MDBList).");
             progress?.Report(100);
         }
     }

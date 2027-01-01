@@ -74,7 +74,7 @@ internal static partial class LargeReadLog
         }
 
         var took = read.Duration + (_answered.Command == read.CommandId ? _answered.Took : TimeSpan.Zero);
-        _logger?.Warning(string.Create(CultureInfo.InvariantCulture, $"One database read returned {rows:N0} rows in {took.TotalSeconds:F1} s: {kind}. Such a read costs the server much memory. It is normal only where the library holds that many titles; otherwise please report this line."));
+        _logger?.Warning(string.Create(CultureInfo.InvariantCulture, $"[Library] One database read returned {rows:N0} rows in {took.TotalSeconds:F1} s: {kind}. Such a read costs the server much memory. It is normal only where the library holds that many titles; otherwise please report this line."));
     }
 
     /// <summary>The places in JE that asked for the read, the nearest first; null when Jellyfin or another plugin did.</summary>
@@ -155,7 +155,7 @@ internal static partial class LargeReadLog
             }
             catch (Exception ex)
             {
-                _logger?.Warning($"Could not look at the size of a database read: {ex.Message}");
+                _logger?.Warning($"[Library] Could not look at the size of a database read: {ex.Message}");
             }
         }
 

@@ -219,7 +219,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             _replaced = new ReplacedFilesWriter<Guid>(
                 userManager.GetUsersIds,
                 MoveGuards,
-                ex => logger.Warning($"SpoilerSeerrPromoter: could not list the users to move the guards of replaced or deleted titles; trying again: {ex.Message}"),
+                ex => logger.Warning($"[SpoilerGuard] SpoilerSeerrPromoter: could not list the users to move the guards of replaced or deleted titles; trying again: {ex.Message}"),
                 () => ReadAgainAfter,
                 RunInBackground);
         }
@@ -236,7 +236,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 }
                 catch (Exception ex)
                 {
-                    _logger.Warning($"SpoilerSeerrPromoter: startup scan failed (gate may miss already-pending entries until next write): {ex.Message}");
+                    _logger.Warning($"[SpoilerGuard] SpoilerSeerrPromoter: startup scan failed (gate may miss already-pending entries until next write): {ex.Message}");
                 }
                 finally
                 {
@@ -332,13 +332,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 catch (Exception ex)
                 {
                     if (ex is IOException or UnauthorizedAccessException) _unread[userId] = path;
-                    _logger.Warning($"SpoilerSeerrPromoter: skipping unreadable {path}: {ex.GetType().Name}");
+                    _logger.Warning($"[SpoilerGuard] SpoilerSeerrPromoter: skipping unreadable {path}: {ex.GetType().Name}");
                 }
             }
             _unlisted = false;
             if (keys > 0)
             {
-                _logger.Info($"SpoilerSeerrPromoter: gate primed with {keys} pending key(s) across {users} user file(s)");
+                _logger.Info($"[SpoilerGuard] SpoilerSeerrPromoter: gate primed with {keys} pending key(s) across {users} user file(s)");
             }
 
             return keys;
@@ -434,7 +434,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             }
             catch (Exception ex)
             {
-                _logger.Warning($"SpoilerSeerrPromoter: handler failed before scheduling: {ex.Message}");
+                _logger.Warning($"[SpoilerGuard] SpoilerSeerrPromoter: handler failed before scheduling: {ex.Message}");
             }
         }
 
@@ -451,7 +451,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             {
                 try
                 {
-                    var state = _spoilerResolver.LoadUserState(userId);
+                    // The saved list, paused or not: a paused account keeps its guards, and a replaced file must not lose them.
+                    var state = _spoilerResolver.StoredState(userId);
                     // Of a file that cannot be read it is not known what it guards.
                     if (state.Arriving is not ArrivingTitles.Reader { Unknown: true } && !changes.Exists(change => EntryOf(state, change.Gone.Key) != null || (change is { Wrong: true, By: { } wrong } && EntryOf(state, wrong.Key) != null))) continue;
                     if (_userManager.GetUserById(userId) is not { } user) continue;
@@ -467,7 +468,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 catch (Exception ex)
                 {
                     failed.Add(userId);
-                    _logger.Warning($"SpoilerSeerrPromoter: could not move the guards of replaced or deleted titles for user {userId}, who keeps them until it works: {ex.Message}");
+                    _logger.Warning($"[SpoilerGuard] SpoilerSeerrPromoter: could not move the guards of replaced or deleted titles for user {userId}, who keeps them until it works: {ex.Message}");
                     // A damaged file reads no better the next time.
                     if (!UserConfigurationManager.IsDamage(ex)) again.Add(userId);
                 }
@@ -556,7 +557,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 if (_arrivals.TryGetValue(pendingKey, out var waiting))
                 {
                     if (waiting.Count < MaxWaitingItems || waiting.ContainsKey(itemId)) waiting[itemId] = itemName;
-                    else _logger.Warning($"SpoilerSeerrPromoter: {MaxWaitingItems} items already wait for {pendingKey}; {itemId} is left for its next library event.");
+                    else _logger.Warning($"[SpoilerGuard] SpoilerSeerrPromoter: {MaxWaitingItems} items already wait for {pendingKey}; {itemId} is left for its next library event.");
                     return;
                 }
 
@@ -584,7 +585,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 catch (Exception ex)
                 {
                     lock (_arrivals) _arrivals.Remove(pendingKey);
-                    _logger.Warning($"SpoilerSeerrPromoter: sweep for {pendingKey} failed: {ex.Message}");
+                    _logger.Warning($"[SpoilerGuard] SpoilerSeerrPromoter: sweep for {pendingKey} failed: {ex.Message}");
                 }
             });
         }
@@ -637,7 +638,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                 catch (Exception ex)
                 {
                     // Keep the user registered so a later event retries them.
-                    _logger.Warning($"SpoilerSeerrPromoter: per-user promotion failed for user {userId} on {pendingKey}: {ex.Message}");
+                    _logger.Warning($"[SpoilerGuard] SpoilerSeerrPromoter: per-user promotion failed for user {userId} on {pendingKey}: {ex.Message}");
                 }
             }
         }
@@ -663,7 +664,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
             }
             catch (Exception ex)
             {
-                _logger.Warning($"SpoilerSeerrPromoter: GetItemById({itemId},{userId}) threw {ex.GetType().Name}: {ex.Message}");
+                _logger.Warning($"[SpoilerGuard] SpoilerSeerrPromoter: GetItemById({itemId},{userId}) threw {ex.GetType().Name}: {ex.Message}");
                 return;
             }
             // A refresh since the event may have made it another title: the request keeps waiting for the real one.
@@ -698,12 +699,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.SpoilerGuard
                     });
                 if (stillHadPending[0])
                 {
-                    _logger.Info($"SpoilerSeerrPromoter: promoted {pendingKey} -> {(isSeries ? "series" : "movie")} {itemKey} for user {userId}");
+                    _logger.Info($"[SpoilerGuard] SpoilerSeerrPromoter: promoted {pendingKey} -> {(isSeries ? "series" : "movie")} {itemKey} for user {userId}");
                 }
             }
             catch (InvalidDataException ex)
             {
-                _logger.Warning($"SpoilerSeerrPromoter: skipping {userId}/{pendingKey} due to corrupt spoilerblur.json: {ex.Message}");
+                _logger.Warning($"[SpoilerGuard] SpoilerSeerrPromoter: skipping {userId}/{pendingKey} due to corrupt spoilerblur.json: {ex.Message}");
                 // Strict read will keep failing until the file is repaired;
                 // keep the user registered so repair + a later event recovers.
             }

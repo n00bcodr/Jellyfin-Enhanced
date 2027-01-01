@@ -383,7 +383,7 @@ public class ApiSeerrUserLookupTests
         Status(await f.Controller(Guid.NewGuid()).GetJellyseerrUserStatus());
 
         Assert.Equal(["seerr-a.invalid", "seerr-b.invalid"], f.Calls.Where(c => c.Method == HttpMethod.Post).Select(c => c.Host));
-        Assert.Equal(1, f.LogCount("Invalid response from Jellyseerr during auto-import"));
+        Assert.Equal(1, f.LogCount("Invalid response from Seerr during auto-import"));
     }
 
     // The import was accepted, but the list that would name the user could not be read: a temporary failure, not "cannot be imported".

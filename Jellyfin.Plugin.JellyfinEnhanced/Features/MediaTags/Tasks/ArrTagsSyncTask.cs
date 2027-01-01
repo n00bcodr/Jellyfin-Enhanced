@@ -74,12 +74,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
             if (!IsFeatureEnabled(config))
             {
-                _logger.Info("Arr Tags Sync is disabled in plugin configuration.");
+                _logger.Info("[ArrTags] Arr Tags Sync is disabled in plugin configuration.");
                 progress?.Report(100);
                 return;
             }
 
-            _logger.Info("Starting Arr Tags Sync task...");
+            _logger.Info("[ArrTags] Starting Arr Tags Sync task...");
             progress?.Report(0);
 
             var radarrService = new RadarrService(_httpClientFactory, _logger);
@@ -96,7 +96,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             // Fetch tags from all configured Radarr instances
             if (radarrFailed)
             {
-                _logger.Error("RadarrInstances config is corrupt JSON — no Radarr tags will sync this run. "
+                _logger.Error("[ArrTags] RadarrInstances config is corrupt JSON — no Radarr tags will sync this run. "
                     + "Admin must open the Arr Links config page and reset the corrupt value.");
             }
             var radarrInstances = config.GetEnabledRadarrInstances();
@@ -107,14 +107,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                     cancellationToken.ThrowIfCancellationRequested();
                     try
                     {
-                        _logger.Info($"Fetching tags from Radarr instance: {instance.Name}");
+                        _logger.Info($"[ArrTags] Fetching tags from Radarr instance: {instance.Name}");
                         var instanceTags = await radarrService.GetMovieTagsByTmdbId(instance.Url, instance.ApiKey, cancellationToken);
                         if (instanceTags == null)
                         {
                             radarrFailed = true;
                             continue;
                         }
-                        _logger.Info($"Fetched {instanceTags.Count} movie tag mappings from {instance.Name}");
+                        _logger.Info($"[ArrTags] Fetched {instanceTags.Count} movie tag mappings from {instance.Name}");
                         foreach (var kvp in instanceTags)
                         {
                             if (radarrTags.TryGetValue(kvp.Key, out var existing))
@@ -135,7 +135,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                     catch (Exception ex)
                     {
                         radarrFailed = true;
-                        _logger.Error($"Failed to sync tags from Radarr instance {instance.Name}: {ex.Message}");
+                        _logger.Error($"[ArrTags] Failed to sync tags from Radarr instance {instance.Name}: {ex.Message}");
                     }
                 }
             }
@@ -143,13 +143,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             {
                 var allRadarr = config.GetRadarrInstances();
                 if (allRadarr.Count > 0)
-                    _logger.Info($"All {allRadarr.Count} Radarr instances are disabled — skipping Radarr sync");
+                    _logger.Info($"[ArrTags] All {allRadarr.Count} Radarr instances are disabled — skipping Radarr sync");
                 else
-                    _logger.Info("No Radarr instances configured, skipping Radarr sync");
+                    _logger.Info("[ArrTags] No Radarr instances configured, skipping Radarr sync");
             }
 
             if (radarrFailed)
-                _logger.Warning("Radarr could not be read: movie tags already on items are left as they are this run");
+                _logger.Warning("[ArrTags] Radarr could not be read: movie tags already on items are left as they are this run");
 
             progress?.Report(25);
             cancellationToken.ThrowIfCancellationRequested();
@@ -157,7 +157,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             // Fetch tags from all configured Sonarr instances
             if (sonarrFailed)
             {
-                _logger.Error("SonarrInstances config is corrupt JSON — no Sonarr tags will sync this run. "
+                _logger.Error("[ArrTags] SonarrInstances config is corrupt JSON — no Sonarr tags will sync this run. "
                     + "Admin must open the Arr Links config page and reset the corrupt value.");
             }
             var sonarrInstances = config.GetEnabledSonarrInstances();
@@ -168,14 +168,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                     cancellationToken.ThrowIfCancellationRequested();
                     try
                     {
-                        _logger.Info($"Fetching tags from Sonarr instance: {instance.Name}");
+                        _logger.Info($"[ArrTags] Fetching tags from Sonarr instance: {instance.Name}");
                         var instanceTags = await sonarrService.GetSeriesTagsByImdbId(instance.Url, instance.ApiKey, cancellationToken);
                         if (instanceTags == null)
                         {
                             sonarrFailed = true;
                             continue;
                         }
-                        _logger.Info($"Fetched {instanceTags.Count} series tag mappings from {instance.Name}");
+                        _logger.Info($"[ArrTags] Fetched {instanceTags.Count} series tag mappings from {instance.Name}");
                         foreach (var kvp in instanceTags)
                         {
                             if (sonarrTags.TryGetValue(kvp.Key, out var existing))
@@ -196,7 +196,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                     catch (Exception ex)
                     {
                         sonarrFailed = true;
-                        _logger.Error($"Failed to sync tags from Sonarr instance {instance.Name}: {ex.Message}");
+                        _logger.Error($"[ArrTags] Failed to sync tags from Sonarr instance {instance.Name}: {ex.Message}");
                     }
                 }
             }
@@ -204,13 +204,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             {
                 var allSonarr = config.GetSonarrInstances();
                 if (allSonarr.Count > 0)
-                    _logger.Info($"All {allSonarr.Count} Sonarr instances are disabled — skipping Sonarr sync");
+                    _logger.Info($"[ArrTags] All {allSonarr.Count} Sonarr instances are disabled — skipping Sonarr sync");
                 else
-                    _logger.Info("No Sonarr instances configured, skipping Sonarr sync");
+                    _logger.Info("[ArrTags] No Sonarr instances configured, skipping Sonarr sync");
             }
 
             if (sonarrFailed)
-                _logger.Warning("Sonarr could not be read: series tags already on items are left as they are this run");
+                _logger.Warning("[ArrTags] Sonarr could not be read: series tags already on items are left as they are this run");
 
             progress?.Report(50);
             cancellationToken.ThrowIfCancellationRequested();
@@ -223,7 +223,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 Recursive = true
             });
 
-            _logger.Info($"Found {allItems.Count} items in Jellyfin library");
+            _logger.Info($"[ArrTags] Found {allItems.Count} items in Jellyfin library");
 
             var updatedCount = 0;
             var totalItems = allItems.Count;
@@ -242,7 +242,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 {
                     syncFilterTags.Add(part.Trim());
                 }
-                _logger.Info($"Filtering tags to sync: {string.Join(", ", syncFilterTags)}");
+                _logger.Info($"[ArrTags] Filtering tags to sync: {string.Join(", ", syncFilterTags)}");
             }
 
             foreach (var item in _libraryManager.ReadInPages(allItems, cancellationToken))
@@ -316,7 +316,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                     // Log in batches of 50 items to reduce log spam
                     if (updatedItemNames.Count >= 50)
                     {
-                        _logger.Info($"Updated tags for {updatedItemNames.Count} items: {string.Join(", ", updatedItemNames.Take(10))}...");
+                        _logger.Info($"[ArrTags] Updated tags for {updatedItemNames.Count} items: {string.Join(", ", updatedItemNames.Take(10))}...");
                         updatedItemNames.Clear();
                     }
                 }
@@ -331,15 +331,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             {
                 if (updatedItemNames.Count <= 10)
                 {
-                    _logger.Info($"Updated tags for: {string.Join(", ", updatedItemNames)}");
+                    _logger.Info($"[ArrTags] Updated tags for: {string.Join(", ", updatedItemNames)}");
                 }
                 else
                 {
-                    _logger.Info($"Updated tags for {updatedItemNames.Count} items: {string.Join(", ", updatedItemNames.Take(10))}...");
+                    _logger.Info($"[ArrTags] Updated tags for {updatedItemNames.Count} items: {string.Join(", ", updatedItemNames.Take(10))}...");
                 }
             }
 
-            _logger.Info($"Arr Tags Sync completed. Updated {updatedCount} items out of {totalItems}");
+            _logger.Info($"[ArrTags] Arr Tags Sync completed. Updated {updatedCount} items out of {totalItems}");
             progress?.Report(100);
 
             // The run kept the tags of a service it could not read. Show it as failed in Scheduled Tasks, so an

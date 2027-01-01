@@ -1127,7 +1127,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 {
                     if (ProviderCache.IsUsable(kvp.Value?.FetchedAtUnixMs)) _cache[kvp.Key] = kvp.Value!;
                 }
-                _logger.Info($"[MDBList] Loaded {_cache.Count} entries from disk");
+                _logger.Debug($"[MDBList] Loaded {_cache.Count} entries from disk");
             }
             catch (Exception ex)
             {
@@ -1155,7 +1155,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Services
                 }
                 File.Move(tempPath, CacheFilePath, overwrite: true);
 
-                _logger.Info($"[MDBList] Saved {_cache.Count} entries to disk");
+                _logger.Debug($"[MDBList] Saved {_cache.Count} entries to disk");
                 return true;
             }
             catch (Exception ex)

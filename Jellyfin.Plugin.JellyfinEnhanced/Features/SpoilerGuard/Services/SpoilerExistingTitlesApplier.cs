@@ -199,7 +199,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
         {
             if (!_runGate.Wait(0))
             {
-                _logger.Warning("SpoilerApplyExisting: a run is already in progress; not starting another.");
+                _logger.Warning("[SpoilerGuard] SpoilerApplyExisting: a run is already in progress; not starting another.");
                 return new Summary { SkipStarted = options.SkipStarted, Error = "A run is already in progress." };
             }
             try
@@ -228,7 +228,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                 if (cfg?.SpoilerBlurEnabled != true || cfg.IsStandIn)
                 {
                     summary.Error = "Spoiler Guard is disabled.";
-                    if (!dryRun) _logger.Info("SpoilerApplyExisting: Spoiler Guard is disabled; nothing to do.");
+                    if (!dryRun) _logger.Info("[SpoilerGuard] SpoilerApplyExisting: Spoiler Guard is disabled; nothing to do.");
                     return Finish(summary, sw, dryRun);
                 }
 
@@ -272,7 +272,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             catch (Exception ex)
             {
                 summary.Error = ex.Message;
-                _logger.Warning($"SpoilerApplyExisting: {(dryRun ? "preview" : "run")} failed: {ex.Message}");
+                _logger.Warning($"[SpoilerGuard] SpoilerApplyExisting: {(dryRun ? "preview" : "run")} failed: {ex.Message}");
                 Finish(summary, sw, dryRun);
                 if (dryRun) return summary;
                 // An unrequested cancellation (e.g. from the database layer)
@@ -298,7 +298,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
                 }
                 if (summary.Error == null)
                 {
-                    _logger.Info($"SpoilerApplyExisting: {(summary.Cancelled ? "cancelled" : "finished")} in {summary.ElapsedMs} ms: {summary.SeriesInScope} series and {summary.MoviesInScope} movie(s) in scope, {summary.Users} user(s); armed {summary.SeriesArmed} series and {summary.MoviesArmed} movie(s) for {summary.UsersAffected} user(s) ({summary.AlreadyArmed} already guarded, {summary.SkippedWatched} fully watched, {summary.SkippedStarted} started skipped{(summary.SkipStarted ? string.Empty : " [skip started off]")}{(summary.UsersFailed > 0 ? $", {summary.UsersFailed} user(s) failed" : string.Empty)})");
+                    _logger.Info($"[SpoilerGuard] SpoilerApplyExisting: {(summary.Cancelled ? "cancelled" : "finished")} in {summary.ElapsedMs} ms: {summary.SeriesInScope} series and {summary.MoviesInScope} movie(s) in scope, {summary.Users} user(s); armed {summary.SeriesArmed} series and {summary.MoviesArmed} movie(s) for {summary.UsersAffected} user(s) ({summary.AlreadyArmed} already guarded, {summary.SkippedWatched} fully watched, {summary.SkippedStarted} started skipped{(summary.SkipStarted ? string.Empty : " [skip started off]")}{(summary.UsersFailed > 0 ? $", {summary.UsersFailed} user(s) failed" : string.Empty)})");
                 }
             }
             return summary;
@@ -371,13 +371,13 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             catch (InvalidDataException ex)
             {
                 result.Failed = true;
-                _logger.Warning($"SpoilerApplyExisting: skipping user {userKey} due to corrupt spoilerblur.json: {ex.Message}");
+                _logger.Warning($"[SpoilerGuard] SpoilerApplyExisting: skipping user {userKey} due to corrupt spoilerblur.json: {ex.Message}");
                 return result;
             }
             catch (Exception ex)
             {
                 result.Failed = true;
-                _logger.Warning($"SpoilerApplyExisting: {(dryRun ? "preview" : "write")} for user {userKey} failed: {ex.Message}");
+                _logger.Warning($"[SpoilerGuard] SpoilerApplyExisting: {(dryRun ? "preview" : "write")} for user {userKey} failed: {ex.Message}");
                 return result;
             }
 
@@ -385,8 +385,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Services
             {
                 var skipped = $"{result.AlreadyArmed} already guarded, {result.SkippedWatched} fully watched, {result.SkippedStarted} started skipped";
                 _logger.Info(result.Series + result.Movies > 0
-                    ? $"SpoilerApplyExisting: enabled Spoiler Guard for {result.Series} existing series and {result.Movies} existing movie(s) for user {userKey} ('{result.UserName}') in one write ({skipped})"
-                    : $"SpoilerApplyExisting: nothing new for user {userKey} ('{result.UserName}'), no write ({skipped})");
+                    ? $"[SpoilerGuard] SpoilerApplyExisting: enabled Spoiler Guard for {result.Series} existing series and {result.Movies} existing movie(s) for user {userKey} ('{result.UserName}') in one write ({skipped})"
+                    : $"[SpoilerGuard] SpoilerApplyExisting: nothing new for user {userKey} ('{result.UserName}'), no write ({skipped})");
             }
             return result;
         }

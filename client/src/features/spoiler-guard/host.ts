@@ -74,6 +74,8 @@ export interface SpoilerSurface {
     followOnPage: (titles: ReadonlySet<string>, rules: boolean) => void;
     /** The guard was switched on while this page is open. */
     showOnOpenPage: () => void;
+    /** Adds or removes the guard buttons of the open page when the account was paused or resumed. Set while the guard runs. */
+    syncPause: (() => void) | undefined;
     bustSpoilerImageUrl: (url: string, cacheBuster: string, concerned?: (itemId: string, tag: string) => boolean) => string;
     confirmDisableSpoiler: () => Promise<boolean>;
     addSpoilerBlurButton: (itemId: string, visiblePage: Element, itemType?: string, versionIds?: readonly string[]) => void;
@@ -87,7 +89,7 @@ export interface SpoilerSurface {
 export interface SpoilerHost {
  internals?: { spoilerGuard?: Partial<SpoilerSurface> };
  session?: Session;
- pluginConfig?: { SpoilerBlurEnabled?: boolean; SpoilerStripReviews?: boolean; SpoilerKeepSeasonPosters?: boolean; SpoilerStripSeriesOverview?: boolean; SpoilerStripOverview?: boolean; SpoilerStripTags?: boolean; SpoilerStripChapters?: boolean; SpoilerStripTaglines?: boolean; SpoilerStripRatings?: boolean; SpoilerStripPremiereDate?: boolean; SpoilerReplaceTitle?: boolean; SpoilerStripCast?: boolean; SpoilerBlurTrickplay?: boolean; SpoilerAdvancedMode?: boolean };
+ pluginConfig?: { SpoilerBlurEnabled?: boolean; SpoilerStripReviews?: boolean; SpoilerKeepSeasonPosters?: boolean; SpoilerKeepEpisodeThumbnails?: boolean; SpoilerAutoEnableOnFirstPlay?: boolean; SpoilerAutoEnableSeries?: boolean; SpoilerStripSeriesOverview?: boolean; SpoilerStripOverview?: boolean; SpoilerStripTags?: boolean; SpoilerStripChapters?: boolean; SpoilerStripTaglines?: boolean; SpoilerStripRatings?: boolean; SpoilerStripPremiereDate?: boolean; SpoilerReplaceTitle?: boolean; SpoilerStripCast?: boolean; SpoilerBlurTrickplay?: boolean; SpoilerAdvancedMode?: boolean };
  core: { answerFirst?: AnswerFirst; lifecycle?: Lifecycle; api: { plugin(path: string, options?: RequestOptions): Promise<unknown>; manager?: { clearCacheMatching(pattern: string): void } }; ui: { injectCss(id: string, css: string): void } & FocusUi };
  takePrefetched?(key: 'SpoilerBlurSeries'): unknown;
  live?: Live;
@@ -179,6 +181,7 @@ export function spoilerHost() {
   get appendSeerrToggle() { return required("appendSeerrToggle"); }, set appendSeerrToggle(value) { registry.appendSeerrToggle = value; },
   get buildSettingsHtml() { return required("buildSettingsHtml"); }, set buildSettingsHtml(value) { registry.buildSettingsHtml = value; },
   get wireSettings() { return required("wireSettings"); }, set wireSettings(value) { registry.wireSettings = value; },
+  get syncPause() { return registry.syncPause; }, set syncPause(value) { registry.syncPause = value; },
   get paintPrefs() { return required("paintPrefs"); }, set paintPrefs(value) { registry.paintPrefs = value; },
  };
  const ApiClient = {

@@ -31,7 +31,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Arr
                 if (!string.IsNullOrEmpty(series.ImdbId)) result[series.ImdbId] = tags;
             }
 
-            logger.Info($"Mapped tags for {result.Count} series");
+            logger.Info($"[ArrTags] Mapped tags for {result.Count} series");
             return result;
         }
     }

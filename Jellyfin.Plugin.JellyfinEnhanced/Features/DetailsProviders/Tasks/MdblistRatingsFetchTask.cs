@@ -72,14 +72,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
             if (!IsFeatureEnabled(config))
             {
-                _logger.Info("MDBList Ratings Fetch is disabled in plugin configuration.");
+                _logger.Info("[MDBList] Ratings Fetch is disabled in plugin configuration.");
                 progress?.Report(100);
                 return;
             }
 
             if (string.IsNullOrWhiteSpace(config.MdblistApiKey))
             {
-                _logger.Warning("MDBList Ratings Fetch is enabled but no MDBList API key is configured.");
+                _logger.Warning("[MDBList] Ratings Fetch is enabled but no MDBList API key is configured.");
                 progress?.Report(100);
                 return;
             }
@@ -96,7 +96,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
             void Publish()
             {
                 try { MediaTagsApi.TagCache.RefreshRatingSourceAvailability(); }
-                catch (Exception ex) { _logger.Warning($"MDBList Ratings Fetch: could not publish the new scores to the tag cache: {ex.Message}"); }
+                catch (Exception ex) { _logger.Warning($"[MDBList] Ratings Fetch: could not publish the new scores to the tag cache: {ex.Message}"); }
             }
 
             // Shown as failed in Scheduled Tasks, after everything that did come in was saved and published.

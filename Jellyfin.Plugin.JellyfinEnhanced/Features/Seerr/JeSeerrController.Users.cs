@@ -59,7 +59,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 total = now < total ? total : now; // With fewer than before somebody was deleted, and who moved up was on no page: not the whole list.
                 return new SeerrUserPages.Page(results.GetArrayLength(), now, Found: users.Count >= take);
             });
-            if (time.IsCancellationRequested && users.Count < total) _logger.Warning($"Seerr is slow: {users.Count} of its {total} users were read in {UserListTime.TotalSeconds:0} seconds, and the list is shown without the others.");
+            if (time.IsCancellationRequested && users.Count < total) _logger.Warning($"[Seerr] Seerr is slow: {users.Count} of its {total} users were read in {UserListTime.TotalSeconds:0} seconds, and the list is shown without the others.");
             if (pages < 2) return first!;
             var listed = users.Take(take).ToList();
             return Content(JsonSerializer.Serialize(new { pageInfo = new { pages = 1, pageSize = listed.Count, page = 1, results = total ?? listed.Count }, results = listed }), "application/json");
@@ -238,7 +238,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                     _manualImportRunning = started = true;
                 }
 
-                _logger.Info("[Manual User Import] Starting manual Jellyseerr user import...");
+                _logger.Info("[Manual User Import] Starting manual Seerr user import...");
 
                 var urls = Shared.Seerr.SeerrAddresses.Parse(config.JellyseerrUrls, Shared.Seerr.SeerrAddressSeparators.Lines);
                 var blockedIds = Shared.Seerr.JellyseerrUserImportHelper.GetBlockedUserIds(config.JellyseerrImportBlockedUsers);
@@ -315,7 +315,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             }
             catch (JsonException ex)
             {
-                _logger.Error($"[Manual User Import] Invalid Jellyseerr response: {ex.Message}");
+                _logger.Error($"[Manual User Import] Invalid Seerr response: {ex.Message}");
                 return StatusCode(502, new { error = "Invalid response from Jellyseerr. Check server logs for details." });
             }
             finally
@@ -341,7 +341,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 // frontend silently flip the request modal to whole-season
                 // mode. Returns 503 with structured `code` so the frontend
                 // can keep its last-known state instead of regressing.
-                _logger.Warning("Seerr integration is not configured or enabled.");
+                _logger.Warning("[Seerr] Seerr integration is not configured or enabled.");
                 return StatusCode(503, new { error = true, code = "disabled", message = "Seerr integration not configured." });
             }
 
@@ -361,14 +361,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 }
                 catch (Exception ex)
                 {
-                    _logger.Warning($"Failed to fetch Seerr settings from {url}: {ex.Message}");
+                    _logger.Warning($"[Seerr] Failed to fetch Seerr settings from {url}: {ex.Message}");
                 }
             }
 
             // don't silently default to false on outage — that
             // hides admin-configured "partial requests off" UX state. Return
             // 503 so the frontend can keep last-known state.
-            _logger.Warning("Could not fetch Seerr settings from any URL — surfacing as 503 unreachable");
+            _logger.Warning("[Seerr] Could not fetch Seerr settings from any URL — surfacing as 503 unreachable");
             return StatusCode(503, new
             {
                 error = true,
@@ -449,7 +449,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 // A page (a proxy's sign-in, a provider's notice) is not TMDB's answer, whatever its status says.
                 if ((!Shared.Seerr.SeerrHttpHelper.IsJsonContentType(response) && (int)response.StatusCode < 500) || (int)response.StatusCode is >= 300 and < 400)
                 {
-                    _logger.Warning($"TMDB API key validation: the answer (HTTP {(int)response.StatusCode}) is not TMDB's");
+                    _logger.Warning($"[TMDB] TMDB API key validation: the answer (HTTP {(int)response.StatusCode}) is not TMDB's");
                     return StatusCode(502, new { ok = false, code = "NotTmdb", message = "Something between this server and TMDB answered in its place." });
                 }
 
@@ -467,7 +467,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             }
             catch (Exception ex)
             {
-                _logger.Error($"Exception during TMDB API key validation: {ex.Message}");
+                _logger.Error($"[TMDB] Exception during TMDB API key validation: {ex.Message}");
                 return StatusCode(500, new { ok = false, message = "Could not reach TMDB services." });
             }
         }

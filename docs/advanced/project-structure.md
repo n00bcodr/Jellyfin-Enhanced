@@ -759,6 +759,7 @@ Feature gates still apply when a task runs. A task is hidden from the dashboard 
 | `Features/Seerr/Tasks/WatchlistRemovalSyncTask.cs` | **Sync Watchlist Removals between Jellyfin and Seerr** | Daily at 04:00 |
 | `Features/MediaTags/Tasks/RefreshAwardTagsTask.cs` | **Refresh Awards Tags** | Daily at 04:00 |
 | `Features/MediaTags/Tasks/RefreshLeavingSoonTagsTask.cs` | **Refresh Leaving Soon Tags** | Every hour |
+| `Features/DetailsProviders/Tasks/ContentWarningsFetchTask.cs` | **Fetch Content Warnings from DoesTheDogDie** | None |
 | `Features/DetailsProviders/Tasks/MdblistRatingsFetchTask.cs` | **Fetch Ratings from MDBList** | None |
 | `Features/DetailsProviders/Tasks/MdblistRatingsSyncTask.cs` | **Sync Ratings from MDBList to Jellyfin** | None |
 | `Features/Platform/Tasks/RefreshCdnAssetsTask.cs` | **Refresh CDN Assets** | Application startup and every 24 hours |

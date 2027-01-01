@@ -13,7 +13,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Events
 {
     // On PlaybackStart of an Episode that is S1E1 of a series the user has
     // never played any episode of before, automatically add the series to
-    // the user's UserSpoilerBlur.Series. Gated by the admin toggle
+    // the user's UserSpoilerBlur.Series. Uses the account preference or the server default
     // SpoilerAutoEnableOnFirstPlay AND the master SpoilerBlurEnabled kill
     // switch. The "played before" check counts the user's played episodes
     // of the series rather than a series-level UserData row —
@@ -50,7 +50,6 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Events
             {
                 var cfg = JellyfinEnhanced.Instance?.Configuration;
                 if (cfg?.SpoilerBlurEnabled != true) return Task.CompletedTask;
-                if (cfg?.SpoilerAutoEnableOnFirstPlay != true) return Task.CompletedTask;
 
                 var item = eventArgs?.Item;
                 var session = eventArgs?.Session;
@@ -67,6 +66,10 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Events
 
                 var seriesId = episode.SeriesId;
                 if (seriesId == Guid.Empty) return Task.CompletedTask;
+
+                var prefs = _configManager.GetUserConfigurationStrict<UserSpoilerBlur>(
+                    userId.ToString("N"), SpoilerBlurImageFilter.SpoilerBlurFileName).Prefs;
+                if (!prefs.ProtectOnFirstPlay(cfg.SpoilerAutoEnableOnFirstPlay)) return Task.CompletedTask;
 
                 var series = _libraryManager.GetItemById(seriesId);
                 if (series == null) return Task.CompletedTask;
@@ -100,7 +103,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Events
                         SpoilerBlurImageFilter.SpoilerBlurFileName,
                         state =>
                         {
-                            if (state == null) return 0;
+                            // A preference may have changed during the progress lookup.
+                            if (state == null || !state.Prefs.ProtectOnFirstPlay(cfg.SpoilerAutoEnableOnFirstPlay)) return 0;
                             if (state.Series.ContainsKey(seriesIdN)) return 0;
                             state.Series[seriesIdN] = new SpoilerBlurSeriesEntry
                             {
@@ -113,18 +117,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.SpoilerGuard.Events
                 }
                 catch (InvalidDataException ex)
                 {
-                    _logger.Warning($"SpoilerAutoEnable: skipping {userId}/{seriesIdN} due to corrupt spoilerblur.json: {ex.Message}");
+                    _logger.Warning($"[SpoilerGuard] SpoilerAutoEnable: skipping {userId}/{seriesIdN} due to corrupt spoilerblur.json: {ex.Message}");
                     return Task.CompletedTask;
                 }
 
                 if (changed > 0)
                 {
-                    _logger.Info($"SpoilerAutoEnable: enabled Spoiler Guard for series '{seriesName}' ({seriesIdN}) on first-play of S1E1 by user {userId}");
+                    _logger.Info($"[SpoilerGuard] SpoilerAutoEnable: enabled Spoiler Guard for series '{seriesName}' ({seriesIdN}) on first-play of S1E1 by user {userId}");
                 }
             }
             catch (Exception ex)
             {
-                _logger.Warning($"SpoilerAutoEnable: consumer failed: {ex.Message}");
+                _logger.Warning($"[SpoilerGuard] SpoilerAutoEnable: consumer failed: {ex.Message}");
             }
 
             return Task.CompletedTask;

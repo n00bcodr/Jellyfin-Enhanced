@@ -55,7 +55,7 @@ public class DoesTheDogDieAllowanceTests
                 return Task.FromResult(response);
             });
             service = new DoesTheDogDieService(transport, Plugin.Core.Paths.Object, Plugin.Core.Logger) { Clock = Clock };
-            controller = (JeDetailsProvidersController)ApiAssetTests.Controller(typeof(JeDetailsProvidersController), Plugin.Core, transport, service);
+            controller = (JeDetailsProvidersController)ApiAssetTests.Controller(typeof(JeDetailsProvidersController), Plugin.Core, transport, service, Plugin.Core.Manager);
         }
 
         private string CacheFile => Path.Combine(Plugin.Core.ConfigRoot, "ddd-cache.json");
@@ -269,7 +269,7 @@ public class DoesTheDogDieAllowanceTests
         lab.Status = 200;
         lab.Clock.Advance(TimeSpan.FromMinutes(61));
         Assert.True(Found(await lab.Ask(1)));
-        Assert.Equal(asked + 2, lab.Requests.Count);
+        Assert.Equal(asked + 1, lab.Requests.Count); // the saved item, without the search
 
         var saved = lab.Saved();
         Assert.Equal(lab.Clock.GetUtcNow().ToUnixTimeMilliseconds(), saved["movie-1"].FetchedAtUnixMs);

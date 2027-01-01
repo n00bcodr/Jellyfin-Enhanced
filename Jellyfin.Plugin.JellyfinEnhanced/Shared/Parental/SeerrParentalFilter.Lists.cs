@@ -72,7 +72,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental
                 return (json, retryLater); // nothing changed: hand back the upstream bytes untouched
             }
 
-            if (removed > 0) _logger.Debug($"Parental filter removed {removed} item(s) from {plan.Container} response.");
+            if (removed > 0) _logger.Debug($"[SeerrParentalFilter] Parental filter removed {removed} item(s) from {plan.Container} response.");
             return (root.ToJsonString(RelaxedJson), retryLater);
         }
 
@@ -216,7 +216,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Parental
             var pending = tasks.Count(t => !t.IsCompletedSuccessfully) + droppedFromQueue;
             if (pending > 0)
             {
-                _logger.Debug($"Parental filter: {pending} of {tasks.Count} title lookups unresolved after {OverallBudget.TotalSeconds:0}s ({droppedFromQueue} never started); hiding them for this response.");
+                _logger.Debug($"[SeerrParentalFilter] {pending} of {tasks.Count} title lookups unresolved after {OverallBudget.TotalSeconds:0}s ({droppedFromQueue} never started); hiding them for this response.");
             }
 
             foreach (var task in tasks)

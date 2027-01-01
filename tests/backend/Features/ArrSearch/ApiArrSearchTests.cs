@@ -1503,7 +1503,7 @@ public sealed class ApiArrSearchTests : IDisposable
 
     private List<string> AuditLines() => Directory.GetFiles(_fixture.Core.Root, "JellyfinEnhanced_*.log")
         .SelectMany(File.ReadAllLines)
-        .Where(line => line.Contains("[Arr Search]", StringComparison.Ordinal) && !line.Contains("[ERROR]", StringComparison.Ordinal))
+        .Where(line => line.Contains("[INFO] [Arr Search]", StringComparison.Ordinal) || line.Contains("[WARN] [Arr Search] user ", StringComparison.Ordinal))
         .ToList();
 
     [Fact]

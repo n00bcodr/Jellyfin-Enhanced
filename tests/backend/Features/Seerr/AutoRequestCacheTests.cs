@@ -465,7 +465,7 @@ public class AutoRequestCacheTests
         await lab.Watch(season, 100);
         Assert.Equal(readable ? ["1027"] : [], lab.Requesters);
         Assert.Equal(2, lab.UserLists);
-        Assert.DoesNotContain("No Jellyseerr user found", lab.Log());
+        Assert.DoesNotContain("No Seerr user found", lab.Log());
         Assert.Equal(!readable, lab.Log().Contains("Failed to fetch users"));
     }
 }

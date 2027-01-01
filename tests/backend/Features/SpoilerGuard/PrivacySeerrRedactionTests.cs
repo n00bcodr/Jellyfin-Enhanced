@@ -1377,13 +1377,17 @@ public class PrivacySeerrRedactionTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void EpisodeStillsFollowKeepEpisodeThumbnails(bool keep)
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void EpisodeStillsFollowKeepEpisodeThumbnails(bool keep, bool? hide = null)
     {
         using var f = new Fixture(); f.GuardSeries();
         f.Config.SpoilerKeepEpisodeThumbnails = keep;
+        f.State.Prefs = new SpoilerBlurUserPrefs { HideEpisodeThumbnails = hide };
+        f.Save();
         const string Season = "{\"season_number\":2,\"episodes\":[{\"episode_number\":1,\"still_path\":\"/still.jpg\"}]}";
         var episode = f.Tmdb(Season, "tv/1433/season/2")["episodes"]![0]!;
-        Assert.Equal(keep ? "/still.jpg" : null, (string?)episode["still_path"]);
+        Assert.Equal(keep || hide == false ? "/still.jpg" : null, (string?)episode["still_path"]);
     }
 
     [Fact]

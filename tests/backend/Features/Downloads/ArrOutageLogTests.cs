@@ -56,7 +56,7 @@ public sealed class ArrOutageLogTests : IDisposable
     /// <summary>The lines about an instance, oldest first, without their time.</summary>
     private string[] Lines(string instance) => Directory.GetFiles(_seerr.Plugin.Core.Paths.Object.LogDirectoryPath, "JellyfinEnhanced_*.log")
         .SelectMany(File.ReadAllLines).Where(line => line.Contains(instance, StringComparison.Ordinal))
-        .Select(line => line[line.LastIndexOf('[')..]).ToArray();
+        .Select(line => line[(line.IndexOf("] [", StringComparison.Ordinal) + 2)..]).ToArray();
 
     [Theory]
     [InlineData("refused")][InlineData("slow")][InlineData("key")][InlineData("proxy")]
@@ -86,7 +86,7 @@ public sealed class ArrOutageLogTests : IDisposable
 
         _sonarr = Fine;
         await Asks(3);
-        Assert.Equal("[INFO] Series answers again", Lines("Series")[^1]);
+        Assert.Equal("[INFO] [Arr] Series answers again", Lines("Series")[^1]);
         Assert.Equal(4, Lines("Series").Length);
         Assert.Empty(Lines("Films"));
 
@@ -102,11 +102,11 @@ public sealed class ArrOutageLogTests : IDisposable
     {
         _radarr = path => path.EndsWith("/history", StringComparison.Ordinal) ? IntegrationTransport.Response("{}", 500) : Fine(path);
         await Asks(5);
-        Assert.Equal("[ERROR] Upstream error fetching Radarr history from Films: HTTP 500", Assert.Single(Lines("Films")));
+        Assert.Equal("[ERROR] [Arr] Upstream error fetching Radarr history from Films: HTTP 500", Assert.Single(Lines("Films")));
 
         _radarr = Fine;
         await Asks(2);
-        Assert.Equal(["[INFO] Radarr history from Films can be read again"], Lines("Films")[1..]);
+        Assert.Equal(["[INFO] [Arr] Radarr history from Films can be read again"], Lines("Films")[1..]);
     }
 
     [Fact]

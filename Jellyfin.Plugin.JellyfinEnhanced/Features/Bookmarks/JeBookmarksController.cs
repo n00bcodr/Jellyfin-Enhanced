@@ -93,12 +93,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Bookmarks
             try
             {
                 _userConfigurationManager.ReplaceUserConfiguration(authorizedUserId, "bookmark.json", userConfiguration);
-                _logger.Info($"Saved enhanced bookmarks for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to bookmark.json");
+                _logger.Info($"[Bookmarks] Saved enhanced bookmarks for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)} to bookmark.json");
                 return Ok(new { success = true, file = "bookmark.json" });
             }
             catch (Exception ex) when (ex is not UserDocumentTooLargeException)
             {
-                _logger.Error($"Failed to save enhanced bookmarks for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
+                _logger.Error($"[Bookmarks] Failed to save enhanced bookmarks for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to save enhanced bookmarks." });
             }
         }
@@ -162,12 +162,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Bookmarks
                     };
                     return 1;
                 });
-                _logger.Info($"Added bookmark {bookmarkId} for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}");
+                _logger.Info($"[Bookmarks] Added bookmark {bookmarkId} for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}");
                 return Ok(new { success = true, id = bookmarkId });
             }
             catch (Exception ex) when (ex is not UserDocumentTooLargeException)
             {
-                _logger.Error($"Failed to add bookmark for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
+                _logger.Error($"[Bookmarks] Failed to add bookmark for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to add bookmark." });
             }
         }
@@ -202,12 +202,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Bookmarks
                     return NotFound(new { success = false, removed = false, message = "No matching bookmark to remove." });
                 }
 
-                _logger.Info($"Removed bookmark {bookmarkId} for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}");
+                _logger.Info($"[Bookmarks] Removed bookmark {bookmarkId} for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}");
                 return Ok(new { success = true, removed = true });
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to remove bookmark {bookmarkId} for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
+                _logger.Error($"[Bookmarks] Failed to remove bookmark {bookmarkId} for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return StatusCode(500, new { success = false, message = "Failed to remove bookmark." });
             }
         }

@@ -321,6 +321,8 @@ These controls are server-wide. Each user picks their own triggers from the gear
 
     The free API tier is for non-commercial use and allows 1,000 requests a month (some keys get more; the Overview tab shows yours) and 30 per minute for the whole server. A commercial server needs their Commercial tier. Results are cached for weeks, so usage depends mostly on how many different titles are opened.
 
+The first visit to a title waits some seconds for its warnings. The [**Fetch Content Warnings from DoesTheDogDie** task](other-features.md#having-the-warnings-ready) can have those of new titles ready.
+
 ## Hidden Content
 
 [Pages > Hidden Content](../open-in-jellyfin.md?tab=pages&card=hidden-content){ .je-open }
@@ -409,6 +411,7 @@ Run JE's background jobs manually or choose when they run.
 |---|---|---|
 | **Fetch Ratings from MDBList** | None | MDBList master, Fetch switch, valid key, and available quota. Fetches missing/stale movie/series ratings in batches and updates the server cache. Shows as failed when MDBList could not be read completely; what came in is kept. |
 | **Sync Ratings from MDBList to Jellyfin** | None | MDBList master, Sync switch, and usable cached data. Writes Jellyfin's rating fields locally. |
+| **Fetch Content Warnings from DoesTheDogDie** | None | **Show Content Warnings** and a DoesTheDogDie key. Looks up the warnings of movies and shows added in the last 30 days, so that the first visit does not wait for them, and stops when half of the month's requests are left. Shows as failed when DoesTheDogDie did not answer for a title; what came in is kept. |
 | **Refresh Translation Cache** | Server startup | Has clients fetch their translations again: open pages at once, others when they are opened. Can be run manually. |
 | **Refresh CDN Assets** | Server startup and every 24 hours | Refreshes server-local copies of external assets; no enable switch. |
 | **Sync Tags from *arr to Jellyfin** | None | Requires **Enable Tags Sync** and configured *arr integration. See [*arr Features](../arr/arr-features.md) and [*arr Settings](../arr/arr-settings.md) for prefixes, filters, and tag removal options before running. |

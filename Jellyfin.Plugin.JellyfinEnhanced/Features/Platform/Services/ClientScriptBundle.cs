@@ -548,7 +548,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
 
                 if (content == null)
                 {
-                    logger.Warning($"Component bundle: '{path}' is listed in js/component-scripts.json but is not an embedded resource; skipping.");
+                    logger.Warning($"[ClientScript] '{path}' is listed in js/component-scripts.json but is not an embedded resource; skipping.");
                     Append($"/* ---- js/{path} (missing) ---- */\n");
                     // The jellyfish is written as its escapes so the bundle stays ASCII.
                     Append($"(function () {{ console.error(\"\\uD83E\\uDEBC Jellyfin Enhanced: Failed to load script '{path}' (not found in bundle)\"); }}),\n");
@@ -874,7 +874,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform.Services
                     }
                     catch (Exception ex)
                     {
-                        _logger.Warning($"Component bundle: brotli quality {_levels.FinalBrotli} failed, keeping quality {_levels.Brotli}: {ex.Message}");
+                        _logger.Warning($"[ClientScript] Brotli quality {_levels.FinalBrotli} failed, keeping quality {_levels.Brotli}: {ex.Message}");
                     }
                     finally
                     {

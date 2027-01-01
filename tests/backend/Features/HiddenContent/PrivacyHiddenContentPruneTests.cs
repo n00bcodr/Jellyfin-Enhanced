@@ -204,8 +204,8 @@ public class PrivacyHiddenContentPruneTests
     }
 
     [Theory]
-    [InlineData("", "CW: skipping orphan-prune for user")]
-    [InlineData("{ not json", "CW: orphan-prune failed for user")]
+    [InlineData("", "[ContinueWatching] Skipping orphan-prune for user")]
+    [InlineData("{ not json", "[ContinueWatching] Orphan-prune failed for user")]
     public async Task ACorruptFileIsLeftAsItIsAndOtherUsersAreStillPruned(string corruptText, string warning)
     {
         await using var h = await Harness.StartAsync(users: 2);
@@ -255,7 +255,7 @@ public class PrivacyHiddenContentPruneTests
         h.Remove(removed);
         h.Raise(old);
         h.Add(better);
-        await WaitUntil(() => h.LogLines("CW: orphan-prune background task failed:") == 1, "the failure warning");
+        await WaitUntil(() => h.LogLines("[ContinueWatching] Orphan-prune background task failed:") == 1, "the failure warning");
         await WaitUntil(() => !h.Read(user).Items.ContainsKey("removed") && h.Read(user).Items.GetValueOrDefault("film")?.ItemId == better.Id.ToString(), "the next try");
         Assert.Equal(["film", "kept"], h.Read(user).Items.Keys.Order());
     }
@@ -276,7 +276,7 @@ public class PrivacyHiddenContentPruneTests
         h.Remove(removed);
         h.ReleaseFirstPass();
 
-        await WaitUntil(() => h.LogLines("CW: orphan-prune background task failed:") == 1 && h.Read(user).Items.Count <= 2,
+        await WaitUntil(() => h.LogLines("[ContinueWatching] Orphan-prune background task failed:") == 1 && h.Read(user).Items.Count <= 2,
             "every removal but at most one to be pruned");
         Assert.Contains("kept", h.Read(user).Items.Keys);
     }
@@ -334,7 +334,7 @@ public class PrivacyHiddenContentPruneTests
             h.Remove(removed);
             h.ReleaseFirstPass();
 
-            await WaitUntil(() => h.LogLines($"CW: orphan-prune failed for user {failing.Id}") == 1
+            await WaitUntil(() => h.LogLines($"[ContinueWatching] Orphan-prune failed for user {failing.Id}") == 1
                 && h.Read(first).Items.Count == 1 && h.Read(last).Items.Count == 1 && h.Read(failing).Items.Count <= 2,
                 "every removal to be pruned, but at most one for the user whose save failed");
             Assert.All(h.Users, user => Assert.Contains("kept", h.Read(user).Items.Keys));
@@ -659,7 +659,7 @@ public class PrivacyHiddenContentPruneTests
         using (new FileStream(Path.Combine(h.Dir(user), HiddenFile), FileMode.Open, FileAccess.Read, FileShare.None))
         {
             h.Add(better);
-            await WaitUntil(() => h.LogLines($"CW: orphan-prune failed for user {user.Id}") > 0, "the failure");
+            await WaitUntil(() => h.LogLines($"[ContinueWatching] Orphan-prune failed for user {user.Id}") > 0, "the failure");
         }
 
         await WaitUntil(() => h.Read(user).Items.ContainsKey(better.Id.ToString()), "the entry to come back");

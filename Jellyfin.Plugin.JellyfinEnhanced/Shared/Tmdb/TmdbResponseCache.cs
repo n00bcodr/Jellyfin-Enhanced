@@ -821,7 +821,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.Tmdb
                     }
                 }
 
-                _logger?.Info($"[TMDB cache] Loaded {loaded} entries from disk");
+                _logger?.Debug($"[TMDB cache] Loaded {loaded} entries from disk");
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {

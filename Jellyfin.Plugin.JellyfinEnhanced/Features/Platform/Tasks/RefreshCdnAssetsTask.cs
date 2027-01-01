@@ -51,7 +51,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
         {
             try
             {
-                _logger.Info("[CDN] Refreshing local CDN asset cache…");
+                _logger.Debug("[CDN] Refreshing local CDN asset cache…");
                 await _cdnAssetService.RefreshKnownAsync(progress, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException)

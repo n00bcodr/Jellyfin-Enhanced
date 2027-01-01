@@ -113,12 +113,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                         return response.StatusCode == HttpStatusCode.Accepted ? AutoRequestResult.NothingToRequest : AutoRequestResult.Requested;
                     }
 
-                    _logger.Warning($"{_logTag} Jellyseerr request failed: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
+                    _logger.Warning($"{_logTag} Seerr request failed: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
                     return SeerrRequestOutcomes.ForUpstreamError(error) == SeerrRequestOutcome.Rejected ? AutoRequestResult.Refused : AutoRequestResult.Unknown;
                 }
                 catch (Exception ex)
                 {
-                    _logger.Error($"{_logTag} Exception while requesting from Jellyseerr at {url}: {ex.Message}");
+                    _logger.Error($"{_logTag} Exception while requesting from Seerr at {url}: {ex.Message}");
                     if (!SeerrRequestOutcomes.IsProvablyUnsent(ex))
                     {
                         return AutoRequestResult.Unknown;
@@ -132,7 +132,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
 
             if (!userKnown)
             {
-                _logger.Warning($"{_logTag} Could not find Jellyseerr user for Jellyfin user {jellyfinUserId}");
+                _logger.Warning($"{_logTag} Could not find Seerr user for Jellyfin user {jellyfinUserId}");
             }
 
             return AutoRequestResult.NotSent;
@@ -167,7 +167,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                 var (seerrUserId, error) = await SeerrLinkedUsers.FindAsync(httpClient, url, config.JellyseerrApiKey, normalizedJellyfinUserId, CancellationToken.None);
                 if (error != null)
                 {
-                    _logger.Warning($"{_logTag} Failed to fetch users from Jellyseerr: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
+                    _logger.Warning($"{_logTag} Failed to fetch users from Seerr: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay} — {error.Message}");
                     return null;
                 }
 
@@ -181,11 +181,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr.Services
                     return seerrUserId;
                 }
 
-                _logger.Warning($"{_logTag} No Jellyseerr user found for Jellyfin user {jellyfinUserId}");
+                _logger.Warning($"{_logTag} No Seerr user found for Jellyfin user {jellyfinUserId}");
             }
             catch (Exception ex)
             {
-                _logger.Error($"{_logTag} Exception while trying to get Jellyseerr user ID from {url}: {ex.Message}");
+                _logger.Error($"{_logTag} Exception while trying to get Seerr user ID from {url}: {ex.Message}");
             }
 
             return null;

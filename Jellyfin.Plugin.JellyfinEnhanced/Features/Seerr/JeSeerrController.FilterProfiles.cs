@@ -73,7 +73,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to save a Seerr filter profile for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
+                _logger.Error($"[Seerr] Failed to save a Seerr filter profile for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return StatusCode(500, new { error = "save" });
             }
 
@@ -100,7 +100,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             }
             catch (Exception ex)
             {
-                _logger.Error($"Failed to delete a Seerr filter profile for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
+                _logger.Error($"[Seerr] Failed to delete a Seerr filter profile for {_userDisplayResolver.ResolveUserDisplay(authorizedUserId)}: {ex.Message}");
                 return StatusCode(500, new { error = "save" });
             }
 

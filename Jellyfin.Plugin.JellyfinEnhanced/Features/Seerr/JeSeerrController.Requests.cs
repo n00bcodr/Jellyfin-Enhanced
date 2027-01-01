@@ -244,7 +244,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 }
             }
 
-            _logger.Warning($"Nothing was requested for the person chosen under \"Request As\": {(unanswered ? "Seerr did not say who that is" : "Seerr does not know them")}.");
+            _logger.Warning($"[Seerr] Nothing was requested for the person chosen under \"Request As\": {(unanswered ? "Seerr did not say who that is" : "Seerr does not know them")}.");
             return unanswered
                 ? StatusCode(502, Shared.Seerr.SeerrProxyErrorResponse.Create("unreachable", "Can't reach Seerr right now. Please try again in a moment.", Shared.Seerr.SeerrRequestOutcome.NotSent))
                 : StatusCode(409, Shared.Seerr.SeerrProxyErrorResponse.Create("request_as_unknown", "Seerr does not know the person this request is for. Nothing was requested.", Shared.Seerr.SeerrRequestOutcome.NotSent));
@@ -268,7 +268,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             if (seerr == null || seerr == Shared.Seerr.SeerrServices.SeerrOf(config) || !AdvancedRequestFields.Any(request.ContainsKey)) return (request.ToJsonString(), null);
 
             var (status, body) = Shared.Seerr.SeerrServices.NoFolder([], "Nothing was requested.");
-            _logger.Warning("Nothing was requested: the server and folder were chosen in another Seerr than the one that is set up now.");
+            _logger.Warning("[Seerr] Nothing was requested: the server and folder were chosen in another Seerr than the one that is set up now.");
             return (null, StatusCode(status, body));
         }
 
@@ -292,7 +292,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             if (folders?.FirstOrDefault(entry => entry.Number == number).Path is not { } path)
             {
                 var (status, body) = Shared.Seerr.SeerrServices.NoFolder(folders, "Nothing was requested.");
-                _logger.Warning($"Nothing was requested: {(folders == null ? "Seerr did not say what the chosen folder is" : "the chosen folder is not there any more")}.");
+                _logger.Warning($"[Seerr] Nothing was requested: {(folders == null ? "Seerr did not say what the chosen folder is" : "the chosen folder is not there any more")}.");
                 return (null, StatusCode(status, body));
             }
 
@@ -340,7 +340,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Spoiler Guard auto-on-request hook threw {ex.GetType().Name}: {ex.Message}");
+                _logger.Warning($"[SpoilerGuard] Auto-on-request hook threw {ex.GetType().Name}: {ex.Message}");
             }
         }
 
@@ -444,12 +444,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 var summary = _spoilerPendingService.AddSpoilerBlurPendingInternal(userId, jUser, mediaType, canonicalTmdb, displayName: null);
                 if (summary.WroteSomething)
                 {
-                    _logger.Info($"Spoiler Guard auto-on-request {summary.Promoted} for {mediaType}:{canonicalTmdb} by {UserDisplayResolver.FormatUserDisplay(jUser, userId.ToString("N"))}");
+                    _logger.Info($"[SpoilerGuard] Auto-on-request {summary.Promoted} for {mediaType}:{canonicalTmdb} by {UserDisplayResolver.FormatUserDisplay(jUser, userId.ToString("N"))}");
                 }
             }
             catch (Exception ex)
             {
-                _logger.Warning($"Spoiler Guard auto-on-request task threw {ex.GetType().Name}: {ex.Message}");
+                _logger.Warning($"[SpoilerGuard] Auto-on-request task threw {ex.GetType().Name}: {ex.Message}");
             }
         }
 
@@ -492,7 +492,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 }
                 catch (Exception ex)
                 {
-                    _logger.Warning($"Quota enrichment skipped ({ex.GetType().Name}): {ex.Message}");
+                    _logger.Warning($"[Seerr] Quota enrichment skipped ({ex.GetType().Name}): {ex.Message}");
                     return null;
                 }
             });
@@ -547,7 +547,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 }
                 catch (Exception ex)
                 {
-                    _logger.Warning($"ComputeNextResetAsync({mediaType}) on {url} failed ({ex.GetType().Name}): {ex.Message}");
+                    _logger.Warning($"[Seerr] ComputeNextResetAsync({mediaType}) on {url} failed ({ex.GetType().Name}): {ex.Message}");
                 }
             }
 
@@ -575,7 +575,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Seerr
                 var (content, error) = await Shared.Seerr.SeerrHttpHelper.ReadResponseAsync(response, requestUri);
                 if (error != null)
                 {
-                    _logger.Debug($"ComputeNextResetAsync({mediaType}) on {url} failed: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay}");
+                    _logger.Debug($"[Seerr] ComputeNextResetAsync({mediaType}) on {url} failed: code={error.Code} status={error.HttpStatus} cf-ray={error.CfRay}");
                     return (false, null);
                 }
 

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Models
 {
@@ -22,15 +23,20 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.DetailsProviders.Models
         /// <summary>False for failed or skipped lookups, which are retried after an hour.</summary>
         public bool Confirmed { get; set; }
         public long FetchedAtUnixMs { get; set; }
+        /// <summary>Looked up by the scheduled task: for whoever opens the title it counts for a day only.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool LookedUpAhead { get; set; }
         /// <summary>When a refresh of a found title failed: the warnings on record are kept and the title is tried
         /// again from this time on. Null otherwise. In memory only: neither stored nor sent.</summary>
         internal long? RetryAfterUnixMs { get; init; }
+        /// <summary>DoesTheDogDie did answer, but with nothing to use about this title. In memory only, too.</summary>
+        internal bool NothingUsable { get; init; }
 
         /// <summary>This answer, kept after a refresh failed, with the time of the next attempt.</summary>
-        internal DddCacheEntry KeptUntil(long retryAfterUnixMs) => new()
+        internal DddCacheEntry KeptUntil(long retryAfterUnixMs, bool nothingUsable) => new()
         {
             Found = Found, ItemId = ItemId, Name = Name, Topics = Topics, Confirmed = Confirmed,
-            FetchedAtUnixMs = FetchedAtUnixMs, RetryAfterUnixMs = retryAfterUnixMs,
+            FetchedAtUnixMs = FetchedAtUnixMs, LookedUpAhead = LookedUpAhead, RetryAfterUnixMs = retryAfterUnixMs, NothingUsable = nothingUsable,
         };
     }
 

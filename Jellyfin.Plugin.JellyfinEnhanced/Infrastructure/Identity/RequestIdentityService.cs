@@ -501,7 +501,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Infrastructure.Identity
 
         private void WarnRateLimited(string key, string message)
         {
-            if (_warned.TryAdd(key, true)) _logger.Warning(message);
+            if (_warned.TryAdd(key, true)) _logger.Warning($"[RequestIdentity] {message}");
         }
     }
 }

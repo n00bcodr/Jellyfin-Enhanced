@@ -63,19 +63,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
             if (!IsFeatureEnabled(config))
             {
-                _logger.Info("[Jellyseerr User Import] Auto-import is disabled in plugin configuration.");
+                _logger.Info("[Seerr User Import] Auto-import is disabled in plugin configuration.");
                 progress?.Report(100);
                 return;
             }
 
             if (string.IsNullOrEmpty(config.JellyseerrUrls) || string.IsNullOrEmpty(config.JellyseerrApiKey))
             {
-                _logger.Warning("[Jellyseerr User Import] Jellyseerr URL or API key not configured.");
+                _logger.Warning("[Seerr User Import] Seerr URL or API key not configured.");
                 progress?.Report(100);
                 return;
             }
 
-            _logger.Info("[Jellyseerr User Import] Starting Jellyseerr user import task...");
+            _logger.Info("[Seerr User Import] Starting Seerr user import task...");
             progress?.Report(0);
 
             var urls = SeerrAddresses.Parse(config.JellyseerrUrls, SeerrAddressSeparators.Lines);
@@ -86,7 +86,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
                 .Where(id => !blockedIds.Contains(id))
                 .ToList();
 
-            _logger.Info($"[Jellyseerr User Import] Found {jellyfinUsers.Count} Jellyfin users ({userIds.Count} after excluding {blockedIds.Count} blocked).");
+            _logger.Info($"[Seerr User Import] Found {jellyfinUsers.Count} Jellyfin users ({userIds.Count} after excluding {blockedIds.Count} blocked).");
             progress?.Report(25);
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -103,17 +103,17 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.ScheduledTasks
 
             if (importResult.Unanswered)
             {
-                _logger.Warning("[Jellyseerr User Import] Seerr gave no clear answer; the import may still be running there.");
+                _logger.Warning("[Seerr User Import] Seerr gave no clear answer; the import may still be running there.");
                 // "Completed" in Scheduled Tasks would say that the users are there.
                 throw new SeerrTaskException("Seerr did not say whether it imported the users. The import may still be running there.");
             }
             else if (importResult.Completed)
             {
-                _logger.Info($"[Jellyseerr User Import] Completed. {importResult.Imported} new user(s) imported out of {userIds.Count} sent. Errors: {importResult.Errors.Count}");
+                _logger.Info($"[Seerr User Import] Completed. {importResult.Imported} new user(s) imported out of {userIds.Count} sent. Errors: {importResult.Errors.Count}");
             }
             else
             {
-                _logger.Warning("[Jellyseerr User Import] Import failed on all configured Jellyseerr URLs.");
+                _logger.Warning("[Seerr User Import] Import failed on all configured Seerr URLs.");
                 throw new SeerrTaskException("No Seerr address took the users, so none was imported.");
             }
 
