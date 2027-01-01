@@ -13,7 +13,7 @@ public class PublicCacheTests
     {
         ["Features/Chrome/JeChromeController.cs"] = (1, "the server's branding pictures"),
         ["Features/MediaTags/JeMediaTagsController.cs"] = (1, "logos of studios and networks"),
-        ["Features/MediaTags/JeMediaTagsController.QualityImages.cs"] = (1, "the administrator's pictures for the quality tags"),
+        ["Features/MediaTags/JeMediaTagsController.TagImages.cs"] = (1, "the administrator's pictures for the quality tags and awards"),
         ["Features/Platform/JePlatformController.Assets.cs"] = (3, "JE's own scripts, styles and icons"),
     };
 

@@ -94,12 +94,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
             return matcher.Rules.Select((rule, i) => new BootstrapCustomTagSource { Id = matcher.Ids[i], Match = rule.Match, Value = rule.Value }).ToArray();
         }
 
-        /// <summary>The quality tag images for the web (label -> slug, version and size), or null when there are none.</summary>
-        private static Dictionary<string, BootstrapQualityTagImage>? PublicQualityTagImages()
+        /// <summary>A group's tag images for the web (label -> slug, version and size), or null when there are none.</summary>
+        private static Dictionary<string, BootstrapTagImage>? PublicTagImages(TagImageStore store)
         {
-            var images = QualityTagImageStore.Current;
+            var images = store.Current;
             return images.Any
-                ? images.All.ToDictionary(i => i.Label, i => new BootstrapQualityTagImage { Slug = i.Slug, Version = i.Version, Width = i.Width, Height = i.Height }, StringComparer.Ordinal)
+                ? images.All.ToDictionary(i => i.Label, i => new BootstrapTagImage { Slug = i.Slug, Version = i.Version, Width = i.Width, Height = i.Height }, StringComparer.Ordinal)
                 : null;
         }
 
@@ -378,7 +378,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Platform
                 // Tag text: the chip text an administrator set instead of a tag's own (canonical JSON; null = none)
                 TagTextOverrides = TagTextRules.Normalize(config.TagTextOverrides),
                 // Quality tag images (#958): label -> the image the web shows instead of that chip's text (null = none)
-                QualityTagImages = PublicQualityTagImages(),
+                QualityTagImages = PublicTagImages(TagImageStore.Quality),
+                AwardsTagImages = PublicTagImages(TagImageStore.Awards),
                 TagLabelDensity = TagLayoutRules.NormalizeDensity(config.TagLabelDensity),
                 TagScale = TagLayoutRules.NormalizeScale(config.TagScale),
                 TagGap = TagLayoutRules.NormalizeGap(config.TagGap),

@@ -3061,7 +3061,7 @@ ${scoped} {${original}}` : rule;
   }
 
   // client/src/features/media-tags/layout/layout-setting.ts
-  var READ = /^[tT]ag(?!s|Style|Cache|Offered)|TagsPosition$|^[rR]atingTagsOn|^[lL]ogoTagsMaxLogos$|^QualityTagImages$/;
+  var READ = /^[tT]ag(?!s|Style|Cache|Offered)|TagsPosition$|^[rR]atingTagsOn|^[lL]ogoTagsMaxLogos$|^(?:Quality|Awards)TagImages$/;
   var decidesLayout = (name) => READ.test(name);
 
   // client/src/features/media-tags/layout/looks.ts
@@ -3302,25 +3302,29 @@ ${scoped} {${original}}` : rule;
     return { hostsOnScreen, presentLater };
   }
 
-  // client/src/features/media-tags/layout/quality-images.ts
-  var QUALITY_IMAGE_MAX_ASPECT = 5;
-  var qualityImageBoxSupported = null;
-  function qualityImageBox() {
-    if (qualityImageBoxSupported === null) {
+  // client/src/features/media-tags/layout/tag-images.ts
+  var IMAGE_MAX_ASPECT = 5;
+  var imageBoxSupported = null;
+  function imageBox() {
+    if (imageBoxSupported === null) {
       const css = typeof CSS !== "undefined" && typeof CSS.supports === "function" ? CSS : null;
-      qualityImageBoxSupported = !!css && css.supports("aspect-ratio", "2 / 1") && css.supports("writing-mode", "vertical-lr");
+      imageBoxSupported = !!css && css.supports("aspect-ratio", "2 / 1") && css.supports("writing-mode", "vertical-lr");
     }
-    return qualityImageBoxSupported;
+    return imageBoxSupported;
   }
-  var QUALITY_IMAGE_PAINT = ["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-origin", "background-clip", "border-color", "box-shadow", "outline", "aspect-ratio"];
-  function applyQualityImages(node, images, enabled) {
-    if (!images || !enabled) return;
-    const boxed = qualityImageBox();
+  var IMAGE_PAINT = ["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-origin", "background-clip", "border-color", "box-shadow", "outline", "--je-tag-ring-color", "aspect-ratio"];
+  var LABEL_OF = {
+    quality: (chip) => chip.classList.contains("quality-overlay-label") ? chip.dataset.quality : void 0,
+    awards: (chip) => chip.classList.contains("awards-tag") ? chip.dataset.jeAward : void 0
+  };
+  function applyTagImages(group, node, images) {
+    if (!images?.any(group)) return;
+    const boxed = imageBox();
     for (const chip of childrenOf(node)) {
-      if (!chip.classList.contains("quality-overlay-label")) continue;
-      const image = images.of(chip.dataset.quality);
+      const image = images.of(group, LABEL_OF[group](chip));
       if (!image) continue;
       const text = chip.textContent || "";
+      const own = [...chip.childNodes];
       const doc = chip.ownerDocument;
       const img = doc.createElement("img");
       img.className = "je-quality-image";
@@ -3332,8 +3336,8 @@ ${scoped} {${original}}` : rule;
       img.draggable = false;
       img.onerror = () => {
         chip.classList.remove("je-quality-image-chip", "je-quality-image-box");
-        for (const prop of [...QUALITY_IMAGE_PAINT, "background", "border", "padding"]) chip.style.removeProperty(prop);
-        chip.textContent = text;
+        for (const prop of [...IMAGE_PAINT, "background", "border", "padding"]) chip.style.removeProperty(prop);
+        chip.replaceChildren(...own);
       };
       const label = doc.createElement("span");
       label.className = "je-quality-image-text";
@@ -3341,8 +3345,8 @@ ${scoped} {${original}}` : rule;
       chip.replaceChildren(img, label);
       chip.classList.add("je-quality-image-chip");
       if (boxed) {
-        const ratio = Math.min(image.width / image.height, QUALITY_IMAGE_MAX_ASPECT);
-        const size = image.width / image.height > QUALITY_IMAGE_MAX_ASPECT ? "contain" : "100% 100%";
+        const ratio = Math.min(image.width / image.height, IMAGE_MAX_ASPECT);
+        const size = image.width / image.height > IMAGE_MAX_ASPECT ? "contain" : "100% 100%";
         chip.classList.add("je-quality-image-box");
         const url = `url("${String(image.src).replace(/["\\\n\r]/g, (c) => encodeURIComponent(c))}")`;
         const paint = [
@@ -3356,16 +3360,20 @@ ${scoped} {${original}}` : rule;
           ["border-color", "transparent"],
           ["box-shadow", "none"],
           ["outline", "none"],
+          ["--je-tag-ring-color", "transparent"],
           ["aspect-ratio", `${Math.round(ratio * 1e4) / 1e4} / 1`]
         ];
         for (const [prop, value] of paint) chip.style.setProperty(prop, value, "important");
       } else {
-        const paint = [["background", "none"], ["border", "0"], ["box-shadow", "none"], ["padding", "0"], ["outline", "none"]];
+        const paint = [["background", "none"], ["border", "0"], ["box-shadow", "none"], ["padding", "0"], ["outline", "none"], ["--je-tag-ring-color", "transparent"]];
         for (const [prop, value] of paint) chip.style.setProperty(prop, value, "important");
       }
       if (!chip.title) chip.title = text;
     }
   }
+
+  // client/src/features/media-tags/pipeline/tag-images.ts
+  var takesImages = (group) => group === "quality" || group === "awards";
 
   // client/src/features/media-tags/layout/present.ts
   var PILL_MAX_FACTS = 3;
@@ -3425,7 +3433,7 @@ ${scoped} {${original}}` : rule;
         }
       }
       applyTextOverrides(group, node);
-      if (group === "quality") applyQualityImages(node, JE.core.tagImages, !!JE.pluginConfig?.QualityTagImages);
+      if (takesImages(group)) applyTagImages(group, node, JE.core.tagImages);
       const cap = conf.caps[group];
       if (cap > 0) {
         while (node.children.length > cap)

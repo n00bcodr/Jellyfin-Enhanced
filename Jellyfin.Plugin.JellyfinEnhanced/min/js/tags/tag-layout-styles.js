@@ -1,7 +1,7 @@
 (() => {
-"use strict";(()=>{function q(i){let a=window.JellyfinEnhanced?.core?.sharedModules?.[i];if(!a)throw new Error(`${i} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);return a}function _(i,a){return i[a]}var X=q("features/media-tags/host");var H=_(X,"tagRuntimeHost");var B=[".quality-overlay-label",".rating-tag",".age-rating-tag",".status-tag",".awards-tag",".je-logo-chip",".custom-tag",".language-chip"],b=[...B,".genre-tag"],E=[...b,".language-flag",".awards-link",".language-link",".je-tag-more"],F=E.map(i=>`:where(${i})`);function N(i){let a=(r,o,I="")=>o.map(U=>`${r}${U}${I}`).join(", "),n=":where([data-je-group])",k=":is(:is(.card, .listItem):is(:hover, :focus-within), .je-tag-reveal)",R="body.je-tags-hide-on-hover .card:hover",A=':is(.je-mtp, .je-tie-side)[data-je-hide-on-hover="true"] .je-tag-reveal',e=".je-tag-host > .je-tag-slot",t=r=>`.je-tag-host[data-je-layout="${r}"] > .je-tag-slot`,w=".cardScalable:has(.countIndicator, .playedIndicator) > .je-tag-host",u="@supports not selector(:has(*))",g=".cardScalable > .je-tag-host",p=r=>`max(${r} + clamp(20px, 3vw, 30px) * var(--je-tag-scale, 1), 2em + 2px)`,C="max(clamp(20px, 3vw, 30px), 2em - 2px)",P=`${e}:is([data-je-slot="tl"], [data-je-slot="tr"], [data-je-slot="bl"], [data-je-slot="br"])`,v=`:is([data-je-group="rating"], [data-je-group="ageRating"], [data-je-group="status"])${n}`,h=r=>`.je-tag-host[data-je-legacy] > .je-tag-slot[data-je-slot="${r}"] > ${v}`,l='.je-tag-host[data-je-layout="corners"][data-je-edge] > .je-tag-slot',O=`border-top-color: transparent !important; --je-flush-clip-top: -1px;
+"use strict";(()=>{function L(i){let a=window.JellyfinEnhanced?.core?.sharedModules?.[i];if(!a)throw new Error(`${i} is not in JE.core.sharedModules: load its provider first (client/shared-modules.json)`);return a}function _(i,a){return i[a]}var X=L("features/media-tags/host");var H=_(X,"tagRuntimeHost");var B=[".quality-overlay-label",".rating-tag",".age-rating-tag",".status-tag",".awards-tag",".je-logo-chip",".custom-tag",".language-chip"],b=[...B,".genre-tag"],E=[...b,".language-flag",".awards-link",".language-link",".je-tag-more"],F=E.map(i=>`:where(${i})`);function N(i){let a=(r,o,I="")=>o.map(U=>`${r}${U}${I}`).join(", "),n=":where([data-je-group])",k=":is(:is(.card, .listItem):is(:hover, :focus-within), .je-tag-reveal)",R="body.je-tags-hide-on-hover .card:hover",A=':is(.je-mtp, .je-tie-side)[data-je-hide-on-hover="true"] .je-tag-reveal',e=".je-tag-host > .je-tag-slot",t=r=>`.je-tag-host[data-je-layout="${r}"] > .je-tag-slot`,w=".cardScalable:has(.countIndicator, .playedIndicator) > .je-tag-host",u="@supports not selector(:has(*))",g=".cardScalable > .je-tag-host",p=r=>`max(${r} + clamp(20px, 3vw, 30px) * var(--je-tag-scale, 1), 2em + 2px)`,C="max(clamp(20px, 3vw, 30px), 2em - 2px)",P=`${e}:is([data-je-slot="tl"], [data-je-slot="tr"], [data-je-slot="bl"], [data-je-slot="br"])`,v=`:is([data-je-group="rating"], [data-je-group="ageRating"], [data-je-group="status"])${n}`,h=r=>`.je-tag-host[data-je-legacy] > .je-tag-slot[data-je-slot="${r}"] > ${v}`,l='.je-tag-host[data-je-layout="corners"][data-je-edge] > .je-tag-slot',O=`border-top-color: transparent !important; --je-flush-clip-top: -1px;
                 --je-flush-ring-top: 0px; --je-flush-ring-content: ''; --je-tag-ring-outline: transparent;
-                border-top-left-radius: 0; border-top-right-radius: 0;`,S='.je-tag-host[data-je-layout="corners"][data-je-edge="flush"] > .je-tag-slot',j=".je-tag-host[data-je-flow]:not([data-je-live])",d=`${j} > .je-tag-slot`,$=`${d}:is([data-je-slot="bl"], [data-je-slot="br"])`,z=12,m="var(--je-snap-x, 0px)",c="var(--je-snap-y, 0px)",s=":is(.awards-link, .language-link)",x=[".awards-tag",".language-chip"],T=[".je-tag-fit-text",".custom-tag-text",".rating-text"],M=[".rating-tag",".quality-overlay-label",".age-rating-tag",".status-tag"],f=`:is(${e}[data-je-slot="poster"], ${e}[data-je-slot="corner"], .je-tag-host[data-je-layout="minimal"] > .je-tag-slot[data-je-slot="top"])`,y=(r,o="")=>[a(`${r} [data-je-group][data-je-group] > `,b,o),a(`${r} [data-je-group] > ${s} > `,x,o),`${r} .je-tag-more.je-tag-more.je-tag-more${o}`].join(", ");function L(r=""){let o=r?`${r} ${S}`:S;return`
+                border-top-left-radius: 0; border-top-right-radius: 0;`,S='.je-tag-host[data-je-layout="corners"][data-je-edge="flush"] > .je-tag-slot',j=".je-tag-host[data-je-flow]:not([data-je-live])",d=`${j} > .je-tag-slot`,$=`${d}:is([data-je-slot="bl"], [data-je-slot="br"])`,z=12,m="var(--je-snap-x, 0px)",c="var(--je-snap-y, 0px)",s=":is(.awards-link, .language-link)",x=[".awards-tag",".language-chip"],T=[".je-tag-fit-text",".custom-tag-text",".rating-text"],M=[".rating-tag",".quality-overlay-label",".age-rating-tag",".status-tag"],f=`:is(${e}[data-je-slot="poster"], ${e}[data-je-slot="corner"], .je-tag-host[data-je-layout="minimal"] > .je-tag-slot[data-je-slot="top"])`,y=(r,o="")=>[a(`${r} [data-je-group][data-je-group] > `,b,o),a(`${r} [data-je-group] > ${s} > `,x,o),`${r} .je-tag-more.je-tag-more.je-tag-more${o}`].join(", ");function q(r=""){let o=r?`${r} ${S}`:S;return`
             /* Flush removes the visible edge seam while preserving the chip's
                border-box metrics. Clip only the touching sides of its shadow;
                the inward sides keep the group's original border and shadow.
@@ -334,7 +334,7 @@
                     top: ${p("var(--je-edge)")};
                 }
             }
-            ${L()}
+            ${q()}
             ${S}[data-je-slot="tc"] { top: var(--je-anchor-top, 0px); align-items: flex-start; overflow: visible; }
             /* A flush status chip rides above the count and watched badges. */
             .je-tag-host[data-je-layout="corners"][data-je-edge="flush"][data-je-status-top] { z-index: 3; }
@@ -485,6 +485,7 @@
             /* Awards and logos take the strip's chip box too: a taller chip could never share the
                reserved two rows, so it would end the strip after its first row. */
             html .je-tag-caption .awards-tag {
+                --je-award-image-height: 1.15em + 4px * var(--je-tag-scale, 1);
                 font-size: calc(clamp(9px, 6.4cqw, 11.5px) * var(--je-tag-scale, 1));
                 line-height: 1.15;
                 padding: calc(2px * var(--je-tag-scale, 1)) calc(5px * var(--je-tag-scale, 1));
@@ -493,6 +494,7 @@
                 gap: calc(3px * var(--je-tag-scale, 1));
             }
             html .je-tag-caption .awards-tag-logo { width: 1.15em; height: 1.15em; flex-basis: 1.15em; }
+            html .je-tag-caption .awards-tag.je-quality-image-box .je-quality-image-text { height: 1.15em; line-height: 1.15; }
             html .je-tag-caption .je-logo-chip {
                 height: calc(clamp(9px, 6.4cqw, 11.5px) * 1.15 * var(--je-tag-scale, 1) + 4px * var(--je-tag-scale, 1));
                 font-size: calc(clamp(9px, 6.4cqw, 11.5px) * var(--je-tag-scale, 1));
@@ -684,5 +686,5 @@
             @media (prefers-reduced-motion: reduce) {
                 ${e}, .je-tag-host > .je-tag-more-tip { transition: none; }
             }
-        `;return i.core.tagLayout?.preserveLegacySizing?.(r)||r}i.core?.tagLayout&&(i.core.tagLayout.buildStyles=G,i.core.tagLayout.buildFlushStyles=L)}N(H());})();
+        `;return i.core.tagLayout?.preserveLegacySizing?.(r)||r}i.core?.tagLayout&&(i.core.tagLayout.buildStyles=G,i.core.tagLayout.buildFlushStyles=q)}N(H());})();
 })();

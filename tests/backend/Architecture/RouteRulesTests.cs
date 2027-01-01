@@ -35,6 +35,7 @@ public class RouteRulesTests(ITestOutputHelper output)
         ["GetCalendarUserDataForEvents"] = (BodyLimits.CalendarView, "every event of a view"),
         ["UploadBrandingImage"] = (BodyLimits.BrandingUpload, "an image of 10 MB"),
         ["UploadQualityTagImage"] = (2 * 1024 * 1024 + (64 * 1024), "an image"),
+        ["UploadAwardsTagImage"] = (2 * 1024 * 1024 + (64 * 1024), "an image"),
     };
 
     /// <summary>Routes that ask whether the caller is an administrator and answer everybody, with the difference.</summary>

@@ -8,27 +8,30 @@ using SkiaSharp;
 
 namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
 {
-    /// <summary>One administrator-uploaded quality tag image (#958).</summary>
-    /// <param name="Label">The quality catalog label it stands for ("4K", "ATMOS").</param>
+    /// <summary>One administrator-uploaded tag image (#958).</summary>
+    /// <param name="Label">The Tag Styles label it stands for ("4K", "ATMOS", "oscar").</param>
     /// <param name="Slug">The file name stem, from the server's allowlist ("4k", "atmos").</param>
     /// <param name="Version">A hash of the stored file: changes whenever the image does.</param>
     /// <param name="Width">Pixel width.</param>
     /// <param name="Height">Pixel height.</param>
-    public sealed record QualityTagImage(string Label, string Slug, string Version, int Width, int Height)
+    public sealed record TagImage(string Label, string Slug, string Version, int Width, int Height)
     {
-        /// <summary>Identity of this exact image: slug and version (renderer cache and tile keys).</summary>
-        public string Key => Slug + "@" + Version;
+        /// <summary>What the key starts with, so two groups never share one: empty for quality tags, "awards/" for awards.</summary>
+        public string KeyPrefix { get; init; } = string.Empty;
+
+        /// <summary>Identity of this exact image: its group, slug and version (renderer cache and tile keys).</summary>
+        public string Key => KeyPrefix + Slug + "@" + Version;
     }
 
-    /// <summary>The quality tag images in use (immutable), by catalog label.</summary>
-    public sealed class QualityTagImageSet
+    /// <summary>The images of one tag group in use (immutable), by label.</summary>
+    public sealed class TagImageSet
     {
         /// <summary>No images.</summary>
-        public static readonly QualityTagImageSet Empty = new(new Dictionary<string, QualityTagImage>(StringComparer.Ordinal));
+        public static readonly TagImageSet Empty = new(new Dictionary<string, TagImage>(StringComparer.Ordinal));
 
-        private readonly Dictionary<string, QualityTagImage> _images;
+        private readonly Dictionary<string, TagImage> _images;
 
-        internal QualityTagImageSet(Dictionary<string, QualityTagImage> images)
+        internal TagImageSet(Dictionary<string, TagImage> images)
         {
             _images = images;
             Digest = string.Join("\u001f", images.Values.OrderBy(i => i.Slug, StringComparer.Ordinal).Select(i => i.Key));
@@ -38,26 +41,43 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
         public bool Any => _images.Count > 0;
 
         /// <summary>Every image.</summary>
-        public IReadOnlyCollection<QualityTagImage> All => _images.Values;
+        public IReadOnlyCollection<TagImage> All => _images.Values;
 
         /// <summary>A stable text of every image and its version, for settings digests (empty when none).</summary>
         public string Digest { get; }
 
-        /// <summary>The image of a quality catalog label, or null to keep the text chip.</summary>
-        /// <param name="label">A catalog label (TagHiddenRules.QualityLabel), or null.</param>
+        /// <summary>The image of a label, or null to keep the text chip.</summary>
+        /// <param name="label">A label (TagHiddenRules.QualityLabel, or an award id), or null.</param>
         /// <returns>The image, or null.</returns>
-        public QualityTagImage? Of(string? label) => label is not null && _images.TryGetValue(label, out var image) ? image : null;
+        public TagImage? Of(string? label) => label is not null && _images.TryGetValue(label, out var image) ? image : null;
     }
 
     /// <summary>
-    /// Administrator-uploaded images that replace a quality tag's text, on the web and in native posters (#958).
-    /// One PNG per quality catalog label in the plugin's own folder of the configuration directory (kept across
-    /// plugin updates), named by a slug from the server's allowlist, never by anything the client sends. An upload
-    /// must decode as a PNG or WebP within the size limits; it is stored re-encoded as PNG, so nothing but pixels
-    /// is ever written or served. Files are read once and kept as an immutable snapshot that every write replaces.
+    /// Administrator-uploaded images that replace a tag's own chip, on the web and in native posters (#958): one store
+    /// for quality tags and one for awards. Each keeps one PNG per label in its own folder of the configuration
+    /// directory (kept across plugin updates), named by a slug from the server's allowlist, never by anything the
+    /// client sends. An upload must decode as a PNG or WebP within the size limits; it is stored re-encoded as PNG, so
+    /// nothing but pixels is ever written or served. Files are read once and kept as an immutable snapshot that every
+    /// write replaces.
     /// </summary>
-    public static class QualityTagImageStore
+    public sealed class TagImageStore
     {
+        /// <summary>The quality tag images, by catalog label ("4K").</summary>
+        public static readonly TagImageStore Quality = new("quality tag", "quality_tag_images", string.Empty,
+            () => TagStyleCatalog.Quality.Select(q => (q.Label, q.Label)),
+            QualityPlace);
+
+        private static (string Category, int? Rank) QualityPlace(string label)
+        {
+            var (category, rank) = Resolution.QualityTagRules.CategoryOfLabel(label);
+            return (category, rank == int.MaxValue ? null : rank);
+        }
+
+        /// <summary>The Awards images, by award id ("oscar").</summary>
+        public static readonly TagImageStore Awards = new("award", "awards_tag_images", "awards/",
+            () => TagStyleKeys.AwardLabels,
+            label => ("awards", TagStyleKeys.AwardLabels.Select(l => l.Key).ToList().IndexOf(label)));
+
         /// <summary>Largest upload accepted.</summary>
         public const long MaxFileBytes = 1024 * 1024;
 
@@ -79,58 +99,59 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
         /// <summary>The version a request names for a tag without an image.</summary>
         public const string NoImage = "none";
 
-        private const string FolderName = "quality_tag_images";
+        private readonly object _gate = new();
+        private readonly string _noun;
+        private readonly string _keyPrefix;
+        private readonly Lazy<IReadOnlyList<(string Label, string Name, string Slug)>> _labels;
+        private readonly Func<string, (string Category, int? Rank)> _place;
+        private volatile TagImageSet? _current;
 
-        private static readonly object Gate = new();
-        private static readonly Lazy<Dictionary<string, string>> SlugByLabel = new(BuildSlugs);
-        private static volatile QualityTagImageSet? _current;
+        private TagImageStore(string noun, string folder, string keyPrefix, Func<IEnumerable<(string Label, string Name)>> labels, Func<string, (string Category, int? Rank)> place)
+        {
+            _noun = noun;
+            _keyPrefix = keyPrefix;
+            _labels = new(() => BuildSlugs(labels()));
+            _place = place;
+            DirectoryProvider = () => DefaultDirectory(folder);
+        }
 
         /// <summary>Where the images live; tests point it at a temporary folder. Null or empty when unknown.</summary>
-        internal static Func<string?> DirectoryProvider { get; set; } = DefaultDirectory;
+        internal Func<string?> DirectoryProvider { get; set; }
+
+        /// <summary>What a tag of this group is called in messages ("quality tag", "award").</summary>
+        public string Noun => _noun;
 
         /// <summary>The images in use now.</summary>
-        public static QualityTagImageSet Current
+        public TagImageSet Current
         {
             get
             {
                 var current = _current;
                 if (current is not null) return current;
-                lock (Gate)
+                lock (_gate)
                 {
                     return _current ??= Load();
                 }
             }
         }
 
-        /// <summary>Every quality catalog label with its slug, in catalog order.</summary>
-        public static IReadOnlyList<(string Label, string Slug)> Labels => TagStyleCatalog.Quality.Select(q => (q.Label, SlugByLabel.Value[q.Label])).ToList();
+        /// <summary>Every label with its name and slug, in catalog order.</summary>
+        public IReadOnlyList<(string Label, string Name, string Slug)> Labels => _labels.Value;
 
         /// <summary>
-        /// The quality category of a catalog label (resolution, dynamicRange, videoCodec, audioInfo, source,
-        /// specialFormat, edition or other), which the admin list groups by.
+        /// Where the admin list puts a label: its group (a quality category such as resolution or videoCodec, or
+        /// awards) and its zero-based rank there (the order chips stack in), null for editions and other labels.
         /// </summary>
-        /// <param name="label">A catalog label.</param>
-        /// <returns>The category key.</returns>
-        public static string CategoryOf(string label) => Resolution.QualityTagRules.CategoryOfLabel(label).Category;
+        /// <param name="label">A label of this store.</param>
+        /// <returns>The category key and the rank.</returns>
+        public (string Category, int? Rank) PlaceOf(string label) => _place(label);
 
-        /// <summary>Where a label sits in its category's order (the order chips stack in), or null for editions and other labels.</summary>
-        /// <param name="label">A catalog label.</param>
-        /// <returns>The zero-based rank, or null.</returns>
-        public static int? RankOf(string label) => Resolution.QualityTagRules.CategoryOfLabel(label).Rank is var rank && rank != int.MaxValue ? rank : null;
-
-        /// <summary>The catalog label of a slug, or null when the slug is not on the allowlist.</summary>
+        /// <summary>The label of a slug, or null when the slug is not on the allowlist.</summary>
         /// <param name="slug">A slug from a request.</param>
         /// <returns>The label, or null.</returns>
-        public static string? LabelOf(string? slug)
-        {
-            if (string.IsNullOrEmpty(slug)) return null;
-            foreach (var (label, s) in SlugByLabel.Value)
-            {
-                if (string.Equals(s, slug, StringComparison.Ordinal)) return label;
-            }
+        public string? LabelOf(string? slug) => string.IsNullOrEmpty(slug) ? null : Labels.FirstOrDefault(l => string.Equals(l.Slug, slug, StringComparison.Ordinal)).Label;
 
-            return null;
-        }
+        private string? SlugOf(string label) => Labels.FirstOrDefault(l => string.Equals(l.Label, label, StringComparison.Ordinal)).Slug;
 
         /// <summary>The file name stem of a label: lower case, letters and digits, "+" as "plus", the rest as hyphens.</summary>
         /// <param name="label">A catalog label.</param>
@@ -154,12 +175,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
         /// <param name="error">Why it was refused; null when the tag holds another image than expected.</param>
         /// <param name="expected">The version it replaces (<see cref="NoImage"/> for none), or null for whatever is there.</param>
         /// <returns>The stored image, or null when refused.</returns>
-        public static QualityTagImage? Store(string label, byte[] data, out string? error, string? expected = null)
+        public TagImage? Store(string label, byte[] data, out string? error, string? expected = null)
         {
             ArgumentNullException.ThrowIfNull(data);
-            if (!SlugByLabel.Value.TryGetValue(label, out var slug))
+            if (SlugOf(label) is not { } slug)
             {
-                error = "Unknown quality tag.";
+                error = $"Unknown {_noun}.";
                 return null;
             }
 
@@ -172,7 +193,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
                 return null;
             }
 
-            lock (Gate)
+            lock (_gate)
             {
                 if (!Holds(label, expected)) return null;
                 Directory.CreateDirectory(dir);
@@ -190,12 +211,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
         /// <param name="label">A catalog label.</param>
         /// <param name="expected">The version to remove, or null for whatever is there.</param>
         /// <returns>True when there was one; null when the tag holds another image than expected.</returns>
-        public static bool? Remove(string label, string? expected = null)
+        public bool? Remove(string label, string? expected = null)
         {
-            if (!SlugByLabel.Value.TryGetValue(label, out var slug)) return false;
+            if (SlugOf(label) is not { } slug) return false;
             var dir = DirectoryProvider();
             if (string.IsNullOrEmpty(dir)) return false;
-            lock (Gate)
+            lock (_gate)
             {
                 if (!Holds(label, expected)) return null;
                 var path = Path.Combine(dir, slug + ".png");
@@ -206,16 +227,18 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
             }
         }
 
-        private static bool Holds(string label, string? expected) => expected is null || expected == (Current.Of(label)?.Version ?? NoImage);
+        private bool Holds(string label, string? expected) => expected is null || expected == (Current.Of(label)?.Version ?? NoImage);
 
-        /// <summary>The stored file of an image key (slug@version), or null when that exact version is gone.</summary>
-        /// <param name="key">An image key.</param>
+        /// <summary>The stored file of an image key of any group, or null when that exact version is gone.</summary>
+        /// <param name="key">An image key (<see cref="TagImage.Key"/>).</param>
         /// <returns>The PNG bytes, or null.</returns>
-        public static byte[]? ReadBytes(string key)
+        public static byte[]? ReadBytes(string key) => (key.StartsWith(Awards._keyPrefix, StringComparison.Ordinal) ? Awards : Quality).Read(key);
+
+        private byte[]? Read(string key)
         {
             var at = key.IndexOf('@', StringComparison.Ordinal);
-            if (at <= 0) return null;
-            var slug = key[..at];
+            if (at <= _keyPrefix.Length) return null;
+            var slug = key[_keyPrefix.Length..at];
             if (LabelOf(slug) is null) return null;
             var path = PathOf(slug);
             if (path is null) return null;
@@ -234,7 +257,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
         /// <summary>The path of a slug's file, or null when the folder is unknown or the file is missing.</summary>
         /// <param name="slug">An allowlisted slug.</param>
         /// <returns>The path, or null.</returns>
-        public static string? PathOf(string slug)
+        public string? PathOf(string slug)
         {
             var dir = DirectoryProvider();
             if (string.IsNullOrEmpty(dir) || LabelOf(slug) is null) return null;
@@ -243,9 +266,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
         }
 
         /// <summary>Reads the folder again (tests, and after files changed by hand).</summary>
-        public static void Reload()
+        public void Reload()
         {
-            lock (Gate)
+            lock (_gate)
             {
                 _current = Load();
             }
@@ -317,12 +340,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
 
         private static string VersionOf(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes).AsSpan(0, 8));
 
-        private static QualityTagImageSet Load()
+        private TagImageSet Load()
         {
             var dir = DirectoryProvider();
-            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return QualityTagImageSet.Empty;
-            var images = new Dictionary<string, QualityTagImage>(StringComparer.Ordinal);
-            foreach (var (label, slug) in SlugByLabel.Value)
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return TagImageSet.Empty;
+            var images = new Dictionary<string, TagImage>(StringComparer.Ordinal);
+            foreach (var (label, _, slug) in Labels)
             {
                 var path = Path.Combine(dir, slug + ".png");
                 if (!File.Exists(path)) continue;
@@ -336,7 +359,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
                     if (codec is null || codec.EncodedFormat != SKEncodedImageFormat.Png) continue;
                     var (w, h) = (codec.Info.Width, codec.Info.Height);
                     if (w < MinSide || h < MinSide || w > MaxWidth || h > MaxHeight) continue;
-                    images[label] = new QualityTagImage(label, slug, VersionOf(bytes), w, h);
+                    images[label] = new TagImage(label, slug, VersionOf(bytes), w, h) { KeyPrefix = _keyPrefix };
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -344,30 +367,30 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
                 }
             }
 
-            return images.Count == 0 ? QualityTagImageSet.Empty : new QualityTagImageSet(images);
+            return images.Count == 0 ? TagImageSet.Empty : new TagImageSet(images);
         }
 
-        private static Dictionary<string, string> BuildSlugs()
+        private static List<(string Label, string Name, string Slug)> BuildSlugs(IEnumerable<(string Label, string Name)> labels)
         {
-            var result = new Dictionary<string, string>(StringComparer.Ordinal);
+            var result = new List<(string Label, string Name, string Slug)>();
             var taken = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var (label, _, _) in TagStyleCatalog.Quality)
+            foreach (var (label, name) in labels)
             {
                 var slug = Slugify(label);
                 // Never two labels on one file: a clash (none in the shipped catalog) takes a numbered name.
                 for (var n = 2; slug.Length == 0 || !taken.Add(slug); n++) slug = Slugify(label) + "-" + n;
-                result[label] = slug;
+                result.Add((label, name, slug));
             }
 
             return result;
         }
 
-        private static string? DefaultDirectory()
+        private static string? DefaultDirectory(string folder)
         {
             var branding = JellyfinEnhanced.BrandingDirectory;
             if (string.IsNullOrWhiteSpace(branding)) return null;
             var parent = Path.GetDirectoryName(branding);
-            return string.IsNullOrEmpty(parent) ? null : Path.Combine(parent, FolderName);
+            return string.IsNullOrEmpty(parent) ? null : Path.Combine(parent, folder);
         }
     }
 }

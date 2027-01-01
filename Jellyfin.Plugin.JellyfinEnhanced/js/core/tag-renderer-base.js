@@ -175,17 +175,23 @@
   }
 
   // client/src/features/media-tags/pipeline/tag-images.ts
+  var SOURCES = {
+    quality: { setting: "QualityTagImages", route: "quality-tag-image" },
+    awards: { setting: "AwardsTagImages", route: "awards-tag-image" }
+  };
   function createTagImages(plugin, url) {
     return {
-      of(label) {
-        const map = plugin()?.QualityTagImages;
+      any: (group) => isRecord(plugin()?.[SOURCES[group].setting]),
+      of(group, label) {
+        const { setting, route } = SOURCES[group];
+        const map = plugin()?.[setting];
         if (!isRecord(map) || label === null || label === void 0) return null;
         const entry = own(map, String(label));
         if (!isRecord(entry) || typeof entry.Slug !== "string" || !/^[a-z0-9-]+$/.test(entry.Slug)) return null;
         const width = Number(entry.Width) || 0;
         const height = Number(entry.Height) || 0;
         if (width <= 0 || height <= 0) return null;
-        const path = `JellyfinEnhanced/quality-tag-image/${entry.Slug}`;
+        const path = `JellyfinEnhanced/${route}/${entry.Slug}`;
         const query = { v: typeof entry.Version === "string" ? entry.Version : "" };
         const getUrl = url();
         const src = getUrl ? getUrl(path, query) : `/${path}?v=${encodeURIComponent(query.v)}`;

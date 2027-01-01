@@ -57,6 +57,10 @@ GET /JellyfinEnhanced/arr/series-slugs
 GET /JellyfinEnhanced/arr/validate/radarr
 GET /JellyfinEnhanced/arr/validate/sonarr
 GET /JellyfinEnhanced/audio-language-tags
+GET /JellyfinEnhanced/awards-tag-image/{slug}
+GET /JellyfinEnhanced/awards-tag-images
+DELETE /JellyfinEnhanced/awards-tag-images/{slug}
+POST /JellyfinEnhanced/awards-tag-images/{slug}
 GET /JellyfinEnhanced/awards/{mediaType}/{tmdbId}
 GET /JellyfinEnhanced/bootstrap
 GET /JellyfinEnhanced/boxset/{boxsetId}

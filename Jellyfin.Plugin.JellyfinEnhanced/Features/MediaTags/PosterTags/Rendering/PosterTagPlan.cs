@@ -731,19 +731,22 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
         private PlannedItem MeasureQuality(QualityTag tag, PosterTagCss css, bool keepEnd, TagStyleSet styles)
         {
             // An administrator's image (#958) takes the text chip's height and its own aspect ratio, at most
-            // QualityTagImageStore.MaxAspect times as wide as high (the web's .je-quality-image).
-            if (tag.Image is { } key && _assets.GetQualityImage(key) is { } image)
-            {
-                float imageHeight = PosterTagCss.Lu(1.2f * css.QualityFontSize) + (2 * PosterTagCss.Lu(css.QualityPaddingV)) + 2f;
-                float imageWidth = PosterTagCss.Lu(Math.Min(imageHeight * image.Width / image.Height, imageHeight * QualityTagImageStore.MaxAspect));
-                return new PlannedItem(PosterTagTileKind.QualityImage, tag, key, string.Empty, imageWidth, imageHeight);
-            }
+            // TagImageStore.MaxAspect times as wide as high (the web's .je-quality-image).
+            float height = PosterTagCss.Lu(1.2f * css.QualityFontSize) + (2 * PosterTagCss.Lu(css.QualityPaddingV)) + 2f;
+            if (MeasureImage(tag, tag.Image, height) is { } picture) return picture;
 
             var label = ClampText(tag.DisplayText ?? tag.Label, keepEnd);
             var layout = _text.Layout(label, css.QualityFontSize, smallCaps: true, letterSpacing: 0f);
             float width = PosterTagCss.LuCeil(layout.Width) + (2 * PosterTagCss.Lu(css.QualityPaddingH)) + 2f;
-            float height = PosterTagCss.Lu(1.2f * css.QualityFontSize) + (2 * PosterTagCss.Lu(css.QualityPaddingV)) + 2f;
             return new PlannedItem(PosterTagTileKind.Quality, tag, label, StyleKey(styles.ResolveQuality(tag.Category is "runtime" or "aspectRatio" or "frameRate" or "bitrate" ? tag.Category : tag.Label)), width, height) { TextLayout = layout };
+        }
+
+        /// <summary>A chip drawn as the administrator's image, as high as its text chip; null without one that decodes.</summary>
+        private PlannedItem? MeasureImage(PosterTag tag, string? key, float height)
+        {
+            if (key is null || _assets.GetTagImage(key) is not { } image) return null;
+            float width = PosterTagCss.Lu(Math.Min(height * image.Width / image.Height, height * TagImageStore.MaxAspect));
+            return new PlannedItem(PosterTagTileKind.TagImage, tag, key, string.Empty, width, height);
         }
 
         private PlannedItem MeasureGenre(GenreTag tag, PosterTagCss css, TagStyleSet styles)
@@ -802,13 +805,15 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
 
         private PlannedItem MeasureAward(AwardTag tag, PosterTagCss css, bool keepEnd, TagStyleSet styles)
         {
+            var iconSize = 14 * css.Scale;
+            var height = Math.Max(iconSize, PosterTagCss.Lu(css.ChipFontSize)) + 2 * PosterTagCss.Lu(css.ChipPaddingV);
+            if (MeasureImage(tag, tag.Image, height) is { } picture) return picture;
+
             var text = ClampText(tag.Text, keepEnd);
             var layout = _text.Layout(text, css.ChipFontSize, smallCaps: false, letterSpacing: 0f);
             var colours = styles.Resolve(TagStyleKeys.Awards, tag.Id);
             var style = tag.Id + (colours.IsEmpty ? "" : "\n" + colours.Encode());
-            var iconSize = 14 * css.Scale;
             var width = 2 * PosterTagCss.Lu(css.ChipPaddingH) + iconSize + PosterTagCss.Lu(css.RatingInnerGap) + PosterTagCss.LuCeil(layout.Width);
-            var height = Math.Max(iconSize, PosterTagCss.Lu(css.ChipFontSize)) + 2 * PosterTagCss.Lu(css.ChipPaddingV);
             return new PlannedItem(PosterTagTileKind.Award, tag, text, style, width, height) { TextLayout = layout, IconWidth = iconSize, IconHeight = iconSize };
         }
 

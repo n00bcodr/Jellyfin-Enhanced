@@ -507,7 +507,7 @@
   }
 
   // client/src/features/media-tags/layout/layout-setting.ts
-  var READ = /^[tT]ag(?!s|Style|Cache|Offered)|TagsPosition$|^[rR]atingTagsOn|^[lL]ogoTagsMaxLogos$|^QualityTagImages$/;
+  var READ = /^[tT]ag(?!s|Style|Cache|Offered)|TagsPosition$|^[rR]atingTagsOn|^[lL]ogoTagsMaxLogos$|^(?:Quality|Awards)TagImages$/;
   var decidesLayout = (name) => READ.test(name);
 
   // client/src/features/media-tags/pipeline/live-tags.ts
@@ -559,7 +559,7 @@
         "AgeRatingTags*",
         "AspectRatioTag*",
         "AudioInfoTag*",
-        "AwardsTags*",
+        "AwardsTag*",
         "BitrateTag*",
         "ClearLocalStorageTimestamp",
         "CustomTag*",

@@ -3,21 +3,24 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { sharedAdminPage } from '../../../helpers/admin-tags-page.mjs';
 
-// The admin "Quality tag images" card (js/enhanced/admintags/sections/quality-images.js, #958) over the real list the
+// The admin "Tag images" card (client/src/features/media-tags/admin/sections/tag-images.ts, #958) over the real list the
 // server sends (tests/frontend/fixtures/quality-tag-image-labels.json, checked against the catalog by
-// QualityTagImageTests): grouped by quality category, each group collapsible, only the common tags and those with an
+// TagImageTests): grouped by quality category, each group collapsible, only the common tags and those with an
 // image until every tag is asked for, and a filter that always searches every tag.
 
 const { setup } = sharedAdminPage({ sections: ['colours'], modules: ['enhanced/settingspanel/ui-panel-tag-portable.js'] });
 
 const LABELS = JSON.parse(readFileSync(new URL('../../../fixtures/quality-tag-image-labels.json', import.meta.url), 'utf8'));
+/** What GET awards-tag-images lists (TagImageTests checks the names and slugs). */
+const AWARDS = [['imdbTop250', 'IMDb Top 250'], ['certifiedFresh', 'Certified Fresh'], ['oscar', 'Oscar Winner'], ['emmy', 'Emmy Winner'], ['letterboxdTop250', 'Letterboxd Top 250']]
+  .map(([Label, Name], Rank) => ({ Label, Name, Slug: Label.toLowerCase(), Category: 'awards', Rank, Version: null, Width: null, Height: null }));
 const COLOURS = 'http://jellyfin.test/web/index.html#/configurationpage?name=Jellyfin%20Enhanced&jeSection=media-tags&tab=colours';
 
 /** The card with the server's list, where DTS-HD HRA (not a common tag) already has an image; `hra` changes that entry, `routes` adds answers. */
 async function open(t, hra = {}, routes = {}, options = {}) {
   const list = { Labels: LABELS.map((l) => ({ ...l, Version: null, Width: null, Height: null, ...(l.Label === 'DTS-HD HRA' ? { Version: 'v1', Width: 90, Height: 30, ...hra } : {}) })), MaxFileBytes: 1048576, MaxWidth: 1024, MaxHeight: 512, MinSide: 8 };
-  const h = setup(t, { url: COLOURS, ...options, routes: { '/JellyfinEnhanced/quality-tag-images': () => structuredClone(list), ...routes } });
-  const card = () => h.root.querySelector('[data-section="quality-images"]');
+  const h = setup(t, { url: COLOURS, ...options, routes: { '/JellyfinEnhanced/quality-tag-images': () => structuredClone(list), '/JellyfinEnhanced/awards-tag-images': () => ({ Labels: structuredClone(AWARDS) }), ...routes } });
+  const card = () => h.root.querySelector('[data-section="tag-images"]');
   for (let i = 0; i < 50 && !card()?.querySelector('.je-qti-slot'); i++) await h.settle();
   assert.ok(card()?.querySelector('.je-qti-slot'), 'the card drew its slots');
   const slots = () => [...card().querySelectorAll('.je-qti-slot')].map((s) => s.querySelector('.je-qti-name').textContent);
@@ -30,7 +33,8 @@ test('the list is grouped by category in stacking order, showing the common tags
   const { slots, groups, all } = await open(t);
   assert.equal(LABELS.length, 93, 'the fixture is the whole catalog');
   const shown = groups();
-  assert.deepEqual(shown.map((g) => g.key), ['resolution', 'dynamicRange', 'videoCodec', 'audioInfo', 'source', 'specialFormat', 'edition']);
+  assert.deepEqual(shown.map((g) => g.key), ['resolution', 'dynamicRange', 'videoCodec', 'audioInfo', 'source', 'specialFormat', 'edition', 'awards']);
+  assert.deepEqual(shown.at(-1).labels, AWARDS.map((a) => a.Name), 'every award, in the order the chips stack');
   assert.deepEqual(shown[0].labels, ['4K', '1080p', '720p', 'SD'], 'resolution, best first, the way chips stack');
   assert.deepEqual(shown[1].labels, ['Dolby Vision', 'HDR10+', 'HDR10', 'HDR', 'SDR']);
   assert.ok(shown.find((g) => g.key === 'audioInfo').labels.includes('DTS-HD HRA'), 'a tag with an image always shows');
@@ -38,23 +42,23 @@ test('the list is grouped by category in stacking order, showing the common tags
   assert.ok(shown.every((g) => !g.open), 'groups start closed');
   assert.match(shown[0].count, /^12 tags, 4 shown$/);
   assert.match(shown.find((g) => g.key === 'audioInfo').count, /^16 tags, 1 with an image, \d+ shown$/);
-  assert.ok(slots().length < 40, `a short list: ${slots().length}`);
+  assert.ok(slots().length < 45, `a short list: ${slots().length}`);
   assert.equal(all().hidden, false);
-  assert.match(all().textContent, /^Show all 93 tags \(\d+ more\)$/);
+  assert.match(all().textContent, /^Show all 98 tags \(\d+ more\)$/);
   assert.equal(all().getAttribute('aria-expanded'), 'false');
 });
 
 test('Show all lists every tag, and Show only common tags goes back', async t => {
   const { slots, groups, all } = await open(t);
   all().click();
-  assert.equal(slots().length, 93);
+  assert.equal(slots().length, 98);
   assert.ok(groups().every((g) => g.open), 'and shows them, in open groups');
   assert.deepEqual(groups()[0].labels, ['8K', '4K', '1440p', '1080p', '1080i', '720p', '576p', '576i', '480p', '480i', 'LOW-RES', 'SD']);
   assert.equal(groups().find((g) => g.key === 'edition').labels[0], 'Alternate Cut', 'editions alphabetically');
   assert.equal(all().textContent, 'Show only common tags');
   assert.equal(all().getAttribute('aria-expanded'), 'true');
   all().click();
-  assert.ok(slots().length < 40);
+  assert.ok(slots().length < 45);
   assert.ok(groups().every((g) => !g.open), 'the groups are as they were');
 });
 
@@ -85,7 +89,7 @@ test('the filter searches every tag, not only the common ones, and says when not
   assert.deepEqual(slots(), ['XVID']);
   filter('nothing like this');
   assert.deepEqual(slots(), []);
-  assert.equal(card().querySelector('[data-qti-status]').textContent, 'No quality tag matches "nothing like this".');
+  assert.equal(card().querySelector('[data-qti-status]').textContent, 'No tag matches "nothing like this".');
 });
 
 /** The presets' colours for one tag, as the server's catalog has them. */
@@ -256,4 +260,24 @@ for (const [what, slug, before] of [['a first image', 'dts-hd-ma', null], ['a re
       assert.match(h.$('.je-ta-snack').textContent, /^Changed elsewhere: the tag$/);
     } else assert.equal(!!stored, !!before, 'without a change in between, Undo works');
   }
+});
+
+test('an award takes an image through its own route, and this page\'s posters get it under the award\'s id', async t => {
+  const { h, card } = await open(t);
+  const asked = [];
+  h.window.fetch = async (url, options = {}) => {
+    asked.push([options.method || 'GET', new URL(url).pathname]);
+    return { ok: true, status: 200, json: async () => ({ Label: 'oscar', Version: 'o1', Width: 80, Height: 40 }) };
+  };
+  const slot = () => card().querySelector('[data-slug="awards-oscar"]');
+  assert.equal(slot().querySelector('.je-qti-text').textContent, 'Oscar Winner');
+  const input = slot().querySelector('input[type="file"]');
+  Object.defineProperty(input, 'files', { value: [new h.window.File(['new'], 'new.png', { type: 'image/png' })] });
+  input.dispatchEvent(new h.window.Event('change'));
+  for (let i = 0; i < 50 && !h.$('.je-ta-snack'); i++) await h.settle();
+  assert.deepEqual(asked, [['POST', '/JellyfinEnhanced/awards-tag-images/oscar']]);
+  assert.match(slot().querySelector('img').src, /\/JellyfinEnhanced\/awards-tag-image\/oscar\?v=o1$/);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.JE.pluginConfig.AwardsTagImages)), { oscar: { Slug: 'oscar', Version: 'o1', Width: 80, Height: 40 } });
+  assert.equal(h.JE.pluginConfig.QualityTagImages, undefined, 'quality images are left alone');
+  assert.match(h.$('.je-ta-snack').textContent, /^Oscar Winner now shows an image/);
 });

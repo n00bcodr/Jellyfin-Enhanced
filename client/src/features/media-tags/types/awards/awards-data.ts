@@ -1,4 +1,5 @@
 /** Awards vocabulary, bundled marks and the group's stylesheet. */
+import { tagImageCss } from '../../layout/tag-image-css';
 export type AwardId = 'imdbTop250' | 'certifiedFresh' | 'oscar' | 'emmy' | 'letterboxdTop250';
 export const NAMES: Readonly<Record<AwardId, string>> = {"imdbTop250": "awards_tags_imdbTop250", "certifiedFresh": "awards_tags_certifiedFresh", "oscar": "awards_tags_oscar", "emmy": "awards_tags_emmy", "letterboxdTop250": "awards_tags_letterboxdTop250"};
 export const CAPTION_KEYS: Readonly<Record<AwardId, string>> = {"imdbTop250": "awards_tags_label_imdbTop250", "certifiedFresh": "awards_tags_label_certifiedFresh", "oscar": "awards_tags_oscar", "emmy": "awards_tags_emmy", "letterboxdTop250": "awards_tags_label_imdbTop250"};
@@ -16,6 +17,13 @@ export const CSS = `
         @supports (container-type:inline-size) { html:not(.layout-mobile) .je-tag-host .awards-tag { font-size:calc(clamp(9px,6.8cqw,13px) * var(--je-tag-scale, 1)); padding:calc(clamp(2px,2cqw,4px) * var(--je-tag-scale, 1)) calc(clamp(4px,4.5cqw,8px) * var(--je-tag-scale, 1)); } }
         .layout-mobile .awards-tag { font-size:calc(11px * var(--je-tag-scale, 1)); padding:calc(2px * var(--je-tag-scale, 1)) calc(6px * var(--je-tag-scale, 1)); }
         @media(max-width:480px) { .awards-tag { font-size:calc(11px * var(--je-tag-scale, 1)); padding:calc(2px * var(--je-tag-scale, 1)) calc(4px * var(--je-tag-scale, 1)); } }
+        ${tagImageCss('awards-tag', 'var(--je-award-image-height, 22px * var(--je-tag-scale, 1))')}
+        .layout-mobile .awards-tag { --je-award-image-height:18px * var(--je-tag-scale, 1); }
+        @media(max-width:480px) { .awards-tag { --je-award-image-height:18px * var(--je-tag-scale, 1); } }
+        /* Chromium measures a link around a stretched image chip as wider than the card, so the chip would not fit. */
+        .awards-link > .awards-tag.je-quality-image-box { align-self:flex-start; }
+        /* A text chip is as tall as its logo, not its words. */
+        .awards-tag.je-quality-image-box .je-quality-image-text { height:calc(14px * var(--je-tag-scale, 1)); line-height:calc(14px * var(--je-tag-scale, 1)); }
     `;
 // [CDN source, file]: the bundled artwork each chip shows; the inline sprites above remain the fallback.
 export const LOGO_FILES: Readonly<Record<AwardId, readonly [string, string]>> = { imdbTop250: ['mdblist-logos', 'imdb.png'], letterboxdTop250: ['mdblist-logos', 'letterboxd.png'],

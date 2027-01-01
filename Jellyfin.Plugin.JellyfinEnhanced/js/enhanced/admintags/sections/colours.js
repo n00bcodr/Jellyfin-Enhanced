@@ -112,8 +112,12 @@
     };
   }
 
-  // client/src/features/media-tags/admin/sections/quality-images.ts
-  var API = "JellyfinEnhanced/quality-tag-images";
+  // client/src/features/media-tags/admin/sections/tag-images.ts
+  var SOURCES = {
+    quality: { api: "JellyfinEnhanced/quality-tag-images", image: "JellyfinEnhanced/quality-tag-image", setting: "QualityTagImages" },
+    awards: { api: "JellyfinEnhanced/awards-tag-images", image: "JellyfinEnhanced/awards-tag-image", setting: "AwardsTagImages" }
+  };
+  var TAG_GROUPS = ["quality", "awards"];
   var GROUPS = [
     ["resolution", "Resolution"],
     ["dynamicRange", "Dynamic range"],
@@ -122,6 +126,7 @@
     ["source", "Source"],
     ["specialFormat", "Special format"],
     ["edition", "Edition"],
+    ["awards", "Awards"],
     ["other", "Other"]
   ];
   var GROUP_KEYS = new Set(GROUPS.map(([key]) => key));
@@ -158,12 +163,12 @@
   var isObject = (value) => !!value && typeof value === "object" && !Array.isArray(value);
   var text = (value) => typeof value === "string" && value ? value : null;
   var count = (value) => typeof value === "number" && Number.isFinite(value) ? value : null;
-  function slotOf(value) {
+  function slotOf(group, value) {
     if (!isObject(value)) return null;
     const label = text(value.Label);
     const slug = text(value.Slug);
     if (!label || !slug) return null;
-    return { Label: label, Slug: slug, Category: text(value.Category), Rank: count(value.Rank), Version: text(value.Version), Width: count(value.Width), Height: count(value.Height) };
+    return { group, id: group === "quality" ? slug : `${group}-${slug}`, Label: label, Name: text(value.Name) ?? label, Slug: slug, Category: text(value.Category), Rank: count(value.Rank), Version: text(value.Version), Width: count(value.Width), Height: count(value.Height) };
   }
   function storedOf(value) {
     const slot = isObject(value) ? value : {};
@@ -195,28 +200,29 @@
     return state;
   }
   var authHeaders = () => ({ Authorization: `MediaBrowser Token="${apiClient().accessToken?.() ?? ""}"` });
-  var imageUrl = (entry) => apiClient().getUrl(`JellyfinEnhanced/quality-tag-image/${entry.Slug}`, { v: entry.Version || "" });
-  function installQualityImages(coloursOf) {
+  var imageUrl = (entry) => apiClient().getUrl(`${SOURCES[entry.group].image}/${entry.Slug}`, { v: entry.Version || "" });
+  var isCommon = (entry) => entry.group !== "quality" || COMMON.has(entry.Label);
+  function installTagImages(coloursOf) {
     installSection((A, JE) => {
       async function errorOf(response) {
         try {
           const body = await response.json();
-          if (response.status === 409 && isObject(body)) return new Superseded(A.fmt("Changed elsewhere: {fields}", { fields: String(body.Label) }), storedOf(body));
+          if (response.status === 409 && isObject(body)) return new Superseded(A.fmt("Changed elsewhere: {fields}", { fields: String(body.Name ?? body.Label) }), storedOf(body));
           if (isObject(body) && typeof body.Error === "string") return new Error(body.Error);
         } catch {
         }
         return new Error(A.fmt("The server refused the image ({status}).", { status: response.status }));
       }
-      const slotUrl = (slug, expected) => apiClient().getUrl(`${API}/${slug}`, expected ? { expected } : void 0);
-      async function upload(slug, file, expected) {
+      const slotUrl = (slot, expected) => apiClient().getUrl(`${SOURCES[slot.group].api}/${slot.Slug}`, expected ? { expected } : void 0);
+      async function upload(slot, file, expected) {
         const form = new FormData();
         form.append("file", file, "image");
-        const response = await fetch(slotUrl(slug, expected), { method: "POST", body: form, headers: authHeaders() });
+        const response = await fetch(slotUrl(slot, expected), { method: "POST", body: form, headers: authHeaders() });
         if (!response.ok) throw await errorOf(response);
         return storedOf(await response.json());
       }
-      async function remove(slug, expected) {
-        const response = await fetch(slotUrl(slug, expected), { method: "DELETE", headers: authHeaders() });
+      async function remove(slot, expected) {
+        const response = await fetch(slotUrl(slot, expected), { method: "DELETE", headers: authHeaders() });
         if (!response.ok && response.status !== 404) throw await errorOf(response);
         return null;
       }
@@ -229,37 +235,37 @@
           return null;
         }
       }
-      function apply(ctx, slug, stored) {
+      function apply(ctx, slot, stored) {
         const state = stateOf(ctx);
-        const entry = state.labels?.find((l) => l.Slug === slug);
+        const entry = state.labels?.find((l) => l.id === slot.id);
         if (!entry) return;
         Object.assign(entry, { Version: stored.Version || null, Width: stored.Width || null, Height: stored.Height || null });
         const map = {};
-        for (const l of state.labels || []) if (l.Version) map[l.Label] = { Slug: l.Slug, Version: l.Version, Width: l.Width, Height: l.Height };
-        if (JE.pluginConfig) JE.pluginConfig.QualityTagImages = Object.keys(map).length ? map : null;
-        JE.core?.tagRenderer?.reinitialize?.("quality");
+        for (const l of state.labels || []) if (l.group === slot.group && l.Version) map[l.Label] = { Slug: l.Slug, Version: l.Version, Width: l.Width, Height: l.Height };
+        if (JE.pluginConfig) JE.pluginConfig[SOURCES[slot.group].setting] = Object.keys(map).length ? map : null;
+        JE.core?.tagRenderer?.reinitialize?.(slot.group);
         ctx.refresh({ controls: false });
       }
-      async function change(ctx, slug, work) {
+      async function change(ctx, slot, work) {
         const state = stateOf(ctx);
-        state.busy.add(slug);
+        state.busy.add(slot.id);
         draw(ctx);
         try {
           const stored = await work();
           if (!ctx.isCurrent()) return false;
-          apply(ctx, slug, stored || { Version: null, Width: null, Height: null });
+          apply(ctx, slot, stored || { Version: null, Width: null, Height: null });
           return true;
         } catch (err) {
-          if (ctx.isCurrent() && err instanceof Superseded) apply(ctx, slug, err.stored);
+          if (ctx.isCurrent() && err instanceof Superseded) apply(ctx, slot, err.stored);
           if (ctx.isCurrent()) ctx.snack(err instanceof Error && err.message ? err.message : A.fmt("The image could not be saved."));
           return false;
         } finally {
-          state.busy.delete(slug);
+          state.busy.delete(slot.id);
           if (ctx.isCurrent()) draw(ctx);
         }
       }
-      function restore(ctx, slug, before, left) {
-        void change(ctx, slug, () => before ? upload(slug, before, left) : remove(slug, left));
+      function restore(ctx, slot, before, left) {
+        void change(ctx, slot, () => before ? upload(slot, before, left) : remove(slot, left));
       }
       async function pick(ctx, entry, file) {
         const max = stateOf(ctx).maxFileBytes;
@@ -275,40 +281,40 @@
         const before = await snapshot(entry);
         if (!ctx.isCurrent()) return;
         let left = "";
-        const ok = await change(ctx, entry.Slug, async () => {
-          const stored = await upload(entry.Slug, file);
+        const ok = await change(ctx, entry, async () => {
+          const stored = await upload(entry, file);
           left = stored.Version || "";
           return stored;
         });
-        if (ok) ctx.snack(A.fmt(replaces ? "{name} image replaced" : "{name} now shows an image", { name: entry.Label }), replaces && !before ? null : () => restore(ctx, entry.Slug, before, left));
+        if (ok) ctx.snack(A.fmt(replaces ? "{name} image replaced" : "{name} now shows an image", { name: entry.Name }), replaces && !before ? null : () => restore(ctx, entry, before, left));
       }
       async function clear(ctx, entry) {
         const before = await snapshot(entry);
         if (!ctx.isCurrent()) return;
-        const ok = await change(ctx, entry.Slug, () => remove(entry.Slug));
-        if (ok) ctx.snack(A.fmt("{name} shows its text again", { name: entry.Label }), before ? () => restore(ctx, entry.Slug, before, "none") : null);
+        const ok = await change(ctx, entry, () => remove(entry));
+        if (ok) ctx.snack(A.fmt("{name} shows its own chip again", { name: entry.Name }), before ? () => restore(ctx, entry, before, "none") : null);
       }
-      function paintChip(ctx, chip, label) {
-        const { background = "", text: text2 = "", border = "" } = coloursOf(label);
+      function paintChip(ctx, chip, { group, Label: label, Name }) {
+        const { background = "", text: text2 = "", border = "" } = coloursOf(group, label);
         Object.assign(chip.style, { background, color: text2, borderColor: border });
         const { hidden: tagHidden, texts } = stateOf(ctx);
-        chip.textContent = texts.of("quality", label) ?? label;
-        const hidden = tagHidden.hides("quality", label);
+        chip.textContent = texts.of(group, label) ?? Name;
+        const hidden = tagHidden.hides(group, label);
         chip.classList.toggle("je-qti-text--hidden", hidden);
         chip.title = hidden ? A.fmt("Hidden for everyone") : "";
       }
       function repaint(ctx) {
-        const labels = new Map(stateOf(ctx).labels?.map((entry) => [entry.Slug, entry.Label]));
-        for (const chip of ctx.root.querySelectorAll('[data-section="quality-images"] .je-qti-text')) {
-          const label = labels.get(chip.closest(".je-qti-slot")?.dataset.slug ?? "");
-          if (label) paintChip(ctx, chip, label);
+        const slots = new Map(stateOf(ctx).labels?.map((entry) => [entry.id, entry]));
+        for (const chip of ctx.root.querySelectorAll('[data-section="tag-images"] .je-qti-text')) {
+          const slot = slots.get(chip.closest(".je-qti-slot")?.dataset.slug ?? "");
+          if (slot) paintChip(ctx, chip, slot);
         }
       }
       function tileOf(ctx, entry, busy) {
         const doc = ctx.root.ownerDocument;
         const tile = doc.createElement("div");
         tile.className = "je-qti-slot";
-        tile.dataset.slug = entry.Slug;
+        tile.dataset.slug = entry.id;
         tile.toggleAttribute("data-has-image", !!entry.Version);
         tile.setAttribute("aria-busy", String(busy));
         const preview = doc.createElement("div");
@@ -316,7 +322,7 @@
         if (entry.Version) {
           const img = doc.createElement("img");
           img.src = imageUrl(entry);
-          img.alt = A.fmt("{name} image", { name: entry.Label });
+          img.alt = A.fmt("{name} image", { name: entry.Name });
           if (entry.Width && entry.Height) {
             img.width = entry.Width;
             img.height = entry.Height;
@@ -325,12 +331,12 @@
         } else {
           const chip = doc.createElement("span");
           chip.className = "je-qti-text";
-          paintChip(ctx, chip, entry.Label);
+          paintChip(ctx, chip, entry);
           preview.appendChild(chip);
         }
         const name = doc.createElement("div");
         name.className = "je-qti-name";
-        name.textContent = entry.Label;
+        name.textContent = entry.Name;
         const size = doc.createElement("div");
         size.className = "je-qti-size";
         size.textContent = entry.Version && entry.Width ? `${entry.Width} × ${entry.Height}` : A.fmt("Text");
@@ -338,7 +344,7 @@
         input.type = "file";
         input.accept = "image/png,image/webp";
         input.hidden = true;
-        input.id = `jeQti-${entry.Slug}`;
+        input.id = `jeQti-${entry.id}`;
         input.addEventListener("change", () => {
           const file = input.files?.[0];
           input.value = "";
@@ -351,7 +357,7 @@
         choose.className = "je-ta-button je-qti-button";
         choose.disabled = busy;
         choose.textContent = A.fmt(entry.Version ? "Replace" : "Upload");
-        choose.setAttribute("aria-label", A.fmt(entry.Version ? "Replace the {name} image" : "Upload an image for {name}", { name: entry.Label }));
+        choose.setAttribute("aria-label", A.fmt(entry.Version ? "Replace the {name} image" : "Upload an image for {name}", { name: entry.Name }));
         choose.addEventListener("click", () => input.click());
         actions.appendChild(choose);
         if (entry.Version) {
@@ -360,7 +366,7 @@
           drop.className = "je-ta-button je-ta-button--danger je-qti-button";
           drop.disabled = busy;
           drop.textContent = A.fmt("Remove");
-          drop.setAttribute("aria-label", A.fmt("Remove the {name} image", { name: entry.Label }));
+          drop.setAttribute("aria-label", A.fmt("Remove the {name} image", { name: entry.Name }));
           drop.addEventListener("click", () => {
             void clear(ctx, entry);
           });
@@ -373,11 +379,11 @@
         return GROUPS.map(([key, name]) => ({
           key,
           name,
-          labels: labels.filter((l) => groupOf(l) === key).sort((a, b) => (a.Rank ?? Infinity) - (b.Rank ?? Infinity) || a.Label.localeCompare(b.Label))
+          labels: labels.filter((l) => groupOf(l) === key).sort((a, b) => (a.Rank ?? Infinity) - (b.Rank ?? Infinity) || a.Name.localeCompare(b.Name))
         })).filter((g) => g.labels.length);
       }
       function draw(ctx) {
-        const section = ctx.root.querySelector('[data-section="quality-images"]');
+        const section = ctx.root.querySelector('[data-section="tag-images"]');
         const body = section?.querySelector("[data-qti-grid]");
         if (!section || !body) return;
         const doc = ctx.root.ownerDocument;
@@ -387,7 +393,7 @@
         if (!state.labels) {
           body.replaceChildren();
           if (more) more.hidden = true;
-          if (status) status.textContent = A.fmt(state.failed ? "The quality tags could not be loaded. Reload the page to try again." : "Loading…");
+          if (status) status.textContent = A.fmt(state.failed ? "The tags could not be loaded. Reload the page to try again." : "Loading…");
           return;
         }
         const labels = state.labels;
@@ -395,9 +401,9 @@
         const total = labels.length;
         const used = labels.filter((l) => l.Version).length;
         const fewer = !filter && !state.showAll;
-        const shown = labels.filter((l) => filter ? l.Label.toLowerCase().includes(filter) : !fewer || !!l.Version || COMMON.has(l.Label));
+        const shown = labels.filter((l) => filter ? l.Name.toLowerCase().includes(filter) : !fewer || !!l.Version || isCommon(l));
         if (status) {
-          status.textContent = !shown.length ? A.fmt('No quality tag matches "{text}".', { text: state.filter.trim() }) : A.fmt("{used} of {total} tags show an image.", { used, total });
+          status.textContent = !shown.length ? A.fmt('No tag matches "{text}".', { text: state.filter.trim() }) : A.fmt("{used} of {total} tags show an image.", { used, total });
         }
         if (more) {
           more.hidden = !!filter || shown.length === total && !state.showAll;
@@ -436,7 +442,7 @@
           summary.append(icon, title, counted);
           const grid = doc.createElement("div");
           grid.className = "je-qti-slots";
-          grid.append(...group2.labels.map((entry) => tileOf(ctx, entry, state.busy.has(entry.Slug))));
+          grid.append(...group2.labels.map((entry) => tileOf(ctx, entry, state.busy.has(entry.id))));
           details.append(summary, grid);
           return details;
         }));
@@ -450,16 +456,16 @@
         state.focus = null;
       }
       A.registerSection({
-        id: "quality-images",
+        id: "tag-images",
         tab: "colours",
         order: 20,
-        title: "Quality tag images",
-        hint: "Show your own image instead of a quality tag's text, for every user, on the web and in native posters. Tags without an image keep their text.",
+        title: "Tag images",
+        hint: "Show your own image instead of a quality or awards tag, for every user, on the web and in native posters. Tags without an image stay as they are.",
         render(ctx, body) {
           const state = stateOf(ctx);
-          body.innerHTML = `<p class="je-ta-hint">${ctx.tx("PNG or WebP, up to 1 MB and 1024 × 512 pixels. Images are drawn as tall as a text tag and at most five times as wide. Hidden tags stay hidden.")}</p>
+          body.innerHTML = `<p class="je-ta-hint">${ctx.tx("PNG or WebP, up to 1 MB and 1024 × 512 pixels. Images are drawn as tall as the tag they replace and at most five times as wide. Hidden tags stay hidden.")}</p>
                     <div class="je-qti-toolbar">
-                        <input type="search" class="je-qti-filter" data-qti-filter placeholder="${ctx.tx("Find a quality tag")}" aria-label="${ctx.tx("Find a quality tag")}">
+                        <input type="search" class="je-qti-filter" data-qti-filter placeholder="${ctx.tx("Find a tag")}" aria-label="${ctx.tx("Find a tag")}">
                         <span class="je-ta-hint je-qti-status" data-qti-status role="status"></span>
                     </div>
                     <div class="je-qti-grid" data-qti-grid id="jeQtiGroups"></div>
@@ -482,15 +488,18 @@
             if (ctx.isCurrent()) repaint(ctx);
           }, { signal: ctx.signal });
           draw(ctx);
-          apiClient().ajax({ type: "GET", url: apiClient().getUrl(API), dataType: "json" }).then((list) => {
+          Promise.all(TAG_GROUPS.map((group) => apiClient().ajax({ type: "GET", url: apiClient().getUrl(SOURCES[group].api), dataType: "json" }))).then((lists) => {
             if (!ctx.isCurrent()) return;
-            const answer = isObject(list) ? list : {};
-            state.labels = Array.isArray(answer.Labels) ? answer.Labels.map(slotOf).filter((s) => s !== null) : [];
-            state.maxFileBytes = count(answer.MaxFileBytes);
+            const answers = lists.map((list) => isObject(list) ? list : {});
+            state.labels = answers.flatMap((answer, i) => {
+              const group = TAG_GROUPS[i];
+              return group && Array.isArray(answer.Labels) ? answer.Labels.map((label) => slotOf(group, label)).filter((s) => s !== null) : [];
+            });
+            state.maxFileBytes = count(answers[0]?.MaxFileBytes);
             state.failed = false;
             draw(ctx);
           }).catch((err) => {
-            console.warn("🪼 Jellyfin Enhanced: could not load the quality tag images", err);
+            console.warn("🪼 Jellyfin Enhanced: could not load the tag images", err);
             if (!ctx.isCurrent()) return;
             state.failed = true;
             draw(ctx);
@@ -515,7 +524,7 @@
           { id: 'tagStylesAllowUserPreset', key: 'TagStylesAllowUserPreset', type: 'switch', label: 'Let users pick their own preset' },
   registerSection({
       tab: 'colours',
-      title: 'Quality tag images',
+      title: 'Tag images',
   */
   var RENDERERS = ["quality", "genre", "rating", "agerating", "status", "language", "awards", "logos", "custom"];
   var TEXT_RENDERERS = ["quality", "genre", "status", "awards"];
@@ -702,7 +711,7 @@
       }
     });
   });
-  installQualityImages((label) => editor?.coloursOf("quality", label) ?? {});
+  installTagImages((group, label) => editor?.coloursOf(group, label) ?? {});
 })();
 })();
 //# sourceMappingURL=colours.js.map

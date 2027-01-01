@@ -82,14 +82,14 @@ toCome.delete(null);
  */
 const SECTION_SCOPES: Readonly<Record<string, 'new' | 'all'>> = {
     'layout-look': 'new', 'layout-groups': 'new', 'layout-shapes': 'new', rules: 'new', 'badges-families': 'new',
-    colours: 'all', 'quality-images': 'all', 'badges-windows': 'all', 'badges-tmdb': 'all', 'badges-leaving': 'all',
+    colours: 'all', 'tag-images': 'all', 'badges-windows': 'all', 'badges-tmdb': 'all', 'badges-leaving': 'all',
     'item-looks': 'all', 'server-cache': 'all', 'server-native': 'all', 'server-presets': 'all',
 };
 
 /** The icon in each card's header (the configuration page's cards carry one). */
 const SECTION_ICONS: Readonly<Record<string, string>> = {
     'layout-look': 'view_quilt', 'layout-groups': 'reorder', 'layout-shapes': 'crop_portrait', 'layout-display': 'tune',
-    'rules': 'rule', 'rules-locks': 'lock', 'item-looks': 'movie', 'colours': 'palette', 'quality-images': 'image',
+    'rules': 'rule', 'rules-locks': 'lock', 'item-looks': 'movie', 'colours': 'palette', 'tag-images': 'image',
     'badges-families': 'new_releases', 'badges-windows': 'schedule', 'badges-tmdb': 'img:selfhst/svg/tmdb.svg', 'badges-leaving': 'event_busy',
     'server-cache': 'storage', 'server-native': 'devices', 'server-portable': 'import_export', 'server-presets': 'bookmarks',
 };
@@ -100,7 +100,7 @@ const TABS: readonly TabDef[] = [
     { id: 'layout', icon: 'view_quilt', nameKey: 'Layout defaults', shortKey: 'Layout', descKey: 'The layout, label density, group order, positions and limits new users start with.', lead: 'card' },
     { id: 'groups', icon: 'label', nameKey: 'Groups', descKey: 'Turn each tag group on or off for new users (Awards: for everyone), and open a group for its server settings.', lead: 'card' },
     { id: 'rules', icon: 'rule', nameKey: 'Rules', descKey: 'Give some cards a different look by library, type, genre or age rating.', lead: 'card' },
-    { id: 'colours', icon: 'palette', nameKey: 'Colours and text', descKey: 'The colours and words of the tags, on the web and in native posters, and which tags to hide.', lead: 'card' },
+    { id: 'colours', icon: 'palette', nameKey: 'Look and feel', descKey: 'The colours, words and images of the tags, on the web and in native posters, and which tags to hide.', lead: 'card' },
     { id: 'badges', icon: 'new_releases', nameKey: 'Status badges', shortKey: 'Badges', descKey: 'Which status badges new users start with, and how long a title counts as new.', lead: 'card' },
     { id: 'server', icon: 'dns', nameKey: 'Server', descKey: 'The tag data the server keeps, and tags drawn into poster images for other apps.', lead: 'card' },
 ];

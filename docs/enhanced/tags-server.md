@@ -183,7 +183,7 @@ Use Tag Styles to recolour poster tags without writing CSS. You pick a preset, t
 
 **How to use:**
 
-1. Open the **Colours** section of the Media Tags admin tab and turn on **Use these tag colours**.
+1. Open the **Look and feel** tab of the Media Tags admin tab and turn on **Use these tag colours**.
 2. Under **Apply to**, choose **Web**, **Native posters** or **Both**.
 3. Pick a **Preset**. It applies straight away and keeps any group or tag colours you set. The presets are always shown. Under the group tabs, **Preset for this group** gives one group its own preset (for example the Poster preset on Status only); **Same as the design** follows the main one.
 4. Choose a group tab (**Quality**, **Age**, **Rating**, **Genre**, **Status**, **Language**, **Awards**, **Logos**, **Custom**), then **Whole group** or one tag.
@@ -247,11 +247,11 @@ A tag's colours are worked out field by field: its own colour if you set one, el
 
 Quality, genre, status and awards tags also have a **Text** field under their **Hide** switch: choose a tag and type the words its chips should show (for example **Season Finale** becomes **End of Season**). The text replaces the whole chip text for every user, on web posters and on native posters (native genre chips draw only an icon, so a genre text shows on the web only). Leave the field empty to go back to the tag's own words; it saves when you leave the field and offers Undo. Texts are up to 32 characters, apply in Full and Compact density alike, and are not translated: every language shows what you typed. A tile renames every chip it colours, so renaming **Dolby Digital+** replaces **Dolby Digital+ 5.1** and **Dolby Digital+ 2.0** alike.
 
-#### Quality tag images
+#### Tag images
 
-Below the colour editor, **Quality tag images** has one slot for every quality tag (4K, 1080p, HDR10, Dolby Vision, ATMOS, HEVC and the rest). **Upload** an image to a slot and every chip of that tag shows the image instead of its text, for every user, on web posters and on native posters. A slot without an image keeps the text chip; **Remove** brings the text back, and **Replace** swaps the image. Both offer Undo.
+Below the colour editor, **Tag images** has one slot for every quality tag (4K, 1080p, HDR10, Dolby Vision, ATMOS, HEVC and the rest) and one for each award (IMDb Top 250, Certified Fresh, Oscar Winner, Emmy Winner and Letterboxd Top 250). **Upload** an image to a slot and every chip of that tag shows the image instead of its text (and, for an award, its logo), for every user, on web posters and on native posters. A slot without an image keeps the tag's own chip; **Remove** brings that back, and **Replace** swaps the image. Both offer Undo.
 
-The slots are grouped by category (Resolution, Dynamic range, Video codec, Audio, Source, Special format, Edition), in the order their chips stack. Each group is closed until you click its name; the line beside it says how many tags it has, how many of them have an image (when any do) and how many are listed. At first a group shows only the common tags (such as 4K, 1080p, Dolby Vision, HDR10, HEVC, ATMOS, DTS-HD MA, REMUX and IMAX) and every tag that already has an image; **Show all tags** (the button counts them) lists the rest and opens every group, and **Show only common tags** goes back. **Find a quality tag** always searches every tag, common or not, and opens the groups it finds them in.
+The slots are grouped by category (Resolution, Dynamic range, Video codec, Audio, Source, Special format, Edition), then **Awards**, in the order their chips stack. Each group is closed until you click its name; the line beside it says how many tags it has, how many of them have an image (when any do) and how many are listed. At first a group shows only the common tags (such as 4K, 1080p, Dolby Vision, HDR10, HEVC, ATMOS, DTS-HD MA, REMUX and IMAX), the awards and every tag that already has an image; **Show all tags** (the button counts them) lists the rest and opens every group, and **Show only common tags** goes back. **Find a tag** always searches every tag, common or not, and opens the groups it finds them in.
 
 ![Quality tag images on web posters](../images/tags/quality-tag-images.webp)
 
@@ -259,13 +259,13 @@ The slots are grouped by category (Resolution, Dynamic range, Video codec, Audio
 - An image takes the whole box a text chip of that tag would have (its padding and border included), so it is exactly as tall as the text chips beside it at every tag size, density, layout and screen width, on the web and on native posters. Its width follows its own aspect ratio, at most five times its height; a wider image is shrunk to fit. It has no chip background, border or shadow, and tag colours do not apply to it. Leave little or no empty margin around the badge in the file itself, or it looks smaller than the text chips. For best results, use a transparent PNG or WebP about 128 px tall.
 - An image replaces the chip in every density, layout and card shape. Position, order, limits and **Where to show** work as for text chips, and hidden tags stay hidden. A tag with both a **Text** and an image shows the image; the text is still what screen readers, tooltips, the Summary pill and the Minimal dots use.
 - Like the colours, an image covers every chip of its tag: an **ATMOS** image shows for *ATMOS 7.1* too. Runtime, aspect ratio, frame rate, bitrate and versions chips have no slot.
-- The images live in the plugin's configuration folder (`quality_tag_images`), so they survive plugin updates. Replacing or removing one gives every native poster a new address, so apps fetch the new poster; open web pages show the change at once.
+- The images live in the plugin's configuration folder (`quality_tag_images` and `awards_tag_images`), so they survive plugin updates. Replacing or removing one gives every native poster a new address, so apps fetch the new poster; open web pages show the change at once.
 
 #### Hidden tags
 
 Any tag in the editor's tag list can also be hidden: choose it and turn on its **Hide** switch (named after the tag, for example **Hide Drama**). Its chips then never show, on web posters and native posters, for every user. Hidden tiles are dimmed, outlined and marked; the group's tab shows how many it hides; and a **Hidden** line under the list names them, each a shortcut to its switch (with more than four, **Show only the hidden tags** narrows the list to them). **Undo** in the confirmation brings a tag back, as does turning the switch off again. Hidden tags work whether **Use tag colours** is on or off; with colours off the editor stays open for hiding and its colour controls are dimmed.
 
-Each group on the **Groups** tab says how many of its tags are hidden and links to them (**Hidden Genre tags (Colours and text)**). Turning a group off there only changes what new users start with (Awards: it is off for everyone then); hiding a tag applies to everyone.
+Each group on the **Groups** tab says how many of its tags are hidden and links to them (**Hidden Genre tags (Look and feel)**). Turning a group off there only changes what new users start with (Awards: it is off for everyone then); hiding a tag applies to everyone.
 
 A tag hides exactly the chips its colours apply to:
 

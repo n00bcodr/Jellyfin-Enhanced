@@ -532,6 +532,30 @@
         ],
         "additionalProperties": false
       },
+      "BootstrapTagImage": {
+        "type": "object",
+        "properties": {
+          "Height": {
+            "type": "integer"
+          },
+          "Slug": {
+            "type": "string"
+          },
+          "Version": {
+            "type": "string"
+          },
+          "Width": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "Height",
+          "Slug",
+          "Version",
+          "Width"
+        ],
+        "additionalProperties": false
+      },
       "BootstrapCustomTagRule": {
         "type": "object",
         "properties": {
@@ -556,30 +580,6 @@
           "Icon",
           "Id",
           "Label"
-        ],
-        "additionalProperties": false
-      },
-      "BootstrapQualityTagImage": {
-        "type": "object",
-        "properties": {
-          "Height": {
-            "type": "integer"
-          },
-          "Slug": {
-            "type": "string"
-          },
-          "Version": {
-            "type": "string"
-          },
-          "Width": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "Height",
-          "Slug",
-          "Version",
-          "Width"
         ],
         "additionalProperties": false
       },
@@ -1579,6 +1579,19 @@
           "AutoSkipRecap": {
             "type": "boolean"
           },
+          "AwardsTagImages": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/$defs/BootstrapTagImage"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "AwardsTagsCertifiedFresh": {
             "type": "boolean"
           },
@@ -2108,7 +2121,7 @@
               {
                 "type": "object",
                 "additionalProperties": {
-                  "$ref": "#/$defs/BootstrapQualityTagImage"
+                  "$ref": "#/$defs/BootstrapTagImage"
                 }
               },
               {
@@ -2649,6 +2662,7 @@
           "AutoSkipOutro",
           "AutoSkipPreview",
           "AutoSkipRecap",
+          "AwardsTagImages",
           "AwardsTagsCertifiedFresh",
           "AwardsTagsEmmy",
           "AwardsTagsEnabled",

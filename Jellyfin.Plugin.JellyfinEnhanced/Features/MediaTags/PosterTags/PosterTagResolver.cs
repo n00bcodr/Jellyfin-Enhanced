@@ -154,6 +154,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags
                 if (settings.Hidden.Any(TagStyleKeys.Awards)) tags.RemoveAll(t => t is AwardTag award && settings.Hidden.Hides(TagStyleKeys.Awards, award.Id));
                 // Tag text (#1063): the administrator's text replaces the caption.
                 if (settings.Texts.Any(TagStyleKeys.Awards)) tags = tags.ConvertAll(t => t is AwardTag award && settings.Texts.Of(TagStyleKeys.Awards, award.Id) is { } text ? award with { Text = text } : t);
+                // Award images: the administrator's image is drawn instead of the logo and caption.
+                if (settings.AwardsImages.Any) tags = tags.ConvertAll(t => t is AwardTag award && settings.AwardsImages.Of(award.Id) is { } image ? award with { Image = image.Key } : t);
                 if (tags.Count > 0) groups.Add(Group(PosterTagGroup.Awards, settings, tags));
             }
             if (groups.Count == 0) return null;

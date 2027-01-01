@@ -21,7 +21,7 @@ You can choose tags for your own account. If you administer the server, you can 
 
 ![The Media Tags tab of the configuration page: its sections in the sidebar, the Overview cards and the live preview of a new user's cards](../images/media-tags-admin-overview.png)
 
-A live preview shows the cards a brand-new account would get from the current server defaults, including unsaved changes, using the saved server Tag Styles (refreshed after each **Colours** save). It does not use your own account's groups or colours.
+A live preview shows the cards a brand-new account would get from the current server defaults, including unsaved changes, using the saved server Tag Styles (refreshed after each **Look and feel** save). It does not use your own account's groups or colours.
 
 ??? info "How saving works"
 
@@ -39,7 +39,7 @@ Sections of the tab:
 | **Layout defaults** | Default layout, **Label density**, **Tag size**, **Tag gap** and **Edge spacing**, **Size and opacity per tag** (each kind of tag's opacity and size for users who have not set their own), each group's order, limit and position under **Group placement** (nine anchors for Corners, the layout's slots otherwise; **Reorder groups** shows the order buttons), **Card shapes** for episode thumbnails and list rows (each with its own look, edited with **Edit look**), **Hide tags on hover**, **No tags on the search page**, and **Apply defaults to all users** |
 | **Groups** | The **Tag groups** card: one row per group (Quality, Genre, Language, Rating, Age Rating, Status, Awards, Logos, Custom, People) with a summary of its choice and its switch for new users (Awards: for everyone); **Edit** opens its server settings (Quality's display and audio-language options under **Display behaviour** and **Audio language defaults**) |
 | **Rules** | The default [tag look rules](tags-layouts.md#rules-and-locked-items): a list with **Edit**, the same add/edit form as each user's own **Rules & locks** (one to five conditions, then the look), and **Edit as JSON**; and the [server-wide item looks](tags-layouts.md#one-items-look) with **Edit** and remove; **How user-locked looks work** explains users' own locks |
-| **Colours** | The [Tag Styles](tags-server.md#tag-styles-and-css) editor |
+| **Look and feel** | The [Tag Styles](tags-server.md#tag-styles-and-css) editor and [Tag images](tags-server.md#tag-images) |
 | **Status badges** | The badge families new users start with, the **Just added** and **New release** windows, and whether the TMDB key is set |
 | **Server** | [Server-side tag cache](tags-server.md#server-side-tag-cache), library exclusions, **Rebuild cache**, browser cache options and [Native Poster Tags](tags-server.md#native-poster-tags-experimental) |
 

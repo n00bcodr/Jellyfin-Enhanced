@@ -5,7 +5,7 @@ import type { TagPreview, TagPreviewOptions } from '../settings/ui-panel-tag-pre
 
 /**
  * The plugin configuration the preview draws with: this page's, which stands in for the public one while it draws. The
- * quality tag images (#958) and the hidden age ratings only come with the public one. The server gives each custom rule
+ * quality tag and award images (#958) and the hidden age ratings only come with the public one. The server gives each custom rule
  * its id there too: here a rule goes by its place in the table, or the preview takes it for none and shows its sample label.
  * @param shared - The public configuration.
  */
@@ -16,6 +16,7 @@ export function previewPlugin(config: Config, shared: Config | undefined): Confi
         CustomTagRules: rules.map((rule, i) => ({ ...(typeof rule === 'object' ? rule : {}), Id: `preview:${i}` })),
         TagHiddenAgeRatings: shared?.TagHiddenAgeRatings ?? [],
         QualityTagImages: shared?.QualityTagImages ?? null,
+        AwardsTagImages: shared?.AwardsTagImages ?? null,
     };
 }
 

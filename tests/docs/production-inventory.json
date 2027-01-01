@@ -530,10 +530,6 @@
       "category": "Features"
     },
     {
-      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.QualityImages.cs",
-      "category": "Features"
-    },
-    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Reclaimerr.cs",
       "category": "Features"
     },
@@ -543,6 +539,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.TagEntries.cs",
+      "category": "Features"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.TagImages.cs",
       "category": "Features"
     },
     {
@@ -1662,10 +1662,6 @@
       "category": "Shared"
     },
     {
-      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/MediaTags/PosterTags/QualityTagImages.cs",
-      "category": "Shared"
-    },
-    {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/MediaTags/PosterTags/Rendering/PosterTagCss.cs",
       "category": "Shared"
     },
@@ -1715,6 +1711,10 @@
     },
     {
       "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/MediaTags/PosterTags/TagHiddenRules.cs",
+      "category": "Shared"
+    },
+    {
+      "path": "Jellyfin.Plugin.JellyfinEnhanced/Shared/MediaTags/PosterTags/TagImages.cs",
       "category": "Shared"
     },
     {
@@ -4213,45 +4213,6 @@
     },
     {
       "verb": "GET",
-      "path": "/JellyfinEnhanced/quality-tag-images",
-      "method": "ListQualityTagImages",
-      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.QualityImages.cs",
-      "following_attributes": [
-        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
-        "ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)"
-      ]
-    },
-    {
-      "verb": "POST",
-      "path": "/JellyfinEnhanced/quality-tag-images/{slug}",
-      "method": "UploadQualityTagImage",
-      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.QualityImages.cs",
-      "following_attributes": [
-        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
-        "RequestSizeLimit(QualityTagImageStore.MaxFileBytes + (64 * 1024))",
-        "RequestFormLimits(MultipartBodyLengthLimit = QualityTagImageStore.MaxFileBytes + (64 * 1024))"
-      ]
-    },
-    {
-      "verb": "DELETE",
-      "path": "/JellyfinEnhanced/quality-tag-images/{slug}",
-      "method": "RemoveQualityTagImage",
-      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.QualityImages.cs",
-      "following_attributes": [
-        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
-      ]
-    },
-    {
-      "verb": "GET",
-      "path": "/JellyfinEnhanced/quality-tag-image/{slug}",
-      "method": "GetQualityTagImage",
-      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.QualityImages.cs",
-      "following_attributes": [
-        "AllowAnonymous"
-      ]
-    },
-    {
-      "verb": "GET",
       "path": "/JellyfinEnhanced/reclaimerr/overview",
       "method": "GetReclaimerrOverview",
       "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.Reclaimerr.cs",
@@ -4379,6 +4340,84 @@
       "following_attributes": [
         "Authorize",
         "Produces(\"application/json\")"
+      ]
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/quality-tag-images",
+      "method": "ListQualityTagImages",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.TagImages.cs",
+      "following_attributes": [
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
+        "ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)"
+      ]
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/quality-tag-images/{slug}",
+      "method": "UploadQualityTagImage",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.TagImages.cs",
+      "following_attributes": [
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
+        "RequestSizeLimit(TagImageStore.MaxFileBytes + (64 * 1024))",
+        "RequestFormLimits(MultipartBodyLengthLimit = TagImageStore.MaxFileBytes + (64 * 1024))"
+      ]
+    },
+    {
+      "verb": "DELETE",
+      "path": "/JellyfinEnhanced/quality-tag-images/{slug}",
+      "method": "RemoveQualityTagImage",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.TagImages.cs",
+      "following_attributes": [
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
+      ]
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/quality-tag-image/{slug}",
+      "method": "GetQualityTagImage",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.TagImages.cs",
+      "following_attributes": [
+        "AllowAnonymous"
+      ]
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/awards-tag-images",
+      "method": "ListAwardsTagImages",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.TagImages.cs",
+      "following_attributes": [
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
+        "ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)"
+      ]
+    },
+    {
+      "verb": "POST",
+      "path": "/JellyfinEnhanced/awards-tag-images/{slug}",
+      "method": "UploadAwardsTagImage",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.TagImages.cs",
+      "following_attributes": [
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)",
+        "RequestSizeLimit(TagImageStore.MaxFileBytes + (64 * 1024))",
+        "RequestFormLimits(MultipartBodyLengthLimit = TagImageStore.MaxFileBytes + (64 * 1024))"
+      ]
+    },
+    {
+      "verb": "DELETE",
+      "path": "/JellyfinEnhanced/awards-tag-images/{slug}",
+      "method": "RemoveAwardsTagImage",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.TagImages.cs",
+      "following_attributes": [
+        "Authorize, Authorize(Policy = Policies.RequiresElevation)"
+      ]
+    },
+    {
+      "verb": "GET",
+      "path": "/JellyfinEnhanced/awards-tag-image/{slug}",
+      "method": "GetAwardsTagImage",
+      "file": "Jellyfin.Plugin.JellyfinEnhanced/Features/MediaTags/JeMediaTagsController.TagImages.cs",
+      "following_attributes": [
+        "AllowAnonymous"
       ]
     },
     {
@@ -13024,7 +13063,7 @@
   "counts": {
     "build_targets": 1,
     "files": 801,
-    "routes": 256,
+    "routes": 260,
     "configuration_properties": 842,
     "storage_references": 121,
     "scheduled_tasks": 18,

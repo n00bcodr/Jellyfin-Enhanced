@@ -103,8 +103,11 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
     /// <summary>An age rating badge. <paramref name="ColorKey"/> is the normalised key used by the web's rating colours.</summary>
     public sealed record AgeRatingTag(string Text, string ColorKey) : PosterTag;
 
-    /// <summary>One chart/certification/winner chip, with a stable bundled logo id.</summary>
-    public sealed record AwardTag(string Id, string Text) : PosterTag;
+    /// <summary>
+    /// One chart/certification/winner chip, with a stable bundled logo id. <paramref name="Image"/> is the key of the
+    /// administrator's image drawn instead of the logo and text.
+    /// </summary>
+    public sealed record AwardTag(string Id, string Text, string? Image = null) : PosterTag;
     /// <summary>One localized status chip, styled with the web vocabulary's stable label key.</summary>
     public sealed record StatusTag(string Key, string Text, string StyleKey) : PosterTag;
 

@@ -946,7 +946,7 @@ test('Age rating row keeps an unsaved hidden-board edit when older public settin
   const sum = h.$('.je-ta-grow[data-group="ageRating"] .je-ta-grow-sum');
   assert.equal(sum.textContent, 'Colour-coded by board · 3 ratings hidden');
 
-  // Hide another age rating board in Colours and text (queued for save, not saved yet).
+  // Hide another age rating board in Look and feel (queued for save, not saved yet).
   h.click(h.$('#jeTaTab-colours'));
   h.click(h.$('#tagStyleTabs .je-ts-tab[data-group="ageRating"]'));
   h.click(h.$('#tagStyleTargetToggle'));

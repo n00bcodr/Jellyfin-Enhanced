@@ -19,6 +19,44 @@
   var shared2 = /* @__PURE__ */ sharedModule("features/media-tags/pipeline/dto");
   var export52 = /* @__PURE__ */ sharedExport(shared2, "isRecord");
 
+  // client/src/features/media-tags/layout/tag-image-css.ts
+  var tagImageCss = (chip, height) => `
+                .${chip}.je-quality-image-box {
+                    display: block;
+                    writing-mode: vertical-lr;
+                    box-sizing: border-box;
+                    min-width: 0;
+                }
+                .${chip}.je-quality-image-box .je-quality-image { display: none; }
+                .${chip}.je-quality-image-box .je-quality-image-text {
+                    display: block;
+                    writing-mode: horizontal-tb;
+                    width: 0;
+                    overflow: hidden;
+                    white-space: nowrap;
+                    color: transparent;
+                }
+                .${chip}.je-quality-image-chip:not(.je-quality-image-box) {
+                    display: block;
+                    line-height: 0;
+                }
+                .${chip}:not(.je-quality-image-box) .je-quality-image {
+                    display: block;
+                    height: calc(${height});
+                    width: auto;
+                    max-width: calc(5 * (${height}));
+                    object-fit: contain;
+                }
+                .${chip}:not(.je-quality-image-box) .je-quality-image-text {
+                    position: absolute;
+                    width: 1px;
+                    height: 1px;
+                    overflow: hidden;
+                    clip-path: inset(50%);
+                    white-space: nowrap;
+                }
+`;
+
   // client/src/features/media-tags/types/awards/awards-data.ts
   var NAMES = { "imdbTop250": "awards_tags_imdbTop250", "certifiedFresh": "awards_tags_certifiedFresh", "oscar": "awards_tags_oscar", "emmy": "awards_tags_emmy", "letterboxdTop250": "awards_tags_letterboxdTop250" };
   var CAPTION_KEYS = { "imdbTop250": "awards_tags_label_imdbTop250", "certifiedFresh": "awards_tags_label_certifiedFresh", "oscar": "awards_tags_oscar", "emmy": "awards_tags_emmy", "letterboxdTop250": "awards_tags_label_imdbTop250" };
@@ -36,6 +74,13 @@
         @supports (container-type:inline-size) { html:not(.layout-mobile) .je-tag-host .awards-tag { font-size:calc(clamp(9px,6.8cqw,13px) * var(--je-tag-scale, 1)); padding:calc(clamp(2px,2cqw,4px) * var(--je-tag-scale, 1)) calc(clamp(4px,4.5cqw,8px) * var(--je-tag-scale, 1)); } }
         .layout-mobile .awards-tag { font-size:calc(11px * var(--je-tag-scale, 1)); padding:calc(2px * var(--je-tag-scale, 1)) calc(6px * var(--je-tag-scale, 1)); }
         @media(max-width:480px) { .awards-tag { font-size:calc(11px * var(--je-tag-scale, 1)); padding:calc(2px * var(--je-tag-scale, 1)) calc(4px * var(--je-tag-scale, 1)); } }
+        ${tagImageCss("awards-tag", "var(--je-award-image-height, 22px * var(--je-tag-scale, 1))")}
+        .layout-mobile .awards-tag { --je-award-image-height:18px * var(--je-tag-scale, 1); }
+        @media(max-width:480px) { .awards-tag { --je-award-image-height:18px * var(--je-tag-scale, 1); } }
+        /* Chromium measures a link around a stretched image chip as wider than the card, so the chip would not fit. */
+        .awards-link > .awards-tag.je-quality-image-box { align-self:flex-start; }
+        /* A text chip is as tall as its logo, not its words. */
+        .awards-tag.je-quality-image-box .je-quality-image-text { height:calc(14px * var(--je-tag-scale, 1)); line-height:calc(14px * var(--je-tag-scale, 1)); }
     `;
   var LOGO_FILES = {
     imdbTop250: ["mdblist-logos", "imdb.png"],

@@ -129,6 +129,20 @@ test('only the group a setting is about is drawn again, and one without tags of 
   assert.deepEqual(nodes().map((node, i) => node === then[i]), [true, true, true, true], 'types that are off');
 });
 
+for (const [type, name, label] of [['Quality', 'QualityTagImages', '4K'], ['Awards', 'AwardsTagImages', 'oscar']]) {
+  test(`${name}: an image is given and taken away, on every card of an open page`, async t => {
+    const page = await open(t, [type], { config: { AwardsTagsEnabled: true } });
+    const images = () => ['a', 'b', 'c', 'd'].map(card => page.document.querySelectorAll(`[data-id="${idOf(card)}"] .je-tag-slot .je-quality-image-chip`).length);
+    assert.deepEqual(images(), same(0));
+    await page.set({ [name]: { [label]: { Slug: 'x', Version: '1', Width: 20, Height: 10 } } }, { answers: true });
+    await page.settle();
+    assert.deepEqual(images(), same(1));
+    await page.set({ [name]: {} }, { answers: true });
+    await page.settle();
+    assert.deepEqual(images(), same(0));
+  });
+}
+
 test('settings of several types changed at once draw each card once', async t => {
   const page = await open(t, ['Quality', 'Language', 'Status']), presented = [];
   const commit = page.JE.core.tagLayout.placeTogether;

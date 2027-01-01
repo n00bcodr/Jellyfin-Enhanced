@@ -551,6 +551,7 @@
             /* Awards and logos take the strip's chip box too: a taller chip could never share the
                reserved two rows, so it would end the strip after its first row. */
             html .je-tag-caption .awards-tag {
+                --je-award-image-height: 1.15em + 4px * var(--je-tag-scale, 1);
                 font-size: calc(clamp(9px, 6.4cqw, 11.5px) * var(--je-tag-scale, 1));
                 line-height: 1.15;
                 padding: calc(2px * var(--je-tag-scale, 1)) calc(5px * var(--je-tag-scale, 1));
@@ -559,6 +560,7 @@
                 gap: calc(3px * var(--je-tag-scale, 1));
             }
             html .je-tag-caption .awards-tag-logo { width: 1.15em; height: 1.15em; flex-basis: 1.15em; }
+            html .je-tag-caption .awards-tag.je-quality-image-box .je-quality-image-text { height: 1.15em; line-height: 1.15; }
             html .je-tag-caption .je-logo-chip {
                 height: calc(clamp(9px, 6.4cqw, 11.5px) * 1.15 * var(--je-tag-scale, 1) + 4px * var(--je-tag-scale, 1));
                 font-size: calc(clamp(9px, 6.4cqw, 11.5px) * var(--je-tag-scale, 1));

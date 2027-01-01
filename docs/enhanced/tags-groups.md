@@ -148,6 +148,8 @@ Refreshes happen on the server, never per card. Chart requests and batched certi
 
 Awards belongs to the exact movie or series, so seasons and episodes do not inherit a series win. Wikidata coverage is incomplete; no known win produces no winner chip. Unknown ceremony years omit the year. Spoiler Guard removes Awards wherever it strips score facts. Batch fallback and Native Poster Tags consume the same cached facts; native posters draw Awards in Corners and Bands with the same caps and order as the web. Static images cannot show hover details. All five labels and the whole Awards group have colours in **Tag Styles**.
 
+Administrators can show their own image instead of an award's logo and text: see [Tag images](tags-server.md#tag-images).
+
 The bundled simplified source marks and award silhouettes provide the same paths on web and native posters without remote logo downloads. They are nominative identification, distributed under this project's GPL-3.0 terms; award/service trademarks remain with their owners. See the asset generator and its provenance table. The existing detail-page CDN award logos remain independent.
 
 ## Logo Tags
@@ -189,7 +191,7 @@ Custom Tags turn your own Jellyfin metadata into poster chips. The administrator
 
 1. Open **Media Tags settings** → **Groups** → **Custom**.
 2. Click **Add rule**. Choose **Tag** or **Collection**, then type the name: suggestions list the library's tags or collections. Enter the chip's **Label** and pick an **Icon** if you want one.
-3. Complete rows save automatically. Colour each label under **Colours** → **Custom**.
+3. Complete rows save automatically. Colour each label under **Look and feel** → **Custom**.
 4. **Enable Custom Tags** and its **Position** set the starting values for users, like the other groups.
 
 ![The Custom tag rules table: match type, tag or collection name, label, icon and a remove button per rule](../images/custom-tags-rules.png)

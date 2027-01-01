@@ -1,5 +1,5 @@
 /**
- * @file Media Tags admin tab, Colours tab: Tag Styles on or off, where the
+ * @file Media Tags admin tab, Look and feel tab: Tag Styles on or off, where the
  * colours apply, whether users may pick their own preset, and the full
  * colour editor (tag-styles-editor.js) with Reset all colours (undoable).
  * Saves TagStyleOverrides and TagStylePreset whenever the editor's document changes. Each tag in the
@@ -19,13 +19,13 @@ registerSection({
         { id: 'tagStylesAllowUserPreset', key: 'TagStylesAllowUserPreset', type: 'switch', label: 'Let users pick their own preset' },
 registerSection({
     tab: 'colours',
-    title: 'Quality tag images',
+    title: 'Tag images',
 */
 import { find, findAs } from '../dom';
 import { word } from '../format';
 import type { HiddenStore, PageContext, TagStylesEditor, TextStore } from '../types';
 import { installSection } from './install';
-import { installQualityImages } from './quality-images';
+import { installTagImages } from './tag-images';
 
 // Every group's renderer, to redraw its tags after the hidden lists changed.
 const RENDERERS = ['quality', 'genre', 'rating', 'agerating', 'status', 'language', 'awards', 'logos', 'custom'];
@@ -185,7 +185,7 @@ installSection((A, JE) => {
             const own = create(ctx.root, customLabels, () => ctx.isCurrent(), hiddenStore, textStore);
             editor = own;
             ctx.root.addEventListener('je-custom-labels', () => { if (ctx.isCurrent()) own.refreshLabels(); }, { signal: ctx.signal });
-            // Groups tab pointers ("Hidden Genre tags (Colours and text)") open that group's tag list here. On the document: the first
+            // Groups tab pointers ("Hidden Genre tags (Look and feel)") open that group's tag list here. On the document: the first
             // such click is what draws this section, from a listener of the page's own element, which hears no other for that click.
             document.addEventListener('click', (e) => {
                 const link = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-je-colours-group]') : null;
@@ -237,5 +237,5 @@ installSection((A, JE) => {
     });
 });
 
-// The quality tag images card (upstream sections/quality-images.js) loads with this tab's module, and shows its tags in the editor's colours.
-installQualityImages((label) => editor?.coloursOf('quality', label) ?? {});
+// The tag images card (upstream sections/quality-images.js) loads with this tab's module, and shows its tags in the editor's colours.
+installTagImages((group, label) => editor?.coloursOf(group, label) ?? {});

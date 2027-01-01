@@ -552,8 +552,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
                     case PosterTagTileKind.Custom:
                         PaintCustom(canvas, plan, item, local, border, space);
                         break;
-                    case PosterTagTileKind.QualityImage:
-                        PaintQualityImage(canvas, item, local, space);
+                    case PosterTagTileKind.TagImage:
+                        PaintTagImage(canvas, item, local, space);
                         break;
                 }
 
@@ -562,12 +562,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
             }
 
             /// <summary>
-            /// An administrator's quality tag image (#958): the picture alone over the chip's whole border box,
+            /// An administrator's quality tag or award image (#958): the picture alone over the chip's whole border box,
             /// without the chip's background, border or shadow (the image is the badge).
             /// </summary>
-            private void PaintQualityImage(SKCanvas canvas, PlannedItem item, SKRect local, TileSpace space)
+            private void PaintTagImage(SKCanvas canvas, PlannedItem item, SKRect local, TileSpace space)
             {
-                if (Assets.GetQualityImage(item.Text) is not { } image) return;
+                if (Assets.GetTagImage(item.Text) is not { } image) return;
                 // The planner sized the box from the image's own shape, so it differs from it only by the snap to
                 // device pixels: fill it, so the image is exactly as tall as the text chips beside it. A box the
                 // MaxAspect limit made narrower than the image contains it instead, centred.
