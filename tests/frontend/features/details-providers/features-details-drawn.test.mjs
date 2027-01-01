@@ -73,7 +73,7 @@ test('a slow outside service holds nothing else back, and its place is there fro
   assert.ok(h.row.querySelector('.je-release-date-digital')); assert.deepEqual(dates(), ['seen', 'hidden 7em'], 'the one it has, and nothing moves up');
   assert.equal(h.page.querySelector('.tmdb-reviews-section'), reviews, 'the same section'); assert.equal(reviews.querySelectorAll('.tmdb-review-card').length, 2);
 });
-test('awards, ratings and content warnings that take their time have their place too; only what was never seen stays when there are none', async t => {
+test('ratings and content warnings that take their time have their place too, awards come with their answer; only the ratings\' room stays when there are none', async t => {
   const OUTSIDE = /^\/(awards|mdblist-ratings|ddd)\//, SECTIONS = ['.je-awards-section', '.je-mdblist-ratings-section', '.je-ddd-section'];
   for (const [found, late] of [[true, true], [false, true], [false, false]]) {
     const slow = deferred(), give = path => OUTSIDE.test(path) && !found ? { Found: false, Confirmed: true } : answerTo(path);
@@ -82,10 +82,28 @@ test('awards, ratings and content warnings that take their time have their place
     const order = () => [...h.page.querySelector('.itemExternalLinks').parentElement.children].map(element => element.className);
     await settle(2000); h.draw(); await h.beforePaint();
     if (!late) { assert.deepEqual(look(), [null, null, null], 'known before the browser paints: no room is left'); continue; }
-    assert.deepEqual(look(), ['hidden', 'hidden', 'seen']); const before = order().filter(name => found || !/je-ddd/.test(name));
+    assert.deepEqual(look(), [null, 'hidden', 'seen'], 'no blank space for awards'); const before = order().filter(name => found || !/je-ddd/.test(name));
     await advance(20); slow.resolve(); await settle();
-    assert.deepEqual(look(), found ? ['seen', 'seen', 'seen'] : ['hidden', 'hidden', null]); assert.deepEqual(order().map(name => name.replace(' je-ddd-waiting', '')), before.map(name => name.replace(' je-ddd-waiting', '')));
+    assert.deepEqual(look(), found ? ['seen', 'seen', 'seen'] : [null, 'hidden', null]); assert.deepEqual(order().filter(name => !/je-awards/.test(name)).map(name => name.replace(' je-ddd-waiting', '')), before.map(name => name.replace(' je-ddd-waiting', '')));
   }
+});
+test('awards that fail or never answer leave no blank space, and those on the page stay while they are asked about again', async t => {
+  for (const ends of ['found', 'none', 'error', 'never']) {
+    const slow = deferred(), h = setup(t, { ...everything, answer: path => path.startsWith('/awards/') ? slow.promise.then(() => {
+      if (ends === 'error') throw new Error('no answer');
+      return ends === 'none' ? { Found: false, Confirmed: false } : answerTo(path);
+    }) : Promise.resolve(answerTo(path)) });
+    const banner = () => h.page.querySelector('.je-awards-section');
+    h.draw(); await settle(2000); assert.equal(banner(), null, 'nothing while it is asked');
+    if (ends !== 'never') slow.resolve();
+    await settle(20_000); assert.equal(!!banner(), ends === 'found', ends);
+    if (banner()) assert.ok(banner().previousElementSibling.matches('.tmdb-reviews-section'), 'below the reviews');
+  }
+  const slow = deferred(); let asked = 0;
+  const h = setup(t, { ...everything, answer: path => path.startsWith('/awards/') && asked++ ? slow.promise.then(() => answerTo(path)) : Promise.resolve(answerTo(path)) });
+  h.draw(); await settle(); const shown = h.page.querySelector('.je-awards-section'); assert.ok(shown);
+  h.show(); await settle(5000); assert.equal(asked, 2); assert.equal(h.page.querySelector('.je-awards-section'), shown);
+  slow.resolve(); await settle(); assert.equal(h.page.querySelectorAll('.je-awards-section').length, 1);
 });
 test('content warnings that take their time show their heading from the start, which says nothing yet, and leave when there are none', async t => {
   // `late`: on a page that is open already as the feature starts, as the first one after JE's start can be.
@@ -117,9 +135,9 @@ test('the room for the ratings has a link wherever the answer has one: a link is
 test('the room for what has yet to come has no link: on a TV, where Jellyfin has none, Elsewhere took the ratings\' for the title\'s', async t => {
   const slow = deferred(), OUTSIDE = /^\/(awards|mdblist-ratings|ddd)\//, ratings = { Found: true, Confirmed: true, Ids: { tmdb: '42' }, Ratings: [{ Source: 'tmdb', Score: 72 }] };
   const h = setup(t, { ...everything, answer: path => OUTSIDE.test(path) ? slow.promise.then(() => path.startsWith('/mdblist-ratings/') ? ratings : answerTo(path)) : Promise.resolve(answerTo(path)) });
-  const panel = () => h.page.querySelector('.streaming-lookup-container'), rooms = () => ['.je-awards-section', '.je-mdblist-ratings-section', '.je-ddd-section'].map(part => h.page.querySelector(part));
+  const panel = () => h.page.querySelector('.streaming-lookup-container'), rooms = () => ['.je-mdblist-ratings-section', '.je-ddd-section'].map(part => h.page.querySelector(part));
   h.draw(); h.page.querySelector('.itemExternalLinks').replaceChildren(); await settle(); h.show(); await settle();
-  assert.deepEqual(rooms().map(room => room.style.visibility), ['hidden', 'hidden', '']);
+  assert.deepEqual(rooms().map(room => room.style.visibility), ['hidden', '']);
   assert.deepEqual(h.asked.filter(path => /\/(movie|tv)\/0\b/.test(path)), [], 'what is asked about a title nobody has');
   assert.equal(panel(), null, 'no panel about another title');
   assert.deepEqual(rooms().flatMap(room => [...room.querySelectorAll('a[href]')].map(link => link.href)), []);

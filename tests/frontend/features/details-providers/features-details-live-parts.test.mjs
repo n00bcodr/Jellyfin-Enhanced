@@ -250,7 +250,7 @@ test('a TV remote does not stop at the room of what an outside service has yet t
   const STOPS = ['input', 'textarea', 'select', 'button', 'a'].map(name => `${name}:not([tabindex="-1"])`).concat('.focusable').join();
   const never = new Promise(() => {}), OUTSIDE = /\/(awards|mdblist-ratings|ddd|tmdb)\//;
   const h = await open(t, { answer: path => OUTSIDE.test(path) ? never : Promise.resolve(answerTo(path)) });
-  for (const part of ['.je-awards-section', '.je-mdblist-ratings-section', '.je-ddd-section', '.streaming-lookup-container > div']) {
+  for (const part of ['.je-mdblist-ratings-section', '.je-ddd-section', '.streaming-lookup-container > div']) {
     const room = h.page.querySelector(part); assert.equal(room.style.visibility, part === '.je-ddd-section' ? '' : 'hidden', part);
     assert.deepEqual([...room.querySelectorAll(STOPS)].map(stop => stop.className || stop.title), [], part);
   }

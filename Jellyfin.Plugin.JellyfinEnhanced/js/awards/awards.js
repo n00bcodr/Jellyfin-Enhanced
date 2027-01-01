@@ -46,7 +46,6 @@
 
   // client/generated-shared/stub/client/src/features/shared/details-drawn.ts
   var shared4 = /* @__PURE__ */ sharedModule("features/shared/details-drawn");
-  var export13 = /* @__PURE__ */ sharedExport(shared4, "holdPlace");
   var export32 = /* @__PURE__ */ sharedExport(shared4, "onDetailsDrawn");
   var export53 = /* @__PURE__ */ sharedExport(shared4, "visibleDetailPage");
 
@@ -250,7 +249,7 @@
       }
       console.error(`${logPrefix} Could not find a suitable anchor to insert the awards banner. contextPage:`, contextPage);
     }
-    async function processPage(visiblePage, opening = false) {
+    async function processPage(visiblePage) {
       try {
         const itemId = export12();
         const userId = export3();
@@ -264,19 +263,17 @@
           if (lease.current()) removeAwardsSection(visiblePage);
           return;
         }
-        const insert = (banner) => insertBanner(visiblePage, banner);
-        const none = export13(visiblePage, ".je-awards-section", () => buildAwardsSection({ found: true, wins: 1, nominations: 0, awards: [] }), insert, opening);
         const awardsData = await fetchAwards(target.tmdbId, target.mediaType);
         if (!lease.current()) return;
-        if (awardsData?.found && (awardsData.wins || awardsData.nominations)) insert(buildAwardsSection(awardsData));
-        else none();
+        if (awardsData?.found && (awardsData.wins || awardsData.nominations)) insertBanner(visiblePage, buildAwardsSection(awardsData));
+        else removeAwardsSection(visiblePage);
       } catch (error) {
         console.error(`${logPrefix} Error processing page:`, error);
       }
     }
     injectCss();
-    undo(export32(JE.helpers, (page, opening) => {
-      void processPage(page, opening);
+    undo(export32(JE.helpers, (page) => {
+      void processPage(page);
     }));
     undo(() => {
       stopped = true;
