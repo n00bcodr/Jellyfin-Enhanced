@@ -708,7 +708,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.Calendar
             var current = await _arrInstanceClient.FetchAndMapAsync<List<ArrItem>>(
                 instance,
                 $"/api/v3/AiringSchedule/Calendar?from={startParam}T00:00:00Z&to={toParam}T00:00:00Z"
-                    + "&include=EpisodeTitle,Series&inCollection=True&includeRestricted=False"
+                    + "&include=EpisodeTitle,Series&inCollection=Only&includeRestricted=False"
                     + "&preferredOnly=true&everyChannel=false&episodeKind=Normal,Advance",
                 data =>
                 {

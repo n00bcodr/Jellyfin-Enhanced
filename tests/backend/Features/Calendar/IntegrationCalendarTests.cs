@@ -98,6 +98,7 @@ public class IntegrationCalendarTests
         Assert.Equal(0, result.Errors.GetArrayLength());
         var query = Assert.Single(queries);
         Assert.Contains("/api/v3/AiringSchedule/Calendar?from=2026-10-01T00:00:00Z&to=2026-11-02T00:00:00Z", query);
+        Assert.Contains("inCollection=Only", query);
         Assert.Contains("includeRestricted=False", query);
         var events = result.Events.OrderBy(e => e.EpisodeNumber).ToList();
         Assert.Equal(new int?[] { 41, 42 }, events.Select(e => e.ShokoEpisodeId));
