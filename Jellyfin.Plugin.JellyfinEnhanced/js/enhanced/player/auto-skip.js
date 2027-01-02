@@ -628,6 +628,133 @@
   }
   var osdItemId = () => osdElement(".videoOsdBottom .btnUserRating[data-id]")?.dataset.id || null;
 
+  // client/src/features/player/subtitle-sync/cadence.ts
+  var PAL_FPS = 25;
+  var PAL_FRAME_MS = 1e3 / PAL_FPS;
+  var FILM_RATES = [24e3 / 1001, 24];
+  var MAX_RESIDUAL_SECONDS = 5;
+  function filmFrameRate(streams) {
+    const video = streams.find((stream) => stream.Type === "Video");
+    for (const value of [video?.RealFrameRate, video?.AverageFrameRate, video?.ReferenceFrameRate]) {
+      if (value === void 0) continue;
+      const [numerator, denominator = "1", extra] = String(value).split("/");
+      const fps = Number(numerator) / Number(denominator);
+      if (extra === void 0 && Number.isFinite(fps) && fps > 0) {
+        return FILM_RATES.find((rate) => Math.abs(fps - rate) < 2e-3) ?? null;
+      }
+    }
+    return null;
+  }
+  function gcd(a, b) {
+    while (b) [a, b] = [b, a % b];
+    return a;
+  }
+  function hasPalGrid(lines) {
+    const first = lines[0]?.start, last = lines[lines.length - 1]?.start;
+    if (first === void 0 || last === void 0 || last - first < 60) return false;
+    let distinct = 0, previous = -1, step = 0;
+    for (const line of lines) {
+      const start = Math.round(line.start * 1e3);
+      if (start === previous) continue;
+      if (previous >= 0) {
+        step = gcd(step, start - previous);
+        if (step % PAL_FRAME_MS !== 0) return false;
+      }
+      previous = start;
+      distinct++;
+    }
+    return distinct >= 12 && step === PAL_FRAME_MS;
+  }
+  function palCorrection(lines, start, anchor, videoFps) {
+    if (!videoFps || Math.abs(syncOffsetFor(start, anchor)) <= MAX_RESIDUAL_SECONDS) return null;
+    const factor = PAL_FPS / videoFps;
+    const offset = syncOffsetFor(start * factor, anchor);
+    return Math.abs(offset) <= MAX_RESIDUAL_SECONDS && hasPalGrid(lines) ? { factor, offset } : null;
+  }
+  var scaleLines = (lines, factor) => lines.map((line) => ({ ...line, start: line.start * factor, end: line.end * factor }));
+  function scaleCues(track, factor, offset) {
+    const cues = Array.from(track.cues ?? []);
+    if (!cues.length || !cues.every((cue) => Number.isFinite(cue.startTime) && Number.isFinite(cue.endTime))) return false;
+    const scale = (time) => (time + offset) * factor - offset;
+    for (const cue of cues) {
+      const start = scale(cue.startTime), end = scale(cue.endTime);
+      if (start > cue.endTime) {
+        cue.endTime = end;
+        cue.startTime = start;
+      } else {
+        cue.startTime = start;
+        cue.endTime = end;
+      }
+    }
+    return true;
+  }
+  function createCadencePlayback() {
+    let active = null;
+    const current = (video, renderer) => active?.video === video && videoSrc(video) === active.src && active.intact() && sameRenderer(active.renderer, renderer) ? active : null;
+    function release(offset) {
+      const correction = active;
+      active = null;
+      correction?.undo(offset);
+    }
+    function discard() {
+      const correction = active;
+      active = null;
+      if (correction?.renderer.kind === "drawn") correction.undo(0);
+    }
+    function sweep(video) {
+      if (!active) return;
+      if (!video || video !== active.video || videoSrc(video) !== active.src || !active.intact()) {
+        discard();
+        return;
+      }
+      const showing = rendererOf(video);
+      if (showing.kind !== "none" && !sameRenderer(active.renderer, showing)) discard();
+    }
+    function apply(video, renderer, factor, offset, player) {
+      sweep(video);
+      if (active && current(video, renderer)) return false;
+      const src = videoSrc(video);
+      if (renderer.kind === "cues") {
+        if (!scaleCues(renderer.track, factor, offset)) return false;
+        active = {
+          video,
+          src,
+          renderer,
+          factor,
+          intact: () => true,
+          undo: (value) => {
+            scaleCues(renderer.track, 1 / factor, value);
+          }
+        };
+        return true;
+      }
+      if (renderer.kind !== "drawn" || !renderer.el.matches(".videoSubtitlesInner") || !player) return false;
+      const original = player["updateSubtitleText"], readOffset = player["getSubtitleOffset"];
+      if (typeof original !== "function" || typeof readOffset !== "function") return false;
+      const available = () => renderer.el.isConnected && videoSrc(video) === src && !renderer.el.parentElement?.querySelector(".videoSecondarySubtitlesInner");
+      if (!available()) return false;
+      const wasOwn = Object.prototype.hasOwnProperty.call(player, "updateSubtitleText");
+      const restore = () => {
+        if (player["updateSubtitleText"] !== update) return;
+        if (wasOwn) player["updateSubtitleText"] = original;
+        else Reflect.deleteProperty(player, "updateSubtitleText");
+      };
+      const update = function(time) {
+        if (!available()) {
+          restore();
+          return Reflect.apply(original, this, [time]);
+        }
+        const offset2 = Number(Reflect.apply(readOffset, this, []));
+        const applied = Number.isFinite(offset2) ? offset2 * 1e3 : 0;
+        return Reflect.apply(original, this, [(time + applied) / factor - applied]);
+      };
+      player["updateSubtitleText"] = update;
+      active = { video, src, renderer, factor, intact: () => player["updateSubtitleText"] === update && available(), undo: restore };
+      return true;
+    }
+    return { current, apply, release, sweep };
+  }
+
   // client/src/features/player/subtitle-sync/track.ts
   var FETCH_TIMEOUT_MS = 3e4;
   var REPORT_INTERVAL_MS = 11e3;
@@ -684,8 +811,9 @@
       const starting = !video.played.length && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA, own = here.source["DefaultSubtitleStreamIndex"];
       const index = !starting ? here.track("subtitle") : typeof own === "number" ? own : -1;
       if (index < 0) return { error: "none" };
-      const stream = subtitleStream(export3(here.source), index);
-      return stream?.IsTextSubtitleStream === false ? { error: "image", stream } : { itemId: here.itemId, mediaSourceId, index, stream };
+      const streams = export3(here.source);
+      const stream = subtitleStream(streams, index);
+      return stream?.IsTextSubtitleStream === false ? { error: "image", stream } : { itemId: here.itemId, mediaSourceId, index, stream, filmFps: filmFrameRate(streams) };
     }
     async function resolveTrack(state) {
       const inPage = trackInPage(state.video);
@@ -712,19 +840,23 @@
     }
     async function describeTrack(state, itemId, mediaSourceId, index, session) {
       let stream = null;
+      let filmFps = null;
       try {
         const userId = currentUserId2();
         const item = userId ? await withTimeout(ApiClient2.getItem(userId, itemId), TIMEOUTS.lookup, null) : null;
         if (!isCurrent(state)) return null;
         const source = item ? export02(item).MediaSources.find((s) => normalizeId(s.Id) === normalizeId(mediaSourceId)) : void 0;
-        stream = source ? subtitleStream(source.MediaStreams, index) : null;
+        if (source) {
+          stream = subtitleStream(source.MediaStreams, index);
+          filmFps = filmFrameRate(source.MediaStreams);
+        }
       } catch (err) {
         console.warn("🪼 Jellyfin Enhanced: subtitle sync item lookup failed", err);
       }
       if (!isCurrent(state)) return null;
       if (!stream && session) stream = subtitleStream(session.NowPlayingItem.MediaStreams, index);
       if (stream && stream.IsTextSubtitleStream === false) return { error: "image", stream };
-      return { itemId, mediaSourceId, index, stream };
+      return { itemId, mediaSourceId, index, stream, filmFps };
     }
     async function loadLines(state, track) {
       const key = [currentUserId2(), normalizeId(track.itemId), normalizeId(track.mediaSourceId), track.index, cueSample(state.video) ? "" : watch.generation()].join("|");
@@ -803,7 +935,6 @@
         input.placeholder = tr("subtitle_sync_placeholder", "Search the subtitles");
         input.setAttribute("aria-label", input.placeholder);
       }
-      part({ overlay }, ".je-subsync-reset").textContent = tr("subtitle_sync_reset", "Reset offset");
       return overlay;
     }
     function setStatus(state, text, kind, action) {
@@ -828,7 +959,9 @@
       const support = syncSupport(state.video);
       const showOffset = offset !== null && !!(state.lines && state.lines.length) && support.ok;
       part(state, ".je-subsync-offset").textContent = showOffset ? tr("subtitle_sync_offset", "Offset {offset}", { offset: formatOffset(o) }) : "";
-      part(state, ".je-subsync-meta .je-subsync-reset").hidden = !showOffset || roundOffset(o) === 0;
+      const reset = part(state, ".je-subsync-meta .je-subsync-reset");
+      reset.hidden = !showOffset || roundOffset(o) === 0 && state.cadenceFactor === 1;
+      reset.textContent = state.cadenceFactor === 1 ? tr("subtitle_sync_reset", "Reset offset") : tr("subtitle_sync_reset_cadence", "Reset subtitle sync");
       state.supportShown = support.ok;
       const hint = part(state, ".je-subsync-hint");
       if (!state.lines || !state.lines.length) {
@@ -1008,6 +1141,7 @@
     };
     const getVideo = () => ctx2.own.player?.getVideo?.() ?? playerVideo();
     const watch = createSubtitleWatch(getVideo);
+    const cadence = createCadencePlayback();
     const view = createView(watch, tr);
     let dialog = null;
     let pendingResume = null;
@@ -1111,6 +1245,8 @@
         void populate(state);
         return;
       }
+      const factor = cadence.current(state.video, now)?.factor ?? 1;
+      if (factor !== 1) lines = scaleLines(lines, factor);
       if (unproven || measureOffset(lines, cueSample(state.video)) === "mismatch") {
         showStale(state);
         return;
@@ -1118,14 +1254,19 @@
       view.setStatus(state, "");
       state.renderer = now;
       state.lines = lines;
+      state.cadenceFactor = factor;
+      state.filmFps = /^(srt|subrip)$/i.test(track.stream?.Codec ?? "") ? track.filmFps : null;
       view.renderLines(state);
+    }
+    function currentLines(state) {
+      return linesStillShown(state.video, state.lines, state.renderer) && (state.cadenceFactor === 1 || cadence.current(state.video, rendererOf(state.video)) !== null);
     }
     function jumpToLine(state, line) {
       if (!isCurrent(state)) {
         closeDialog({ resume: false });
         return;
       }
-      if (!linesStillShown(state.video, state.lines, state.renderer)) {
+      if (!currentLines(state)) {
         showStale(state);
         return;
       }
@@ -1144,7 +1285,7 @@
         closeDialog({ resume: false });
         return;
       }
-      if (!linesStillShown(state.video, state.lines, state.renderer)) {
+      if (!currentLines(state)) {
         showStale(state);
         return;
       }
@@ -1157,7 +1298,12 @@
         jumpToLine(state, line);
         return;
       }
-      const offset = syncOffsetFor(line.start, state.anchor);
+      const fixedOffset = syncOffsetFor(line.start, state.anchor);
+      const renderer = state.renderer;
+      const correction = state.cadenceFactor === 1 && state.lines ? palCorrection(state.lines, line.start, state.anchor, state.filmFps) : null;
+      const currentOffset2 = correction ? watch.effectiveOffset(state.video, state.lines) ?? 0 : 0;
+      const applied = correction && renderer && (renderer.kind !== "cues" || transcodeOffsetSeconds(state.video) === 0) && cadence.apply(state.video, renderer, correction.factor, currentOffset2, ctx2.own.player?.nativePlayer?.(state.video));
+      const offset = applied ? correction.offset : fixedOffset;
       if (!offsetInRange(offset)) {
         view.setStatus(state, tr("subtitle_sync_too_far", "That line is {offset} away. Jellyfin can shift subtitles by up to {max} seconds.", {
           offset: view.formatOffset(offset),
@@ -1166,11 +1312,14 @@
         return;
       }
       if (typeof JE2.setSubtitleOffset !== "function" || !JE2.setSubtitleOffset(offset)) {
+        if (applied) cadence.release(currentOffset2);
         view.setStatus(state, tr("subtitle_sync_hint_unavailable", "This player can't shift subtitles. Choosing a line jumps to it."), "error");
         view.refreshMeta(state);
         return;
       }
-      JE2.toast?.(JE2.t("subtitle_sync_synced", { offset: JE2.escapeHtml(view.formatOffset(offset)) }));
+      JE2.toast?.(JE2.t(applied ? "subtitle_sync_cadence_corrected" : "subtitle_sync_synced", {
+        offset: JE2.escapeHtml(view.formatOffset(offset))
+      }));
       closeDialog();
     }
     function onDialogKey(state, e) {
@@ -1233,6 +1382,11 @@
         return;
       }
       if (target.closest(".je-subsync-meta .je-subsync-reset")) {
+        if (state.lines && state.renderer && cadence.current(state.video, rendererOf(state.video))) {
+          cadence.release(watch.effectiveOffset(state.video, state.lines) ?? 0);
+          state.lines = scaleLines(state.lines, 1 / state.cadenceFactor);
+          state.cadenceFactor = 1;
+        }
         if (typeof JE2.setSubtitleOffset === "function" && JE2.setSubtitleOffset(0)) JE2.toast?.(JE2.t("subtitle_sync_offset_reset"));
         view.refreshMeta(state);
         setTimeout(() => {
@@ -1265,6 +1419,7 @@
       injectStyles();
       if (document.documentElement.classList.contains("pause-screen-active")) JE2.pauseScreenInstance?.hideOverlay?.();
       cancelPendingResume();
+      cadence.sweep(video);
       watch.noteRenderer();
       const wasPlaying = !video.paused && !video.ended && !ctx2.own.player?.group?.active();
       if (wasPlaying) video.pause();
@@ -1283,7 +1438,9 @@
         rows: /* @__PURE__ */ new Map(),
         searchTimer: void 0,
         supportShown: false,
-        renderer: null
+        renderer: null,
+        cadenceFactor: 1,
+        filmFps: null
       };
       dialog = state;
       const { signal } = state.abort;
@@ -1303,7 +1460,7 @@
       const onTracks = () => {
         setTimeout(() => {
           if (dialog !== state || !state.lines) return;
-          if (linesStillShown(state.video, state.lines, state.renderer)) view.refreshMeta(state);
+          if (currentLines(state)) view.refreshMeta(state);
           else showStale(state);
         }, 60);
       };
@@ -1381,6 +1538,7 @@
     };
     JE2.addSubtitleSyncButton = () => {
       watch.noteRenderer();
+      cadence.sweep(getVideo());
       const existing = document.getElementById(BUTTON_ID);
       if (JE2.currentSettings?.subtitleSyncButtonEnabled !== true) {
         existing?.remove();

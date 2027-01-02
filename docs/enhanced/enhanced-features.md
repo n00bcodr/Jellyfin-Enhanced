@@ -487,7 +487,9 @@ Search ignores case, accents and punctuation; a line must contain every word you
 
 !!! note "What can be synced"
 
-    Syncing sets Jellyfin's own subtitle offset, the same one as **Subtitle offset** in the player settings and the ++left-bracket++ / ++right-bracket++ shortcuts. It reaches 30 seconds either way; a line further away is refused and the list says how far it is.
+    Syncing sets Jellyfin's own subtitle offset, the same one as **Subtitle offset** in the player settings and the ++left-bracket++ / ++right-bracket++ shortcuts. Its range is ±30 seconds.
+
+    For a 24 or 23.976 fps video, the dialog can detect a 25 fps SRT from its cue timestamps. When the selected line fits after conversion, the dialog retimes the track for this playback and applies the remaining offset. **Reset subtitle sync** restores the original timing. A line outside the supported range shows its distance.
 
     - **Text subtitles** (SRT, ASS/SSA, WebVTT, and text tracks inside the file) are listed and can be synced.
     - **Image subtitles** (PGS, VobSub, DVB) have no text to list.

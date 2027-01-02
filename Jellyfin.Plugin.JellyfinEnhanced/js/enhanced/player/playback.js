@@ -2318,7 +2318,11 @@
     getActiveMediaSourceId,
     group,
     playing,
-    keepSegments: segments.keepSegments
+    keepSegments: segments.keepSegments,
+    nativePlayer(video) {
+      const player = manager()?.getCurrentPlayer?.();
+      return isObject(player) && playing(video) ? player : void 0;
+    }
   });
 })();
 })();
