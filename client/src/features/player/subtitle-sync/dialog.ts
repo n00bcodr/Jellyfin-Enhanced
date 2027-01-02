@@ -29,6 +29,7 @@ import { clientRendersSubtitles, createSubtitleWatch, cueSample, linesStillShown
 import { createCustomElement } from '../../shared/dom';
 import { latinCombo } from '../../shared/latin-combo';
 import { osdElement, playerVideo } from '../../shared/osd-playback';
+import { createCadencePlayback, palCorrection, scaleLines } from './cadence';
 
 const BUTTON_ID = 'je-subtitle-sync-btn';
 const STYLE_ID = 'je-subtitle-sync-style';
@@ -84,6 +85,7 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
     };
     const getVideo = (): HTMLVideoElement | null => ctx.own.player?.getVideo?.() ?? playerVideo();
     const watch = createSubtitleWatch(getVideo);
+    const cadence = createCadencePlayback();
     const view = createView(watch, tr);
 
     /** The open dialog. */
@@ -207,6 +209,8 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
             void populate(state);
             return;
         }
+        const factor = cadence.current(state.video, now)?.factor ?? 1;
+        if (factor !== 1) lines = scaleLines(lines, factor);
         if (unproven || measureOffset(lines, cueSample(state.video)) === 'mismatch') {
             showStale(state);
             return;
@@ -214,7 +218,14 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
         view.setStatus(state, '');
         state.renderer = now;
         state.lines = lines;
+        state.cadenceFactor = factor;
+        state.filmFps = /^(srt|subrip)$/i.test(track.stream?.Codec ?? '') ? track.filmFps : null;
         view.renderLines(state);
+    }
+
+    function currentLines(state: DialogState): boolean {
+        return linesStillShown(state.video, state.lines, state.renderer)
+            && (state.cadenceFactor === 1 || cadence.current(state.video, rendererOf(state.video)) !== null);
     }
 
     /**
@@ -227,7 +238,7 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
             closeDialog({ resume: false });
             return;
         }
-        if (!linesStillShown(state.video, state.lines, state.renderer)) {
+        if (!currentLines(state)) {
             showStale(state);
             return;
         }
@@ -251,7 +262,7 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
             closeDialog({ resume: false });
             return;
         }
-        if (!linesStillShown(state.video, state.lines, state.renderer)) {
+        if (!currentLines(state)) {
             showStale(state);
             return;
         }
@@ -266,7 +277,15 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
             jumpToLine(state, line);
             return;
         }
-        const offset = syncOffsetFor(line.start, state.anchor);
+        const fixedOffset = syncOffsetFor(line.start, state.anchor);
+        const renderer = state.renderer;
+        const correction = state.cadenceFactor === 1 && state.lines
+            ? palCorrection(state.lines, line.start, state.anchor, state.filmFps) : null;
+        const currentOffset = correction ? (watch.effectiveOffset(state.video, state.lines) ?? 0) : 0;
+        // Native cues on a progressive transcode can be on the element's timeline, not the item's.
+        const applied = correction && renderer && (renderer.kind !== 'cues' || transcodeOffsetSeconds(state.video) === 0)
+            && cadence.apply(state.video, renderer, correction.factor, currentOffset, ctx.own.player?.nativePlayer?.(state.video));
+        const offset = applied ? correction.offset : fixedOffset;
         if (!offsetInRange(offset)) {
             view.setStatus(state, tr('subtitle_sync_too_far', 'That line is {offset} away. Jellyfin can shift subtitles by up to {max} seconds.', {
                 offset: view.formatOffset(offset), max: MAX_OFFSET_SECONDS,
@@ -274,12 +293,15 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
             return;
         }
         if (typeof JE.setSubtitleOffset !== 'function' || !JE.setSubtitleOffset(offset)) {
+            if (applied) cadence.release(currentOffset);
             view.setStatus(state, tr('subtitle_sync_hint_unavailable', 'This player can\'t shift subtitles. Choosing a line jumps to it.'), 'error');
             view.refreshMeta(state);
             return;
         }
         // A toast renders markup (the string's icon), so the offset is escaped.
-        JE.toast?.(JE.t('subtitle_sync_synced', { offset: JE.escapeHtml(view.formatOffset(offset)) }));
+        JE.toast?.(JE.t(applied ? 'subtitle_sync_cadence_corrected' : 'subtitle_sync_synced', {
+            offset: JE.escapeHtml(view.formatOffset(offset)),
+        }));
         closeDialog();
     }
 
@@ -352,6 +374,11 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
             return;
         }
         if (target.closest('.je-subsync-meta .je-subsync-reset')) {
+            if (state.lines && state.renderer && cadence.current(state.video, rendererOf(state.video))) {
+                cadence.release(watch.effectiveOffset(state.video, state.lines) ?? 0);
+                state.lines = scaleLines(state.lines, 1 / state.cadenceFactor);
+                state.cadenceFactor = 1;
+            }
             if (typeof JE.setSubtitleOffset === 'function' && JE.setSubtitleOffset(0)) JE.toast?.(JE.t('subtitle_sync_offset_reset'));
             view.refreshMeta(state);
             // jellyfin-web applies an offset 100 ms later (debounced); measure again after.
@@ -390,6 +417,7 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
         // (pausescreen.ts) and is put away now if it is showing.
         if (document.documentElement.classList.contains('pause-screen-active')) JE.pauseScreenInstance?.hideOverlay?.();
         cancelPendingResume();
+        cadence.sweep(video);
         // Changes already on screen are recorded first, so only later ones count as made while the dialog
         // was open (see closeDialog).
         watch.noteRenderer();
@@ -412,6 +440,8 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
             searchTimer: undefined,
             supportShown: false,
             renderer: null,
+            cadenceFactor: 1,
+            filmFps: null,
         };
         dialog = state;
         // Everything the dialog listens to ends with it (closeDialog aborts this).
@@ -436,7 +466,7 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
         const onTracks = (): void => {
             setTimeout(() => {
                 if (dialog !== state || !state.lines) return;
-                if (linesStillShown(state.video, state.lines, state.renderer)) view.refreshMeta(state);
+                if (currentLines(state)) view.refreshMeta(state);
                 else showStale(state);
             }, 60);
         };
@@ -535,6 +565,7 @@ export function installSubtitleSync({ JE, ApiClient, ctx }: SubtitleSyncHost): v
      */
     JE.addSubtitleSyncButton = () => {
         watch.noteRenderer();
+        cadence.sweep(getVideo());
         const existing = document.getElementById(BUTTON_ID);
         if (JE.currentSettings?.subtitleSyncButtonEnabled !== true) {
             existing?.remove();

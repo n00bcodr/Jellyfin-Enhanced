@@ -17,6 +17,7 @@ import { refusedInGroup } from './context';
 import { osdElement, osdPlayback, playerVideo } from '../shared/osd-playback';
 import { createGroupPlayback } from '../shared/group-playback';
 import { createHostPlayback } from '../shared/host-playback';
+import { isObject } from '../../core/jellyfin-modules';
 const { JE, ApiClient, ctx } = playerHost();
 const lifetime = createPlayerLifetime(JE, 'playback');
 const getVideo = playerVideo;
@@ -133,4 +134,8 @@ JE.watchingTogether = group.active;
 ctx.own.player = Object.assign(ctx.own.player || {}, {
     getVideo, getCurrentVideoItemId, probeOwnSession: tracks.probeOwnSession,
     readActiveSubtitleIndex: menu.readActiveSubtitleIndex, getActiveMediaSourceId, group, playing, keepSegments: segments.keepSegments,
+    nativePlayer(video: HTMLVideoElement) {
+        const player = manager()?.getCurrentPlayer?.();
+        return isObject(player) && playing(video) ? player : undefined;
+    },
 });

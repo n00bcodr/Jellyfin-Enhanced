@@ -73,6 +73,7 @@ export interface PlayerBridge {
             group?: GroupPlayback;
             /** What Jellyfin's player in this page plays (shared/host-playback.ts). */
             playing?: HostPlaybackAccess['playing'];
+            nativePlayer?(video: HTMLVideoElement): Record<string, unknown> | undefined;
             /** Auto-skip's segments serve the skip key too (segment-controls.ts). */
             keepSegments?(itemId: string, segments: MediaSegment[]): void;
         };

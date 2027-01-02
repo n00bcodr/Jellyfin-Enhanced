@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHarness } from '../../helpers/harness.mjs';
 import { playbackManager } from '../../helpers/watch-group.mjs';
 import { checkPhoneBack, pressEnter } from '../../helpers/window-keys.mjs';
+import { until } from '../../helpers/runtime/clock.mjs';
 
 // Subtitle sync (#1061, upstream 9d1d5e8f): client/src/features/player/subtitle-sync/ driven through its real
 // entry points (the OSD button, JE.toggleSubtitleSync, the shortcut in events.js) with the real
@@ -316,6 +317,100 @@ test('a line more than 30 s away is refused and nothing changes', async t => {
   assert.match(h.text('.je-subsync-status'), /That line is -42\.0 s away\. Jellyfin can shift subtitles by up to 30 seconds/);
   assert.equal(h.isPaused(), true);
 });
+
+const PAL_FACTOR = 25 / (24000 / 1001);
+const palTrack = { Type: 'Subtitle', Index: 2, Codec: 'subrip', IsTextSubtitleStream: true };
+const palFilm = { Type: 'Video', Index: 0, RealFrameRate: '24000/1001' };
+const palEvents = Array.from({ length: 14 }, (_, i) => {
+  const delta = 120.04 * (i - 3) + (i % 2 === 0 ? 0.08 : 0);
+  return ev(2382.753 + delta, 2386.109 + delta, `Line ${i}.`);
+});
+
+async function openPalDialog(h) {
+  h.JE.toggleSubtitleSync();
+  await until(() => h.rows().length > 0, 'subtitle dialog loaded its lines');
+}
+
+test('a 25 fps SRT on 23.976 fps video retimes its cues before applying the residual offset', async t => {
+  const cues = palEvents.map(event => ({ startTime: event.StartPositionTicks / TICKS, endTime: event.EndPositionTicks / TICKS, text: event.Text }));
+  const original = cues.map(cue => ({ ...cue }));
+  const h = setup(t, { time: 2486.553, cues, data: { TrackEvents: palEvents }, stream: palTrack });
+  const plays = { item: { Id: 'item1' }, source: { Id: 'src1', MediaStreams: [palFilm, palTrack] }, subtitle: 2 };
+  playbackManager(h, { group: false, plays });
+  // Jellyfin keeps cue identity and moves the existing cues by the difference in offset.
+  const updateOffset = h.sliderEl.updateOffset;
+  h.sliderEl.updateOffset = function (offset) {
+    const delta = Number(this.value) - offset;
+    for (const cue of cues) {
+      cue.startTime += delta;
+      cue.endTime += delta;
+    }
+    updateOffset.call(this, offset);
+  };
+
+  await openPalDialog(h);
+  h.row('Line 3.').querySelector('.je-subsync-line').click();
+  assert.deepEqual(h.offsets, [-2]);
+  assert.equal(h.overlay(), null);
+  for (const index of [0, 3, 13]) {
+    assert.ok(Math.abs(cues[index].startTime - (original[index].startTime * PAL_FACTOR + 2)) < 1e-6);
+    assert.ok(Math.abs(cues[index].endTime - (original[index].endTime * PAL_FACTOR + 2)) < 1e-6);
+  }
+
+  await openPalDialog(h);
+  assert.equal(h.row('Line 3.').querySelector('.je-subsync-time').textContent, '41:26');
+  h.overlay().querySelector('.je-subsync-meta .je-subsync-reset').click();
+  assert.deepEqual(h.offsets, [-2, 0]);
+  for (const [index, cue] of cues.entries()) {
+    assert.ok(Math.abs(cue.startTime - original[index].startTime) < 1e-6);
+    assert.ok(Math.abs(cue.endTime - original[index].endTime) < 1e-6);
+  }
+});
+
+test('Jellyfin’s custom subtitle renderer reads the converted clock and releases it on track change', async t => {
+  const earlier = 1760;
+  const events = palEvents.map(e => ({
+    ...e, StartPositionTicks: e.StartPositionTicks - earlier * TICKS, EndPositionTicks: e.EndPositionTicks - earlier * TICKS
+  }));
+  const appearance = ((2382.753 - earlier) * PAL_FACTOR + 2.03659) * 1000;
+  const h = setup(t, { time: appearance / 1000, renderer: 'none', data: { TrackEvents: events }, stream: palTrack });
+  const subtitles = h.document.createElement('div');
+  subtitles.className = 'videoSubtitles';
+  const primary = h.document.createElement('div');
+  primary.className = 'videoSubtitlesInner';
+  subtitles.append(primary);
+  h.video.parentElement.append(subtitles);
+  const original = time => time;
+  const player = { isLocalPlayer: true, updateSubtitleText: original, getSubtitleOffset: () => Number(h.sliderEl.value) };
+  playbackManager(h, { group: false, plays: { item: { Id: 'item1' }, source: { Id: 'src1', MediaStreams: [palFilm, palTrack] }, player, subtitle: 2 } });
+
+  await openPalDialog(h);
+  h.row('Line 3.').querySelector('.je-subsync-line').click();
+  assert.deepEqual(h.offsets, [-2]);
+  // This early in the film the original offset is within 30 s. Retiming still corrects the later drift.
+  const corrected = ((2382.753 - earlier) * PAL_FACTOR + 2) * 1000;
+  assert.ok(Math.abs(player.updateSubtitleText(corrected) - (2384753 - earlier * 1000)) < 1e-6);
+  primary.replaceWith(h.document.createElement('div'));
+  assert.equal(player.updateSubtitleText(appearance), appearance);
+  assert.equal(player.updateSubtitleText, original);
+});
+
+for (const [label, video, events, time] of [
+  ['a film with no known frame rate', { Type: 'Video' }, palEvents, 2486.553],
+  ['a track with irregular cue starts', palFilm, palEvents.map((e, i) => i ? e : { ...e, StartPositionTicks: e.StartPositionTicks + 50000 }), 2486.553],
+  ['a line still far from the playback position after conversion', palFilm, palEvents, 2499],
+]) {
+  test(`cadence detection leaves the normal offset limit in place for ${label}`, async t => {
+    const cues = events.map(e => ({ startTime: e.StartPositionTicks / TICKS, endTime: e.EndPositionTicks / TICKS, text: e.Text }));
+    const h = setup(t, { time, cues, data: { TrackEvents: events }, stream: palTrack });
+    playbackManager(h, { group: false, plays: { item: { Id: 'item1' }, source: { Id: 'src1', MediaStreams: [video, palTrack] }, subtitle: 2 } });
+    await openPalDialog(h);
+    h.row('Line 3.').querySelector('.je-subsync-line').click();
+    assert.deepEqual(h.offsets, []);
+    assert.match(h.text('.je-subsync-status'), /Jellyfin can shift subtitles by up to 30 seconds/);
+    assert.equal(cues[3].startTime, 2382.753);
+  });
+}
 
 test('the jump button seeks to where the line shows with the current offset', async t => {
   const h = setup(t, { slider: '2' });

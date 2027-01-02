@@ -23,6 +23,10 @@ export interface DialogState extends LookupState {
     supportShown: boolean;
     /** What drew the subtitles when the lines were checked. */
     renderer: Renderer | null;
+    /** Film frame rate for a track eligible for cadence correction. */
+    filmFps: number | null;
+    /** Factor already applied to the track and to the listed lines. */
+    cadenceFactor: number;
     /** Whether the lines were looked up again after the surface changed during a load. */
     relooked?: boolean;
 }
@@ -101,7 +105,6 @@ export function createView(watch: SubtitleWatch, tr: Translate) {
             input.placeholder = tr('subtitle_sync_placeholder', 'Search the subtitles');
             input.setAttribute('aria-label', input.placeholder);
         }
-        part({ overlay }, '.je-subsync-reset').textContent = tr('subtitle_sync_reset', 'Reset offset');
         return overlay;
     }
 
@@ -135,7 +138,10 @@ export function createView(watch: SubtitleWatch, tr: Translate) {
         // track's value, and burned-in subtitles don't move with it.
         const showOffset = offset !== null && !!(state.lines && state.lines.length) && support.ok;
         part(state, '.je-subsync-offset').textContent = showOffset ? tr('subtitle_sync_offset', 'Offset {offset}', { offset: formatOffset(o) }) : '';
-        part(state, '.je-subsync-meta .je-subsync-reset').hidden = !showOffset || roundOffset(o) === 0;
+        const reset = part(state, '.je-subsync-meta .je-subsync-reset');
+        reset.hidden = !showOffset || (roundOffset(o) === 0 && state.cadenceFactor === 1);
+        reset.textContent = state.cadenceFactor === 1 ? tr('subtitle_sync_reset', 'Reset offset')
+            : tr('subtitle_sync_reset_cadence', 'Reset subtitle sync');
         state.supportShown = support.ok;
         const hint = part(state, '.je-subsync-hint');
         if (!state.lines || !state.lines.length) {

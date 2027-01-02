@@ -12,6 +12,7 @@ import { decodeItem, decodeStreams, type PlayingSession, type Stream } from '../
 import { normalizeId, parseTrackEvents, TICKS_PER_SECOND, withTimeout, type SubtitleLine } from './lines';
 import { cueSample, videoSrc, type SubtitleWatch } from './watch';
 import { osdItemId } from '../../shared/osd-playback';
+import { filmFrameRate } from './cadence';
 
 const FETCH_TIMEOUT_MS = 30000;
 /**
@@ -38,7 +39,7 @@ export interface LookupState {
     pausedByUs: boolean;
     abort: AbortController;
 }
-export interface TrackRef { itemId: string; mediaSourceId: string; index: number; stream: Stream | null }
+export interface TrackRef { itemId: string; mediaSourceId: string; index: number; stream: Stream | null; filmFps: number | null }
 export type TrackAnswer = { error: 'session' | 'none'; stream?: undefined } | { error: 'image'; stream: Stream } | TrackRef;
 
 export interface TrackHost {
@@ -130,8 +131,10 @@ export function createTrackLookup({ JE, ApiClient, ctx, watch }: TrackHost, isCu
         const starting = !video.played.length && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA, own = here.source['DefaultSubtitleStreamIndex'];
         const index = !starting ? here.track('subtitle') : typeof own === 'number' ? own : -1;
         if (index < 0) return { error: 'none' };
-        const stream = subtitleStream(decodeStreams(here.source), index);
-        return stream?.IsTextSubtitleStream === false ? { error: 'image', stream } : { itemId: here.itemId, mediaSourceId, index, stream };
+        const streams = decodeStreams(here.source);
+        const stream = subtitleStream(streams, index);
+        return stream?.IsTextSubtitleStream === false ? { error: 'image', stream }
+            : { itemId: here.itemId, mediaSourceId, index, stream, filmFps: filmFrameRate(streams) };
     }
 
     /**
@@ -174,12 +177,16 @@ export function createTrackLookup({ JE, ApiClient, ctx, watch }: TrackHost, isCu
     /** Describes a known track (its stream, for the label and the image check). */
     async function describeTrack(state: LookupState, itemId: string, mediaSourceId: string, index: number, session: PlayingSession | null): Promise<TrackAnswer | null> {
         let stream: Stream | null = null;
+        let filmFps: number | null = null;
         try {
             const userId = currentUserId();
             const item = userId ? await withTimeout<unknown>(ApiClient.getItem(userId, itemId), TIMEOUTS.lookup, null) : null;
             if (!isCurrent(state)) return null;
             const source = item ? decodeItem(item).MediaSources.find(s => normalizeId(s.Id) === normalizeId(mediaSourceId)) : undefined;
-            stream = source ? subtitleStream(source.MediaStreams, index) : null;
+            if (source) {
+                stream = subtitleStream(source.MediaStreams, index);
+                filmFps = filmFrameRate(source.MediaStreams);
+            }
         } catch (err) {
             // The track's description is only for the label and the image check; the lines request below
             // still tells whether the track has text.
@@ -188,7 +195,7 @@ export function createTrackLookup({ JE, ApiClient, ctx, watch }: TrackHost, isCu
         if (!isCurrent(state)) return null;
         if (!stream && session) stream = subtitleStream(session.NowPlayingItem.MediaStreams, index);
         if (stream && stream.IsTextSubtitleStream === false) return { error: 'image', stream };
-        return { itemId, mediaSourceId, index, stream };
+        return { itemId, mediaSourceId, index, stream, filmFps };
     }
 
     /**
