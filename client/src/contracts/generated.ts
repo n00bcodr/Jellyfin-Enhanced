@@ -133,11 +133,15 @@ export interface BootstrapPublicConfig {
   "AutoSkipOutro": boolean;
   "AutoSkipPreview": boolean;
   "AutoSkipRecap": boolean;
+  "AwardsTagImageArrangement": string;
+  "AwardsTagImageSizes": string | null;
+  "AwardsTagImages": Record<string, BootstrapTagImage> | null;
   "AwardsTagsCertifiedFresh": boolean;
   "AwardsTagsEmmy": boolean;
   "AwardsTagsEnabled": boolean;
   "AwardsTagsImdb": boolean;
   "AwardsTagsLetterboxd": boolean;
+  "AwardsTagsOrder": Array<string>;
   "AwardsTagsOscar": boolean;
   "AwardsTagsPosition": string;
   "BitrateTagOrder": number;
@@ -302,7 +306,7 @@ export interface BootstrapPublicConfig {
   "QualityHdrDisplayMode": string;
   "QualityHideSdr": boolean;
   "QualityMinimumResolution": string;
-  "QualityTagImages": Record<string, BootstrapQualityTagImage> | null;
+  "QualityTagImages": Record<string, BootstrapTagImage> | null;
   "QualityTagsAudioLanguageFromUser": boolean;
   "QualityTagsEnabled": boolean;
   "QualityTagsPosition": string;
@@ -437,13 +441,6 @@ export interface BootstrapPublicConfig {
   "VideoCodecTagOrder": number;
   "WatchProgressDefaultMode": string;
   "WatchProgressTimeFormat": string;
-}
-
-export interface BootstrapQualityTagImage {
-  "Height": number;
-  "Slug": string;
-  "Version": string;
-  "Width": number;
 }
 
 export interface BootstrapResponse {
@@ -605,6 +602,13 @@ export interface BootstrapSettings {
   "VideoCodecTagOrder": number | null;
   "WatchProgressMode": string;
   "WatchProgressTimeFormat": string;
+}
+
+export interface BootstrapTagImage {
+  "Height": number;
+  "Slug": string;
+  "Version": string;
+  "Width": number;
 }
 
 export interface BootstrapUserDocuments {

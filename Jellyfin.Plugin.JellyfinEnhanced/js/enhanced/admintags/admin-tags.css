@@ -301,6 +301,7 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-ta-order li + li { border-top: 1px solid var(--je-ta-border); }
 .je-ta-order label { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; cursor: pointer; font-size: 14px; }
 .je-ta-order input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--je-ta-accent); }
+.je-ta-order .je-ta-order-name:not(label *) { flex: 1; min-width: 0; }
 .je-ta-order .je-ta-rank { min-width: 1.6em; color: var(--je-ta-faint); font-size: 12px; text-align: right; }
 .je-ta-order li:not(:has(input:checked)) .je-ta-order-name { color: var(--je-ta-muted); }
 
@@ -314,6 +315,14 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-ta-tile-name { font-size: 13px; font-weight: 600; line-height: 1.2; }
 .je-ta-tile-art { position: relative; width: 26px; height: 38px; border-radius: 3px; background: #4a5160; }
 .je-ta-tile-art i { position: absolute; display: none; height: 4px; border-radius: 1px; }
+.je-ta-tiles--three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/* Two awards on a poster, for each arrangement: a large image is a gold or blue square, a tag a small bar. */
+.je-ta-award-art { position: relative; width: 52px; height: 76px; border-radius: 4px; background: #4a5160; overflow: hidden; }
+.je-ta-award-art i { position: absolute; right: 0; bottom: 0; width: 22px; height: 22px; background: #d7ae52; }
+.je-ta-award-art i:nth-child(2) { background: #42a5f5; }
+.je-ta-award-art[data-arrangement="stack"] i:nth-child(2) { bottom: 24px; }
+.je-ta-award-art[data-arrangement="row"] i:nth-child(2) { right: 24px; }
+.je-ta-award-art[data-arrangement="single"] i:nth-child(2) { right: 3px; bottom: 26px; width: 18px; height: 6px; border-radius: 1px; }
 .je-ta-tile-art[data-layout="corners"] i { display: block; width: 8px; }
 .je-ta-tile-art[data-layout="corners"] i:nth-child(1) { left: 2px; top: 2px; background: #42a5f5; }
 .je-ta-tile-art[data-layout="corners"] i:nth-child(2) { right: 2px; top: 2px; background: #ef5350; }
@@ -689,6 +698,8 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
     #tagStylesBody { margin-top: 8px !important; }
     .je-ta-order li { min-height: 52px; padding: 8px 12px; }
     .je-ta-order label { gap: 10px; }
+    #awardsTagsOrder li { flex-wrap: wrap; }
+    #awardsTagsOrder select { order: 1; flex: 1 0 100%; max-width: none; }
     :not(.je-ta-reordering) > .je-ta-lrows .je-ta-lrow { grid-template-areas: "name open" "sum open" "detail detail"; grid-template-columns: minmax(0, 1fr) auto; }
 }
 @container je-ta (max-width: 360px) {
@@ -1038,7 +1049,7 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-tag-admin .je-qti-filter { min-height: 40px; padding: 8px 12px; border: 1px solid var(--je-ta-control-border); border-radius: 10px; background: var(--je-ta-input); color: var(--je-ta-text); font: inherit; font-size: 14px; flex: 1 1 220px; max-width: 320px; outline: none; }
 .je-qti-status { margin: 0; }
 .je-qti-grid { display: flex; flex-direction: column; gap: 8px; }
-.je-qti-group { border: 1px solid var(--je-ta-border); border-radius: 12px; background: var(--je-ta-surface); }
+.je-qti-group { scroll-margin-top: calc(max(var(--je-ta-toolbar, 0px), var(--jea-below, 0px)) + 12px); border: 1px solid var(--je-ta-border); border-radius: 12px; background: var(--je-ta-surface); }
 .je-qti-group-toggle { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-height: 40px; padding: 4px 12px; cursor: pointer; list-style: none; color: var(--je-ta-text); }
 .je-qti-group-toggle::-webkit-details-marker { display: none; }
 .je-qti-group-toggle > .material-icons { font-size: 20px; color: var(--je-ta-muted); transform: rotate(-90deg); transition: transform 0.2s ease; }
@@ -1059,3 +1070,29 @@ body.je-hide-descriptions .je-tag-admin .je-ta-intro { display: none; }
 .je-qti-size { font-size: 12px; color: var(--je-ta-muted); }
 .je-qti-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .je-qti-button { min-height: 30px; padding: 4px 10px; font-size: 13px; flex: 1 1 auto; }
+/* Awards: a list, each row with its image, the image's size and its place in the order. */
+.je-qti-award .je-qti-text { padding: 2px 4px; }
+.je-qti-awards { padding: 0 12px 12px; }
+.je-qti-award-list { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.je-qti-award-list--found { margin: 0; padding: 0 8px 8px; }
+.je-qti-award { display: grid; grid-template: "rank preview name actions moves" auto "rank preview dims actions moves" auto "size size size size size" auto / auto 88px minmax(0, 1fr) auto auto; align-items: center; gap: 2px 10px; padding: 8px 12px; }
+.je-qti-award > .je-ta-rank { grid-area: rank; min-width: 1em; color: var(--je-ta-faint); font-size: 12px; text-align: right; }
+.je-qti-award-list--found .je-ta-rank { display: none; }
+.je-qti-award > .je-qti-preview { grid-area: preview; }
+.je-qti-award > .je-qti-name { grid-area: name; align-self: end; white-space: normal; line-height: 1.25; }
+.je-qti-award > .je-qti-size { grid-area: dims; align-self: start; }
+.je-qti-award > .je-qti-actions { grid-area: actions; }
+.je-qti-moves { grid-area: moves; display: flex; gap: 6px; }
+.je-qti-award-size { grid-area: size; display: grid; grid-template-columns: auto minmax(80px, 1fr) auto minmax(0, 15em); align-items: center; gap: 4px 12px; margin-top: 8px; font-size: 13px; color: var(--je-ta-text); }
+.je-qti-award-size input[type="range"] { width: 100%; min-width: 0; margin: 0; accent-color: var(--je-ta-accent); }
+.je-qti-award-size input:disabled { opacity: 0.4; cursor: default; }
+.je-qti-award-size .je-ta-hint { margin: 0; }
+.je-qti-percent { display: flex; align-items: center; gap: 4px; }
+.je-tag-admin .je-qti-percent input { width: 4.2em; min-height: 32px; padding: 2px 6px; box-sizing: border-box; border: 1px solid var(--je-ta-control-border); border-radius: 6px; background: var(--je-ta-input); color: inherit; font: inherit; }
+@container je-ta (max-width: 640px) {
+    .je-qti-award { grid-template: "rank preview name moves" auto "rank preview dims moves" auto "actions actions actions actions" auto "size size size size" auto / auto 72px minmax(0, 1fr) auto; }
+    .je-qti-award > .je-qti-actions { margin-top: 8px; }
+    .je-qti-award-size { grid-template-columns: auto minmax(0, 1fr) auto; }
+    .je-qti-award-size .je-ta-hint { grid-column: 1 / -1; }
+    .je-tag-admin .je-qti-percent input { min-height: 44px; }
+}

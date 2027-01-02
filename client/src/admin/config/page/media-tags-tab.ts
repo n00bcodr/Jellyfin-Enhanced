@@ -31,7 +31,7 @@ export function createMediaTagsTab(m: MediaTagsTabDeps) {
             /** The tab's sections (JE.adminTags.TABS): id and its name. */
             var JE_MT_SECTIONS: ReadonlyArray<readonly [string, string]> = [
                 ['overview', 'Overview'], ['layout', 'Layout defaults'],
-                ['groups', 'Groups'], ['rules', 'Rules'], ['colours', 'Colours and text'],
+                ['groups', 'Groups'], ['rules', 'Rules'], ['colours', 'Look and feel'],
                 ['badges', 'Status badges'], ['server', 'Server']
             ];
 

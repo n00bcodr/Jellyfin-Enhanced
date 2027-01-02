@@ -116,6 +116,9 @@ public sealed class BootstrapPublicConfig
     public required bool AwardsTagsOscar { get; init; }
     public required bool AwardsTagsEmmy { get; init; }
     public required bool AwardsTagsLetterboxd { get; init; }
+    public required string? AwardsTagImageSizes { get; init; }
+    public required string AwardsTagImageArrangement { get; init; }
+    public required string[] AwardsTagsOrder { get; init; }
     public required bool CustomTagsEnabled { get; init; }
     public required bool PeopleTagsEnabled { get; init; }
     public required bool DisableAllShortcuts { get; init; }
@@ -187,7 +190,8 @@ public sealed class BootstrapPublicConfig
     public required TagHiddenValues? TagHiddenValues { get; init; }
     public required string[] TagHiddenAgeRatings { get; init; }
     public required string? TagTextOverrides { get; init; }
-    public required Dictionary<string, BootstrapQualityTagImage>? QualityTagImages { get; init; }
+    public required Dictionary<string, BootstrapTagImage>? QualityTagImages { get; init; }
+    public required Dictionary<string, BootstrapTagImage>? AwardsTagImages { get; init; }
     public required string TagLabelDensity { get; init; }
     public required string TagScale { get; init; }
     public required string TagGap { get; init; }
@@ -384,8 +388,8 @@ public sealed class BootstrapCustomTagRule
     public required string? Icon { get; init; }
 }
 
-/// <summary>A quality tag image the web shows instead of that chip's text (#958): its file and pixel size.</summary>
-public sealed class BootstrapQualityTagImage
+/// <summary>A tag image the web shows instead of that chip's logo and text (#958): its file and pixel size.</summary>
+public sealed class BootstrapTagImage
 {
     public required string Slug { get; init; }
     public required string Version { get; init; }

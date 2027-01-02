@@ -379,12 +379,15 @@ public class ApiMediaTagsPageTests
         var result = controller.PatchConfiguration(Patch(new {
             TagScale = " LARGER ", TagGap = " Roomy ", TagEdgeSpacing = " FLUSH ",
             AwardsTagsEnabled = true, AwardsTagsImdbList = "12345", AwardsTagsLetterboxdList = "owner/list", AwardsTagsRefreshHours = 12,
+            AwardsTagImageSizes = "{ \"imdbTop250\": 20, \"oscar\": 40, \"emmy\": 0 }", AwardsTagImageArrangement = " ROW ", AwardsTagsOrder = new[] { "emmy" },
             LogoTagsMovieMode = " STUDIO ", LogoTagsSeriesMode = " PROVIDER ", LogoTagsRegion = " au ", LogoTagsMaxLogos = 2,
             CustomTagRules = new[] { new { Match = " TAG ", Value = " Remaster ", Label = " Remaster ", Icon = " theaters " } }
         }));
         Assert.IsType<OkObjectResult>(result);
         var c = f.Plugin.Configuration;
         Assert.Equal("larger", c.TagScale); Assert.Equal("roomy", c.TagGap); Assert.Equal("flush", c.TagEdgeSpacing);
+        Assert.Equal(("{\"oscar\":40,\"imdbTop250\":20}", "row"), (c.AwardsTagImageSizes, c.AwardsTagImageArrangement));
+        Assert.Equal(new[] { "emmy", "oscar", "imdbTop250", "letterboxdTop250", "certifiedFresh" }, c.AwardsTagsOrder);
         Assert.Equal("studio", c.LogoTagsMovieMode); Assert.Equal("provider", c.LogoTagsSeriesMode); Assert.Equal("AU", c.LogoTagsRegion);
         Assert.Equal("Remaster", Assert.Single(c.CustomTagRules).Value);
         Assert.DoesNotContain("CustomTagRuleKey", StjSerializer.Serialize(((OkObjectResult)result).Value));
@@ -426,6 +429,13 @@ public class ApiMediaTagsPageTests
     [InlineData("LogoTagsRegion", "\"USA\"", "valid two-letter")]
     [InlineData("LogoTagsMaxLogos", "3", "must be between")]
     [InlineData("AwardsTagsRefreshHours", "169", "must be between")]
+    [InlineData("AwardsTagImageSizes", "\"{\\\"oscar\\\":5}\"", "or between 10 and 50")]
+    [InlineData("AwardsTagImageSizes", "\"{\\\"oscar\\\":51}\"", "or between 10 and 50")]
+    [InlineData("AwardsTagImageSizes", "\"{\\\"bafta\\\":30}\"", "or between 10 and 50")]
+    [InlineData("AwardsTagImageSizes", "\"[40]\"", "or between 10 and 50")]
+    [InlineData("AwardsTagImageArrangement", "\"pile\"", "must be one of stack, row, single")]
+    [InlineData("AwardsTagsOrder", "[\"oscar\",\"oscar\"]", "must name distinct awards")]
+    [InlineData("AwardsTagsOrder", "[\"bafta\"]", "must name distinct awards")]
     [InlineData("AwardsTagsImdbList", "\"https://example.com/list\"", "numeric list id or owner/slug")]
     [InlineData("AwardsTagsLetterboxdList", "\"0\"", "numeric list id or owner/slug")]
     [InlineData("CustomTagRules", "[{\"Match\":\"tag\",\"Value\":\"Remaster\",\"Label\":\"*\"}]", "complete distinct rules")]

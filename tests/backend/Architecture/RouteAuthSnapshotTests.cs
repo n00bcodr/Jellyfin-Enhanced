@@ -18,9 +18,9 @@ namespace JE.Tests.Architecture;
 public class RouteAuthSnapshotTests(ITestOutputHelper output)
 {
     public const string SnapshotFile = "route-auth.snapshot.json";
-    public const int ExpectedRoutes = 256;
-    public const int ExpectedAnonymous = 15;
-    public const int ExpectedElevated = 83;
+    public const int ExpectedRoutes = 260;
+    public const int ExpectedAnonymous = 16;
+    public const int ExpectedElevated = 86;
     private const string Elevated = "policy=RequiresElevation,roles=,schemes=";
 
     // Addresses that are an administrator's by their name; RouteRulesTests finds the others by what their code asks.

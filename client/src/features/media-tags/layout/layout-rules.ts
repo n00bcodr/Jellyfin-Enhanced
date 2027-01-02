@@ -44,6 +44,7 @@ export interface LayoutDocument {
     LogoTagsMaxLogos?: unknown;
     LogoTagsPosition?: unknown;
     QualityTagImages?: unknown;
+    AwardsTagImages?: unknown;
     QualityTagsPosition?: unknown;
     RatingTagsPosition?: unknown;
     StatusTagsPosition?: unknown;

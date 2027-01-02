@@ -13,7 +13,7 @@ import { advance } from '../../../helpers/runtime/clock.mjs';
 /** The configuration the page reads (the fields the sections need). */
 const BASE = {
   QualityTagsEnabled: true, GenreTagsEnabled: false, LanguageTagsEnabled: false, RatingTagsEnabled: true, AgeRatingTagsEnabled: false, StatusTagsEnabled: true, PeopleTagsEnabled: false,
-  AwardsTagsEnabled: false, AwardsTagsPosition: 'top-left', AwardsTagsImdbList: 'owner/imdb', AwardsTagsLetterboxdList: 'owner/letterboxd', AwardsTagsRefreshHours: 24,
+  AwardsTagsEnabled: false, AwardsTagsPosition: 'top-left', AwardsTagsImdbList: 'owner/imdb', AwardsTagsLetterboxdList: 'owner/letterboxd', AwardsTagsRefreshHours: 24, AwardsTagImageSizes: null, AwardsTagImageArrangement: 'stack',
   LogoTagsEnabled: false, LogoTagsPosition: 'bottom-left', LogoTagsMovieMode: 'provider', LogoTagsSeriesMode: 'network', LogoTagsRegion: '', LogoTagsMaxLogos: 1,
   CustomTagsEnabled: false, CustomTagsPosition: 'top-left', CustomTagRules: [],
   QualityTagsPosition: 'top-left', GenreTagsPosition: 'top-right', LanguageTagsPosition: 'bottom-left', RatingTagsPosition: 'bottom-right', AgeRatingTagsPosition: 'bottom-right', StatusTagsPosition: 'top-right',
@@ -946,7 +946,7 @@ test('Age rating row keeps an unsaved hidden-board edit when older public settin
   const sum = h.$('.je-ta-grow[data-group="ageRating"] .je-ta-grow-sum');
   assert.equal(sum.textContent, 'Colour-coded by board · 3 ratings hidden');
 
-  // Hide another age rating board in Colours and text (queued for save, not saved yet).
+  // Hide another age rating board in Look and feel (queued for save, not saved yet).
   h.click(h.$('#jeTaTab-colours'));
   h.click(h.$('#tagStyleTabs .je-ts-tab[data-group="ageRating"]'));
   h.click(h.$('#tagStyleTargetToggle'));

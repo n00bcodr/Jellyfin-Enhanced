@@ -1495,7 +1495,7 @@
       ["layout", "Layout defaults"],
       ["groups", "Groups"],
       ["rules", "Rules"],
-      ["colours", "Colours and text"],
+      ["colours", "Look and feel"],
       ["badges", "Status badges"],
       ["server", "Server"]
     ];
@@ -7687,7 +7687,7 @@
       var key = at.tab + ":" + (group || "");
       let entry = entries[key];
       if (!entry) {
-        const tabNames = { overview: "Overview", layout: "Layout defaults", groups: "Groups", rules: "Rules", colours: "Colours and text", badges: "Status badges", server: "Server" };
+        const tabNames = { overview: "Overview", layout: "Layout defaults", groups: "Groups", rules: "Rules", colours: "Look and feel", badges: "Status badges", server: "Server" };
         var tabName = tabNames[at.tab] || humanizeSettingId(at.tab);
         entry = entries[key] = {
           tab: "media-tags",

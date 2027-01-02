@@ -403,13 +403,14 @@ function installUiPanelTagPreview(JE: Deps): void {
     function chipTexts(card: HTMLElement, first: string | null): string[] {
         const lead: string[] = [];
         const rest: string[] = [];
-        const chips = card.querySelectorAll('.quality-overlay-label, .rating-tag, .age-rating-tag, .language-flag, .language-chip, .genre-tag, .status-tag, .awards-tag, .je-logo-chip, .custom-tag, .je-tag-pill-fact, .je-tag-more');
+        const chips = card.querySelectorAll('.quality-overlay-label, .rating-tag, .age-rating-tag, .language-flag, .language-chip, .genre-tag, .status-tag, .awards-tag, .je-award-large-item, .je-logo-chip, .custom-tag, .je-tag-pill-fact, .je-tag-more');
         for (const el of Array.from(chips)) {
             if (!(el instanceof HTMLElement) || !el.closest('.je-tag-slot:not([data-je-slot="hover"])')) continue;
             if (el.parentElement?.classList.contains('language-subtitle')) continue;
             let text: string;
             if (el.classList.contains('language-flag')) text = String(el.dataset.lang || '').toUpperCase();
             else if (el.classList.contains('genre-tag')) text = el.title || el.textContent || '';
+            else if (el.classList.contains('je-award-large-item')) text = el.title;
             else if (el.classList.contains('je-logo-chip')) text = el.title || el.textContent || '';
             // Rating chips: their score only (the star is an icon ligature).
             else if (el.classList.contains('rating-tag')) text = `${el.classList.contains('rating-tag-tmdb') ? '★' : ''}${el.querySelector('.rating-text')?.textContent || ''}`;

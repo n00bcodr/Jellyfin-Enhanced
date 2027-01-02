@@ -15,7 +15,7 @@ const OTHER_LIBRARY = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 
 /** A configuration as the server hands it out (only the fields the page reads). */
 const BASE = {
-  AwardsTagsEnabled: false, AwardsTagsPosition: 'top-left', AwardsTagsImdb: true, AwardsTagsCertifiedFresh: true, AwardsTagsOscar: true, AwardsTagsEmmy: true, AwardsTagsLetterboxd: true, AwardsTagsImdbList: 'owner/imdb', AwardsTagsLetterboxdList: 'owner/letterboxd', AwardsTagsRefreshHours: 24,
+  AwardsTagsEnabled: false, AwardsTagsPosition: 'top-left', AwardsTagsImdb: true, AwardsTagsCertifiedFresh: true, AwardsTagsOscar: true, AwardsTagsEmmy: true, AwardsTagsLetterboxd: true, AwardsTagsImdbList: 'owner/imdb', AwardsTagsLetterboxdList: 'owner/letterboxd', AwardsTagsRefreshHours: 24, AwardsTagImageSizes: null, AwardsTagImageArrangement: 'stack',
   LogoTagsEnabled: false, LogoTagsPosition: 'bottom-left', LogoTagsMovieMode: 'provider', LogoTagsSeriesMode: 'network', LogoTagsRegion: '', LogoTagsMaxLogos: 1,
   CustomTagsEnabled: false, CustomTagsPosition: 'top-left', CustomTagRules: [], TagScale: 'default', TagGap: 'default', TagEdgeSpacing: 'default',
   QualityTagsEnabled: true, GenreTagsEnabled: false, LanguageTagsEnabled: true, RatingTagsEnabled: true, AgeRatingTagsEnabled: false, StatusTagsEnabled: true, PeopleTagsEnabled: false,

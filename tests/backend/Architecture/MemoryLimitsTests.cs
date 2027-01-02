@@ -31,7 +31,7 @@ public class MemoryLimitsTests
             "BridgeImportReadiness._byItem", "BridgeImportReadiness._byPath", "CompositeImageCache._lruEntries", "CompositeImageCache._lruOrder", "DoesTheDogDieService._cache", "Entry.Items",
             "ImageBlurService._cache", "JeSeerrController._pollLogDedup", "JellyfinBridge._active", "JellyfinBridge._late", "JellyfinBridge._pending", "LanguageFlagRules.Memo",
             "LargeReadLog._reported", "MdblistService._cache", "NativeStatusRefreshService._snapshots", "NumberedTitles._questions", "OutageLog._reported", "PosterTagAssets._logos",
-            "PosterTagAssets._qualityImages", "PosterTagDataProvider._memo", "PosterTagSettingsProvider._cache", "PosterTagText._fallbacks", "PosterTagText._layouts",
+            "PosterTagAssets._tagImages", "PosterTagDataProvider._memo", "PosterTagSettingsProvider._cache", "PosterTagText._fallbacks", "PosterTagText._layouts",
             "PosterTagText._shapes", "PosterTagTileCache._lru", "PosterTagTileCache._map", "PosterTagUserCache._cache", "PureMemo._known",
             "ReviewTranslationService._cache", "ReviewTranslationService._clientUse", "ScriptInjectionStartupFilter._cache", "SeerrCaches._avatarCache", "SeerrCaches._tmdbEnrichmentCache",
             "SeerrParentalFilter._certCache", "SeriesAnswers._slots", "SharedRead._entries", "Shelf._entries", "Shelf._order", "SilentServiceHandler.Services",
@@ -63,8 +63,8 @@ public class MemoryLimitsTests
         [
             "CustomTagMatcher._byCollection", "CustomTagMatcher._byTag", "Detected.Labels", "GuardIndex.Movies", "GuardIndex.Series",
             "HideContext.ItemIdScopes", "HideContext.SeriesIdScopes", "JellyfinBridge._mappings", "LeavingSoonService._tmdbIndex",
-            "MdblistPosterScales._maximums", "PosterTagSettings._itemVariants", "QualityTagImageSet._images", "SeerrAllowedTagExclusions._patterns", "SpoilerAutoEnableFilter._cachedIds",
-            "TagCachePieces._full", "TagHiddenSet._labels", "TagStyleSet.NoEntries", "TagStyleSet.NoPresets", "TagTextSet._texts",
+            "MdblistPosterScales._maximums", "PosterTagSettings._itemVariants", "SeerrAllowedTagExclusions._patterns", "SpoilerAutoEnableFilter._cachedIds",
+            "TagCachePieces._full", "TagHiddenSet._labels", "TagImageSet._images", "TagStyleSet.NoEntries", "TagStyleSet.NoPresets", "TagTextSet._texts",
             "UserAccess.Ids", "UserSpoilerBlur._collections", "UserSpoilerBlur._movies", "UserSpoilerBlur._pendingTmdb", "UserSpoilerBlur._series",
         ],
         ["one for each title, picture or language of the library"] =

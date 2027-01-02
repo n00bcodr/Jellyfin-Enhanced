@@ -61,16 +61,16 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
             ? TagLogoService.Instance?.IsCached(TagLogoService.DefaultSize, logoPath.TrimStart('/')) == true
             : LogoSource(logoPath) is { Length: > 0 };
 
-        private readonly ConcurrentDictionary<string, SKImage> _qualityImages = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, SKImage> _tagImages = new(StringComparer.Ordinal);
 
-        /// <summary>Decoded quality tag images kept at most (every version of every catalog label fits many times).</summary>
-        internal const int MaxCachedQualityImages = 256;
+        /// <summary>Decoded tag images kept at most (every version of every catalog label fits many times).</summary>
+        internal const int MaxCachedTagImages = 256;
 
         /// <summary>
-        /// Where quality tag image bytes come from (#958): the administrator's stored file of that exact key
-        /// (slug@version), null when replaced or removed since. Tests point it at synthetic images.
+        /// Where tag image bytes come from (#958): the administrator's stored file of that exact key
+        /// (TagImage.Key), null when replaced or removed since. Tests point it at synthetic images.
         /// </summary>
-        internal static Func<string, byte[]?> QualityImageSource { get; set; } = QualityTagImageStore.ReadBytes;
+        internal static Func<string, byte[]?> TagImageSource { get; set; } = TagImageStore.ReadBytes;
 
         /// <summary>The proxy's cached w92 image of a TMDB logo path.</summary>
         internal static byte[]? DefaultLogoSource(string logoPath) =>
@@ -271,21 +271,21 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
         }
 
         /// <summary>
-        /// The decoded quality tag image of a key (slug@version), or null when it is gone or does not decode. A key
+        /// The decoded tag image of a key (slug@version, "awards/" before an award's), or null when it is gone or does not decode. A key
         /// names one exact file, so a decoded image is never stale; replacing an image gives it a new key. The image is
         /// owned by this instance; callers must not dispose it.
         /// </summary>
         /// <param name="key">The tag's image key.</param>
         /// <returns>The image, or null.</returns>
-        public SKImage? GetQualityImage(string key)
+        public SKImage? GetTagImage(string key)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_qualityImages.TryGetValue(key, out var cached)) return cached;
-            if (_qualityImages.Count >= MaxCachedQualityImages) return null;
+            if (_tagImages.TryGetValue(key, out var cached)) return cached;
+            if (_tagImages.Count >= MaxCachedTagImages) return null;
             byte[]? bytes;
             try
             {
-                bytes = QualityImageSource(key);
+                bytes = TagImageSource(key);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -305,9 +305,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
             var retained = false;
             try
             {
-                retained = _qualityImages.TryAdd(key, image);
+                retained = _tagImages.TryAdd(key, image);
                 if (retained) ForgetOtherVersions(key);
-                return retained ? image : _qualityImages.TryGetValue(key, out var winner) ? winner : null;
+                return retained ? image : _tagImages.TryGetValue(key, out var winner) ? winner : null;
             }
             finally
             {
@@ -320,9 +320,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
         private void ForgetOtherVersions(string key)
         {
             var slug = key.AsSpan(0, key.IndexOf('@', StringComparison.Ordinal) + 1);
-            foreach (var other in _qualityImages.Keys)
+            foreach (var other in _tagImages.Keys)
             {
-                if (other != key && other.AsSpan().StartsWith(slug, StringComparison.Ordinal)) _qualityImages.TryRemove(other, out _);
+                if (other != key && other.AsSpan().StartsWith(slug, StringComparison.Ordinal)) _tagImages.TryRemove(other, out _);
             }
         }
 
@@ -340,12 +340,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Features.MediaTags.PosterTags.Renderi
             }
 
             _logos.Clear();
-            foreach (var image in _qualityImages.Values)
+            foreach (var image in _tagImages.Values)
             {
                 image.Dispose();
             }
 
-            _qualityImages.Clear();
+            _tagImages.Clear();
 
             foreach (var lazy in _flags.Values)
             {

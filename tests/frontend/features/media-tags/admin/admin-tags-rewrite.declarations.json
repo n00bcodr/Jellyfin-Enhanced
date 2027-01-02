@@ -5,6 +5,8 @@
     "AgeRatingTagsPosition",
     "AspectRatioTagOrder",
     "AudioInfoTagOrder",
+    "AwardsTagImageArrangement",
+    "AwardsTagImageSizes",
     "AwardsTagsCertifiedFresh",
     "AwardsTagsEmmy",
     "AwardsTagsEnabled",
@@ -12,6 +14,7 @@
     "AwardsTagsImdbList",
     "AwardsTagsLetterboxd",
     "AwardsTagsLetterboxdList",
+    "AwardsTagsOrder",
     "AwardsTagsOscar",
     "AwardsTagsPosition",
     "AwardsTagsRefreshHours",
@@ -154,6 +157,9 @@
     "tagStylesEnabled",
     "tagStyleTarget",
     "tagStylesAllowUserPreset",
+    "awardsTagsOrder",
+    "awardsTagImageSizes",
+    "awardsTagImageArrangement",
     "customTagsEnabled",
     "customTagRules",
     "genreTagsEnabled",
@@ -417,6 +423,27 @@
       ],
       [
         "tagStylesAllowUserPreset",
+        {
+          "tab": "colours",
+          "group": null
+        }
+      ],
+      [
+        "awardsTagsOrder",
+        {
+          "tab": "colours",
+          "group": null
+        }
+      ],
+      [
+        "awardsTagImageSizes",
+        {
+          "tab": "colours",
+          "group": null
+        }
+      ],
+      [
+        "awardsTagImageArrangement",
         {
           "tab": "colours",
           "group": null
@@ -1125,6 +1152,21 @@
         "TagStylesAllowUserPreset",
         "Tag colours and text",
         "Let users pick their own preset"
+      ],
+      [
+        "AwardsTagsOrder",
+        "Tag images",
+        "Which award comes first"
+      ],
+      [
+        "AwardsTagImageSizes",
+        "Tag images",
+        "Size of each award image"
+      ],
+      [
+        "AwardsTagImageArrangement",
+        "Tag images",
+        "When a title has several awards"
       ]
     ],
     "custom.js": [

@@ -2,7 +2,9 @@ import { KIND_LOOKS_ATTR, qualityKindOf } from './kind-looks';
 import { compactQualityLabel, revealSettings } from './layout-fitting';
 import { DEFAULT_ORDER, ENABLED_SETTING, type Group, type LayoutSettings, normalizeGroup, SLOT_TO_POSITION } from './layout-rules';
 import type { CardController, LayoutHost } from './layout-runtime-types';
-import { applyQualityImages } from './quality-images';
+import { isLargeAward, liftLargeAwards, markLargeAwards } from './large-awards';
+import { applyTagImages } from './tag-images';
+import { takesImages, type LargeAwards } from '../pipeline/tag-images';
 import { childrenOf, cloneElement, type LayoutFns, type LayoutState } from './state';
 
 const PILL_MAX_FACTS = 3;
@@ -47,7 +49,13 @@ export function createPresent(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
         }
     }
 
-    function applyDensityAndCap(group: Group, node: HTMLElement, conf: LayoutSettings) {
+    /** The look of large award images for this group on this card, or null where they are as tall as the tags. */
+    function largeAwardsFor(ctrl: CardController, conf: LayoutSettings, group: Group, slot: string): LargeAwards | null {
+        if (group !== 'awards' || conf.layout !== 'corners' || ctrl.shape === 'list' || !['tl', 'tr', 'bl', 'br'].includes(slot)) return null;
+        return JE.core.tagImages?.largeAwards?.() ?? null;
+    }
+
+    function applyDensityAndCap(group: Group, node: HTMLElement, conf: LayoutSettings, large: LargeAwards | null, landscape: boolean, mark: boolean) {
         // Hidden tags leave first, so the next chips take their places within the limit.
         for (const chip of childrenOf(node)) if (isHiddenChip(group, chip)) chip.remove();
         if (conf.density === 'compact') {
@@ -74,9 +82,12 @@ export function createPresent(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
             }
         }
         applyTextOverrides(group, node);
-        // Quality tag images (#958): after the hide, compact and text rules, before the limit.
-        if (group === 'quality') applyQualityImages(node, JE.core.tagImages, !!JE.pluginConfig?.QualityTagImages);
-        const cap = conf.caps[group];
+        // Tag images (#958): after the hide, compact and text rules, before the limit.
+        const images = JE.core.tagImages;
+        const only = !!large && !!images && markLargeAwards(node, images, large, landscape ? 'landscape' : 'portrait', mark);
+        if (takesImages(group)) applyTagImages(group, node, images, (chip) => only || isLargeAward(chip));
+        // (One large image shown in place of a tag does not use up the limit of the tags.)
+        const cap = conf.caps[group] > 0 && only ? conf.caps[group] + 1 : conf.caps[group];
         if (cap > 0) {
             while (node.children.length > cap)
                 node.lastElementChild?.remove();
@@ -119,7 +130,7 @@ export function createPresent(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
         }
     }
 
-    function buildChips(group: Group, master: HTMLElement, conf: LayoutSettings, host?: HTMLElement) {
+    function buildChips(group: Group, master: HTMLElement, conf: LayoutSettings, host?: HTMLElement, large: LargeAwards | null = null, landscape = false, mark = false) {
         const node = (cloneElement(master));
         node.dataset.jeGroup = group;
         // Each quality chip names its category for the per-kind looks (one lookup, only for a chip without one).
@@ -135,11 +146,12 @@ export function createPresent(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
         // missing from the flag set still removes itself.
         for (const img of node.querySelectorAll<HTMLImageElement>('img'))
             img.onerror = () => img.remove();
-        applyDensityAndCap(group, node, conf);
+        applyDensityAndCap(group, node, conf, large, landscape, mark);
         if ((group === 'language' || group === 'awards') && host) {
             const link = deps.cardLinkOf(host);
             if (link?.matches('a[href]') && !link.contains(host)) {
                 for (const chip of childrenOf(node)) {
+                    if (isLargeAward(chip)) continue;
                     const anchor = document.createElement('a');
                     anchor.className = group === 'language' ? 'language-link' : 'awards-link';
                     anchor.href = link.getAttribute('href') || '';
@@ -447,13 +459,21 @@ export function createPresent(s: LayoutState, JE: LayoutHost, deps: LayoutFns) {
             }
         }
         else if (slot !== 'pill') {
-            const chips = buildChips(group, rec.master, slot === 'hover' || (conf.layout === 'bands' && ctrl.narrow) ? revealSettings(conf) : conf, ctrl.host);
+            const large = largeAwardsFor(ctrl, conf, group, slot);
+            const chips = buildChips(group, rec.master, slot === 'hover' || (conf.layout === 'bands' && ctrl.narrow) ? revealSettings(conf) : conf, ctrl.host, large, ctrl.shape === 'landscape',
+                slot === 'tl' && !!ctrl.host.parentElement?.querySelector('.countIndicator, .playedIndicator'));
+            const box = large && JE.core.tagImages ? liftLargeAwards(chips, JE.core.tagImages, large) : null;
             if (conf.layout === 'corners')
                 chips.dataset.jeCorner = SLOT_TO_POSITION[slot];
             // The original web rule for settings saved before layouts: only a
             // container set to exactly top-right clears the played indicator.
             if (conf.layout === 'corners' && conf.legacy && conf.indicatorGap.has(group))
-                chips.dataset.jeIndicatorGap = '1';
+                for (const el of box ? [box, chips] : [chips]) el.dataset.jeIndicatorGap = '1';
+            if (box) {
+                // First in the slot: nearest to the corner, whichever group leads the tags there.
+                slotElement(ctrl, slot)?.prepend(box);
+                nodes.push(box);
+            }
             if (chips.children.length > 0) {
                 placeSorted(ctrl, conf, slotElement(ctrl, slot), chips);
                 nodes.push(chips);

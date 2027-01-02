@@ -610,7 +610,7 @@
   // client/src/features/media-tags/admin/hidden-rows.ts
   function hiddenLinkHtml(groups, groupId, name, { esc: esc2 }) {
     if (!groups?.includes(groupId)) return "";
-    return `<a class="je-ta-link je-ta-crosslink" href="#" data-je-goto="colours" data-je-colours-group="${esc2(groupId)}"><span class="je-ta-link-text">${esc2(fmt("Hidden {group} tags (Colours and text)", { group: name }))}</span><span class="material-icons" aria-hidden="true">arrow_forward</span></a>`;
+    return `<a class="je-ta-link je-ta-crosslink" href="#" data-je-goto="colours" data-je-colours-group="${esc2(groupId)}"><span class="je-ta-link-text">${esc2(fmt("Hidden {group} tags (Look and feel)", { group: name }))}</span><span class="material-icons" aria-hidden="true">arrow_forward</span></a>`;
   }
   function syncHiddenRow(row, summary, config, groupId, title, ageRatings) {
     const lists = config.TagHiddenValues;
@@ -622,7 +622,7 @@
     const text = summary + hidden;
     if (sum && sum.textContent !== text) sum.textContent = text;
     const link = find(row, "[data-je-colours-group] .je-ta-link-text");
-    const linkText = fmt(count ? "Hidden {group} tags (Colours and text)" : "Hide individual {group} tags (Colours and text)", { group: title });
+    const linkText = fmt(count ? "Hidden {group} tags (Look and feel)" : "Hide individual {group} tags (Look and feel)", { group: title });
     if (link && link.textContent !== linkText) link.textContent = linkText;
   }
   function watchAgeHiddenRow(JE2, ctx, groupSections, saves2) {
@@ -667,7 +667,8 @@
       ...config,
       CustomTagRules: rules.map((rule, i) => ({ ...typeof rule === "object" ? rule : {}, Id: `preview:${i}` })),
       TagHiddenAgeRatings: shared?.TagHiddenAgeRatings ?? [],
-      QualityTagImages: shared?.QualityTagImages ?? null
+      QualityTagImages: shared?.QualityTagImages ?? null,
+      AwardsTagImages: shared?.AwardsTagImages ?? null
     };
   }
   function mountPreview(root, create, options) {
@@ -1131,7 +1132,7 @@
       const row = find(root, `.je-ta-grow[data-group="${group}"]`);
       if (!row) {
         let anchor = find(root, `[data-je-anchor="${group}"]`);
-        if (anchor && opts.focus) {
+        if (anchor && opts.focus && anchor.dispatchEvent(new CustomEvent("je-goto", { bubbles: true, cancelable: true }))) {
           const opener = find(anchor, '[data-act="open"][aria-expanded="false"]');
           if (opener) {
             opener.click();
@@ -1794,7 +1795,7 @@
     rules: "new",
     "badges-families": "new",
     colours: "all",
-    "quality-images": "all",
+    "tag-images": "all",
     "badges-windows": "all",
     "badges-tmdb": "all",
     "badges-leaving": "all",
@@ -1812,7 +1813,7 @@
     "rules-locks": "lock",
     "item-looks": "movie",
     "colours": "palette",
-    "quality-images": "image",
+    "tag-images": "image",
     "badges-families": "new_releases",
     "badges-windows": "schedule",
     "badges-tmdb": "img:selfhst/svg/tmdb.svg",
@@ -1827,7 +1828,7 @@
     { id: "layout", icon: "view_quilt", nameKey: "Layout defaults", shortKey: "Layout", descKey: "The layout, label density, group order, positions and limits new users start with.", lead: "card" },
     { id: "groups", icon: "label", nameKey: "Groups", descKey: "Turn each tag group on or off for new users (Awards: for everyone), and open a group for its server settings.", lead: "card" },
     { id: "rules", icon: "rule", nameKey: "Rules", descKey: "Give some cards a different look by library, type, genre or age rating.", lead: "card" },
-    { id: "colours", icon: "palette", nameKey: "Colours and text", descKey: "The colours and words of the tags, on the web and in native posters, and which tags to hide.", lead: "card" },
+    { id: "colours", icon: "palette", nameKey: "Look and feel", descKey: "The colours, words and images of the tags, on the web and in native posters, and which tags to hide.", lead: "card" },
     { id: "badges", icon: "new_releases", nameKey: "Status badges", shortKey: "Badges", descKey: "Which status badges new users start with, and how long a title counts as new.", lead: "card" },
     { id: "server", icon: "dns", nameKey: "Server", descKey: "The tag data the server keeps, and tags drawn into poster images for other apps.", lead: "card" }
   ];

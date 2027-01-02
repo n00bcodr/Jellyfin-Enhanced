@@ -377,7 +377,19 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
         public TagTextSet Texts { get; private init; } = TagTextSet.Empty;
 
         /// <summary>The administrator's quality tag images (#958), drawn instead of those chips' text.</summary>
-        public QualityTagImageSet QualityImages { get; private init; } = QualityTagImageSet.Empty;
+        public TagImageSet QualityImages { get; private init; } = TagImageSet.Empty;
+
+        /// <summary>The administrator's award images, drawn instead of those chips' logo and text.</summary>
+        public TagImageSet AwardsImages { get; private init; } = TagImageSet.Empty;
+
+        /// <summary>The awards whose image is drawn larger than the tags, in percent of the card's shorter side.</summary>
+        public IReadOnlyDictionary<string, int> AwardImageSizes { get; private init; } = AwardImageSettings.ParseSizes(null);
+
+        /// <summary>How several award images share a poster (<see cref="AwardImageSettings.Arrangements"/>).</summary>
+        public string AwardImageArrangement { get; private init; } = AwardImageSettings.Stack;
+
+        /// <summary>Every award id, the one shown first at the front.</summary>
+        public IReadOnlyList<string> AwardsOrder { get; private init; } = AwardImageSettings.DefaultOrder;
 
         /// <summary>
         /// Whether a group shows on a card of this item type (its "Where to show" switch for the type: personal,
@@ -606,6 +618,9 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
                 AwardsOscar = config.AwardsTagsOscar,
                 AwardsEmmy = config.AwardsTagsEmmy,
                 AwardsLetterboxd = config.AwardsTagsLetterboxd,
+                AwardImageSizes = AwardImageSettings.ParseSizes(config.AwardsTagImageSizes),
+                AwardImageArrangement = AwardImageSettings.NormalizeArrangement(config.AwardsTagImageArrangement),
+                AwardsOrder = AwardImageSettings.NormalizeOrder(config.AwardsTagsOrder),
                 LogoTagsEnabled = user.LogoTagsEnabled,
                 CustomTagsEnabled = user.CustomTagsEnabled,
                 CustomTagRules = CustomTagMatcher.For(config),
@@ -669,7 +684,8 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
                 AdminScopes = TagLayoutRules.NormalizeScopes(config.TagGroupScopes),
                 Hidden = TagHiddenSet.For(config.TagHiddenValues),
                 Texts = TagTextSet.For(config.TagTextOverrides),
-                QualityImages = QualityTagImageStore.Current,
+                QualityImages = TagImageStore.Quality.Current,
+                AwardsImages = TagImageStore.Awards.Current,
                 RatingTagsOnMovies = TagLayoutRules.RatingScope(user, config, "movies"),
                 RatingTagsOnSeries = TagLayoutRules.RatingScope(user, config, "series"),
                 RatingTagsOnSeasons = TagLayoutRules.RatingScope(user, config, "seasons"),
@@ -1362,9 +1378,14 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
                 if (Texts.Any(group) && Shows(GroupOf(group))) values["text." + group] = Texts.DigestOf(group);
             }
 
-            // Quality tag images: only when a shown quality group has any, so every other digest stays the same.
+            // Tag images: only when a shown group has any, so every other digest stays the same.
             // Each image's version is in it, so replacing or removing one gives every poster a new URL.
             if (QualityImages.Any && Shows(PosterTagGroup.Quality)) values["quality.images"] = QualityImages.Digest;
+            if (AwardsImages.Any && Shows(PosterTagGroup.Awards))
+            {
+                values["awards.images"] = AwardsImages.Digest;
+                if (AwardImageSizes.Count > 0) values["awards.imageSizes"] = string.Join(",", AwardImageSizes.Select(s => s.Key + "=" + Int(s.Value))) + "," + AwardImageArrangement;
+            }
 
             // "Where to show": only switches that hide a shown group on some item type, so a document
             // that never set one keeps its digest (and every poster URL).
@@ -1385,6 +1406,7 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Shared.MediaTags.PosterTags
                 values["awards.enabled"] = "1";
                 values["awards.position"] = AwardsTagsPosition;
                 values["awards.cap"] = Int(AwardsCap);
+                values["awards.order"] = string.Join(",", AwardsOrder);
                 values["awards.includes"] = $"{AwardsImdb},{AwardsCertifiedFresh},{AwardsOscar},{AwardsEmmy},{AwardsLetterboxd}";
             }
             if (Shows(PosterTagGroup.Status))

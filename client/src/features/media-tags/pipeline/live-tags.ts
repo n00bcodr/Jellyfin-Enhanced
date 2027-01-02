@@ -67,7 +67,7 @@ export function followSettings(JE: TagRuntimeBridge, sourceChanged: (anew: boole
 
     JE.live?.feature({
         name: 'media-tags', apply, answers: true, words: true,
-        config: ['AgeRatingTags*', 'AspectRatioTag*', 'AudioInfoTag*', 'AwardsTags*', 'BitrateTag*', 'ClearLocalStorageTimestamp', 'CustomTag*', 'DisableTags*', 'DynamicRangeTag*', 'EditionTag*', 'EnableTags*', 'FrameRateTag*', 'GenreTags*',
+        config: ['AgeRatingTags*', 'AspectRatioTag*', 'AudioInfoTag*', 'AwardsTag*', 'BitrateTag*', 'ClearLocalStorageTimestamp', 'CustomTag*', 'DisableTags*', 'DynamicRangeTag*', 'EditionTag*', 'EnableTags*', 'FrameRateTag*', 'GenreTags*',
             'LanguageTags*', 'LogoTags*', 'MdblistRatingsScale*', 'MdblistRatingsShowPercentSymbol', 'MdblistRatingsSourceScales', 'Quality*', 'RatingTags*', 'ResolutionTag*', 'RuntimeTag*', 'SeriesQuality*', 'ShowAspectRatioTag',
             'ShowAudioInfoTag', 'ShowBitrateTag', 'ShowDynamicRangeTag', 'ShowEditionTag', 'ShowFrameRateTag', 'ShowLowQualitySourceTag', 'ShowResolutionTag',
             'ShowRuntimeTag', 'ShowSourceTag', 'ShowSpecialFormatTag', 'ShowUserR*', 'ShowVersionsTag', 'ShowVideoCodecTag', 'SourceTag*', 'SpecialFormatTag*',

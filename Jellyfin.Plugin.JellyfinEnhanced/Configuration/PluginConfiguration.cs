@@ -841,6 +841,12 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Configuration
         public int AwardsTagsRefreshHours { get; set; } = 24;
         /// <summary>Legacy corner fallback for Awards.</summary>
         public string AwardsTagsPosition { get; set; } = "top-left";
+        /// <summary>JSON: award id to the size of its image, in percent of the card's shorter side; an award left out stays as tall as the tags (AwardImageSettings).</summary>
+        public string? AwardsTagImageSizes { get; set; }
+        /// <summary>Several award images on one poster: "stack", "row" or "single" (AwardImageSettings).</summary>
+        public string AwardsTagImageArrangement { get; set; } = "stack";
+        /// <summary>Award ids, the most important first; null is AwardImageSettings.DefaultOrder.</summary>
+        public string[]? AwardsTagsOrder { get; set; }
         public bool PeopleTagsEnabled { get; set; }
         /// <summary>Allows poster tags drawn into poster images for native clients that don't run the web overlays.</summary>
         public bool NativePosterTagsEnabled { get; set; }

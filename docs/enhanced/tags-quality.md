@@ -16,7 +16,7 @@ Administrators configure the same defaults on the Media Tags admin tab under **G
 
 ![Resolution, codec and sound tags on movie posters, with quality-category controls](../images/tags/quality-tags.webp)
 
-Administrators can also show their own images instead of the text of quality tags: see [Quality tag images](tags-server.md#quality-tag-images).
+Administrators can also show their own images instead of the text of quality tags: see [Tag images](tags-server.md#tag-images).
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -186,7 +186,7 @@ Genre Tags show up to three genres (the genre limit of your [layout](tags-layout
 | Setting | Default | What it does |
 |---|---|---|
 | Admin: **Enable Genre Tags** / personal: **Genre** switch | Off | Shows genre icons on supported cards (three by default; see [Layouts](tags-layouts.md#layouts)) |
-| Admin: **Hide** switch of a genre (Colours tab) | Off | Hides a genre, in every spelling, from every poster; the next genres take its place (see [Hidden tags](tags-server.md#hidden-tags)) |
+| Admin: **Hide** switch of a genre (Look and feel tab) | Off | Hides a genre, in every spelling, from every poster; the next genres take its place (see [Hidden tags](tags-server.md#hidden-tags)) |
 
 ??? info "Genre sources and hover behavior"
     Genres come from Jellyfin metadata. Unfamiliar names use a generic icon.

@@ -529,6 +529,30 @@ export const bootstrapSchema = {
       ],
       "additionalProperties": false
     },
+    "BootstrapTagImage": {
+      "type": "object",
+      "properties": {
+        "Height": {
+          "type": "integer"
+        },
+        "Slug": {
+          "type": "string"
+        },
+        "Version": {
+          "type": "string"
+        },
+        "Width": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "Height",
+        "Slug",
+        "Version",
+        "Width"
+      ],
+      "additionalProperties": false
+    },
     "BootstrapCustomTagRule": {
       "type": "object",
       "properties": {
@@ -553,30 +577,6 @@ export const bootstrapSchema = {
         "Icon",
         "Id",
         "Label"
-      ],
-      "additionalProperties": false
-    },
-    "BootstrapQualityTagImage": {
-      "type": "object",
-      "properties": {
-        "Height": {
-          "type": "integer"
-        },
-        "Slug": {
-          "type": "string"
-        },
-        "Version": {
-          "type": "string"
-        },
-        "Width": {
-          "type": "integer"
-        }
-      },
-      "required": [
-        "Height",
-        "Slug",
-        "Version",
-        "Width"
       ],
       "additionalProperties": false
     },
@@ -1576,6 +1576,32 @@ export const bootstrapSchema = {
         "AutoSkipRecap": {
           "type": "boolean"
         },
+        "AwardsTagImageArrangement": {
+          "type": "string"
+        },
+        "AwardsTagImageSizes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "AwardsTagImages": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/BootstrapTagImage"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "AwardsTagsCertifiedFresh": {
           "type": "boolean"
         },
@@ -1590,6 +1616,12 @@ export const bootstrapSchema = {
         },
         "AwardsTagsLetterboxd": {
           "type": "boolean"
+        },
+        "AwardsTagsOrder": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "AwardsTagsOscar": {
           "type": "boolean"
@@ -2105,7 +2137,7 @@ export const bootstrapSchema = {
             {
               "type": "object",
               "additionalProperties": {
-                "$ref": "#/$defs/BootstrapQualityTagImage"
+                "$ref": "#/$defs/BootstrapTagImage"
               }
             },
             {
@@ -2646,11 +2678,15 @@ export const bootstrapSchema = {
         "AutoSkipOutro",
         "AutoSkipPreview",
         "AutoSkipRecap",
+        "AwardsTagImageArrangement",
+        "AwardsTagImageSizes",
+        "AwardsTagImages",
         "AwardsTagsCertifiedFresh",
         "AwardsTagsEmmy",
         "AwardsTagsEnabled",
         "AwardsTagsImdb",
         "AwardsTagsLetterboxd",
+        "AwardsTagsOrder",
         "AwardsTagsOscar",
         "AwardsTagsPosition",
         "BitrateTagOrder",

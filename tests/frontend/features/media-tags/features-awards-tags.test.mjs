@@ -24,9 +24,9 @@ const facts = { ImdbRank: 12, CertifiedFresh: true, OscarWinner: true, OscarYear
 test('Awards uses bounded real membership facts and the same five decorative logos for cache and batch', t => {
     const h = setup(t, { tagGroupCaps: { awards: 0 } });
     h.render(facts);
-    assert.deepEqual(h.chips().map(el => el.dataset.jeAward), ['imdbTop250', 'certifiedFresh', 'oscar', 'emmy', 'letterboxdTop250']);
+    assert.deepEqual(h.chips().map(el => el.dataset.jeAward), ['oscar', 'emmy', 'imdbTop250', 'letterboxdTop250', 'certifiedFresh']);
     for (const chip of h.chips()) { assert.ok(chip.querySelector('svg path')); assert.equal(chip.querySelector('img'), null); }
-    assert.match(h.chips()[0].title, /12/); assert.match(h.chips()[2].title, /2024/);
+    assert.match(h.chips()[2].title, /12/); assert.match(h.chips()[0].title, /2024/);
     h.batch(facts);
     assert.equal(h.chips().length, 5);
     h.render({ ImdbRank: 251, LetterboxdRank: -1, CertifiedFresh: false, OscarWinner: false });
@@ -36,8 +36,8 @@ test('Awards uses bounded real membership facts and the same five decorative log
 test('Awards honors personal caps, off slots, administrator ribbon gates, and default-off master', t => {
     const h = setup(t);
     h.render(facts); assert.equal(h.chips().length, 2);
-    h.JE.pluginConfig.AwardsTagsImdb = false;
-    h.render(facts); assert.equal(h.chips()[0].dataset.jeAward, 'certifiedFresh');
+    h.JE.pluginConfig.AwardsTagsOscar = false;
+    h.render(facts); assert.deepEqual(h.chips().map(c => c.dataset.jeAward), ['emmy', 'imdbTop250']);
     h.JE.pluginConfig.AwardsTagsEnabled = false;
     h.render(facts); assert.equal(h.chips().length, 0);
     assert.equal(h.JE.core.tagLayout.normalizeGroup('awards'), 'awards');
@@ -86,8 +86,8 @@ for (const layout of ['corners', 'caption', 'summary']) {
         h.render(facts);
         const links = [...h.document.querySelectorAll('a.awards-link')];
         assert.ok(links.length >= 2);
-        assert.match(links[0].title, /12/);
-        assert.match(links[1].title, /certifiedFresh/);
+        assert.match(links[0].title, /2024/);
+        assert.match(links[1].title, /2023/);
         for (const link of links) {
             assert.equal(link.getAttribute('href'), '#details');
             assert.equal(link.tabIndex, -1);
@@ -97,7 +97,7 @@ for (const layout of ['corners', 'caption', 'summary']) {
             const pill = h.document.querySelector('a.je-tag-pill');
             assert.equal(pill.getAttribute('href'), '#details');
             assert.equal(pill.tabIndex, -1);
-            assert.match(pill.title, /12/);
+            assert.match(pill.title, /2024/);
         }
     });
 }
@@ -121,4 +121,13 @@ test('a full mixed Summary pill keeps Awards in the reveal outside its three fac
     assert.deepEqual([...pill.querySelectorAll('.je-tag-pill-fact')].map(el => el.dataset.jeGroup), groups.slice(0, 3));
     assert.equal(pill.getAttribute('href'), '#details');
     assert.equal(h.document.querySelectorAll('[data-je-slot="hover"] a.awards-link').length, 2);
+});
+
+test('the administrator chooses which award comes first; awards the list leaves out follow in the built-in order', t => {
+    const h = setup(t, { tagGroupCaps: { awards: 2 } }, { AwardsTagsOrder: ['letterboxdTop250', 'bogus', 'certifiedFresh', 'letterboxdTop250'] });
+    assert.deepEqual(plain(h.JE.awardsTags.resolve(facts)).map(f => f.id), ['letterboxdTop250', 'certifiedFresh', 'oscar', 'emmy', 'imdbTop250']);
+    h.render(facts);
+    assert.deepEqual(h.chips().map(c => c.dataset.jeAward), ['letterboxdTop250', 'certifiedFresh'], 'the limit keeps the first ones');
+    h.JE.pluginConfig.AwardsTagsOrder = null;
+    assert.equal(h.JE.awardsTags.resolve(facts)[0].id, 'oscar');
 });

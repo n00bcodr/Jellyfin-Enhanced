@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHarness } from '../../helpers/harness.mjs';
 
-// Quality tag images (#958): the administrator uploads an image per quality catalog label; the public configuration
-// lists them in QualityTagImages and core/tag-layout.js shows the image instead of the chip's text, after hidden
+// Tag images (#958): the administrator uploads an image per quality catalog label or award; the public configuration
+// lists them in QualityTagImages and AwardsTagImages, and core/tag-layout.js shows the image instead of the chip's text, after hidden
 // tags, density and tag text, before the limit. Native posters draw the same files
-// (tests/backend/PosterTags/QualityTagImageTests.cs).
+// (tests/backend/Features/MediaTags/PosterTags/TagImageTests.cs).
 
 const en = JSON.parse(readFileSync(new URL('../../../../Jellyfin.Plugin.JellyfinEnhanced/js/locales/en.json', import.meta.url)));
 const CARD = '<div class="card" data-type="Movie" data-id="a"><div class="cardBox"><div class="cardScalable"><div class="cardImageContainer"></div><div class="je-tag-host"></div></div><div class="cardText">Title</div></div></div>';
@@ -28,25 +28,28 @@ function setup(t, { settings = {}, config = {}, boxed = false } = {}) {
   // jsdom has no CSS.supports: without it the chip falls back to the image alone. A browser with aspect-ratio keeps
   // the text chip's box (tests/browser/quality-tag-images.spec.cjs measures it).
   if (boxed) h.window.CSS = { supports: (prop) => prop === 'aspect-ratio' || prop === 'writing-mode' };
-  for (const file of ['core/ui-kit.js', 'core/media-language.js', 'extras/colored-ratings.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/qualitytags.js']) h.load(file);
+  for (const file of ['core/ui-kit.js', 'core/media-language.js', 'extras/colored-ratings.js', 'core/tag-renderer-base.js', 'core/tag-layout.js', 'tags/tag-layout-styles.js', 'tags/qualitytags.js', 'tags/awardstags.js']) h.load(file);
   h.JE.initializeQualityTags();
+  h.JE.initializeAwardsTags();
   const host = h.document.querySelector('.je-tag-host');
   return { ...h, host,
     render() { renderers.get('quality').renderFromServerCache(host, ENTRY, 'a'); h.JE.core.tagLayout.flushFit?.(); },
+    award() { renderers.get('awards').renderFromServerCache(host, { Type: 'Movie', Awards: { OscarWinner: true, OscarYear: 2024, EmmyWinner: true } }, 'a'); h.JE.core.tagLayout.flushFit?.();
+      return Object.fromEntries([...host.querySelectorAll('.je-tag-slot:not([data-je-slot="hover"]) .awards-tag')].map((c) => [c.dataset.jeAward, c])); },
     chips: () => [...host.querySelectorAll('.je-tag-slot:not([data-je-slot="hover"]) .quality-overlay-label')] };
 }
 
 test('the lookup reads the public configuration by exact label and refuses an unsafe slug', t => {
   const h = setup(t);
   const I = h.JE.core.tagImages;
-  assert.deepEqual(JSON.parse(JSON.stringify(I.of('4K'))), { src: 'http://jf/JellyfinEnhanced/quality-tag-image/4k?v=abc123', width: 120, height: 40 });
-  assert.equal(I.of('4k'), null, 'labels are exact');
-  assert.equal(I.of(undefined), null);
-  assert.equal(I.of('toString'), null, 'no prototype keys');
+  assert.deepEqual(JSON.parse(JSON.stringify(I.of('quality', '4K'))), { src: 'http://jf/JellyfinEnhanced/quality-tag-image/4k?v=abc123', width: 120, height: 40 });
+  assert.equal(I.of('quality', '4k'), null, 'labels are exact');
+  assert.equal(I.of('quality', undefined), null);
+  assert.equal(I.of('quality', 'toString'), null, 'no prototype keys');
   h.JE.pluginConfig.QualityTagImages = { '4K': { Slug: '../x', Version: '1', Width: 10, Height: 10 } };
-  assert.equal(I.of('4K'), null);
+  assert.equal(I.of('quality', '4K'), null);
   h.JE.pluginConfig.QualityTagImages = null;
-  assert.equal(I.of('4K'), null);
+  assert.equal(I.of('quality', '4K'), null);
 });
 
 test('a chip with an image shows the image, keeps its text for readers, and leaves the other chips as text (no aspect-ratio)', t => {
@@ -140,4 +143,29 @@ test('a very wide image is at most five times as wide as high, like native poste
   const { style } = h.chips().find((c) => c.dataset.quality === '4K');
   assert.equal(style.getPropertyValue('aspect-ratio'), '5 / 1');
   assert.equal(style.getPropertyValue('background-size'), 'contain', 'fitted into the box, which has another shape than it');
+});
+
+const OSCAR = { oscar: { Slug: 'oscar', Version: 'o1', Width: 80, Height: 40 } };
+
+test('an award with an image shows it instead of its logo and words, from its own route, and the other awards stay', t => {
+  const h = setup(t, { boxed: true, settings: { awardsTagsEnabled: true }, config: { AwardsTagsEnabled: true, QualityTagImages: null, AwardsTagImages: OSCAR } });
+  const { oscar, emmy } = h.award();
+  assert.equal(oscar.style.getPropertyValue('aspect-ratio'), '2 / 1');
+  assert.equal(oscar.querySelector('img.je-quality-image').getAttribute('src'), 'http://jf/JellyfinEnhanced/awards-tag-image/oscar?v=o1');
+  assert.equal(oscar.querySelector('.awards-tag-logo'), null);
+  assert.equal(oscar.textContent, en.awards_tags_oscar, 'the name stays for readers');
+  assert.match(oscar.title, /2024$/, 'and so does the tooltip with the year');
+  assert.ok(emmy.querySelector('.awards-tag-logo') && !emmy.querySelector('.je-quality-image'));
+
+  oscar.querySelector('img').dispatchEvent(new h.window.Event('error'));
+  assert.ok(oscar.querySelector('.awards-tag-logo img'), 'a failed image gives the logo and the words back');
+  assert.equal(oscar.textContent, en.awards_tags_oscar);
+  assert.equal(oscar.style.getPropertyValue('aspect-ratio'), '');
+});
+
+test('award images and quality images never answer for each other', t => {
+  const h = setup(t, { config: { QualityTagImages: null, AwardsTagImages: { ...OSCAR, '4K': { Slug: '4k', Version: '1', Width: 10, Height: 10 } } } });
+  const I = h.JE.core.tagImages;
+  assert.equal(I.of('quality', '4K'), null);
+  assert.deepEqual([I.any('quality'), I.any('awards')], [false, true]);
 });

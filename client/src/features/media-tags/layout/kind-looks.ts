@@ -139,6 +139,8 @@ export function kindLooksCss(looks: KindLooks, id: number | string): string {
         const body = [opacity !== 100 ? `filter: opacity(${opacity / 100});` : '', scale !== 100 ? `--je-tag-scale: calc(var(--je-tag-base-scale, 1) * ${scale / 100});` : ''].filter(Boolean).join(' ');
         if (!body) continue;
         const chips = group === 'quality' ? [`[data-je-group="quality"] > [data-je-tag-kind="${kind}"]`] : CHIP_CLASSES.map(chip => `[data-je-group="${group}"] > ${chip}`);
+        // (Large award images are no chips, and their size is the administrator's.)
+        if (group === 'awards' && opacity !== 100) rules.push(`${hosts[0]} > .je-award-large > .je-award-large-item { filter: opacity(${opacity / 100}); }`);
         rules.push(`${hosts.flatMap(host => chips.map(chip => `${host} > ${chip}`)).join(', ')} { ${body} }`);
     }
     if (!rules.length) return '';

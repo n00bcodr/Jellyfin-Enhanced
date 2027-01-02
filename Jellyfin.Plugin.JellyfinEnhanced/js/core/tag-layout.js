@@ -1346,7 +1346,7 @@ ${scoped} {${original}}` : rule;
   function createFitMeasure(s, JE, deps) {
     void JE;
     function holdsGroups(slotEl) {
-      return childrenOf(slotEl).some((c) => !!c.dataset.jeGroup);
+      return childrenOf(slotEl).some((c) => !!c.dataset.jeGroup || c.classList.contains("je-award-large"));
     }
     function moreChipOf(slotEl) {
       const last = slotEl.lastElementChild;
@@ -1404,7 +1404,7 @@ ${scoped} {${original}}` : rule;
     }
     function scheduleFit(ctrl) {
       deps.watchGlyphs();
-      if (s.fitting || !(s.FIT_LAYOUTS.has(ctrl.layout || "") || centreSlots(ctrl).length || cornerLanguageGroups(ctrl).length || indicatorGapsToMeasure(ctrl) || needsShape(ctrl) || needsRadius(ctrl)))
+      if (s.fitting || !(s.FIT_LAYOUTS.has(ctrl.layout || "") || centreSlots(ctrl).length || cornerLanguageGroups(ctrl).length || indicatorGapsToMeasure(ctrl) || needsShape(ctrl) || needsRadius(ctrl) || largeBox(ctrl)))
         return;
       deps.watchFonts();
       s.pendingFit.add(ctrl);
@@ -1477,8 +1477,27 @@ ${scoped} {${original}}` : rule;
       const edge = ctrl.layout === "corners" ? ctrl.host.dataset.jeEdge : void 0;
       return (edge && hasOwn(EDGE_SPACINGS, edge) ? EDGE_SPACINGS[edge] : EDGE_SPACINGS.default) ?? 6;
     }
+    function largeBox(ctrl) {
+      return ctrl.layout === "corners" ? ctrl.host.querySelector(":scope > .je-tag-slot > .je-award-large") : null;
+    }
+    function measureAwardLift(ctrl) {
+      const box = largeBox(ctrl);
+      const slot = box?.parentElement;
+      if (!box || !slot?.dataset.jeSlot?.startsWith("b")) return null;
+      const bar = ctrl.host.parentElement?.querySelector(".itemProgressBar, .cardProgressBar, .cardProgress")?.getBoundingClientRect();
+      return { box, lift: bar?.height ? Math.max(0, ctrl.host.getBoundingClientRect().bottom - bar.top) : 0 };
+    }
+    function measureCrowded(ctrl) {
+      const slot = largeBox(ctrl)?.parentElement;
+      if (!slot) return [];
+      const host = ctrl.host.getBoundingClientRect();
+      return slotChips(slot).map((chip) => {
+        const b = chip.getBoundingClientRect();
+        return { chip, beyond: b.height > 0 && (b.top < host.top - 1 || b.bottom > host.bottom + 1) };
+      });
+    }
     function needsRadius(ctrl) {
-      return ctrl.host.dataset.jeEdge === "flush" && !ctrl.host.style.getPropertyValue("--je-card-radius");
+      return (ctrl.host.dataset.jeEdge === "flush" || !!largeBox(ctrl)) && !ctrl.host.style.getPropertyValue("--je-card-radius");
     }
     function cardRadiusOf(ctrl) {
       const parent = ctrl.host.parentElement;
@@ -1542,6 +1561,12 @@ ${scoped} {${original}}` : rule;
           prepareFit(ctrl);
         const languages = shown.map(measureCornerLanguages);
         languages.forEach(deps.applyChipRows);
+        const lifts = shown.map(measureAwardLift);
+        for (const lift of lifts) {
+          if (!lift) continue;
+          lift.box.toggleAttribute("data-je-lifted", lift.lift > 0);
+          lift.box.style.setProperty("--je-award-lift", `${lift.lift}px`);
+        }
         const anchors = shown.map(measureAnchors);
         shown.forEach((_ctrl, i) => applyAnchors(anchors[i] || []));
         const plans = shown.map((ctrl, i) => {
@@ -1550,6 +1575,8 @@ ${scoped} {${original}}` : rule;
           return plan;
         });
         shown.forEach((ctrl, i) => plans[i] && deps.applyFit(ctrl, plans[i]));
+        const crowded = shown.flatMap(measureCrowded);
+        for (const { chip, beyond } of crowded) chip.toggleAttribute("data-je-beyond", beyond);
         for (const ctrl of shown)
           deps.awaitImages(ctrl);
       } finally {
@@ -1582,7 +1609,7 @@ ${scoped} {${original}}` : rule;
         const slot = el.dataset.jeSlot;
         if (!["tl", "tr", "bl", "br"].includes(slot || ""))
           continue;
-        boxes[slot || ""] = childrenOf(el).filter((g) => g.dataset.jeGroup).map((g) => g.getBoundingClientRect());
+        boxes[slot || ""] = childrenOf(el).filter((g) => !!g.dataset.jeGroup).map((g) => g.getBoundingClientRect());
       }
       const width = (slots) => Math.max(edge, ...slots.flatMap((s2) => (boxes[s2] || []).map((b) => s2.endsWith("l") ? b.right - host.left + gap : host.right - b.left + gap)));
       const height = (slots) => Math.max(edge, ...slots.flatMap((s2) => (boxes[s2] || []).map((b) => s2.startsWith("t") ? b.bottom - host.top + gap : host.bottom - b.top + gap)));
@@ -2005,7 +2032,7 @@ ${scoped} {${original}}` : rule;
       for (const child of host.children) {
         if (!child.classList.contains("je-tag-slot") || !(child instanceof HTMLElement)) continue;
         if (s.CENTRE_SLOTS.has(child.dataset.jeSlot || "")) return false;
-        if (child.querySelector(".language-flag-partial")) return false;
+        if (child.querySelector(".language-flag-partial, .je-award-large")) return false;
         if (blur && child.querySelector(".status-tag")) return false;
         if (!names && child.querySelector(".genre-tag")) names = true;
       }
@@ -2982,6 +3009,7 @@ ${scoped} {${original}}` : rule;
       const body = [opacity !== 100 ? `filter: opacity(${opacity / 100});` : "", scale !== 100 ? `--je-tag-scale: calc(var(--je-tag-base-scale, 1) * ${scale / 100});` : ""].filter(Boolean).join(" ");
       if (!body) continue;
       const chips = group === "quality" ? [`[data-je-group="quality"] > [data-je-tag-kind="${kind}"]`] : CHIP_CLASSES.map((chip) => `[data-je-group="${group}"] > ${chip}`);
+      if (group === "awards" && opacity !== 100) rules.push(`${hosts[0]} > .je-award-large > .je-award-large-item { filter: opacity(${opacity / 100}); }`);
       rules.push(`${hosts.flatMap((host) => chips.map((chip) => `${host} > ${chip}`)).join(", ")} { ${body} }`);
     }
     if (!rules.length) return "";
@@ -3061,7 +3089,7 @@ ${scoped} {${original}}` : rule;
   }
 
   // client/src/features/media-tags/layout/layout-setting.ts
-  var READ = /^[tT]ag(?!s|Style|Cache|Offered)|TagsPosition$|^[rR]atingTagsOn|^[lL]ogoTagsMaxLogos$|^QualityTagImages$/;
+  var READ = /^[tT]ag(?!s|Style|Cache|Offered)|TagsPosition$|^[rR]atingTagsOn|^[lL]ogoTagsMaxLogos$|^(?:Quality|Awards)TagImages$|^AwardsTagImage(?:Sizes|Arrangement)$/;
   var decidesLayout = (name) => READ.test(name);
 
   // client/src/features/media-tags/layout/looks.ts
@@ -3302,25 +3330,95 @@ ${scoped} {${original}}` : rule;
     return { hostsOnScreen, presentLater };
   }
 
-  // client/src/features/media-tags/layout/quality-images.ts
-  var QUALITY_IMAGE_MAX_ASPECT = 5;
-  var qualityImageBoxSupported = null;
-  function qualityImageBox() {
-    if (qualityImageBoxSupported === null) {
-      const css = typeof CSS !== "undefined" && typeof CSS.supports === "function" ? CSS : null;
-      qualityImageBoxSupported = !!css && css.supports("aspect-ratio", "2 / 1") && css.supports("writing-mode", "vertical-lr");
-    }
-    return qualityImageBoxSupported;
-  }
-  var QUALITY_IMAGE_PAINT = ["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-origin", "background-clip", "border-color", "box-shadow", "outline", "aspect-ratio"];
-  function applyQualityImages(node, images, enabled) {
-    if (!images || !enabled) return;
-    const boxed = qualityImageBox();
+  // client/src/features/media-tags/layout/large-awards.ts
+  var CARD = {
+    portrait: { height: 1.5, side: 1 },
+    landscape: { height: 9 / 16, side: 9 / 16 }
+  };
+  var BESIDE_MARK = 0.75;
+  var GAP = 0.02;
+  var MARK = "je-award-large-chip";
+  function markLargeAwards(node, images, look, shape, mark = false) {
+    const card = CARD[shape];
+    const row = look.arrangement === "row";
+    const room = row ? mark ? BESIDE_MARK : 1 : 0.9 * card.height;
+    let used = 0;
     for (const chip of childrenOf(node)) {
-      if (!chip.classList.contains("quality-overlay-label")) continue;
-      const image = images.of(chip.dataset.quality);
+      const image = images.of("awards", chip.dataset.jeAward);
+      const size = look.sizes[chip.dataset.jeAward ?? ""];
+      if (!image || !size) continue;
+      const width = card.side * size / 100 * Math.min(1, image.width / image.height);
+      const length = row ? width : width * image.height / image.width;
+      const next = used + (used > 0 ? GAP : 0) + length;
+      if (next > room + 1e-4) break;
+      used = next;
+      chip.classList.add(MARK);
+      chip.style.setProperty("--je-award-width", `${Math.round(width * 1e4) / 100}%`);
+      if (look.arrangement !== "single") continue;
+      node.prepend(chip);
+      return true;
+    }
+    return false;
+  }
+  var isLargeAward = (chip) => chip.classList.contains(MARK);
+  function liftLargeAwards(node, images, look) {
+    const chips = childrenOf(node).filter(isLargeAward);
+    if (!chips.length) return null;
+    const box = node.ownerDocument.createElement("div");
+    box.className = "je-award-large";
+    box.dataset.jeArrangement = look.arrangement === "row" ? "row" : "stack";
+    for (const chip of chips) {
+      const image = images.of("awards", chip.dataset.jeAward);
+      if (!image) continue;
+      const item = node.ownerDocument.createElement("div");
+      item.className = "je-award-large-item";
+      item.dataset.jeAward = chip.dataset.jeAward;
+      item.style.width = chip.style.getPropertyValue("--je-award-width");
+      item.setAttribute("role", "img");
+      item.setAttribute("aria-label", chip.title);
+      const img = node.ownerDocument.createElement("img");
+      img.width = image.width;
+      img.height = image.height;
+      img.alt = "";
+      img.decoding = "async";
+      img.draggable = false;
+      img.onerror = () => {
+        chip.classList.remove(MARK);
+        chip.classList.add("je-award-large-own");
+        item.replaceWith(chip);
+      };
+      img.src = image.src;
+      item.append(img);
+      box.append(item);
+      chip.remove();
+    }
+    return box;
+  }
+
+  // client/src/features/media-tags/layout/tag-images.ts
+  var IMAGE_MAX_ASPECT = 5;
+  var imageBoxSupported = null;
+  function imageBox() {
+    if (imageBoxSupported === null) {
+      const css = typeof CSS !== "undefined" && typeof CSS.supports === "function" ? CSS : null;
+      imageBoxSupported = !!css && css.supports("aspect-ratio", "2 / 1") && css.supports("writing-mode", "vertical-lr");
+    }
+    return imageBoxSupported;
+  }
+  var IMAGE_PAINT = ["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-origin", "background-clip", "border-color", "box-shadow", "outline", "--je-tag-ring-color", "aspect-ratio"];
+  var LABEL_OF = {
+    quality: (chip) => chip.classList.contains("quality-overlay-label") ? chip.dataset.quality : void 0,
+    awards: (chip) => chip.classList.contains("awards-tag") ? chip.dataset.jeAward : void 0
+  };
+  function applyTagImages(group, node, images, keeps) {
+    if (!images?.any(group)) return;
+    const boxed = imageBox();
+    for (const chip of childrenOf(node)) {
+      if (keeps?.(chip)) continue;
+      const image = images.of(group, LABEL_OF[group](chip));
       if (!image) continue;
       const text = chip.textContent || "";
+      const own = [...chip.childNodes];
       const doc = chip.ownerDocument;
       const img = doc.createElement("img");
       img.className = "je-quality-image";
@@ -3332,8 +3430,8 @@ ${scoped} {${original}}` : rule;
       img.draggable = false;
       img.onerror = () => {
         chip.classList.remove("je-quality-image-chip", "je-quality-image-box");
-        for (const prop of [...QUALITY_IMAGE_PAINT, "background", "border", "padding"]) chip.style.removeProperty(prop);
-        chip.textContent = text;
+        for (const prop of [...IMAGE_PAINT, "background", "border", "padding"]) chip.style.removeProperty(prop);
+        chip.replaceChildren(...own);
       };
       const label = doc.createElement("span");
       label.className = "je-quality-image-text";
@@ -3341,8 +3439,8 @@ ${scoped} {${original}}` : rule;
       chip.replaceChildren(img, label);
       chip.classList.add("je-quality-image-chip");
       if (boxed) {
-        const ratio = Math.min(image.width / image.height, QUALITY_IMAGE_MAX_ASPECT);
-        const size = image.width / image.height > QUALITY_IMAGE_MAX_ASPECT ? "contain" : "100% 100%";
+        const ratio = Math.min(image.width / image.height, IMAGE_MAX_ASPECT);
+        const size = image.width / image.height > IMAGE_MAX_ASPECT ? "contain" : "100% 100%";
         chip.classList.add("je-quality-image-box");
         const url = `url("${String(image.src).replace(/["\\\n\r]/g, (c) => encodeURIComponent(c))}")`;
         const paint = [
@@ -3356,16 +3454,20 @@ ${scoped} {${original}}` : rule;
           ["border-color", "transparent"],
           ["box-shadow", "none"],
           ["outline", "none"],
+          ["--je-tag-ring-color", "transparent"],
           ["aspect-ratio", `${Math.round(ratio * 1e4) / 1e4} / 1`]
         ];
         for (const [prop, value] of paint) chip.style.setProperty(prop, value, "important");
       } else {
-        const paint = [["background", "none"], ["border", "0"], ["box-shadow", "none"], ["padding", "0"], ["outline", "none"]];
+        const paint = [["background", "none"], ["border", "0"], ["box-shadow", "none"], ["padding", "0"], ["outline", "none"], ["--je-tag-ring-color", "transparent"]];
         for (const [prop, value] of paint) chip.style.setProperty(prop, value, "important");
       }
       if (!chip.title) chip.title = text;
     }
   }
+
+  // client/src/features/media-tags/pipeline/tag-images.ts
+  var takesImages = (group) => group === "quality" || group === "awards";
 
   // client/src/features/media-tags/layout/present.ts
   var PILL_MAX_FACTS = 3;
@@ -3403,7 +3505,11 @@ ${scoped} {${original}}` : rule;
           return false;
       }
     }
-    function applyDensityAndCap(group, node, conf) {
+    function largeAwardsFor(ctrl, conf, group, slot) {
+      if (group !== "awards" || conf.layout !== "corners" || ctrl.shape === "list" || !["tl", "tr", "bl", "br"].includes(slot)) return null;
+      return JE.core.tagImages?.largeAwards?.() ?? null;
+    }
+    function applyDensityAndCap(group, node, conf, large, landscape, mark) {
       for (const chip of childrenOf(node)) if (isHiddenChip(group, chip)) chip.remove();
       if (conf.density === "compact") {
         if (group === "quality") {
@@ -3425,8 +3531,10 @@ ${scoped} {${original}}` : rule;
         }
       }
       applyTextOverrides(group, node);
-      if (group === "quality") applyQualityImages(node, JE.core.tagImages, !!JE.pluginConfig?.QualityTagImages);
-      const cap = conf.caps[group];
+      const images = JE.core.tagImages;
+      const only = !!large && !!images && markLargeAwards(node, images, large, landscape ? "landscape" : "portrait", mark);
+      if (takesImages(group)) applyTagImages(group, node, images, (chip) => only || isLargeAward(chip));
+      const cap = conf.caps[group] > 0 && only ? conf.caps[group] + 1 : conf.caps[group];
       if (cap > 0) {
         while (node.children.length > cap)
           node.lastElementChild?.remove();
@@ -3460,7 +3568,7 @@ ${scoped} {${original}}` : rule;
         if (text && target) target.textContent = text;
       }
     }
-    function buildChips(group, master, conf, host) {
+    function buildChips(group, master, conf, host, large = null, landscape = false, mark = false) {
       const node = cloneElement(master);
       node.dataset.jeGroup = group;
       if (group === "quality") {
@@ -3473,11 +3581,12 @@ ${scoped} {${original}}` : rule;
       }
       for (const img of node.querySelectorAll("img"))
         img.onerror = () => img.remove();
-      applyDensityAndCap(group, node, conf);
+      applyDensityAndCap(group, node, conf, large, landscape, mark);
       if ((group === "language" || group === "awards") && host) {
         const link = deps.cardLinkOf(host);
         if (link?.matches("a[href]") && !link.contains(host)) {
           for (const chip of childrenOf(node)) {
+            if (isLargeAward(chip)) continue;
             const anchor = document.createElement("a");
             anchor.className = group === "language" ? "language-link" : "awards-link";
             anchor.href = link.getAttribute("href") || "";
@@ -3765,11 +3874,25 @@ ${scoped} {${original}}` : rule;
           nodes.push(dots);
         }
       } else if (slot !== "pill") {
-        const chips = buildChips(group, rec.master, slot === "hover" || conf.layout === "bands" && ctrl.narrow ? revealSettings(conf) : conf, ctrl.host);
+        const large = largeAwardsFor(ctrl, conf, group, slot);
+        const chips = buildChips(
+          group,
+          rec.master,
+          slot === "hover" || conf.layout === "bands" && ctrl.narrow ? revealSettings(conf) : conf,
+          ctrl.host,
+          large,
+          ctrl.shape === "landscape",
+          slot === "tl" && !!ctrl.host.parentElement?.querySelector(".countIndicator, .playedIndicator")
+        );
+        const box = large && JE.core.tagImages ? liftLargeAwards(chips, JE.core.tagImages, large) : null;
         if (conf.layout === "corners")
           chips.dataset.jeCorner = SLOT_TO_POSITION[slot];
         if (conf.layout === "corners" && conf.legacy && conf.indicatorGap.has(group))
-          chips.dataset.jeIndicatorGap = "1";
+          for (const el of box ? [box, chips] : [chips]) el.dataset.jeIndicatorGap = "1";
+        if (box) {
+          slotElement(ctrl, slot)?.prepend(box);
+          nodes.push(box);
+        }
         if (chips.children.length > 0) {
           placeSorted(ctrl, conf, slotElement(ctrl, slot), chips);
           nodes.push(chips);
