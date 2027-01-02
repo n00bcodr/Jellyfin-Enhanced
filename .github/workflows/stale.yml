@@ -37,5 +37,5 @@ jobs:
           days-before-close: 3
           stale-issue-label: "stale"
           stale-pr-label: "stale"
-          exempt-issue-labels: "help wanted, open-for-discussion, enhancement, no-stale"
+          exempt-issue-labels: "help wanted, enhancement, no-stale"
           exempt-draft-pr: true
